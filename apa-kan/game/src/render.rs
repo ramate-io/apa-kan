@@ -676,7 +676,9 @@ fn draw_tile_preview(
 			}
 		}
 	}
-	if tile.braid_ring_count() >= 2 {
+	// A 1-slot braid (`allow_single_braids`, a live default) is one strand;
+	// skipping it here left those singles with no ring at all.
+	if tile.braid_ring_count() >= 1 {
 		let rr = f64::from(draw.ring_radius(r as f32, 0));
 		if rr > 4.0 * f64::from(draw.scale) {
 			let amp = f64::from(draw.braid_amp);
@@ -1038,6 +1040,31 @@ mod tests {
 
 	use super::*;
 	use crate::game::{CaptureMark, Emblem, Game, Player, RingType, RuleSet, TileColor};
+
+	fn ring_colored_pixels(tile: crate::game::Tile) -> usize {
+		let mut img = RgbaImage::from_pixel(120, 120, rgba(20, 20, 24, 255));
+		draw_tile(&mut img, (60.0, 60.0), 40.0, tile);
+		let want = visual::rgb8(visual::tile_rgb(TileColor::Orange));
+		img.pixels()
+			.filter(|p| {
+				(0..3).map(|i| (i32::from(p[i]) - i32::from(want[i])).abs()).sum::<i32>() < 60
+			})
+			.count()
+	}
+
+	#[test]
+	fn one_slot_braid_single_draws_a_ring() {
+		let normal =
+			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Normal)], 1, 1);
+		let braid =
+			Tile::with_typed_rings(2, Player::One, &[(TileColor::Orange, RingType::Braid)], 1, 1);
+		assert_eq!(braid.n_rings, 1);
+		assert_eq!(braid.braid_ring_count(), 1);
+		let n = ring_colored_pixels(normal);
+		let b = ring_colored_pixels(braid);
+		assert!(n > 100, "normal single ring pixels: {n}");
+		assert!(b > n / 4, "1-slot braid single must draw its strand: {b} vs normal {n}");
+	}
 
 	fn emblem_closeup_tiles(game: &mut Game) -> Vec<(crate::game::Tile, &'static str)> {
 		let rings_moon = [

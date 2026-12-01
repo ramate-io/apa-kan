@@ -2078,7 +2078,9 @@ fn spawn_tile_at(
 			}
 		}
 	}
-	if tile.braid_ring_count() >= 2 {
+	// A 1-slot braid (`allow_single_braids`) is one strand; `>= 2` left
+	// those singles ringless on the board and bench.
+	if tile.braid_ring_count() >= 1 {
 		let r = f64::from(draw.ring_radius(radius, 0) - ring_half * 0.5);
 		if r > 6.0 * f64::from(draw.scale) {
 			let center = [f64::from(pos.x), f64::from(pos.y)];
