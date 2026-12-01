@@ -245,3 +245,32 @@ Extra columns (lockouts before ply 40/60; own-only = ADDs where the added tile a
 - **The permuted-deck P1 edge persists** in strict (86-63) and shared (79-62), but not in all three (72-76). A seat-swap check is still pending.
 
 **Decision (Liam, t296): all three are locked in as the default.** `--ruleset capture-d` (aliases `capture`, `capture-score`) = capture-c + strict ADD + shared graveyard + 2-ply no-return, and it reproduces `cc_all` game for game (`smoke_cd`). `--ruleset capture-c` stays available as the previous default.
+
+## Near-side diamonds (`cd_near`, PR #116)
+
+Each team now spawns on its own side (P1 `[17,18,19,20]`, P2 `[5,6,7,8]`).
+`h2h_cd_near_mm`: capture-d, minimax vs minimax, 150 games, seed 300,
+release, `--no-default-features`. Logs replay (`committed_team_spawn_replays`).
+
+| | cc_all (far, older code) | cd_near (near, current main) |
+|---|---|---|
+| P1 W-D-L | 73-7-70 | 70-5-75 |
+| ends: score / lockout / turn limit / elim | 104 / 33 / 11 / 2 | 108 / 21 / 21 / 0 |
+| median turns (mean) | 91 | 111 (115.6) |
+| opponent captures / game | 6.96 | 6.96 |
+| own-tile captures / game | 9.47 | 11.42 |
+| swaps / game | 18.8 | 21.8 |
+| first opponent capture, median turn | 8 | 11 |
+| opponent captures on the victim's diamond | 45% | 39% |
+| ADDs that capture own tiles | 11% | 11% |
+
+**Caveat:** these are not a clean A/B. cc_all was generated before main's
+core split and deck changes: both runs use deck seed 300 but no setup matches
+(tile ids, characters and ring draws differ), so deck generation moved too.
+The same-binary control is `cd_far` / `cd_far_perm` (`--team-spawn-far on`),
+queued after `cd_near_perm`.
+
+Qualitative read: seat balance stays even. With home-side diamonds, contact
+comes about three turns later and games run about 20 turns longer. More games
+reach the turn limit (21 vs 11) and fewer end in a lockout (21 vs 33). The
+capture rate is unchanged, and captures still cluster on the victim's diamond.

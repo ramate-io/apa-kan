@@ -3014,6 +3014,8 @@ mod tests {
 			"cc_shared_perm",
 			"cc_all",
 			"cc_shared",
+			// t300u: each team spawns on its own side.
+			"cd_near",
 		] {
 			assert_committed_jsonl_gz_replays_n(
 				&format!("benchmark_results/team_spawn/h2h_{cell}_mm.jsonl.gz"),
