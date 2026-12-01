@@ -5002,7 +5002,6 @@ impl Game {
 		self.current = player;
 	}
 
-	#[cfg(test)]
 	/// Test helper: append `tile` to `player`'s graveyard pile (the shared
 	/// pile under [`MarkCaptureRouting::Shared`]).
 	#[cfg(test)]
@@ -5011,6 +5010,7 @@ impl Game {
 		self.graveyards[slot].push(tile);
 	}
 
+	#[cfg(test)]
 	pub(crate) fn set_status(&mut self, status: GameStatus) {
 		self.status = status;
 	}
