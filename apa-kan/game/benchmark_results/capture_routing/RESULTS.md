@@ -1,4 +1,4 @@
-# Capture-e / capture-f routing results (t301u)
+# Capture-e / capture-f routing results (t301u, t305u)
 
 Light package: 150 games, minimax vs minimax, seed 300, release,
 `--no-default-features`, `--pick search --search-profile exactplay`,
@@ -9,16 +9,8 @@ directory. Capture-d baseline is the committed `cc_all` / `cc_all_perm`
 cells (identical rules; a 2-game `--ruleset capture-d` smoke on this
 branch matched `smoke_cd.jsonl.gz` exactly for seeds 300 and 10300).
 
-**Status (19:43 Europe/London, 1 Dec 2026):** capture-d (reused),
-capture-e (both palettes), capture-f1 (both palettes), and capture-f2
-permuted are in. capture-f2 on normal decks is still running: **108 of
-150** games have finished in `logs/cf2.stdout` (first seating 75/75,
-second 33/75). There is no `h2h_cf2_mm.jsonl.gz` yet — the bench writes
-the JSONL and SUM only when the whole 150-game cell finishes — so
-self-caps, routing, RECOVER and hand sizes are not available for this
-partial. Those rows are marked *partial* below and use only stdout
-(W-D-L, turns, lockouts, turn-limit, score/elim counts). This file will
-be updated when cf2 finishes.
+**Status:** all eight cells are in. capture-f2 on normal decks finished
+at 21:59 Europe/London, 1 Dec 2026 (`h2h_cf2_mm`, elapsed 3915.7s).
 
 ## Capture-d "everything goes to hand" is the rule, not a bug
 
@@ -56,8 +48,7 @@ correct (15 draws, not 28).
 | capture-d (`cc_all`) | 73-7-70 | 91.0 | 33 (107, 5/6) | 11 (7) | 104 | 9.47 | 6.96 | 5.51 | 5.99/5.89 | hand 60.3%, gy 39.7% |
 | capture-e | 66-15-69 | 107.5 | 34 (109, 4/6) | 28 (15) | 82 | **5.33** | 6.75 | 5.07 | 3.30/2.97 | discard 50.9%, gy 49.1%, hand 0 |
 | capture-f1 | 65-13-72 | 93.5 | 34 (95, 5/9) | 31 (13) | 80 | 5.41 | 6.59 | 2.43 | 1.97/2.19 | discard 75.6%, gy 24.4%, hand 0 |
-| capture-f2 normal | *108/150, in progress* |  |  |  |  |  |  |  |  |  |
-| ↳ partial stdout | **45-7-56** | **107.5** | **16 (106.5, 2/5)** | **25 (7)** | **64** | *n/a until jsonl* | *n/a* | *n/a* | *n/a* | *n/a* |
+| capture-f2 | 68-10-72 | 107.0 | 31 (96, 3/10) | 32 (10) | 81 | 5.38 | 6.58 | 2.15 | 2.16/2.01 | discard 78.2%, gy 21.8%, hand 0 |
 | capture-d perm | 72-2-76 | 60.0 | 16 (51, 7/9) | 3 (2) | 131 | 12.14 | 7.53 | 6.30 | 7.41/7.80 | hand 60.3%, gy 39.7% |
 | capture-e perm | 77-4-69 | 54.0 | 26 (48, 10/19) | 3 (3) | 120 | **6.67** | 7.33 | 5.58 | 4.50/4.23 | discard 50.9%, gy 49.1%, hand 0 |
 | capture-f1 perm | 70-3-77 | 49.0 | 29 (52, 9/17) | 3 (2) | 117 | 7.13 | 7.30 | 2.44 | 3.08/2.85 | discard 78.2%, gy 21.8%, hand 0 |
@@ -74,48 +65,161 @@ all discarded, so the acting mark is not recoverable from dest alone):
 | capture-e perm | discard 626 | gy 474 | gy 558 | discard 442 |
 | capture-f1 | gy 439 | discard 550 | discard (all self 812) |  |
 | capture-f1 perm | gy 473 | discard 622 | discard (all self 1070) |  |
+| capture-f2 | discard 596 | gy 391 | discard (all self 807) |  |
 | capture-f2 perm | discard 637 | gy 439 | discard (all self 1060) |  |
 
 Elapsed wall from the SUM files (cells often overlapped, so these are
 busy-box times, not isolated capacity): e 3857.5s, e-perm 1447.2s,
-f1 4537.6s, f1-perm 2258.3s, f2-perm 1552.0s. f2-perm finished at 15:52
-Europe/London; f1 on normal decks finished at 13:44.
+f1 4537.6s, f1-perm 2258.3s, f2 3915.7s, f2-perm 1552.0s. f2-perm
+finished at 15:52 Europe/London; f2 on normal decks finished at 21:59.
+The normal f2 cell was slow because many games reached the 200-ply cap
+(especially in the first seating). It was left at `--jobs 4`: the bench
+writes the JSONL only at the end, so a restart would have lost every
+completed game.
 
-## Self-capture
+## Self-capture rates
 
 Capture-e already cuts self-captures by about 44% on normal decks
 (9.47 → 5.33) and 45% on permuted decks (12.14 → 6.67), and sends
 **no** tiles to hand. capture-f1 / f2, which discard every self-capture,
-do **not** cut that rate any further: f1 is 5.41 / 7.13, f2-perm is
+do **not** cut that rate any further: f1 is 5.41 / 7.13, f2 is 5.38 /
 7.07. The leftover events are melee and ADD contact, not a hand-recycle
 farm. Opponent-capture rates stay in a tight band (~6.6–7.5) across
-every finished cell.
+every cell.
 
 What f does change is the recycle valves. RECOVER drops from ~5–6 per
 game under d/e to ~2.2–2.4 under f, because there is no triangle-self →
 graveyard path. End-of-game hands shrink further (f1 normal 1.97/2.19,
-vs e 3.30/2.97 and d ~6). About 75–79% of removals are discarded; the
-rest are the “soft” opponent captures that still go to the shared pile
-(triangle under f1, circle under f2).
+f2 2.16/2.01, vs e 3.30/2.97 and d ~6). About 75–79% of removals are
+discarded; the rest are the “soft” opponent captures that still go to
+the shared pile (triangle under f1, circle under f2).
 
 Games with ≥10 self-captures still exist (f1 13/150, f1-perm 18/150,
-f2-perm 23/150) but they no longer restock a hand.
+f2 16/150, f2-perm 23/150) but they no longer restock a hand.
+
+## Why minimax plays self-captures (t305u)
+
+The question is why the bots still evaluate self-captures as good
+moves, especially under f1 where an own tile is discarded. Every
+self-capturing action in the capture-d, capture-e, and f1 logs (normal
+and permuted) was replayed, and every legal alternative in that
+position was applied. The replay tool is
+`apa-kan/core/examples/selfcap_diag.rs`.
+
+Classification:
+
+- **forced:** no legal non-Pass action avoids a self-capture.
+- **collateral:** the chosen move also captured at least one opponent
+  tile, and a clean alternative existed.
+- **preferred:** the chosen move was a *pure* self-capture (no opponent
+  tile) and at least one legal non-Pass move existed that killed no own
+  tile.
+
+“Leaf” is `evaluate_with(..., SearchConfig::exactplay())` after the
+move, from the mover’s point of view.
+
+| cell | self-cap actions | forced | collateral | preferred | preferred: leaf likes / dislikes | preferred leaf Δ (mean / med) |
+|---|---|---|---|---|---|---|
+| capture-d | 1211 | 22 (1.8%) | 783 (64.7%) | 406 (33.5%) | 85 / 321 | −85 / −67 |
+| capture-d perm | 1565 | 22 (1.4%) | 994 (63.5%) | 549 (35.1%) | 117 / 432 | −86 / −68 |
+| capture-e | 677 | 19 (2.8%) | 547 (80.8%) | 111 (16.4%) | 5 / 106 | −294 / −262 |
+| capture-e perm | 876 | 18 (2.1%) | 712 (81.3%) | 146 (16.7%) | 9 / 137 | −230 / −209 |
+| capture-f1 | 707 | 18 (2.5%) | 595 (84.2%) | 94 (13.3%) | 2 / 92 | −265 / −237 |
+| capture-f1 perm | 958 | 19 (2.0%) | 792 (82.7%) | 147 (15.3%) | 6 / 141 | −223 / −217 |
+
+Forced is rare everywhere (~2%). The majority are collateral, and that
+share rises under e and f1 (about 65% on capture-d, 81–84% on e/f1).
+Closing the hand-recycle path mostly removes **preferred** self-captures
+(33–35% on d, 16–17% on e, 13–15% on f1). Of preferred events on
+capture-d, **370 / 406** (and 498 / 549 perm) go to **hand**. On f1 they
+all go to discard.
+
+Logged `tokens` never increase on these self-captures. Mark routing
+overwrites `CaptureDest::Tokens` before `earn_budget` (`game.rs`, the
+`CaptureDest::Tokens` branch in apply), so a self-capture under d/e/f
+does not farm a spawn token.
+
+The leaf usually does *not* think a pure self-capture is good.
+`evaluate_with` in `apa-kan/core/src/ai/eval.rs`:
+
+- A tile on the board is worth `48 + 24*weight + 6*dots + 10*emblem` in
+  material, plus `32` presence, plus geometry / margin / contact /
+  at-risk — typically ~90–130 for a light tile.
+- The same tile on the bench is only `28 + 10*weight + 8*emblem`.
+- `budget = 90 * (budget(me) − budget(opp))`, and `Game::budget` is
+  `min(tokens, bench.len())`. A self-capture **to hand** can raise
+  usable budget when the bench was the bottleneck, which is a real +90
+  and is the one leaf term that can make a triangle self-capture to
+  hand look close to break-even. Even then, 79% of preferred capture-d
+  self-caps still have a *worse* leaf than a clean alternative (mean Δ
+  about −85).
+- The shared graveyard is invisible in the leaf (no graveyard terms in
+  `eval.rs`). Discard and self-to-gy therefore look the same: pure
+  material loss. That is why preferred e/f1 deltas are around −230 to
+  −294, and why the leaf “likes” only 2 of 94 preferred f1 events.
+- `SearchConfig::exactplay()` leaves `eval_capture_score` at **0**, so
+  getting closer to the capture-score target is invisible until a
+  terminal score win.
+- Move ordering and quiescence already distinguish own from enemy:
+  `capture_hint` only looks at adjacent enemies, and quiescence `gain`
+  counts only opponent removals (`minimax.rs`).
+- `SelfCapturePenalty` exists as a rule and is **Off** on these presets.
+
+Two worked examples:
+
+1. **Capture-d hand recycle.** Seed 300, ply 2 (turn 3), P1 ADDs onto
+   node 6 and pops the tile just placed on node 5 back to hand. P1 later
+   re-ADDs it onto 5 (ply 4) and does the same again at ply 6 (ADD onto
+   8 pops node 6 back to hand). 26 clean alternatives existed; the leaf
+   was 37 points worse than a clean ADD to the same node with a
+   different bench tile. A 4,000-node search already prefers the recycle
+   (17 vs −11). This is the pattern that looks like “they don’t want to
+   play.” f1 deletes the trick: preferred ADDs fall from 134 on d to 14
+   on f1.
+
+2. **f1 look-ahead sacrifice, not a leaf preference.** Seed 300, ply 14
+   (turn 15), P1 MOVE 7→0 discards an own tile on node 1. 27 clean moves
+   existed; best was MOVE 8→4, leaf +20 vs −255 for the sacrifice
+   (Δ −275). A 4,000-node search rates the sacrifice *less bad* (−134 vs
+   −228). The same seed and ply under capture-e looks the same, with the
+   tile going to the shared graveyard instead of discard. So when f1
+   still self-captures with a clean alternative on the board, it is
+   usually search treating the clean move as a trap, not “self-captures
+   score well.” (4,000-node scores are shallower than the logged 33,000
+   and sometimes slam into the `WIN = 50_000` terminal; they are only a
+   sign of the direction.)
+
+f1 does not cut collateral self-captures — those stay, and are the
+bulk. It sharply cuts preferred ones, and almost none of the leftovers
+are ones the leaf evaluates as good.
+
+Non-tactical options, not playstyle hacks:
+
+- **Rules:** stop sending triangle self-captures to hand (the narrower
+  change: only that flow goes to the shared pile, leave circle routing
+  as in capture-d). That is exactly the 370/406 preferred hand-recycles
+  on capture-d. Or turn on `SelfCapturePenalty` so a self-capture awards
+  a capture point to the opponent.
+- **Eval, tuned from results:** give `eval_capture_score` a non-zero
+  value under capture-score (it is 0 today in exactplay), and add a
+  leaf term for tiles in the shared graveyard / discarded material so e
+  and f1 are not identical at the leaf. Do not add a “don’t self-capture”
+  term in move generation.
 
 ## Qualitative read
 
-**capture-e**, from the previous write-up, still stands. Permuted decks
-stay short and mostly score wins; the old “farm your own tiles back into
-hand” pattern is gone. Normal decks get longer and stall (28 turn-limit
-games, 15 of them draws).
+**capture-e.** Permuted decks stay short and mostly score wins; the old
+“farm your own tiles back into hand” pattern is gone. Normal decks get
+longer and stall (28 turn-limit games, 15 of them draws).
 
 **capture-f1, normal decks.** Close to e on self-caps (5.41) and still
 stalls: 31 turn-limit games (13 draws, 18 wins at the cap), score wins
-80, lockouts 34 (similar to e and d). Median length is actually a bit
-shorter than e (93.5 vs 107.5). Self-captures are a mix of MOVE (439)
-and ADD (334), as on e normal. High-self games (seed 10307, 12 self-caps
-in 102 plies) discard those tiles and still end in a score win; RECOVER
-in that game is only 4. Early lockouts are uncommon (5 before ply 40).
-Hands at the end are the smallest of any finished cell (~2 tiles).
+80, lockouts 34 (similar to e and d). Median length is a bit shorter
+than e (93.5 vs 107.5). Self-captures are a mix of MOVE (439) and ADD
+(334). High-self games (seed 10307, 12 self-caps in 102 plies) discard
+those tiles and still end in a score win; RECOVER in that game is only
+4. Early lockouts are uncommon (5 before ply 40). Hands at the end are
+the smallest of any cell (~2 tiles).
 
 **capture-f1, permuted decks.** Still decisive (median 49, 117 score / 29
 lockout / 3 TL / 1 repetition). Self-caps 7.13, almost all MOVE (811 of
@@ -124,6 +228,15 @@ not a spike. Balance 70-3-77 is a slight P2 lean, similar to capture-d
 perm (72-2-76). Highest self-cap game (seed 10367, 14 self / 2 RECOVER,
 92 plies) is a P1 score win; the self-caps go to discard in bunches on
 MOVE, often alongside an opponent discard (f1’s hard circle path).
+
+**capture-f2, normal decks.** Now complete, and it matches the stall on
+e and f1: P1 68-10-72, median 107, 32 turn-limit games (10 draws), 31
+lockouts (only 3 before ply 40), 81 score wins, 6 eliminations.
+Self-caps 5.38, almost the same as e and f1, a mix of MOVE (424) and
+ADD (341). RECOVER 2.15, end hands ~2, dest 78.2% discard / 21.8%
+graveyard. Highest self-cap game (seed 10307, 14 self-caps, 119 plies)
+is a P2 score win. This cell was slow because many first-seating games
+ran to 200 plies.
 
 **capture-f2, permuted decks.** This is the one that looks worse. Median
 48.5 and only 2 turn-limit games, but lockouts jump to 42 (med 48; 13
@@ -136,76 +249,37 @@ the game for good; the shared pile only gets circle opponent captures
 (439) and is used less (RECOVER 2.22). I would not pick f2 over f1 on
 the similar-color evidence.
 
-**capture-f2, normal decks (partial, n=108, stdout only, 19:43 Europe/London).**
-First seating is in (75 games): P1 31-7-37, median 119, **21 games
-reached 200 plies** (7 draws, 14 wins at the cap), 11 lockouts, 41 score
-wins. That is why this cell is slow: more than a quarter of the first
-seating is a full turn-limit search. Second seating is 33/75: P1 14-0-19,
-median 83, 4 more 200-ply games, 5 lockouts, 23 score wins, no draws
-yet. Combined 45-7-56, median 107.5, 16 lockouts, 25 turn-limit games (7
-draws), 64 score, 3 eliminations. The stall pattern matches e and f1 on
-normal decks. Self-caps and routing have to wait for the JSONL.
-
-## Why cf2 is slow, and why it was left at `--jobs 4`
-
-At 19:37 Europe/London the only `apa-kan-bench` on the box was cf2:
-`--jobs 4`, 5 threads (main + 4 workers), about 330–420% CPU. The
-machine has 8 cores; `top` showed ~32% idle and ~7 GB free. `sand-host`
-was using about one core. `cd_near` had already finished. Cores are not
-fully busy, but they are not being stolen by another bench either.
-
-The slowness is the work itself. capture-f2 on normal decks produces
-many 200-ply games (21 of the first 75 seatings, 25 of 108 overall).
-Each of those is a full exactplay search at 33,000 nodes per ply. A
-stretch of those in flight at `--jobs 4` easily looks like “11 games in
-two hours.” After the last first-seating stragglers finished, the second
-seating started completing faster (median 83 so far).
-
-I did **not** raise `--jobs` or restart the process. The bench keeps
-game logs in memory and writes `h2h_cf2_mm.jsonl.gz` / `.txt` only at
-the end (the process has no open file descriptor for those paths, and
-`write_games_log` runs after all 150 games). Killing it would lose every
-completed game. `--jobs` cannot be changed on a running process. The
-current PID has been running since 18:52 Europe/London; stdout still
-starts at the original 13:44 header and shows each game id at most
-twice (two seatings), so I treated it as a single cell and left it
-alone.
-
-## ETA for cf2
-
-108/150 at 19:43 Europe/London; 42 games remain, all in the second
-seating. If the second seating stays shorter than the first, this
-should finish late this evening, about **22:30–00:30 Europe/London**.
-If another cluster of 200-ply games shows up, it can run into the early
-hours of 2 Dec, about **01:00–03:00**. I will add the f2-normal logs,
-update this file, and refresh the PR body when it finishes.
-
-## Interim recommendation
+## Recommendation
 
 Capture-e still does the job Liam asked about: the hand-recycle free
 pass is gone, self-capture rate is about halved, permuted decks stay
-decisive, and it has the lowest self-cap rates of the finished cells.
-f1 and f2 do not improve on that rate. Their extra cost is more
-discarded material and, for f2 on permuted decks, a lockout spike (42)
-and a P2 lean (67-1-82). f1 is the better of the two fallbacks on the
+decisive, and it has the lowest self-cap rates of the eight cells. f1
+and f2 do not improve on that rate. Their extra cost is more discarded
+material and, for f2 on permuted decks, a lockout spike (42) and a P2
+lean (67-1-82). f1 is the better of the two fallbacks on the
 similar-color evidence (70-3-77, 29 lockouts, still decisive).
 
-On same-palette decks, e and f1 both stall (28 and 31 turn-limit games).
-The cf2 partial (25 turn-limit games already, median 107.5, n=108)
-looks like the same stall. I would not make e, f1, or f2 the default
-until cf2 normal is in, and even then the stall on normal decks is a
-reason to consider a narrower change: send only triangle self-captures
-to the shared pile instead of the hand, and leave circle routing as in
-capture-d.
+On same-palette decks, e, f1, and f2 all stall (28, 31, and 32
+turn-limit games). I would not make any of them the default. A narrower
+change may be enough to kill the free pass: send only triangle
+self-captures to the shared pile instead of the hand, and leave circle
+routing as in capture-d. That is also the change that directly targets
+the preferred hand-recycles in the diagnosis above. If a fallback is
+wanted, pick f1 rather than f2.
 
 ## Open questions
 
-- Is capture-e’s extra stalling on normal decks acceptable? f1 does not
-  obviously fix it; f2 normal is still running.
+- Is capture-e’s extra stalling on normal decks acceptable? f1 and f2
+  do not fix it.
 - Harder vs softer opponent captures: on permuted decks, f1 (triangle
-  softer / circle harder) looks healthier than f2 (the inverse).
+  softer / circle harder) looks healthier than f2.
+- Should the narrower “triangle self-capture → shared pile only” rule
+  be benchmarked next?
 - CLAIM / Pass / RECOVER still count as triangle, same as capture-d.
 - Shared-graveyard exit, and which mark routes a removal, remain open
   from #113.
 - Early lockouts under f2 perm are frequent enough to revisit the
   valves suggested on #113 (frozen + no strict-legal ADD + empty pile).
+- `eval_capture_score` is 0 in exactplay, and the shared graveyard is
+  invisible in the leaf. Worth a results-tuned eval pass, separate from
+  any routing change.
