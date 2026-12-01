@@ -126,6 +126,7 @@ fn usage() -> &'static str {
 	   --emblem-weights, --emblems, --blocker-blocks,\n\
 	   --path-constraint, --no-repeated-edge, --turn-limit,\n\
 	   --ruleset, --objective, --score-target, --unlimited-spawn, --graveyard, --mark-capture-routing, --no-immediate-return, --repetition-ends\n\
+	   --print-board <file|default>   list a board file's node ids and spawn zones, then exit\n\
 	   -h, --help\n"
 }
 
@@ -178,6 +179,18 @@ where
 		match arg {
 			"-h" | "--help" => {
 				print!("{}", usage());
+				std::process::exit(0);
+			}
+			"--print-board" => {
+				// Authoring aid: node ids, positions and spawn roles of a
+				// board file (`default` = the embedded rosette-8).
+				let path = need("--print-board", it.next())?;
+				let board = if path == "default" {
+					apa_kan::board::Board::rosette_8()
+				} else {
+					apa_kan::board::Board::from_file(std::path::Path::new(&path))?
+				};
+				print!("{}", board.describe());
 				std::process::exit(0);
 			}
 			"--games" => {

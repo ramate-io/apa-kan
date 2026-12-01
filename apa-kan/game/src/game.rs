@@ -3132,8 +3132,8 @@ pub struct RuleSet {
 	pub no_immediate_return: bool,
 	/// Per-tile self-capture points for the opponent. Default off.
 	pub self_capture_penalty: SelfCapturePenalty,
-	/// Each team ADDs only onto its own spawn diamond
-	/// ([`Board::team_diamond`]) and its first [`Self::team_opening_adds`]
+	/// Each team ADDs only onto its own team spawn zone
+	/// ([`Board::team_spawns`], from the board spec) and its first [`Self::team_opening_adds`]
 	/// actions must be ADDs. Default off. `--team-spawn`.
 	pub team_spawn: bool,
 	/// Forced opening ADDs per player under [`Self::team_spawn`]. Default 3.
@@ -5212,10 +5212,48 @@ impl Game {
 	/// [`RuleSet::team_spawn`], else every spawn.
 	pub fn add_spawns(&self, player: Player) -> &[NodeId] {
 		if self.rules.team_spawn {
-			self.board.team_diamond(player.index())
+			self.board.team_spawns(player.index())
 		} else {
 			self.board.spawns()
 		}
+	}
+
+	/// Nodes the side to move may legally ADD onto right now (any bench
+	/// tile), in board order. The UI's ADD markers follow this.
+	pub fn add_target_nodes(&self) -> Vec<NodeId> {
+		let mut out: Vec<NodeId> = Vec::new();
+		for a in self.legal_adds() {
+			if let Action::Add { node, .. } = a {
+				if !out.contains(&node) {
+					out.push(node);
+				}
+			}
+		}
+		out.sort_unstable();
+		out
+	}
+
+	/// Nodes where bench tile `bench_index` of the side to move may legally
+	/// be ADDed right now.
+	pub fn add_target_nodes_for(&self, bench_index: usize) -> Vec<NodeId> {
+		self.legal_adds()
+			.into_iter()
+			.filter_map(|a| match a {
+				Action::Add { bench_index: b, node } if b == bench_index => Some(node),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// Graveyard piles are live under these rules ([`RuleSet::graveyard`] or
+	/// [`RuleSet::mark_capture_routing`]).
+	pub fn graveyards_live(&self) -> bool {
+		self.graveyard_rules_on()
+	}
+
+	/// Both players share one pile ([`MarkCaptureRouting::Shared`]).
+	pub fn graveyard_is_shared(&self) -> bool {
+		self.rules.mark_capture_routing == MarkCaptureRouting::Shared
 	}
 
 	/// Opening ADDs `player` still owes under [`RuleSet::team_spawn`].
@@ -6957,7 +6995,7 @@ impl Game {
 		}
 		if self.rules.add_only_on_spawns && !self.add_spawns(self.current).contains(&node) {
 			return Err(if self.rules.team_spawn {
-				"ADD is only legal on your team's spawn diamond".into()
+				"ADD is only legal on your team's spawn zone".into()
 			} else {
 				"ADD is only legal on spawn nodes".into()
 			});
@@ -15608,13 +15646,55 @@ mod team_spawn_rules_tests {
 	#[test]
 	fn team_diamonds_sit_on_opposite_sides() {
 		let b = Board::rosette_8();
-		assert_eq!(b.team_diamond(0), &[5, 6, 7, 8]);
-		assert_eq!(b.team_diamond(1), &[17, 18, 19, 20]);
-		for &n in b.team_diamond(0) {
+		assert_eq!(b.team_spawns(0), &[5, 6, 7, 8]);
+		assert_eq!(b.team_spawns(1), &[17, 18, 19, 20]);
+		for &n in b.team_spawns(0) {
 			assert!(b.position(n)[1] > 0.0, "P1 diamond is on +Y");
 		}
-		for &n in b.team_diamond(1) {
+		for &n in b.team_spawns(1) {
 			assert!(b.position(n)[1] < 0.0, "P2 diamond is on -Y");
+		}
+	}
+
+	#[test]
+	fn team_spawn_zones_come_from_the_board_spec() {
+		let text = crate::board::DEFAULT_BOARD_TOML
+			.replace("p1 = [5, 6, 7, 8]", "p1 = [2, 23, 24]")
+			.replace("p2 = [17, 18, 19, 20]", "p2 = [11, 13, 14]");
+		let board = Arc::new(Board::from_toml_str(&text).unwrap());
+		let mut game = Game::new_on(board, ts_rules(), 7, crate::deck::SetupConfig::for_seed(7));
+		for _ in 0..6 {
+			let me = game.current_player();
+			let zone: &[NodeId] = if me == Player::One { &[2, 23, 24] } else { &[11, 13, 14] };
+			let targets = game.add_target_nodes();
+			assert!(!targets.is_empty());
+			assert!(targets.iter().all(|n| zone.contains(n)), "{me:?}: {targets:?}");
+			let Some(add) = game.legal_adds().into_iter().next() else { break };
+			game.apply(add).unwrap();
+		}
+	}
+
+	#[test]
+	fn add_target_nodes_match_legal_adds() {
+		let game = Game::new(RuleSet::capture_d(), 300);
+		let targets = game.add_target_nodes();
+		assert!(!targets.is_empty());
+		assert!(targets.iter().all(|n| game.board().team_spawns(0).contains(n)));
+		let mut from_actions: Vec<NodeId> = game
+			.legal_adds()
+			.into_iter()
+			.filter_map(|a| match a {
+				Action::Add { node, .. } => Some(node),
+				_ => None,
+			})
+			.collect();
+		from_actions.sort_unstable();
+		from_actions.dedup();
+		assert_eq!(targets, from_actions);
+		for i in 0..game.bench(Player::One).len() {
+			for n in game.add_target_nodes_for(i) {
+				assert!(targets.contains(&n));
+			}
 		}
 	}
 
@@ -15628,7 +15708,7 @@ mod team_spawn_rules_tests {
 			for a in &acts {
 				match a {
 					Action::Add { node, .. } => {
-						assert!(game.board().team_diamond(me.index()).contains(node), "ply {ply}")
+						assert!(game.board().team_spawns(me.index()).contains(node), "ply {ply}")
 					}
 					other => panic!("ply {ply}: only ADD is legal in the opening, got {other:?}"),
 				}
@@ -15641,7 +15721,7 @@ mod team_spawn_rules_tests {
 		);
 		for a in game.legal_adds() {
 			let Action::Add { node, .. } = a else { unreachable!() };
-			assert!(game.board().team_diamond(game.current_player().index()).contains(&node));
+			assert!(game.board().team_spawns(game.current_player().index()).contains(&node));
 		}
 	}
 
