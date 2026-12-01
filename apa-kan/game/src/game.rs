@@ -802,6 +802,10 @@ pub enum CaptureDest {
 	OppGraveyard,
 	/// [`MarkCaptureRouting::Shared`]: the one graveyard both players share.
 	SharedGraveyard,
+	/// Removed from the game: not in a hand, graveyard, or token pile.
+	/// Opponent captures still score under [`Objective::CaptureScore`]; the
+	/// destination is applied after the score is awarded.
+	Discard,
 }
 
 impl CaptureDest {
@@ -814,6 +818,7 @@ impl CaptureDest {
 			Self::Graveyard => "graveyard",
 			Self::OppGraveyard => "opp_graveyard",
 			Self::SharedGraveyard => "shared_graveyard",
+			Self::Discard => "discard",
 		}
 	}
 
@@ -826,7 +831,10 @@ impl CaptureDest {
 			"graveyard" => Ok(Self::Graveyard),
 			"opp_graveyard" => Ok(Self::OppGraveyard),
 			"shared_graveyard" => Ok(Self::SharedGraveyard),
-			other => Err(format!("unknown capture dest '{other}' (expected bench|tokens|owner)")),
+			"discard" | "discarded" | "removed" => Ok(Self::Discard),
+			other => Err(format!(
+				"unknown capture dest '{other}' (expected bench|tokens|owner|hand|graveyard|discard)"
+			)),
 		}
 	}
 }
@@ -2730,6 +2738,21 @@ pub enum MarkCaptureRouting {
 	/// mover's hand (owner = mover). [`Action::Recover`] takes the oldest
 	/// tile in the shared graveyard onto the mover's bench (owner = mover).
 	Shared,
+	/// Shared graveyard, capture-e routing (Liam, t301u). Triangle: opponent
+	/// captures are discarded, self-captures go to the shared graveyard.
+	/// Dot (circle): opponent captures go to the shared graveyard,
+	/// self-captures are discarded. CLAIM, Pass and RECOVER still count as
+	/// triangle, as in [`Self::Shared`].
+	E,
+	/// Shared graveyard, capture-f1: every self-capture is discarded.
+	/// Triangle opponent captures go to the shared graveyard (softer,
+	/// recoverable); dot opponent captures are discarded (harder, gone).
+	F1,
+	/// Shared graveyard, capture-f2: every self-capture is discarded.
+	/// Triangle opponent captures are discarded (harder); dot opponent
+	/// captures go to the shared graveyard (softer). The inverse of
+	/// [`Self::F1`].
+	F2,
 }
 
 impl MarkCaptureRouting {
@@ -2738,12 +2761,15 @@ impl MarkCaptureRouting {
 			"off" | "none" => Ok(Self::Off),
 			"b" | "swap" => Ok(Self::B),
 			"shared" | "shared-graveyard" | "shared_graveyard" => Ok(Self::Shared),
+			"e" | "shared-e" | "shared_e" | "capture-e" | "capture_e" => Ok(Self::E),
+			"f1" | "shared-f1" | "shared_f1" | "capture-f1" | "capture_f1" => Ok(Self::F1),
+			"f2" | "shared-f2" | "shared_f2" | "capture-f2" | "capture_f2" => Ok(Self::F2),
 			"a" | "tempo" | "a-discard" | "a_discard" | "discard" => {
 				Err(format!("--mark-capture-routing '{s}' was removed (only off|b remain)"))
 			}
-			other => {
-				Err(format!("unknown --mark-capture-routing '{other}' (expected off|b|shared)"))
-			}
+			other => Err(format!(
+				"unknown --mark-capture-routing '{other}' (expected off|b|shared|e|f1|f2)"
+			)),
 		}
 	}
 
@@ -2752,11 +2778,20 @@ impl MarkCaptureRouting {
 			Self::Off => "off",
 			Self::B => "b",
 			Self::Shared => "shared",
+			Self::E => "e",
+			Self::F1 => "f1",
+			Self::F2 => "f2",
 		}
 	}
 
 	pub fn is_on(self) -> bool {
 		!matches!(self, Self::Off)
+	}
+
+	/// One graveyard both players share. True for [`Self::Shared`] and the
+	/// capture-e / capture-f variants.
+	pub fn is_shared(self) -> bool {
+		matches!(self, Self::Shared | Self::E | Self::F1 | Self::F2)
 	}
 
 	/// Destination for one removed tile.
@@ -2770,6 +2805,19 @@ impl MarkCaptureRouting {
 			(Self::Shared, CaptureMark::Triangle, true) => CaptureDest::Hand,
 			(Self::Shared, CaptureMark::Dot, true) => CaptureDest::SharedGraveyard,
 			(Self::Shared, CaptureMark::Dot, false) => CaptureDest::Hand,
+			// capture-e
+			(Self::E, CaptureMark::Triangle, false) => CaptureDest::Discard,
+			(Self::E, CaptureMark::Triangle, true) => CaptureDest::SharedGraveyard,
+			(Self::E, CaptureMark::Dot, false) => CaptureDest::SharedGraveyard,
+			(Self::E, CaptureMark::Dot, true) => CaptureDest::Discard,
+			// capture-f1: all self-captures discarded; tri opp -> gy, dot opp -> discard
+			(Self::F1, _, true) => CaptureDest::Discard,
+			(Self::F1, CaptureMark::Triangle, false) => CaptureDest::SharedGraveyard,
+			(Self::F1, CaptureMark::Dot, false) => CaptureDest::Discard,
+			// capture-f2: all self-captures discarded; tri opp -> discard, dot opp -> gy
+			(Self::F2, _, true) => CaptureDest::Discard,
+			(Self::F2, CaptureMark::Triangle, false) => CaptureDest::Discard,
+			(Self::F2, CaptureMark::Dot, false) => CaptureDest::SharedGraveyard,
 		})
 	}
 }
@@ -3313,6 +3361,12 @@ pub enum RulesetPreset {
 	/// graveyard) and a 2-ply no-return window. `--ruleset capture` and
 	/// `--ruleset capture-score` select it.
 	CaptureD,
+	/// [`Self::CaptureD`] with [`MarkCaptureRouting::E`].
+	CaptureE,
+	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F1`].
+	CaptureF1,
+	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F2`].
+	CaptureF2,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3333,8 +3387,11 @@ impl RulesetPreset {
 			"capture-b" | "capture_b" => Ok(Self::CaptureB),
 			"capture-c" | "capture_c" => Ok(Self::CaptureC),
 			"capture-d" | "capture_d" | "capture" | "capture-score" => Ok(Self::CaptureD),
+			"capture-e" | "capture_e" => Ok(Self::CaptureE),
+			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
+			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2)"
 			)),
 		}
 	}
@@ -3345,6 +3402,38 @@ impl RulesetPreset {
 			Self::CaptureB => "capture-b",
 			Self::CaptureC => "capture-c",
 			Self::CaptureD => "capture-d",
+			Self::CaptureE => "capture-e",
+			Self::CaptureF1 => "capture-f1",
+			Self::CaptureF2 => "capture-f2",
+		}
+	}
+
+	/// Any capture-score preset (not live control).
+	pub fn is_capture(self) -> bool {
+		!matches!(self, Self::Control)
+	}
+
+	/// Capture-c bundle (team spawn, L1/L3, cap 17, flip, no-suicide-add).
+	pub fn has_capture_c_bundle(self) -> bool {
+		matches!(
+			self,
+			Self::CaptureC | Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2
+		)
+	}
+
+	/// Capture-d bundle (strict suicide ADD + 2-ply no-return) on top of C.
+	pub fn has_capture_d_bundle(self) -> bool {
+		matches!(self, Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2)
+	}
+
+	pub fn mark_capture_routing(self) -> MarkCaptureRouting {
+		match self {
+			Self::Control => MarkCaptureRouting::Off,
+			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
+			Self::CaptureD => MarkCaptureRouting::Shared,
+			Self::CaptureE => MarkCaptureRouting::E,
+			Self::CaptureF1 => MarkCaptureRouting::F1,
+			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
 	}
 }
@@ -3353,24 +3442,15 @@ impl RuleSet {
 	/// Overwrite the fields [`RulesetPreset`] owns; everything else stays.
 	pub fn apply_preset(&mut self, preset: RulesetPreset) {
 		let d = RuleSet::default();
-		let capture = matches!(
-			preset,
-			RulesetPreset::CaptureB | RulesetPreset::CaptureC | RulesetPreset::CaptureD
-		);
-		let c = matches!(preset, RulesetPreset::CaptureC | RulesetPreset::CaptureD);
-		let dd = matches!(preset, RulesetPreset::CaptureD);
+		let capture = preset.is_capture();
+		let c = preset.has_capture_c_bundle();
+		let dd = preset.has_capture_d_bundle();
 		self.objective = if capture { Objective::CaptureScore } else { d.objective };
 		self.score_target = if capture { CAPTURE_B_SCORE_TARGET } else { d.score_target };
 		self.unlimited_spawn = capture;
 		self.opening_double = if capture { false } else { d.opening_double };
 		self.graveyard = capture;
-		self.mark_capture_routing = if dd {
-			MarkCaptureRouting::Shared
-		} else if capture {
-			MarkCaptureRouting::B
-		} else {
-			MarkCaptureRouting::Off
-		};
+		self.mark_capture_routing = preset.mark_capture_routing();
 		self.no_immediate_return = capture;
 		self.repetition_ends = capture;
 		self.self_capture_penalty = SelfCapturePenalty::Off;
@@ -3405,6 +3485,27 @@ impl RuleSet {
 	pub fn capture_d() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureD);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureE`] applied.
+	pub fn capture_e() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureE);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureF1`] applied.
+	pub fn capture_f1() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureF1);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureF2`] applied.
+	pub fn capture_f2() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureF2);
 		r
 	}
 
@@ -4160,7 +4261,7 @@ impl Game {
 
 	/// Index into `graveyards` for `player`'s pile (0 for both when shared).
 	fn graveyard_slot(&self, player: Player) -> usize {
-		if self.rules.mark_capture_routing == MarkCaptureRouting::Shared {
+		if self.rules.mark_capture_routing.is_shared() {
 			0
 		} else {
 			player.index()
@@ -5259,9 +5360,9 @@ impl Game {
 		self.graveyard_rules_on()
 	}
 
-	/// Both players share one pile ([`MarkCaptureRouting::Shared`]).
+	/// Both players share one pile ([`MarkCaptureRouting::is_shared`]).
 	pub fn graveyard_is_shared(&self) -> bool {
-		self.rules.mark_capture_routing == MarkCaptureRouting::Shared
+		self.rules.mark_capture_routing.is_shared()
 	}
 
 	/// Opening ADDs `player` still owes under [`RuleSet::team_spawn`].
@@ -6411,6 +6512,9 @@ impl Game {
 				CaptureDest::SharedGraveyard => {
 					// Ownership is assigned on RECOVER.
 					self.graveyards[0].push(rem.tile);
+				}
+				CaptureDest::Discard => {
+					// Tile leaves the game. Capture-score was already applied.
 				}
 			}
 			if is_move && self.rules.capture_draw_on_move && rem.tile.owner == opponent {
@@ -15352,9 +15456,13 @@ mod tests {
 		assert_eq!(M::B.route(Dot, false), Some(D::Graveyard));
 		assert_eq!(M::B.route(Triangle, true), Some(D::OppGraveyard));
 		assert_eq!(M::B.route(Triangle, false), Some(D::Hand));
-		for m in [M::Off, M::B] {
+		for m in [M::Off, M::B, M::Shared, M::E, M::F1, M::F2] {
 			assert_eq!(MarkCaptureRouting::parse(m.name()), Ok(m));
+			assert_eq!(m.is_shared(), matches!(m, M::Shared | M::E | M::F1 | M::F2));
 		}
+		assert_eq!(MarkCaptureRouting::parse("shared-e"), Ok(M::E));
+		assert_eq!(MarkCaptureRouting::parse("capture-f1"), Ok(M::F1));
+		assert_eq!(MarkCaptureRouting::parse("shared_f2"), Ok(M::F2));
 		for gone in ["a", "a-discard"] {
 			assert!(MarkCaptureRouting::parse(gone).unwrap_err().contains("removed"));
 		}
@@ -15478,6 +15586,196 @@ mod tests {
 		assert_eq!(game.bench(Player::One).len(), p1_bench, "CLAIM counts as triangle");
 		assert_eq!(game.graveyard(Player::Two).len(), 1);
 		assert_eq!(game.graveyard(Player::One)[0].id, id);
+	}
+
+	fn tile_is_in_play(game: &Game, id: u32) -> bool {
+		game.tiles().any(|(_, t)| t.id == id)
+			|| game.bench(Player::One).iter().any(|t| t.id == id)
+			|| game.bench(Player::Two).iter().any(|t| t.id == id)
+			|| game.graveyard(Player::One).iter().any(|t| t.id == id)
+			|| game.graveyard(Player::Two).iter().any(|t| t.id == id)
+	}
+
+	/// P1 captures an overwhelmed opponent tile at `spawns[0]` by moving a
+	/// tile with `mark` from `spawns[4]`.
+	fn routed_opp_capture(mode: MarkCaptureRouting, mark: CaptureMark) -> (Game, u32, usize) {
+		let mut rules = routing_rules(mode);
+		rules.capture_mode = CaptureMode::Cascade;
+		let mut game = Game::empty(rules);
+		let spawn = game.board().spawns()[0];
+		overwhelm_neighbors(&mut game, spawn, Player::Two);
+		put_capture(&mut game, spawn, Player::Two, TileColor::Green, 1, 1, CaptureMark::Triangle);
+		let id = game.tile_at(spawn).unwrap().id;
+		assert!(game.is_overwhelmed(spawn));
+		let from = game.board().spawns()[4];
+		put_capture(&mut game, from, Player::One, TileColor::Blue, 3, 1, mark);
+		game.set_current(Player::One);
+		let bench_n = game.bench(Player::One).len();
+		let to = game.destinations(from).into_iter().next().expect("blue d=1 can step");
+		let outcome = game.apply(Action::Move { from, to }).unwrap();
+		assert!(outcome.removals.iter().any(|r| r.tile.id == id && r.tile.owner == Player::Two));
+		assert_eq!(
+			game.capture_score(Player::One),
+			1,
+			"opponent captures score regardless of dest"
+		);
+		(game, id, bench_n)
+	}
+
+	#[test]
+	fn capture_e_routing_table_and_preset() {
+		use CaptureDest as D;
+		use CaptureMark::{Dot, Triangle};
+		let m = MarkCaptureRouting::E;
+		assert_eq!(m.route(Triangle, false), Some(D::Discard));
+		assert_eq!(m.route(Triangle, true), Some(D::SharedGraveyard));
+		assert_eq!(m.route(Dot, false), Some(D::SharedGraveyard));
+		assert_eq!(m.route(Dot, true), Some(D::Discard));
+		assert_eq!(CaptureDest::parse("discard"), Ok(D::Discard));
+		let e = RuleSet::capture_e();
+		assert_eq!(RulesetPreset::parse("capture-e"), Ok(RulesetPreset::CaptureE));
+		assert_eq!(e.mark_capture_routing, MarkCaptureRouting::E);
+		let mut d = RuleSet::capture_d();
+		d.mark_capture_routing = MarkCaptureRouting::E;
+		assert_eq!(e, d, "capture-e = capture-d + routing e");
+		assert!(e.strict_suicide_add && e.no_return_turns == 2 && e.team_spawn);
+		assert!(RuleSet::capture_e().mark_capture_routing.is_shared());
+		let mut back = e;
+		back.apply_preset(RulesetPreset::CaptureD);
+		assert_eq!(back, RuleSet::capture_d(), "presets compose");
+	}
+
+	#[test]
+	fn capture_e_triangle_self_capture_goes_to_the_shared_graveyard() {
+		let (mut game, id, bench_n) =
+			routed_self_capture(MarkCaptureRouting::E, CaptureMark::Triangle);
+		assert_eq!(game.bench(Player::One).len(), bench_n, "not returned to hand");
+		assert_eq!(game.graveyard(Player::One).len(), 1);
+		assert_eq!(game.graveyard(Player::Two)[0].id, id);
+		assert!(game.graveyard_is_shared());
+		assert_eq!(game.capture_score(Player::One), 0);
+		game.apply(Action::Recover).unwrap();
+		assert_eq!(game.bench(Player::Two).iter().find(|t| t.id == id).unwrap().owner, Player::Two);
+	}
+
+	#[test]
+	fn capture_e_dot_self_capture_is_discarded() {
+		let (game, id, bench_n) = routed_self_capture(MarkCaptureRouting::E, CaptureMark::Dot);
+		assert_eq!(game.bench(Player::One).len(), bench_n);
+		assert!(game.graveyard(Player::One).is_empty());
+		assert!(!tile_is_in_play(&game, id), "discarded self-capture leaves the game");
+		assert_eq!(game.capture_score(Player::One), 0);
+	}
+
+	#[test]
+	fn capture_e_claim_discards_the_opponent_tile_and_still_scores() {
+		let (mut game, node) = claimable_opponent(routing_rules(MarkCaptureRouting::E));
+		let id = game.tile_at(node).unwrap().id;
+		let p1_bench = game.bench(Player::One).len();
+		game.apply(Action::Claim { node }).unwrap();
+		assert_eq!(game.bench(Player::One).len(), p1_bench, "CLAIM counts as triangle -> discard");
+		assert!(game.graveyard(Player::One).is_empty());
+		assert!(!tile_is_in_play(&game, id));
+		assert_eq!(game.capture_score(Player::One), 1);
+	}
+
+	#[test]
+	fn capture_e_dot_opponent_capture_goes_to_the_shared_graveyard_and_scores() {
+		let (game, id, bench_n) = routed_opp_capture(MarkCaptureRouting::E, CaptureMark::Dot);
+		assert_eq!(game.bench(Player::One).len(), bench_n);
+		assert_eq!(game.graveyard(Player::One)[0].id, id);
+		assert_eq!(game.capture_score(Player::One), 1);
+	}
+
+	#[test]
+	fn capture_e_triangle_opponent_move_is_discarded_and_scores() {
+		let (game, id, bench_n) = routed_opp_capture(MarkCaptureRouting::E, CaptureMark::Triangle);
+		assert_eq!(game.bench(Player::One).len(), bench_n);
+		assert!(!tile_is_in_play(&game, id));
+		assert_eq!(game.capture_score(Player::One), 1);
+	}
+
+	#[test]
+	fn capture_f_presets_and_routing_tables() {
+		use CaptureDest as D;
+		use CaptureMark::{Dot, Triangle};
+		assert_eq!(MarkCaptureRouting::F1.route(Triangle, true), Some(D::Discard));
+		assert_eq!(MarkCaptureRouting::F1.route(Dot, true), Some(D::Discard));
+		assert_eq!(MarkCaptureRouting::F1.route(Triangle, false), Some(D::SharedGraveyard));
+		assert_eq!(MarkCaptureRouting::F1.route(Dot, false), Some(D::Discard));
+		assert_eq!(MarkCaptureRouting::F2.route(Triangle, true), Some(D::Discard));
+		assert_eq!(MarkCaptureRouting::F2.route(Dot, true), Some(D::Discard));
+		assert_eq!(MarkCaptureRouting::F2.route(Triangle, false), Some(D::Discard));
+		assert_eq!(MarkCaptureRouting::F2.route(Dot, false), Some(D::SharedGraveyard));
+		for (preset, mode, ctor) in [
+			(
+				RulesetPreset::CaptureF1,
+				MarkCaptureRouting::F1,
+				RuleSet::capture_f1 as fn() -> RuleSet,
+			),
+			(
+				RulesetPreset::CaptureF2,
+				MarkCaptureRouting::F2,
+				RuleSet::capture_f2 as fn() -> RuleSet,
+			),
+		] {
+			assert_eq!(RulesetPreset::parse(preset.name()), Ok(preset));
+			let r = ctor();
+			assert_eq!(r.mark_capture_routing, mode);
+			let mut d = RuleSet::capture_d();
+			d.mark_capture_routing = mode;
+			assert_eq!(r, d, "{} = capture-d + routing {}", preset.name(), mode.name());
+			assert!(
+				r.strict_suicide_add
+					&& r.no_return_turns == 2
+					&& r.mark_capture_routing.is_shared()
+			);
+		}
+	}
+
+	#[test]
+	fn capture_f1_discards_self_captures_and_sends_triangle_opponent_captures_to_the_pile() {
+		let (game, id, bench_n) =
+			routed_self_capture(MarkCaptureRouting::F1, CaptureMark::Triangle);
+		assert_eq!(game.bench(Player::One).len(), bench_n);
+		assert!(!tile_is_in_play(&game, id));
+		assert_eq!(game.capture_score(Player::One), 0);
+		let (game, id, bench_n) = routed_opp_capture(MarkCaptureRouting::F1, CaptureMark::Triangle);
+		assert_eq!(game.bench(Player::One).len(), bench_n);
+		assert_eq!(game.graveyard(Player::One)[0].id, id);
+		assert_eq!(game.capture_score(Player::One), 1);
+		let (game, id, _) = routed_opp_capture(MarkCaptureRouting::F1, CaptureMark::Dot);
+		assert!(!tile_is_in_play(&game, id));
+		assert_eq!(game.capture_score(Player::One), 1);
+	}
+
+	#[test]
+	fn capture_f2_discards_self_captures_and_discards_triangle_opponent_captures() {
+		let (game, id, bench_n) = routed_self_capture(MarkCaptureRouting::F2, CaptureMark::Dot);
+		assert_eq!(game.bench(Player::One).len(), bench_n);
+		assert!(!tile_is_in_play(&game, id));
+		let (game, id, bench_n) = routed_opp_capture(MarkCaptureRouting::F2, CaptureMark::Triangle);
+		assert_eq!(game.bench(Player::One).len(), bench_n);
+		assert!(!tile_is_in_play(&game, id));
+		assert_eq!(game.capture_score(Player::One), 1);
+		let (game, id, _) = routed_opp_capture(MarkCaptureRouting::F2, CaptureMark::Dot);
+		assert_eq!(game.graveyard(Player::One)[0].id, id);
+		assert_eq!(game.capture_score(Player::One), 1);
+	}
+
+	#[test]
+	fn discarded_opponent_capture_can_win_on_score() {
+		let mut rules = routing_rules(MarkCaptureRouting::E);
+		rules.score_target = 1;
+		let (mut game, node) = claimable_opponent(rules);
+		let id = game.tile_at(node).unwrap().id;
+		game.apply(Action::Claim { node }).unwrap();
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Score }
+		);
+		assert!(!tile_is_in_play(&game, id));
+		assert_eq!(game.capture_score(Player::One), 1);
 	}
 
 	#[test]
