@@ -707,11 +707,12 @@ mod tests {
 		assert_eq!(b.spawns(), derived.spawns(), "open spawns, same order");
 		assert_eq!(b.spawns(), &[2, 5, 8, 11, 14, 17, 20, 23]);
 		assert_eq!(b.suggest_team_diamonds(), [vec![5, 6, 7, 8], vec![17, 18, 19, 20]]);
-		assert_eq!(b.team_spawns(0), &[5, 6, 7, 8]);
-		assert_eq!(b.team_spawns(1), &[17, 18, 19, 20]);
+		// Spec: each team on its own side (P1 bottom, P2 top).
+		assert_eq!(b.team_spawns(0), &[17, 18, 19, 20]);
+		assert_eq!(b.team_spawns(1), &[5, 6, 7, 8]);
 		assert_eq!(b.name(), "rosette-8");
-		assert_eq!(b.team_spawn_owner(7), Some(0));
-		assert_eq!(b.team_spawn_owner(19), Some(1));
+		assert_eq!(b.team_spawn_owner(19), Some(0));
+		assert_eq!(b.team_spawn_owner(7), Some(1));
 		assert_eq!(b.team_spawn_owner(0), None);
 	}
 
@@ -722,9 +723,9 @@ mod tests {
 			assert_ne!(text, DEFAULT_BOARD_TOML, "replace {from}");
 			Board::from_toml_str(&text).unwrap_err()
 		};
-		assert!(bad("p1 = [5, 6, 7, 8]", "p1 = [5, 6, 7, 99]").contains("out of range"));
-		assert!(bad("p1 = [5, 6, 7, 8]", "p1 = [5, 5]").contains("twice"));
-		assert!(bad("p1 = [5, 6, 7, 8]", "p1 = [17]").contains("both"));
+		assert!(bad("p1 = [17, 18, 19, 20]", "p1 = [17, 18, 19, 99]").contains("out of range"));
+		assert!(bad("p1 = [17, 18, 19, 20]", "p1 = [17, 17]").contains("twice"));
+		assert!(bad("p1 = [17, 18, 19, 20]", "p1 = [5]").contains("both"));
 		assert!(bad("kind = \"rosette\"", "kind = \"hexagon\"").contains("board spec"));
 		assert!(bad("name = ", "colour = \"x\"\nname = ").contains("board spec"));
 	}
@@ -753,10 +754,10 @@ mod tests {
 	fn describe_lists_every_node_with_its_spawn_role() {
 		let d = board().describe();
 		assert_eq!(d.lines().count(), 26);
-		assert!(d.lines().any(|l| l.trim_start().starts_with("7 ") && l.ends_with("p1-spawn")));
+		assert!(d.lines().any(|l| l.trim_start().starts_with("7 ") && l.ends_with("p2-spawn")));
 		assert!(d
 			.lines()
-			.any(|l| l.trim_start().starts_with("17 ") && l.ends_with("open-spawn,p2-spawn")));
+			.any(|l| l.trim_start().starts_with("17 ") && l.ends_with("open-spawn,p1-spawn")));
 	}
 
 	#[test]

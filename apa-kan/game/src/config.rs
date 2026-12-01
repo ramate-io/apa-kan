@@ -406,6 +406,9 @@ where
 		"--team-spawn" => {
 			rules.team_spawn = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
+		"--team-spawn-far" => {
+			rules.team_spawn_far = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
 		"--team-opening-adds" => {
 			rules.team_opening_adds = require_value(arg, it.next())?
 				.parse()
@@ -642,6 +645,7 @@ pub fn usage() -> &'static str {
 	   --self-capture-penalty <off|always|match-point>  Self-captured tiles award opponent points (default: off)\n\
 	   --team-spawn <on|off>                      Each team ADDs only on its own spawn zone (board spec spawns.p1/p2); first ADDs forced (default: off)\n\
 	   --team-opening-adds <n>                    Forced opening ADDs per player under --team-spawn (default: 3)\n\
+	   --team-spawn-far <on|off>                  Legacy seating: each team spawns on the other side's zone (pre-fix logs; default: off)\n\
 	   --move-support <off|matched|matched-any>   MOVE needs 1 + matched neighbors >= rings (default: off)\n\
 	   --match-gain <flat|minus-rings>            Matches defend only beyond ring count under minus-rings (default: flat)\n\
 	   --bench-ring-cap <n>                       Max total rings on the picked 11-tile bench, 0 = off (default: 0)\n\
