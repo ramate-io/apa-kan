@@ -84,6 +84,23 @@ Each team ADDs only onto its own **spawn diamond**, all game long. The two diamo
 - **Leaving the graveyard (my choice, open question).** RECOVER (one action) takes the **oldest** tile in the shared graveyard onto the mover's bench, and the mover owns it from then on. Either player may RECOVER whenever the pile is non-empty, so a non-empty pile keeps both sides from being locked out.
 - **Logs.** `p1_graveyard` and `p2_graveyard` in the JSONL both report the shared pile's size.
 
+## Capture-e / capture-f routing (t301u)
+
+`--ruleset capture-e`, `capture-f1` and `capture-f2` are capture-d with a different `--mark-capture-routing`. The graveyard stays shared, CLAIM, Pass and RECOVER still count as triangle, and RECOVER is unchanged (oldest shared tile, taker owns it). `--ruleset capture` / `capture-score` / `capture-d` are unchanged.
+
+**Scoring is independent of destination.** Under capture-score, each opponent tile removed still awards 1 to the capturer, even if that tile is discarded. Self-captures never score. A discarded tile leaves the game: it is not in a hand, graveyard, or token pile.
+
+| mode (`--mark-capture-routing`) | triangle: opponent / self | circle (dot): opponent / self |
+|---|---|---|
+| `shared` (capture-d) | shared graveyard / hand | hand / shared graveyard |
+| `e` (capture-e) | **discard** / shared graveyard | shared graveyard / **discard** |
+| `f1` (capture-f1) | shared graveyard / **discard** | **discard** / **discard** |
+| `f2` (capture-f2) | **discard** / **discard** | shared graveyard / **discard** |
+
+- **capture-e** is Liam's split: triangle permanently removes opponent tiles and parks self-captures in the shared pile; circle parks opponent tiles in the pile and discards self-captures. This closes the capture-d free pass where a triangle self-capture returns to hand.
+- **capture-f** is the fallback: every self-capture is discarded. The two assignments swap which mark is the harder (permanent discard) vs softer (recoverable graveyard) opponent capture. f1: triangle is softer, circle is harder. f2: triangle is harder, circle is softer.
+- Full logs and the write-up are in `benchmark_results/capture_routing/`.
+
 ## No return for two turns (`--no-return-turns 2`)
 
 - **Rule.** A tile that left a node by MOVE or SWAP may not be put back on that node by a MOVE or SWAP for the next 2 turns. One turn is one ply, so this covers the opponent's reply and your own next turn.
