@@ -22,7 +22,7 @@ use crate::visual::{self, ArcBody, BraidLane, ViewLayout};
 pub fn run_app(cfg: GameConfig) {
 	let screenshot = cfg.screenshot.clone();
 	let from_start = cfg.screenshot_from_start;
-	let interactive_setup = cfg.bot1.is_human() || cfg.bot2.is_human();
+	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
 	let (game, setup_session) = if screenshot.is_some() && !from_start {
 		(visual::demo_midgame(), None)
 	} else if screenshot.is_some() || !interactive_setup {
@@ -708,6 +708,18 @@ fn complete_setup_if_ready(play: &mut PlayState) {
 
 fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 	let current = play.game.current_player();
+	if layout.in_graveyard_panel([pos.x, pos.y]) {
+		if play.game.legal_recovers().is_empty() {
+			play.warning = if play.game.graveyards_live() {
+				"Nothing to RECOVER right now.".into()
+			} else {
+				"No graveyard under these rules.".into()
+			};
+		} else {
+			apply_action(play, Action::Recover);
+		}
+		return;
+	}
 	if let Some(idx) = hit_bench(&play.game, layout, current, pos) {
 		match play.selection {
 			Selection::Spawn(node) => {
@@ -723,8 +735,14 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 	}
 	if let Some(node) = hit_node(&play.game, layout, pos) {
 		match play.selection {
+			// Legal targets come from the engine (team spawn zones, suicide
+			// bans). Other empty spawn-zone nodes still try the ADD so the
+			// engine's reason shows up as the warning.
 			Selection::Bench(idx)
-				if play.game.board().is_spawn(node) && play.game.tile_at(node).is_none() =>
+				if play.game.tile_at(node).is_none()
+					&& (play.game.add_target_nodes_for(idx).contains(&node)
+						|| visual::node_mark(&play.game, node) != visual::NodeMark::Plain
+							&& visual::node_mark(&play.game, node) != visual::NodeMark::Center) =>
 			{
 				attempt_add(play, idx, node);
 				return;
@@ -755,9 +773,17 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				play.warning.clear();
 				return;
 			}
-		} else if play.game.board().is_spawn(node) {
+		} else if play.game.add_target_nodes().contains(&node) {
 			play.selection = Selection::Spawn(node);
 			update_add_warning(play);
+			return;
+		} else if let visual::NodeMark::TeamSpawn(team) = visual::node_mark(&play.game, node) {
+			play.selection = Selection::None;
+			play.warning = if team == current {
+				format!("Spawn {node}: no legal ADD here right now.")
+			} else {
+				format!("Spawn {node} is P{}'s spawn zone; ADD on your own.", team.index() + 1)
+			};
 			return;
 		}
 	}
@@ -911,22 +937,17 @@ fn update_add_warning(play: &mut PlayState) {
 		}
 		Selection::Bench(idx) => {
 			if let Some(tile) = play.game.bench(player).get(idx).copied() {
-				let bad: Vec<String> = play
-					.game
-					.board()
-					.spawns()
+				let targets = play.game.add_target_nodes_for(idx);
+				let bad: Vec<String> = targets
 					.iter()
 					.copied()
-					.filter(|&s| {
-						play.game.tile_at(s).is_none() && play.game.would_overwhelm_add(tile, s)
-					})
+					.filter(|&s| play.game.would_overwhelm_add(tile, s))
 					.map(|s| s.to_string())
 					.collect();
-				if bad.is_empty() {
-					play.warning = format!(
-						"Selected {} - click a yellow spawn (ADD markers).",
-						tile.kind_label()
-					);
+				if targets.is_empty() {
+					play.warning = format!("{} has no legal ADD right now.", tile.kind_label());
+				} else if bad.is_empty() {
+					play.warning = format!("Selected {} - click an ADD marker.", tile.kind_label());
 				} else {
 					play.warning = format!(
 						"Warning: {} would be immediately overwhelmed on spawn(s) {}.",
@@ -1084,6 +1105,12 @@ fn refresh_view(
 		Selection::Piece(n) => play.game.legal_swap_partners(n),
 		_ => Vec::new(),
 	};
+	// ADD markers follow the engine's legal ADDs for the selected bench
+	// tile (team spawn zones under team spawn, suicide bans, occupancy).
+	let add_targets: Vec<NodeId> = match play.selection {
+		Selection::Bench(idx) if play.setup.is_none() => play.game.add_target_nodes_for(idx),
+		_ => Vec::new(),
+	};
 	let convert_targets: Vec<NodeId> = play
 		.game
 		.legal_converts()
@@ -1110,15 +1137,33 @@ fn refresh_view(
 
 	for id in 0..board.node_count() as NodeId {
 		let p = world_v(layout, board.position(id));
-		if play.game.tile_at(id).is_none() {
-			spawn_empty_node(
+		let mark = visual::node_mark(&play.game, id);
+		if let visual::NodeMark::TeamSpawn(team) = mark {
+			// Team zone outline, drawn occupied or empty so the zone reads.
+			spawn_ring(
 				&mut commands,
 				&mut meshes,
 				&mut materials,
-				layout,
 				p,
-				board.is_spawn(id),
-				id == board.center(),
+				layout.tile_radius + 1.5,
+				layout.tile_radius + 3.5,
+				rgb(visual::team_spawn_rgb(team)),
+				visual::Z_NODE,
+			);
+		}
+		if play.game.tile_at(id).is_none() {
+			spawn_empty_node(&mut commands, &mut meshes, &mut materials, layout, p, mark);
+		}
+		if add_targets.contains(&id) {
+			spawn_ring(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				p,
+				layout.tile_radius + 4.0,
+				layout.tile_radius + 7.0,
+				rgb(visual::HIGHLIGHT_RGB),
+				visual::Z_HIGHLIGHT,
 			);
 		}
 		if dests.contains(&id) {
@@ -1213,14 +1258,17 @@ fn refresh_view(
 					"SWAP",
 				);
 			}
-		} else if board.is_spawn(id) && matches!(play.selection, Selection::Bench(_)) {
+		} else if add_targets.contains(&id) {
+			// Inside the yellow target ring so the ring stays readable.
 			spawn_label(
 				&mut commands,
-				world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius * 0.55 + 12.0),
+				world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius * 0.5),
 				"ADD",
 			);
 		}
 	}
+
+	draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, &play.game);
 
 	for player in [Player::Two, Player::One] {
 		let deck = play.game.deck_slots(player);
@@ -1245,7 +1293,8 @@ fn refresh_view(
 						&& bench_i
 							.map(|idx| play.selection == Selection::Bench(idx))
 							.unwrap_or(false);
-					let just_captured = play.flash.highlights_tile(tile.id, CaptureDest::Bench);
+					let just_captured = play.flash.highlights_tile(tile.id, CaptureDest::Bench)
+						|| play.flash.highlights_tile(tile.id, CaptureDest::Owner);
 					spawn_tile_at(
 						&mut commands,
 						&mut meshes,
@@ -1298,6 +1347,80 @@ fn refresh_view(
 				false,
 				r,
 			);
+		}
+	}
+}
+
+/// Left panel: graveyard piles, oldest first. Under the shared graveyard
+/// one pile; per-player piles otherwise; "off" when no graveyard rule.
+/// Clicking the panel RECOVERs (oldest tile) when that is legal.
+fn draw_graveyard_panel(
+	commands: &mut Commands,
+	meshes: &mut Assets<Mesh>,
+	materials: &mut Assets<ColorMaterial>,
+	layout: &ViewLayout,
+	game: &Game,
+) {
+	let sections = visual::graveyard_sections(game);
+	let n = sections.len();
+	let can_recover = !game.legal_recovers().is_empty();
+	let me = game.current_player();
+	for (si, section) in sections.iter().enumerate() {
+		let rect = layout.graveyard_section_rect(si, n);
+		let inset = 2.0;
+		let (l, b, r, t) = (
+			f64::from(rect[0] + inset),
+			f64::from(rect[1] + inset),
+			f64::from(rect[2] - inset),
+			f64::from(rect[3] - inset),
+		);
+		spawn_stroke(
+			commands,
+			meshes,
+			materials,
+			&[[l, b], [r, b], [r, t], [l, t], [l, b]],
+			1.5,
+			rgb(visual::GRAVEYARD_FRAME_RGB),
+			visual::Z_NODE,
+		);
+		let tp = layout.graveyard_title_pos(si, n);
+		commands.spawn((
+			DynamicView,
+			Text2d::new(section.title.clone()),
+			TextFont { font_size: FontSize::Px(12.0), ..default() },
+			TextColor(rgb(visual::GRAVEYARD_TITLE_RGB)),
+			Transform::from_translation(Vec2::new(tp[0], tp[1]).extend(visual::Z_MARKER)),
+		));
+		let count = section.tiles.len();
+		let tr = layout.graveyard_tile_radius();
+		for (i, tile) in section.tiles.iter().enumerate() {
+			let p = layout.graveyard_tile_pos(si, n, i, count);
+			spawn_tile_at(
+				commands,
+				meshes,
+				materials,
+				Vec2::new(p[0], p[1]),
+				*tile,
+				false,
+				false,
+				tr,
+			);
+		}
+		// RECOVER takes the oldest tile of the mover's pile.
+		let mover_pile = n == 1 || (si == 0) == (me == Player::Two);
+		if can_recover && mover_pile && count > 0 {
+			let p = layout.graveyard_tile_pos(si, n, 0, count);
+			spawn_ring(
+				commands,
+				meshes,
+				materials,
+				Vec2::new(p[0], p[1]),
+				tr + 2.0,
+				tr + 4.0,
+				rgb(visual::HIGHLIGHT_RGB),
+				visual::Z_HIGHLIGHT,
+			);
+			spawn_label(commands, Vec2::new(0.5 * (rect[0] + rect[2]), rect[1] + 10.0), "RECOVER");
 		}
 	}
 }
@@ -1367,15 +1490,15 @@ fn spawn_empty_node(
 	materials: &mut Assets<ColorMaterial>,
 	layout: &ViewLayout,
 	pos: Vec2,
-	spawn: bool,
-	center: bool,
+	mark: visual::NodeMark,
 ) {
-	let (r, color) = if spawn {
-		(layout.spawn_radius, rgb(visual::SPAWN_RGB))
-	} else if center {
-		(layout.node_radius + 1.5, rgb(visual::CENTER_RGB))
-	} else {
-		(layout.node_radius, rgb(visual::NODE_RGB))
+	let (r, color) = match mark {
+		visual::NodeMark::OpenSpawn => (layout.spawn_radius, rgb(visual::SPAWN_RGB)),
+		visual::NodeMark::TeamSpawn(team) => {
+			(layout.spawn_radius, rgb(visual::team_spawn_rgb(team)))
+		}
+		visual::NodeMark::Center => (layout.node_radius + 1.5, rgb(visual::CENTER_RGB)),
+		visual::NodeMark::Plain => (layout.node_radius, rgb(visual::NODE_RGB)),
 	};
 	commands.spawn((
 		DynamicView,
@@ -2191,7 +2314,9 @@ fn spawn_tile_at(
 			}
 		}
 	}
-	if tile.braid_ring_count() >= 2 {
+	// A 1-slot braid (`allow_single_braids`) is one strand; `>= 2` left
+	// those singles ringless on the board and bench.
+	if tile.braid_ring_count() >= 1 {
 		let r = f64::from(draw.ring_radius(radius, 0) - ring_half * 0.5);
 		if r > 6.0 * f64::from(draw.scale) {
 			let center = [f64::from(pos.x), f64::from(pos.y)];

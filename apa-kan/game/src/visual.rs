@@ -164,6 +164,13 @@ pub const HELP_BOTTOM_PX: f32 = 36.0;
 pub const MARGIN_PX: f32 = 14.0;
 pub const BOARD_GAP_PX: f32 = 12.0;
 pub const SIDE_MARGIN_PX: f32 = 16.0;
+/// Left graveyard panel: fraction of the window width, clamped to
+/// [`GRAVEYARD_PANEL_MIN_PX`, `GRAVEYARD_PANEL_MAX_PX`].
+pub const GRAVEYARD_PANEL_FRAC: f32 = 0.14;
+pub const GRAVEYARD_PANEL_MIN_PX: f32 = 56.0;
+pub const GRAVEYARD_PANEL_MAX_PX: f32 = 200.0;
+/// Title strip at the top of each graveyard section.
+pub const GRAVEYARD_TITLE_PX: f32 = 22.0;
 
 /// ASCII separator: the default Bevy font cannot draw U+00B7 (`·`), which
 /// showed up as tofu boxes between HUD items.
@@ -180,6 +187,14 @@ pub const BG_RGB: [f32; 3] = [0.07, 0.08, 0.10];
 pub const P1_FILL_RGB: [f32; 3] = [0.91, 0.89, 0.82];
 pub const P2_FILL_RGB: [f32; 3] = [0.12, 0.12, 0.14];
 pub const SPAWN_RGB: [f32; 3] = [0.93, 0.84, 0.43];
+/// Team spawn zone tint for P1 (light team) under team spawn.
+pub const P1_SPAWN_RGB: [f32; 3] = [0.91, 0.89, 0.82];
+/// Team spawn zone tint for P2 (dark team): a slate that reads on the
+/// dark background where the P2 fill would vanish.
+pub const P2_SPAWN_RGB: [f32; 3] = [0.47, 0.54, 0.70];
+/// Graveyard panel frame and title.
+pub const GRAVEYARD_FRAME_RGB: [f32; 3] = [0.30, 0.32, 0.37];
+pub const GRAVEYARD_TITLE_RGB: [f32; 3] = [0.78, 0.80, 0.84];
 pub const NODE_RGB: [f32; 3] = [0.75, 0.75, 0.75];
 pub const CENTER_RGB: [f32; 3] = [0.85, 0.85, 0.85];
 pub const HIGHLIGHT_RGB: [f32; 3] = [0.95, 0.85, 0.25];
@@ -1723,6 +1738,73 @@ pub fn rgb8(rgb: [f32; 3]) -> [u8; 3] {
 	]
 }
 
+/// Team spawn zone tint for `player`.
+pub fn team_spawn_rgb(player: Player) -> [f32; 3] {
+	match player {
+		Player::One => P1_SPAWN_RGB,
+		Player::Two => P2_SPAWN_RGB,
+	}
+}
+
+/// How an empty board node is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeMark {
+	Plain,
+	Center,
+	/// Open spawn (yellow): an ADD target when team spawn is off.
+	OpenSpawn,
+	/// A team's spawn zone under [`crate::game::RuleSet::team_spawn`]; the
+	/// only ADD targets for that team. Read from the board spec.
+	TeamSpawn(Player),
+}
+
+/// [`NodeMark`] for `id` under the game's rules and board spec. Under team
+/// spawn, open spawns outside both team zones are plain nodes (no ADD).
+pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark {
+	let board = game.board();
+	if game.rules().team_spawn {
+		if let Some(t) = board.team_spawn_owner(id) {
+			return NodeMark::TeamSpawn(if t == 0 { Player::One } else { Player::Two });
+		}
+	} else if board.is_spawn(id) {
+		return NodeMark::OpenSpawn;
+	}
+	if id == board.center() {
+		NodeMark::Center
+	} else {
+		NodeMark::Plain
+	}
+}
+
+/// One graveyard section in the left panel: a title and its tiles, oldest
+/// first (RECOVER takes index 0).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraveyardSection {
+	pub title: String,
+	pub tiles: Vec<crate::game::Tile>,
+}
+
+/// What the left graveyard panel shows: the shared pile under
+/// [`crate::game::MarkCaptureRouting::Shared`], per-player piles under the
+/// other graveyard rules (P2 on top, matching the bench), or a single
+/// "off" section when no graveyard rule is live.
+pub fn graveyard_sections(game: &crate::game::Game) -> Vec<GraveyardSection> {
+	if !game.graveyards_live() {
+		return vec![GraveyardSection { title: "GRAVEYARD off".into(), tiles: Vec::new() }];
+	}
+	if game.graveyard_is_shared() {
+		let tiles = game.graveyard(Player::One).to_vec();
+		return vec![GraveyardSection { title: format!("GRAVEYARD {}", tiles.len()), tiles }];
+	}
+	[Player::Two, Player::One]
+		.into_iter()
+		.map(|p| {
+			let tiles = game.graveyard(p).to_vec();
+			GraveyardSection { title: format!("P{} GRAVE {}", p.index() + 1, tiles.len()), tiles }
+		})
+		.collect()
+}
+
 pub fn owner_fill_rgb(player: Player) -> [f32; 3] {
 	match player {
 		Player::One => P1_FILL_RGB,
@@ -1756,6 +1838,9 @@ pub struct ViewLayout {
 	pub zag_amp_center: f32,
 	pub braid_amp: f32,
 	pub braid_amp_center: f32,
+	/// Left graveyard panel, world x range (`gy_left` < `gy_right`).
+	pub gy_left: f32,
+	pub gy_right: f32,
 }
 
 impl ViewLayout {
@@ -1772,7 +1857,15 @@ impl ViewLayout {
 		let fixed_h = HUD_TOP_PX + HELP_BOTTOM_PX + 2.0 * MARGIN_PX + 2.0 * BOARD_GAP_PX;
 		let h_denom = 4.0 * tile_u + 2.0 * extent_u;
 		let scale_h = (height - fixed_h) / h_denom;
-		let scale_w = (width - 2.0 * SIDE_MARGIN_PX) / (2.0 * extent_u);
+		// Reserve the graveyard panel on the left; the board centers in
+		// the remaining width.
+		let gy_w =
+			(width * GRAVEYARD_PANEL_FRAC).clamp(GRAVEYARD_PANEL_MIN_PX, GRAVEYARD_PANEL_MAX_PX);
+		let gy_left = -width / 2.0 + SIDE_MARGIN_PX;
+		let gy_right = gy_left + gy_w;
+		let board_left = gy_right + BOARD_GAP_PX;
+		let board_right = width / 2.0 - SIDE_MARGIN_PX;
+		let scale_w = (board_right - board_left) / (2.0 * extent_u);
 		let scale = scale_h.min(scale_w).max(8.0);
 
 		let tile_radius = tile_u * scale;
@@ -1799,7 +1892,7 @@ impl ViewLayout {
 		let board_top = p2_bench_y - bench_tile_radius - BOARD_GAP_PX;
 		let board_bot = p1_bench_y + bench_tile_radius + BOARD_GAP_PX;
 		let origin_y = 0.5 * (board_top + board_bot);
-		let origin_x = 0.0;
+		let origin_x = 0.5 * (board_left + board_right);
 		// Keep the budget stack in the left gutter; shift the deck right if a
 		// centered 11-tile row would collide with it (narrow/mobile windows).
 		let row_span = bench_spacing * (n_slots - 1.0);
@@ -1848,7 +1941,80 @@ impl ViewLayout {
 			zag_amp_center,
 			braid_amp,
 			braid_amp_center,
+			gy_left,
+			gy_right,
 		}
+	}
+
+	/// Graveyard panel top / bottom (world y): the band between benches.
+	pub fn graveyard_top(&self) -> f32 {
+		self.p2_bench_bottom() - BOARD_GAP_PX
+	}
+
+	pub fn graveyard_bottom(&self) -> f32 {
+		self.p1_bench_top() + BOARD_GAP_PX
+	}
+
+	/// World-space rect `[left, bottom, right, top]` of section `section` of
+	/// `n_sections` (stacked top to bottom).
+	pub fn graveyard_section_rect(&self, section: usize, n_sections: usize) -> [f32; 4] {
+		let n = n_sections.max(1) as f32;
+		let h = (self.graveyard_top() - self.graveyard_bottom()) / n;
+		let top = self.graveyard_top() - h * section as f32;
+		[self.gy_left, top - h, self.gy_right, top]
+	}
+
+	/// Mini-tile radius in the graveyard panel.
+	pub fn graveyard_tile_radius(&self) -> f32 {
+		let w = self.gy_right - self.gy_left;
+		let cols = if w >= 110.0 { 3.0 } else { 2.0 };
+		((w - 8.0) / cols * 0.5 - 2.0).clamp(5.0, (self.bench_tile_radius * 0.7).max(5.0))
+	}
+
+	fn graveyard_cols(&self) -> usize {
+		let w = self.gy_right - self.gy_left;
+		let step = 2.0 * self.graveyard_tile_radius() + 4.0;
+		(((w - 8.0) / step).floor() as usize).max(1)
+	}
+
+	/// Title anchor (world, centered) for a graveyard section.
+	pub fn graveyard_title_pos(&self, section: usize, n_sections: usize) -> [f32; 2] {
+		let r = self.graveyard_section_rect(section, n_sections);
+		[0.5 * (r[0] + r[2]), r[3] - GRAVEYARD_TITLE_PX * 0.5]
+	}
+
+	/// Center of tile `index` (0 = oldest, top-left, next to RECOVER) in a
+	/// section. Rows compress when a pile outgrows its section.
+	pub fn graveyard_tile_pos(
+		&self,
+		section: usize,
+		n_sections: usize,
+		index: usize,
+		count: usize,
+	) -> [f32; 2] {
+		let rect = self.graveyard_section_rect(section, n_sections);
+		let r = self.graveyard_tile_radius();
+		let cols = self.graveyard_cols();
+		let step_x = 2.0 * r + 4.0;
+		let rows = count.max(1).div_ceil(cols);
+		let avail = (rect[3] - rect[1] - GRAVEYARD_TITLE_PX - 2.0 * r - 4.0).max(0.0);
+		let mut step_y = 2.0 * r + 4.0;
+		if rows > 1 && step_y * (rows - 1) as f32 > avail {
+			step_y = avail / (rows - 1) as f32;
+		}
+		let row_w = step_x * (cols - 1) as f32;
+		let cx = 0.5 * (rect[0] + rect[2]);
+		let x = cx - row_w / 2.0 + (index % cols) as f32 * step_x;
+		let y = rect[3] - GRAVEYARD_TITLE_PX - r - (index / cols) as f32 * step_y;
+		[x, y]
+	}
+
+	/// Is world point `p` inside the graveyard panel?
+	pub fn in_graveyard_panel(&self, p: [f32; 2]) -> bool {
+		p[0] >= self.gy_left
+			&& p[0] <= self.gy_right
+			&& p[1] >= self.graveyard_bottom()
+			&& p[1] <= self.graveyard_top()
 	}
 
 	pub fn visual_radius(&self) -> f32 {
@@ -1923,10 +2089,11 @@ impl ViewLayout {
 		(self.bench_tile_radius * 0.55).max(9.0)
 	}
 
-	/// Column of freeze-frame tiles between the two budget-token stacks.
+	/// Column of freeze-frame tiles in the right gutter (the left side is
+	/// the graveyard panel), between the benches.
 	pub fn capture_flash_pos(&self, index: usize, count: usize) -> [f32; 2] {
 		let r = self.capture_flash_radius();
-		let x = self.budget_stack_pos(Player::One, 0, 1)[0];
+		let x = self.width / 2.0 - SIDE_MARGIN_PX - r;
 		let top = self.p2_bench_y - self.bench_tile_radius - BOARD_GAP_PX;
 		let bot = self.p1_bench_y + self.bench_tile_radius + BOARD_GAP_PX;
 		let mid = 0.5 * (top + bot);
@@ -2776,7 +2943,15 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.rules().petal_majority_n
 				));
 			}
-			if game.rules().control_win {
+			if game.rules().is_capture_score() {
+				extra.push_str(&format!(
+					"{HUD_SEP}score P1 {}/{} P2 {}/{}",
+					game.capture_score(Player::One),
+					game.rules().score_target,
+					game.capture_score(Player::Two),
+					game.rules().score_target
+				));
+			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
 				{
@@ -3147,6 +3322,11 @@ pub fn demo_midgame_capture_flash(dest: CaptureDest) -> (Game, CaptureFlash) {
 			})
 			.collect(),
 		CaptureDest::Bench => game.bench(Player::One).iter().copied().take(2).collect(),
+		CaptureDest::Owner => game.bench(Player::Two).iter().copied().take(2).collect(),
+		CaptureDest::Hand
+		| CaptureDest::Graveyard
+		| CaptureDest::OppGraveyard
+		| CaptureDest::SharedGraveyard => game.bench(Player::One).iter().copied().take(2).collect(),
 	};
 	(game, CaptureFlash { mover: Player::One, dest: Some(dest), tiles })
 }
@@ -4715,6 +4895,7 @@ mod tests {
 	fn opening_hud_uses_control_win_and_full_public_deck() {
 		let game = Game::new(RuleSet::default(), 1);
 		assert!(game.rules().control_win);
+		assert!(!game.rules().is_capture_score());
 		assert!(!game.rules().center_hold_win);
 		assert_eq!(game.bench(Player::One).len(), 11);
 		assert_eq!(game.bag_len(Player::One), 16);
@@ -4726,6 +4907,16 @@ mod tests {
 		assert!(turn.contains("P2 dark 11/11 bud 7"), "{turn}");
 		assert!(!turn.contains("hold P1"), "{turn}");
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
+	}
+
+	#[test]
+	fn capture_score_hud_shows_scores_not_control() {
+		let mut rules = RuleSet::default();
+		rules.objective = crate::game::Objective::CaptureScore;
+		let game = Game::empty(rules);
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
+		assert!(!turn.contains("ctl "), "{turn}");
 	}
 
 	#[test]
@@ -5240,27 +5431,107 @@ mod tests {
 	}
 
 	#[test]
-	fn capture_flash_column_sits_between_token_stacks() {
+	fn capture_flash_column_sits_in_the_right_gutter() {
 		let layout = ViewLayout::from_window(1280.0, 800.0);
-		let p1 = layout.budget_stack_pos(Player::One, 0, 7);
-		let p2 = layout.budget_stack_pos(Player::Two, 0, 7);
 		let n = 3usize;
 		for i in 0..n {
 			let p = layout.capture_flash_pos(i, n);
 			assert!(
-				p[1] < p2[1] && p[1] > p1[1],
-				"flash[{i}] must sit between stacks, p={p:?} p1={p1:?} p2={p2:?}"
+				p[1] < layout.p2_bench_bottom() && p[1] > layout.p1_bench_top(),
+				"flash[{i}] must sit between benches, p={p:?}"
 			);
-			assert!((p[0] - p1[0]).abs() < 1.0, "flash x should match the stack gutter");
 			assert!(
-				p[0] + layout.capture_flash_radius()
-					< layout.origin_x - layout.visual_radius() * 0.15,
-				"flash must stay in the left gutter, not on the board"
+				p[0] - layout.capture_flash_radius()
+					> layout.origin_x + layout.visual_radius() * 0.15,
+				"flash must stay in the right gutter, not on the board"
 			);
+			assert!(p[0] > layout.gy_right, "flash stays off the graveyard panel");
 		}
 		let a = layout.capture_flash_pos(0, n);
 		let b = layout.capture_flash_pos(1, n);
 		assert!(a[1] > b[1], "flash column reads top-to-bottom");
+	}
+
+	#[test]
+	fn node_marks_follow_team_spawn_and_the_board_spec() {
+		use crate::game::{Game, RuleSet};
+		let cd = Game::new(RuleSet::capture_d(), 300);
+		assert_eq!(node_mark(&cd, 7), NodeMark::TeamSpawn(Player::One));
+		assert_eq!(node_mark(&cd, 5), NodeMark::TeamSpawn(Player::One));
+		assert_eq!(node_mark(&cd, 19), NodeMark::TeamSpawn(Player::Two));
+		assert_eq!(node_mark(&cd, 2), NodeMark::Plain, "open spawn outside both zones");
+		assert_eq!(node_mark(&cd, 0), NodeMark::Center);
+		let ctl = Game::new(RuleSet::default(), 300);
+		assert_eq!(node_mark(&ctl, 2), NodeMark::OpenSpawn);
+		assert_eq!(node_mark(&ctl, 7), NodeMark::Plain);
+	}
+
+	#[test]
+	fn graveyard_sections_show_shared_or_per_player_piles() {
+		use crate::game::{Game, RuleSet, TileColor};
+		let t = |id| Tile::mono(id, Player::One, TileColor::Green, 1, 0);
+		let ctl = Game::new(RuleSet::default(), 1);
+		let off = graveyard_sections(&ctl);
+		assert_eq!(off.len(), 1);
+		assert!(off[0].title.contains("off"));
+		let mut cd = Game::new(RuleSet::capture_d(), 1);
+		cd.push_graveyard_for_test(Player::One, t(900));
+		cd.push_graveyard_for_test(Player::Two, t(901));
+		let shared = graveyard_sections(&cd);
+		assert_eq!(shared.len(), 1, "one shared pile");
+		assert_eq!(shared[0].title, "GRAVEYARD 2");
+		assert_eq!(shared[0].tiles.iter().map(|t| t.id).collect::<Vec<_>>(), vec![900, 901]);
+		let mut rules = RuleSet::default();
+		rules.graveyard = true;
+		let mut per = Game::new(rules, 1);
+		per.push_graveyard_for_test(Player::One, t(902));
+		let s = graveyard_sections(&per);
+		assert_eq!(s.len(), 2);
+		assert_eq!(s[0].title, "P2 GRAVE 0");
+		assert_eq!(s[1].title, "P1 GRAVE 1");
+	}
+
+	#[test]
+	fn graveyard_panel_sits_left_of_the_board_between_benches() {
+		for (w, h) in
+			[(1280.0, 900.0), (1024.0, 728.0), (1920.0, 1080.0), (800.0, 600.0), (390.0, 844.0)]
+		{
+			let l = ViewLayout::from_window(w, h);
+			let slack = 1.0;
+			assert!(l.gy_left >= -w / 2.0, "{w}x{h}: panel off-screen");
+			assert!(l.gy_right - l.gy_left >= GRAVEYARD_PANEL_MIN_PX - 0.01);
+			assert!(
+				l.origin_x - l.visual_radius() >= l.gy_right + slack,
+				"{w}x{h}: board overlaps graveyard (board_left={} gy_right={})",
+				l.origin_x - l.visual_radius(),
+				l.gy_right
+			);
+			assert!(l.origin_x + l.visual_radius() <= w / 2.0 + slack, "{w}x{h}: board off right");
+			assert!(l.graveyard_top() < l.p2_bench_bottom(), "{w}x{h}: panel under P2 bench");
+			assert!(l.graveyard_bottom() > l.p1_bench_top(), "{w}x{h}: panel under P1 bench");
+			// Board centered in the space right of the panel.
+			let left_gap = l.origin_x - (l.gy_right + BOARD_GAP_PX);
+			let right_gap = (w / 2.0 - SIDE_MARGIN_PX) - l.origin_x;
+			assert!((left_gap - right_gap).abs() < 0.5, "{w}x{h}: board not centered");
+			for sections in [1usize, 2] {
+				for s in 0..sections {
+					let rect = l.graveyard_section_rect(s, sections);
+					for i in 0..12 {
+						let p = l.graveyard_tile_pos(s, sections, i, 12);
+						let r = l.graveyard_tile_radius();
+						assert!(p[0] - r >= rect[0] - slack && p[0] + r <= rect[2] + slack);
+						assert!(
+							p[1] - r >= rect[1] - slack && p[1] + r <= rect[3] + slack,
+							"{w}x{h} s{s} i{i}"
+						);
+						assert!(l.in_graveyard_panel(p));
+					}
+				}
+			}
+			let a = l.graveyard_tile_pos(0, 1, 0, 4);
+			let b = l.graveyard_tile_pos(0, 1, 1, 4);
+			assert!(b[0] > a[0] || b[1] < a[1], "oldest first, reading order");
+		}
 	}
 
 	#[test]

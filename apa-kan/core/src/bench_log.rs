@@ -8,9 +8,10 @@ use crate::game::{
 	color_drift_diagonal, color_drift_diagonal_value, color_drift_zero, Action, ActionOutcome,
 	BeadScoring, BlockerBlocks, BraidFailMismatch, BraidScoring, BudgetToken, CaptureMark,
 	CaptureMode, ChannelMode, ColorDrift, Emblem, EmblemWeights, EndReason, EndgameRule, Game,
-	GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution, PassThroughRingCmp,
-	PathConstraint, Player, RatchetKind, RatchetTier, RingCountWeights, RingType, RuleSet,
-	SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind, ZagMismatchCount, DOT_PERCENT_DEFAULT,
+	GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution, Objective,
+	PassThroughRingCmp, PathConstraint, Player, RatchetKind, RatchetTier, RingCountWeights,
+	RingType, RuleSet, SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind, ZagMismatchCount,
+	DOT_PERCENT_DEFAULT, SCORE_TARGET_DEFAULT,
 };
 
 /// XOR mixed into the game seed for the searcher's `StdRng` in `apa-kan-bench`.
@@ -178,6 +179,8 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Control => "control",
 		EndReason::InsufficientTiles => "insufficient_tiles",
 		EndReason::LowValue => "low_value",
+		EndReason::Score => "score",
+		EndReason::Repetition => "repetition",
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
 	}
@@ -194,6 +197,8 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"control" => Ok(EndReason::Control),
 		"insufficient_tiles" => Ok(EndReason::InsufficientTiles),
 		"low_value" => Ok(EndReason::LowValue),
+		"score" => Ok(EndReason::Score),
+		"repetition" => Ok(EndReason::Repetition),
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
 		other => Err(format!("unknown end reason '{other}'")),
@@ -507,6 +512,84 @@ pub struct RulesLog {
 	/// Historical flag; ignored.
 	#[serde(default, skip_serializing)]
 	pub swap_no_just_moved: bool,
+	/// Live default `control`. Absent on older logs; replay uses control.
+	#[serde(default = "default_control_objective", skip_serializing_if = "skip_control_objective")]
+	pub objective: String,
+	/// First-to-N under capture-score. Absent: [`SCORE_TARGET_DEFAULT`].
+	#[serde(default = "default_score_target", skip_serializing_if = "skip_score_target")]
+	pub score_target: u8,
+	/// Removed rule (majority-spawn bonus, #94 sweep). Read only so a log
+	/// that used it fails [`Self::to_rules`] instead of replaying wrong.
+	#[serde(default, skip_serializing)]
+	pub majority_spawn_bonus: bool,
+	/// Removed with [`Self::majority_spawn_bonus`]; ignored.
+	#[serde(default, skip_serializing)]
+	pub majority_spawn_set: String,
+	/// Removed rule (sparse-board capture cascade, #94 sweep). Read only.
+	#[serde(default, skip_serializing)]
+	pub capture_cascade: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub unlimited_spawn: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub graveyard: bool,
+	/// Removed rule (capture-to-capturer, #103). Read only. Mark routing
+	/// always overrode it, so a routed log that also set it still replays.
+	#[serde(default, skip_serializing)]
+	pub capture_to_capturer: bool,
+	/// `off` is omitted. Absent: off.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub mark_capture_routing: String,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub repetition_ends: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub no_immediate_return: bool,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub self_capture_penalty: String,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub team_spawn: bool,
+	/// Forced opening ADDs under team spawn. Absent: 3.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub team_opening_adds: Option<u8>,
+	/// `off` is omitted.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub move_support: String,
+	/// `flat` is omitted.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub match_gain: String,
+	/// 0 (off) is omitted.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub bench_ring_cap: u8,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub mirror_palette: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub surround_flip: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub no_suicide_add: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub strict_suicide_add: bool,
+	/// 0 (off) is omitted.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub no_return_turns: u8,
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+	*v == 0
+}
+
+fn default_control_objective() -> String {
+	Objective::Control.name().to_string()
+}
+
+fn skip_control_objective(v: &String) -> bool {
+	v == Objective::Control.name()
+}
+
+fn default_score_target() -> u8 {
+	SCORE_TARGET_DEFAULT
+}
+
+fn skip_score_target(v: &u8) -> bool {
+	*v == SCORE_TARGET_DEFAULT
 }
 
 fn default_low_value_endgame() -> String {
@@ -603,10 +686,60 @@ impl RulesLog {
 			swap_mode: r.swap_mode.name().into(),
 			swap_no_immediate_back: false,
 			swap_no_just_moved: false,
+			objective: r.objective.name().into(),
+			score_target: r.score_target,
+			majority_spawn_bonus: false,
+			majority_spawn_set: String::new(),
+			capture_cascade: false,
+			unlimited_spawn: r.unlimited_spawn,
+			graveyard: r.graveyard,
+			capture_to_capturer: false,
+			mark_capture_routing: if r.mark_capture_routing.is_on() {
+				r.mark_capture_routing.name().into()
+			} else {
+				String::new()
+			},
+			repetition_ends: r.repetition_ends,
+			no_immediate_return: r.no_immediate_return,
+			self_capture_penalty: if r.self_capture_penalty == crate::game::SelfCapturePenalty::Off
+			{
+				String::new()
+			} else {
+				r.self_capture_penalty.name().into()
+			},
+			team_spawn: r.team_spawn,
+			team_opening_adds: (r.team_spawn && r.team_opening_adds != 3)
+				.then_some(r.team_opening_adds),
+			move_support: if r.move_support == crate::game::MoveSupport::Off {
+				String::new()
+			} else {
+				r.move_support.name().into()
+			},
+			match_gain: if r.match_gain == crate::game::MatchGain::Flat {
+				String::new()
+			} else {
+				r.match_gain.name().into()
+			},
+			bench_ring_cap: r.bench_ring_cap,
+			mirror_palette: r.mirror_palette,
+			surround_flip: r.surround_flip,
+			no_suicide_add: r.no_suicide_add,
+			strict_suicide_add: r.strict_suicide_add,
+			no_return_turns: r.no_return_turns,
 		}
 	}
 
 	pub fn to_rules(&self) -> Result<RuleSet, String> {
+		let routed = !self.mark_capture_routing.is_empty() && self.mark_capture_routing != "off";
+		for (on, name) in [
+			(self.majority_spawn_bonus, "majority_spawn_bonus"),
+			(self.capture_cascade, "capture_cascade"),
+			(self.capture_to_capturer && !routed, "capture_to_capturer"),
+		] {
+			if on {
+				return Err(format!("log uses removed rule {name}; replay it on an older commit"));
+			}
+		}
 		Ok(RuleSet {
 			starting_bench_size: self.starting_bench,
 			bag_size: self.bag_size,
@@ -666,6 +799,44 @@ impl RulesLog {
 				.unwrap_or_else(|_| EmblemWeights::default()),
 			blocker_blocks: BlockerBlocks::parse(&self.blocker_blocks).unwrap_or_default(),
 			swap_mode: SwapMode::parse_log(&self.swap_mode).unwrap_or(SwapMode::Off),
+			objective: Objective::parse(&self.objective).unwrap_or(Objective::Control),
+			score_target: if self.score_target == 0 {
+				SCORE_TARGET_DEFAULT
+			} else {
+				self.score_target
+			},
+			unlimited_spawn: self.unlimited_spawn,
+			graveyard: self.graveyard,
+			mark_capture_routing: if self.mark_capture_routing.is_empty() {
+				crate::game::MarkCaptureRouting::Off
+			} else {
+				crate::game::MarkCaptureRouting::parse(&self.mark_capture_routing)?
+			},
+			repetition_ends: self.repetition_ends,
+			no_immediate_return: self.no_immediate_return,
+			self_capture_penalty: if self.self_capture_penalty.is_empty() {
+				crate::game::SelfCapturePenalty::Off
+			} else {
+				crate::game::SelfCapturePenalty::parse(&self.self_capture_penalty)?
+			},
+			team_spawn: self.team_spawn,
+			team_opening_adds: self.team_opening_adds.unwrap_or(3),
+			move_support: if self.move_support.is_empty() {
+				crate::game::MoveSupport::Off
+			} else {
+				crate::game::MoveSupport::parse(&self.move_support)?
+			},
+			match_gain: if self.match_gain.is_empty() {
+				crate::game::MatchGain::Flat
+			} else {
+				crate::game::MatchGain::parse(&self.match_gain)?
+			},
+			bench_ring_cap: self.bench_ring_cap,
+			mirror_palette: self.mirror_palette,
+			surround_flip: self.surround_flip,
+			no_suicide_add: self.no_suicide_add,
+			strict_suicide_add: self.strict_suicide_add,
+			no_return_turns: self.no_return_turns,
 		})
 	}
 }
@@ -865,6 +1036,15 @@ pub struct ActionLog {
 	/// True when this action was one of a 2-2-1-1 opening pair.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub played_as_opening: bool,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p1_score: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p2_score: u8,
+	/// Graveyard sizes after the action (`--graveyard`). Omitted when both are empty.
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p1_graveyard: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p2_graveyard: u8,
 }
 
 /// One captured tile: original owner and where it went.
@@ -900,6 +1080,7 @@ impl ActionLog {
 			Action::Claim { node } => ("CLAIM".to_string(), None, Some(node), None),
 			Action::Swap { from, to } => ("SWAP".to_string(), Some(from), Some(to), None),
 			Action::Convert { node } => ("CONVERT".to_string(), None, Some(node), None),
+			Action::Recover => ("RECOVER".to_string(), None, None, None),
 			Action::Pass => ("PASS".to_string(), None, None, None),
 		};
 		let capture = outcome.removals.iter().filter(|r| r.tile.owner != player).count() as u8;
@@ -966,6 +1147,10 @@ impl ActionLog {
 			played_as_extra: game_after.last_played_as_extra(),
 			played_as_ratchet: game_after.last_played_as_ratchet_reward(),
 			played_as_opening: game_after.last_played_as_opening(),
+			p1_score: game_after.capture_score(Player::One),
+			p2_score: game_after.capture_score(Player::Two),
+			p1_graveyard: game_after.graveyard(Player::One).len().min(255) as u8,
+			p2_graveyard: game_after.graveyard(Player::Two).len().min(255) as u8,
 		}
 	}
 
@@ -1019,6 +1204,7 @@ impl ActionLog {
 				let node = self.to.ok_or("CONVERT missing to")?;
 				Ok(Action::Convert { node })
 			}
+			"RECOVER" => Ok(Action::Recover),
 			"PASS" => Ok(Action::Pass),
 			other => Err(format!("unknown action kind '{other}'")),
 		}
@@ -1032,6 +1218,7 @@ impl ActionLog {
 			"CLAIM" => tags.push("CLAIM"),
 			"SWAP" => tags.push("SWAP"),
 			"CONVERT" => tags.push("CONVERT"),
+			"RECOVER" => tags.push("RECOVER"),
 			"PASS" => tags.push("PASS"),
 			_ => {}
 		}
@@ -1114,6 +1301,12 @@ pub struct EndLog {
 	pub ended_on_extra: bool,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub ended_after_extra: bool,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p1_score: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p2_score: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub score_target: u8,
 }
 
 impl EndLog {
@@ -1139,6 +1332,9 @@ impl EndLog {
 				ratchet_count: 0,
 				ended_on_extra: false,
 				ended_after_extra: false,
+				p1_score: 0,
+				p2_score: 0,
+				score_target: 0,
 			},
 			GameStatus::Won { winner, reason } => Self {
 				status: "won".into(),
@@ -1159,6 +1355,9 @@ impl EndLog {
 				ratchet_count: 0,
 				ended_on_extra: false,
 				ended_after_extra: false,
+				p1_score: 0,
+				p2_score: 0,
+				score_target: 0,
 			},
 			GameStatus::Draw { reason } => Self {
 				status: "draw".into(),
@@ -1179,6 +1378,9 @@ impl EndLog {
 				ratchet_count: 0,
 				ended_on_extra: false,
 				ended_after_extra: false,
+				p1_score: 0,
+				p2_score: 0,
+				score_target: 0,
 			},
 		}
 	}
@@ -1514,6 +1716,9 @@ impl GameLog {
 		self.end.ratchet_count = live.ratchet_count();
 		self.end.ended_on_extra = live.ended_on_extra_turn();
 		self.end.ended_after_extra = live.ended_after_extra_turn();
+		self.end.p1_score = live.capture_score(Player::One);
+		self.end.p2_score = live.capture_score(Player::Two);
+		self.end.score_target = live.rules().score_target;
 		self.final_state = Some(FinalLog::from_game(live));
 		let mut contrib = 0u32;
 		let mut needed = 0u32;
@@ -1771,6 +1976,7 @@ pub fn piece_for_action(game: &Game, action: Action) -> Option<Tile> {
 		Action::Claim { node } => game.tile_at(node),
 		Action::Swap { from, .. } => game.tile_at(from),
 		Action::Convert { node } => game.tile_at(node),
+		Action::Recover => game.graveyard(game.current_player()).first().copied(),
 		Action::Pass => None,
 	}
 }
@@ -2120,6 +2326,29 @@ mod tests {
 		let parsed: RulesLog = serde_json::from_str(&json).unwrap();
 		assert_eq!(parsed.channel_mode, "additive");
 		assert_eq!(parsed.to_rules().unwrap().channel_mode, ChannelMode::Additive);
+	}
+
+	#[test]
+	fn missing_objective_replays_as_control() {
+		let log = RulesLog::from_rules(RuleSet::default());
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(!json.contains("objective"), "{json}");
+		assert!(!json.contains("majority_spawn_bonus"), "{json}");
+		assert!(!json.contains("majority_spawn_set"), "{json}");
+		assert!(!json.contains("capture_cascade"), "{json}");
+		assert!(!json.contains("unlimited_spawn"), "{json}");
+		let parsed: RulesLog = serde_json::from_str(&json).unwrap();
+		assert_eq!(parsed.to_rules().unwrap().objective, Objective::Control);
+		let mut r = RuleSet::default();
+		r.objective = Objective::CaptureScore;
+		r.unlimited_spawn = true;
+		r.score_target = 8;
+		let on = RulesLog::from_rules(r);
+		let json = serde_json::to_string(&on).unwrap();
+		assert!(json.contains("capture-score"), "{json}");
+		assert!(!json.contains("majority_spawn_bonus"), "{json}");
+		assert!(json.contains("unlimited_spawn"), "{json}");
+		assert_eq!(on.to_rules().unwrap().score_target, 8);
 	}
 
 	#[test]
@@ -2684,6 +2913,259 @@ mod tests {
 		] {
 			assert_committed_jsonl_gz_replays_n(rel, 10);
 		}
+	}
+
+	#[test]
+	fn committed_capture_score_graveyard_replays() {
+		// Combo and capturer cells used the removed capture-to-capturer rule;
+		// they stay committed as history (see `removed_rule_logs_refuse_to_replay`).
+		for rel in [
+			"benchmark_results/capture_score/h2h_unl_graveyard_mm.jsonl.gz",
+			"benchmark_results/capture_score/h2h_unl_t5_mm.jsonl.gz",
+		] {
+			assert_committed_jsonl_gz_replays_n(rel, 150);
+		}
+	}
+
+	#[test]
+	fn graveyard_rules_round_trip_through_the_log() {
+		let mut r = RuleSet::default();
+		let json = serde_json::to_string(&RulesLog::from_rules(r)).unwrap();
+		assert!(!json.contains("graveyard"), "{json}");
+		r.graveyard = true;
+		let log = RulesLog::from_rules(r);
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(!json.contains("capture_to_capturer"), "{json}");
+		assert!(log.to_rules().unwrap().graveyard);
+	}
+
+	#[test]
+	fn committed_capture_score_mark_routing_replays() {
+		// Mode A / A-discard and capture-to-capturer cells are history only.
+		// B + no-return set capture_to_capturer, which routing overrode.
+		for rel in [
+			"benchmark_results/capture_score/h2h_unl_mark_b_mm.jsonl.gz",
+			"benchmark_results/capture_score/h2h_unl_mark_b_rep_mm.jsonl.gz",
+			"benchmark_results/capture_score/h2h_unl_mark_b_noreturn_mm.jsonl.gz",
+		] {
+			assert_committed_jsonl_gz_replays_n(rel, 150);
+		}
+	}
+
+	#[test]
+	fn committed_capture_b_replays() {
+		assert_committed_jsonl_gz_replays_n(
+			"benchmark_results/capture_score/smoke_capture_b.jsonl.gz",
+			4,
+		);
+		assert_committed_jsonl_gz_replays_n(
+			"benchmark_results/capture_score/h2h_capture_b_mm.jsonl.gz",
+			150,
+		);
+	}
+
+	#[test]
+	fn self_capture_penalty_round_trips_through_the_log() {
+		let mut r = RuleSet::capture_b();
+		let json = serde_json::to_string(&RulesLog::from_rules(r)).unwrap();
+		assert!(!json.contains("self_capture_penalty"), "{json}");
+		for p in
+			[crate::game::SelfCapturePenalty::Always, crate::game::SelfCapturePenalty::MatchPoint]
+		{
+			r.self_capture_penalty = p;
+			assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		}
+	}
+
+	#[test]
+	fn committed_team_spawn_replays() {
+		assert_committed_jsonl_gz_replays_n("benchmark_results/team_spawn/smoke_ts.jsonl.gz", 4);
+		// `--ruleset capture-c` reproduces the committed combo_flip_nosuicide
+		// games exactly (seeds 300 and 10300).
+		assert_committed_jsonl_gz_replays_n("benchmark_results/team_spawn/smoke_cc.jsonl.gz", 2);
+		// `--ruleset capture-d` (the default capture game) reproduces the
+		// committed cc_all games exactly (seeds 300 and 10300).
+		assert_committed_jsonl_gz_replays_n("benchmark_results/team_spawn/smoke_cd.jsonl.gz", 2);
+		for cell in [
+			"ts_base",
+			"ts_l1",
+			"ts_l3",
+			"ts_l1_l3_cap17",
+			"ts_base_perm",
+			"ts_l1_perm",
+			"ts_l3_perm",
+			"ts_l1_l3_cap17_perm",
+			"ts_l1_l3_cap17_flip",
+			"ts_l1_l3_cap17_flip_perm",
+			"ts_l1_l3_cap17_flip_nosuicide",
+			"ts_l1_l3_cap17_flip_nosuicide_perm",
+			"cc_strict",
+			"cc_strict_perm",
+			"cc_noreturn",
+			"cc_noreturn_perm",
+			"cc_all_perm",
+			"cc_shared_perm",
+			"cc_all",
+			"cc_shared",
+		] {
+			assert_committed_jsonl_gz_replays_n(
+				&format!("benchmark_results/team_spawn/h2h_{cell}_mm.jsonl.gz"),
+				150,
+			);
+		}
+	}
+
+	/// `Game::add_is_bare_suicide` and `Game::add_is_enemyless_suicide` agree
+	/// with actually applying each ADD, at
+	/// every ply of committed combo + surround-flip games (where bots made
+	/// thousands of suicide ADDs).
+	#[test]
+	fn bare_suicide_check_matches_apply_on_committed_games() {
+		let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("benchmark_results/team_spawn/h2h_ts_l1_l3_cap17_flip_mm.jsonl.gz");
+		if !path.exists() {
+			return;
+		}
+		let logs = decode_jsonl_gz(&std::fs::read(&path).unwrap()).unwrap();
+		let mut seen_bare = 0usize;
+		let mut seen_enemyless = 0usize;
+		for log in logs.iter().take(12) {
+			let rules = log.rules.to_rules().unwrap();
+			let mut game = Game::from_setup_record(
+				rules,
+				log.seed,
+				log.setup.as_ref().unwrap().to_record().unwrap(),
+			);
+			game.set_budget_tokens(Player::One, vec![BudgetToken::Blank; log.opening.p1_tokens]);
+			game.set_budget_tokens(Player::Two, vec![BudgetToken::Blank; log.opening.p2_tokens]);
+			game.set_current(Player::One);
+			for act in &log.actions {
+				let me = game.current_player();
+				for i in 0..game.bench(me).len() {
+					for node in game.add_spawns(me).to_vec() {
+						let id = game.bench(me)[i].id;
+						let mut g = game.clone();
+						let Ok(out) = g.apply(Action::Add { bench_index: i, node }) else {
+							continue;
+						};
+						let bare = out.removals.iter().any(|x| x.tile.id == id)
+							&& out.removals.iter().all(|x| x.tile.id == id);
+						seen_bare += usize::from(bare);
+						assert_eq!(
+							game.add_is_bare_suicide(i, node),
+							bare,
+							"seed {} node {node}",
+							log.seed
+						);
+						let enemyless = out.removals.iter().any(|x| x.tile.id == id)
+							&& out.removals.iter().all(|x| x.tile.owner == me);
+						seen_enemyless += usize::from(enemyless && !bare);
+						assert_eq!(
+							game.add_is_enemyless_suicide(i, node),
+							enemyless,
+							"strict: seed {} node {node}",
+							log.seed
+						);
+					}
+				}
+				game.apply(act.to_action().unwrap()).unwrap();
+			}
+		}
+		assert!(seen_bare > 0);
+		assert!(seen_enemyless > 0, "some ADDs lose the added tile plus an own tile");
+	}
+
+	#[test]
+	fn team_spawn_rule_toggles_round_trip_through_the_log() {
+		let mut r = RuleSet::capture_b();
+		let json = serde_json::to_string(&RulesLog::from_rules(r)).unwrap();
+		for k in [
+			"team_spawn",
+			"move_support",
+			"match_gain",
+			"bench_ring_cap",
+			"mirror_palette",
+			"surround_flip",
+			"no_suicide_add",
+			"strict_suicide_add",
+			"no_return_turns",
+		] {
+			assert!(!json.contains(k), "{k} omitted when off: {json}");
+		}
+		r.team_spawn = true;
+		r.move_support = crate::game::MoveSupport::Matched;
+		r.match_gain = crate::game::MatchGain::MinusRings;
+		r.bench_ring_cap = 17;
+		r.mirror_palette = true;
+		r.surround_flip = true;
+		r.no_suicide_add = true;
+		r.strict_suicide_add = true;
+		r.no_return_turns = 2;
+		r.mark_capture_routing = crate::game::MarkCaptureRouting::Shared;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.team_opening_adds = 2;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+	}
+
+	#[test]
+	fn committed_capture_b_penalty_replays() {
+		for rel in [
+			"benchmark_results/capture_score/h2h_capture_b_penalty_always_mm.jsonl.gz",
+			"benchmark_results/capture_score/h2h_capture_b_penalty_matchpoint_mm.jsonl.gz",
+		] {
+			assert_committed_jsonl_gz_replays_n(rel, 150);
+		}
+	}
+
+	#[test]
+	fn removed_rule_logs_refuse_to_replay() {
+		for (rel, needle) in [
+			("benchmark_results/capture_score/h2h_majority_mm.jsonl.gz", "majority_spawn_bonus"),
+			("benchmark_results/capture_score/h2h_cascade_mm.jsonl.gz", "capture_cascade"),
+			(
+				"benchmark_results/capture_score/h2h_unl_capturer_rep_mm.jsonl.gz",
+				"capture_to_capturer",
+			),
+			("benchmark_results/capture_score/h2h_unl_mark_a_mm.jsonl.gz", "removed"),
+			("benchmark_results/capture_score/h2h_unl_mark_adiscard_mm.jsonl.gz", "removed"),
+		] {
+			let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+			if !path.exists() {
+				continue;
+			}
+			let logs = decode_jsonl_gz(&std::fs::read(&path).unwrap()).expect("decode gzip jsonl");
+			let err = logs[0].rules.to_rules().unwrap_err();
+			assert!(err.contains(needle), "{rel}: {err}");
+		}
+	}
+
+	#[test]
+	fn capture_b_preset_round_trips_through_the_log() {
+		let r = RuleSet::capture_b();
+		let back = RulesLog::from_rules(r).to_rules().unwrap();
+		assert_eq!(back, r);
+	}
+
+	#[test]
+	fn mark_routing_rules_round_trip_through_the_log() {
+		let mut r = RuleSet::default();
+		let json = serde_json::to_string(&RulesLog::from_rules(r)).unwrap();
+		assert!(!json.contains("mark_capture_routing"), "{json}");
+		assert!(!json.contains("repetition_ends"), "{json}");
+		r.mark_capture_routing = crate::game::MarkCaptureRouting::B;
+		r.repetition_ends = true;
+		let back = RulesLog::from_rules(r).to_rules().unwrap();
+		assert_eq!(back.mark_capture_routing, crate::game::MarkCaptureRouting::B);
+		assert!(back.repetition_ends);
+	}
+
+	#[test]
+	fn no_immediate_return_round_trips_through_the_log() {
+		let mut r = RuleSet::default();
+		let json = serde_json::to_string(&RulesLog::from_rules(r)).unwrap();
+		assert!(!json.contains("no_immediate_return"), "{json}");
+		r.no_immediate_return = true;
+		assert!(RulesLog::from_rules(r).to_rules().unwrap().no_immediate_return);
 	}
 
 	#[test]

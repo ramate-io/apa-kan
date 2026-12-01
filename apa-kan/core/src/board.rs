@@ -7,8 +7,87 @@
 //! each generating circle.
 
 use std::f64::consts::PI;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
 
 pub type NodeId = u8;
+
+/// The default board file, embedded so every build plays the same board.
+pub const DEFAULT_BOARD_TOML: &str = include_str!("../boards/rosette-8.toml");
+
+/// A board description: geometry plus spawn zones. Parse one with
+/// [`BoardSpec::from_toml_str`] and build it with [`Board::from_spec`].
+/// See `boards/rosette-8.toml` for the annotated default.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardSpec {
+	pub name: String,
+	pub geometry: GeometrySpec,
+	pub spawns: SpawnSpec,
+}
+
+/// How the node graph is generated.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GeometrySpec {
+	/// `circles` equal circles through the origin, centers on a circle of
+	/// the same `radius`, the first at `offset_deg`.
+	Rosette { circles: u8, radius: f64, offset_deg: f64 },
+	/// Arbitrary generating circles.
+	Circles {
+		circles: Vec<CircleEntry>,
+		#[serde(default = "default_tolerance")]
+		tolerance: f64,
+	},
+}
+
+fn default_tolerance() -> f64 {
+	1e-8
+}
+
+/// One `[[geometry.circles]]` entry.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CircleEntry {
+	pub center: [f64; 2],
+	pub radius: f64,
+}
+
+/// Spawn zones, as node ids in the board's canonical order.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnSpec {
+	/// Every spawn node: ADD targets when team spawn is off.
+	pub open: Vec<NodeId>,
+	/// P1's team spawn zone: its only ADD targets under team spawn.
+	#[serde(default)]
+	pub p1: Vec<NodeId>,
+	/// P2's team spawn zone.
+	#[serde(default)]
+	pub p2: Vec<NodeId>,
+}
+
+impl BoardSpec {
+	pub fn from_toml_str(text: &str) -> Result<Self, String> {
+		toml::from_str(text).map_err(|e| format!("board spec: {e}"))
+	}
+
+	pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
+		let text = std::fs::read_to_string(path)
+			.map_err(|e| format!("board spec {}: {e}", path.display()))?;
+		Self::from_toml_str(&text)
+	}
+
+	/// The embedded default (`boards/rosette-8.toml`).
+	pub fn default_rosette() -> &'static BoardSpec {
+		static SPEC: OnceLock<BoardSpec> = OnceLock::new();
+		SPEC.get_or_init(|| {
+			#[allow(clippy::expect_used)]
+			BoardSpec::from_toml_str(DEFAULT_BOARD_TOML).expect("embedded default board parses")
+		})
+	}
+}
 
 /// One generating circle of a board.
 #[derive(Clone, Debug)]
@@ -58,7 +137,10 @@ pub struct Board {
 	arcs: Vec<ArcEdge>,
 	circles: Vec<CircleSpec>,
 	circle_cycles: Vec<Vec<NodeId>>,
+	/// Open spawns: ADD targets when team spawn is off.
 	spawns: Vec<NodeId>,
+	/// Per-team spawn zones (`[P1, P2]`): ADD targets under team spawn.
+	team_spawns: [Vec<NodeId>; 2],
 	center: NodeId,
 	construction_radius: f64,
 }
@@ -67,19 +149,90 @@ impl Board {
 	/// Eight equal circles through the origin, centers at radius `radius` and
 	/// angles `offset + k * 45°`. The default offset places an outer petal tip
 	/// on the +Y axis so the layout matches the reference drawing.
+	///
+	/// Built from the embedded `boards/rosette-8.toml` ([`DEFAULT_BOARD_TOML`]).
 	pub fn rosette_8() -> Self {
-		Self::rosette_8_with(1.0, 67.5_f64.to_radians())
+		static BOARD: OnceLock<Board> = OnceLock::new();
+		BOARD
+			.get_or_init(|| {
+				#[allow(clippy::expect_used)]
+				Board::from_spec(BoardSpec::default_rosette()).expect("default board is valid")
+			})
+			.clone()
 	}
 
+	/// Rosette geometry only; spawns come from the ring heuristic and team
+	/// zones are empty. Prefer [`Board::from_spec`].
 	pub fn rosette_8_with(radius: f64, offset: f64) -> Self {
+		Self::rosette_n("rosette-8", 8, radius, offset)
+	}
+
+	fn rosette_n(name: &str, n: u8, radius: f64, offset: f64) -> Self {
 		assert!(radius > 0.0, "rosette radius must be positive");
-		let mut circles = Vec::with_capacity(8);
-		for k in 0..8 {
-			let theta = offset + (k as f64) * (PI / 4.0);
+		let n = n.max(2);
+		let mut circles = Vec::with_capacity(n as usize);
+		for k in 0..n {
+			let theta = offset + (k as f64) * (2.0 * PI / f64::from(n));
 			circles
 				.push(CircleSpec { center: [radius * theta.cos(), radius * theta.sin()], radius });
 		}
-		Self::from_circles("rosette-8", &circles, radius * 1e-8_f64.max(1e-12))
+		Self::from_circles(name, &circles, radius * 1e-8_f64.max(1e-12))
+	}
+
+	/// Build a board from a [`BoardSpec`], validating the spawn zones.
+	pub fn from_spec(spec: &BoardSpec) -> Result<Self, String> {
+		let board = match &spec.geometry {
+			GeometrySpec::Rosette { circles, radius, offset_deg } => {
+				if *radius <= 0.0 {
+					return Err("board spec: rosette radius must be positive".into());
+				}
+				if *circles < 2 {
+					return Err("board spec: rosette needs at least 2 circles".into());
+				}
+				Self::rosette_n(&spec.name, *circles, *radius, offset_deg.to_radians())
+			}
+			GeometrySpec::Circles { circles, tolerance } => {
+				if circles.is_empty() {
+					return Err("board spec: geometry.circles is empty".into());
+				}
+				let circles: Vec<CircleSpec> = circles
+					.iter()
+					.map(|c| CircleSpec { center: c.center, radius: c.radius })
+					.collect();
+				Self::from_circles(&spec.name, &circles, *tolerance)
+			}
+		};
+		let n = board.node_count();
+		let check = |label: &str, ids: &[NodeId]| -> Result<(), String> {
+			for (i, &id) in ids.iter().enumerate() {
+				if usize::from(id) >= n {
+					return Err(format!(
+						"board spec: spawns.{label} node {id} out of range (board has {n} nodes)"
+					));
+				}
+				if ids[..i].contains(&id) {
+					return Err(format!("board spec: spawns.{label} lists node {id} twice"));
+				}
+			}
+			Ok(())
+		};
+		check("open", &spec.spawns.open)?;
+		check("p1", &spec.spawns.p1)?;
+		check("p2", &spec.spawns.p2)?;
+		if let Some(id) = spec.spawns.p1.iter().find(|id| spec.spawns.p2.contains(id)) {
+			return Err(format!("board spec: node {id} is in both spawns.p1 and spawns.p2"));
+		}
+		Ok(board
+			.with_spawns(spec.spawns.open.clone())
+			.with_team_spawns([spec.spawns.p1.clone(), spec.spawns.p2.clone()]))
+	}
+
+	pub fn from_toml_str(text: &str) -> Result<Self, String> {
+		Self::from_spec(&BoardSpec::from_toml_str(text)?)
+	}
+
+	pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
+		Self::from_spec(&BoardSpec::from_file(path)?)
 	}
 
 	/// Build a board from generating circles. Nodes are all pairwise
@@ -181,6 +334,7 @@ impl Board {
 			circles: circles.to_vec(),
 			circle_cycles,
 			spawns,
+			team_spawns: [Vec::new(), Vec::new()],
 			center: 0,
 			construction_radius,
 		}
@@ -189,6 +343,59 @@ impl Board {
 	pub fn with_spawns(mut self, spawns: Vec<NodeId>) -> Self {
 		self.spawns = spawns;
 		self
+	}
+
+	pub fn with_team_spawns(mut self, teams: [Vec<NodeId>; 2]) -> Self {
+		self.team_spawns = teams;
+		self
+	}
+
+	/// Team spawn zone for player index `team` (0 = P1, 1 = P2), from the
+	/// board spec's `spawns.p1` / `spawns.p2`. On the default rosette these
+	/// are the diamonds P1 = {5, 6, 7, 8} (top), P2 = {17, 18, 19, 20}.
+	pub fn team_spawns(&self, team: usize) -> &[NodeId] {
+		&self.team_spawns[team.min(1)]
+	}
+
+	/// Team (0 = P1, 1 = P2) whose spawn zone contains `id`, if any.
+	pub fn team_spawn_owner(&self, id: NodeId) -> Option<usize> {
+		(0..2).find(|&t| self.team_spawns[t].contains(&id))
+	}
+
+	/// Authoring helper: on a rosette-like board, the two opposite diamonds
+	/// (inner node with max / min y, its open-spawn neighbors, and the
+	/// non-inner node adjacent to both). Not used by the rules; board files
+	/// list team zones explicitly.
+	pub fn suggest_team_diamonds(&self) -> [Vec<NodeId>; 2] {
+		team_diamonds(&self.positions, &self.neighbors, &self.spawns)
+	}
+
+	/// One line per node: id, position, radius, neighbors, spawn role.
+	/// For authoring board files (`apa-kan-bench --print-board`).
+	pub fn describe(&self) -> String {
+		let mut out = format!("board {} ({} nodes)\n", self.name, self.node_count());
+		for id in 0..self.node_count() as NodeId {
+			let p = self.position(id);
+			let mut role = Vec::new();
+			if id == self.center {
+				role.push("center".to_string());
+			}
+			if self.is_spawn(id) {
+				role.push("open-spawn".to_string());
+			}
+			if let Some(t) = self.team_spawn_owner(id) {
+				role.push(format!("p{}-spawn", t + 1));
+			}
+			out.push_str(&format!(
+				"{id:>3}  x={:>7.3} y={:>7.3} r={:.3}  nbrs={:?}  {}\n",
+				p[0],
+				p[1],
+				self.radius_of(id),
+				self.neighbors(id),
+				role.join(",")
+			));
+		}
+		out
 	}
 
 	pub fn name(&self) -> &str {
@@ -392,6 +599,43 @@ fn circle_circle_intersections(a: &CircleSpec, b: &CircleSpec, tolerance: f64) -
 	vec![[px - h * dy / d, py + h * dx / d], [px + h * dy / d, py - h * dx / d]]
 }
 
+/// Two opposite diamonds: inner node (max / min y) + its spawn neighbors +
+/// the non-inner node adjacent to both spawns. Empty when the geometry has
+/// no such shape.
+fn team_diamonds(
+	positions: &[[f64; 2]],
+	neighbors: &[Vec<NodeId>],
+	spawns: &[NodeId],
+) -> [Vec<NodeId>; 2] {
+	let inner: Vec<NodeId> = neighbors.first().cloned().unwrap_or_default();
+	let build = |sign: f64| -> Vec<NodeId> {
+		let Some(&apex) = inner.iter().max_by(|&&a, &&b| {
+			(sign * positions[a as usize][1])
+				.partial_cmp(&(sign * positions[b as usize][1]))
+				.unwrap_or(std::cmp::Ordering::Equal)
+		}) else {
+			return Vec::new();
+		};
+		let sp: Vec<NodeId> = neighbors[apex as usize]
+			.iter()
+			.copied()
+			.filter(|n| spawns.contains(n))
+			.collect();
+		let mut out = vec![apex];
+		out.extend(&sp);
+		if sp.len() == 2 {
+			if let Some(&top) = neighbors[sp[0] as usize].iter().find(|&&n| {
+				n != apex && !inner.contains(&n) && neighbors[sp[1] as usize].contains(&n)
+			}) {
+				out.push(top);
+			}
+		}
+		out.sort_unstable();
+		out
+	};
+	[build(1.0), build(-1.0)]
+}
+
 fn push_dedup(points: &mut Vec<[f64; 2]>, p: [f64; 2], tolerance: f64) {
 	if points.iter().any(|q| dist(*q, p) <= tolerance) {
 		return;
@@ -453,6 +697,66 @@ mod tests {
 
 	fn board() -> Board {
 		Board::rosette_8()
+	}
+
+	#[test]
+	fn default_spec_matches_the_old_geometric_derivation() {
+		let b = board();
+		let derived = Board::rosette_8_with(1.0, 67.5_f64.to_radians());
+		assert_eq!(b.positions(), derived.positions());
+		assert_eq!(b.spawns(), derived.spawns(), "open spawns, same order");
+		assert_eq!(b.spawns(), &[2, 5, 8, 11, 14, 17, 20, 23]);
+		assert_eq!(b.suggest_team_diamonds(), [vec![5, 6, 7, 8], vec![17, 18, 19, 20]]);
+		assert_eq!(b.team_spawns(0), &[5, 6, 7, 8]);
+		assert_eq!(b.team_spawns(1), &[17, 18, 19, 20]);
+		assert_eq!(b.name(), "rosette-8");
+		assert_eq!(b.team_spawn_owner(7), Some(0));
+		assert_eq!(b.team_spawn_owner(19), Some(1));
+		assert_eq!(b.team_spawn_owner(0), None);
+	}
+
+	#[test]
+	fn board_spec_rejects_bad_spawns() {
+		let bad = |from: &str, to: &str| {
+			let text = DEFAULT_BOARD_TOML.replace(from, to);
+			assert_ne!(text, DEFAULT_BOARD_TOML, "replace {from}");
+			Board::from_toml_str(&text).unwrap_err()
+		};
+		assert!(bad("p1 = [5, 6, 7, 8]", "p1 = [5, 6, 7, 99]").contains("out of range"));
+		assert!(bad("p1 = [5, 6, 7, 8]", "p1 = [5, 5]").contains("twice"));
+		assert!(bad("p1 = [5, 6, 7, 8]", "p1 = [17]").contains("both"));
+		assert!(bad("kind = \"rosette\"", "kind = \"hexagon\"").contains("board spec"));
+		assert!(bad("name = ", "colour = \"x\"\nname = ").contains("board spec"));
+	}
+
+	#[test]
+	fn board_spec_supports_explicit_circles() {
+		let text = r#"
+			name = "two-circles"
+			[geometry]
+			kind = "circles"
+			circles = [ { center = [-0.5, 0.0], radius = 1.0 }, { center = [0.5, 0.0], radius = 1.0 } ]
+			[spawns]
+			open = [1, 2]
+			p1 = [1]
+			p2 = [2]
+		"#;
+		let b = Board::from_toml_str(text).unwrap();
+		assert_eq!(b.name(), "two-circles");
+		assert_eq!(b.node_count(), 3, "origin + two intersections");
+		assert_eq!(b.team_spawns(0), &[1]);
+		assert_eq!(b.team_spawns(1), &[2]);
+		assert!(b.describe().contains("p1-spawn"));
+	}
+
+	#[test]
+	fn describe_lists_every_node_with_its_spawn_role() {
+		let d = board().describe();
+		assert_eq!(d.lines().count(), 26);
+		assert!(d.lines().any(|l| l.trim_start().starts_with("7 ") && l.ends_with("p1-spawn")));
+		assert!(d
+			.lines()
+			.any(|l| l.trim_start().starts_with("17 ") && l.ends_with("open-spawn,p2-spawn")));
 	}
 
 	#[test]
