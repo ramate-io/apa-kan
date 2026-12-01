@@ -246,31 +246,27 @@ Extra columns (lockouts before ply 40/60; own-only = ADDs where the added tile a
 
 **Decision (Liam, t296): all three are locked in as the default.** `--ruleset capture-d` (aliases `capture`, `capture-score`) = capture-c + strict ADD + shared graveyard + 2-ply no-return, and it reproduces `cc_all` game for game (`smoke_cd`). `--ruleset capture-c` stays available as the previous default.
 
-## Near-side diamonds (`cd_near`, PR #116)
+## Near-side diamonds: the capture-d reference on current code (PR #116)
 
 Each team now spawns on its own side (P1 `[17,18,19,20]`, P2 `[5,6,7,8]`).
-`h2h_cd_near_mm`: capture-d, minimax vs minimax, 150 games, seed 300,
-release, `--no-default-features`. Logs replay (`committed_team_spawn_replays`).
+Moving the diamonds this way is a symmetric seat swap, so the game is the same.
+`h2h_cd_near_mm` and `h2h_cd_near_perm_mm` are the capture-d reference on
+current main code: minimax vs minimax, 150 games each, seed 300, release,
+`--no-default-features`. Their logs replay in `committed_team_spawn_replays`.
 
-| | cc_all (far, older code) | cd_near (near, current main) |
+| | cd_near | cd_near_perm |
 |---|---|---|
-| P1 W-D-L | 73-7-70 | 70-5-75 |
-| ends: score / lockout / turn limit / elim | 104 / 33 / 11 / 2 | 108 / 21 / 21 / 0 |
-| median turns (mean) | 91 | 111 (115.6) |
-| opponent captures / game | 6.96 | 6.96 |
-| own-tile captures / game | 9.47 | 11.42 |
-| swaps / game | 18.8 | 21.8 |
-| first opponent capture, median turn | 8 | 11 |
-| opponent captures on the victim's diamond | 45% | 39% |
-| ADDs that capture own tiles | 11% | 11% |
+| P1 W-D-L | 70-5-75 | 78-3-69 |
+| ends: score / lockout / turn limit | 108 / 21 / 21 | 131 / 12 / 7 |
+| median turns (mean) | 111 (115.6) | 63 (72.9) |
+| opponent captures / game | 6.96 | 7.15 |
+| own-tile captures / game | 11.42 | 12.44 |
+| swaps / game | 21.8 | 6.7 |
 
-**Caveat:** these are not a clean A/B. cc_all was generated before main's
-core split and deck changes: both runs use deck seed 300 but no setup matches
-(tile ids, characters and ring draws differ), so deck generation moved too.
-The same-binary control is `cd_far` / `cd_far_perm` (`--team-spawn-far on`),
-queued after `cd_near_perm`.
+The older `cc_all` / `cc_all_perm` cells (73-7-70 and 72-2-76; median 91 and
+60 turns) predate main's deck-generation changes. With the same seed they deal
+different decks, so their numbers are not directly comparable to these.
 
-Qualitative read: seat balance stays even. With home-side diamonds, contact
-comes about three turns later and games run about 20 turns longer. More games
-reach the turn limit (21 vs 11) and fewer end in a lockout (21 vs 33). The
-capture rate is unchanged, and captures still cluster on the victim's diamond.
+Qualitative read: seat balance is even on both deck kinds. Captures cluster
+on the victim's diamond. Permuted (similar-color) decks still produce more
+own-tile captures and much shorter games that are decided on score.
