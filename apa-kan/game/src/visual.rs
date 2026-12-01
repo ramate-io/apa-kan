@@ -175,6 +175,8 @@ pub const GRAVEYARD_TITLE_PX: f32 = 34.0;
 pub const GRAVEYARD_PAD_PX: f32 = 8.0;
 /// Vertical gap between stacked graveyard sections.
 pub const GRAVEYARD_SECTION_GAP_PX: f32 = 8.0;
+/// Height of the lower-left history bar (back / position / forward).
+pub const HISTORY_BAR_PX: f32 = 30.0;
 /// Corner radius of the graveyard panel.
 pub const GRAVEYARD_CORNER_PX: f32 = 10.0;
 /// Footer strip for the "click to RECOVER" hint inside a section.
@@ -235,6 +237,8 @@ pub const GRAVEYARD_FRAME_RGB: [f32; 3] = [0.40, 0.43, 0.52];
 pub const GRAVEYARD_TITLE_RGB: [f32; 3] = [0.93, 0.94, 0.96];
 pub const GRAVEYARD_BADGE_RGB: [f32; 3] = [0.55, 0.36, 0.40];
 pub const GRAVEYARD_EMPTY_RGB: [f32; 3] = [0.52, 0.55, 0.62];
+/// History bar fill while a past position is shown.
+pub const HISTORY_ACTIVE_RGB: [f32; 3] = [0.30, 0.24, 0.12];
 /// Captured tiles lighting up on the board before removal.
 pub const CAPTURE_LIGHT_RGB: [f32; 3] = [1.00, 0.36, 0.30];
 pub const CAPTURE_LIGHT_CORE_RGB: [f32; 3] = [1.00, 0.86, 0.80];
@@ -290,6 +294,9 @@ pub struct CaptureLight {
 	pub cause_from: Option<NodeId>,
 	/// Tag drawn by the cause, e.g. "P2 ADD".
 	pub cause_label: String,
+	/// MOVE route (arc indices in travel order, [`Game::move_path`]),
+	/// traced from `cause_from` to the landing node.
+	pub route: Vec<usize>,
 }
 
 impl CaptureLight {
@@ -311,11 +318,165 @@ impl CaptureLight {
 			cause,
 			cause_from,
 			cause_label: format!("{} {verb}", outcome.player.label()).trim().to_string(),
+			route: Vec::new(),
 		})
+	}
+
+	pub fn with_route(mut self, route: Vec<usize>) -> Self {
+		self.route = route;
+		self
 	}
 
 	pub fn removed_at(&self, node: NodeId) -> Option<Tile> {
 		self.removed.iter().find(|(n, _)| *n == node).map(|(_, t)| *t)
+	}
+}
+
+/// Board-space polyline along `route` (arc indices) starting at `from`:
+/// each arc is sampled in travel direction, so the trace follows the
+/// rosette's circles rather than cutting straight across.
+pub fn route_polyline(board: &Board, from: NodeId, route: &[usize]) -> Vec<[f64; 2]> {
+	let mut pts = vec![board.position(from)];
+	let mut at = from;
+	for &i in route {
+		let Some(arc) = board.arcs().get(i) else {
+			break;
+		};
+		let mut seg = arc.sample(24);
+		if arc.from == at {
+			at = arc.to;
+		} else {
+			seg.reverse();
+			at = arc.from;
+		}
+		pts.extend(seg.into_iter().skip(1));
+	}
+	pts
+}
+
+/// Filled triangle arrow inside a history button rect (world coords).
+pub fn history_arrow(rect: [f32; 4], forward: bool) -> Vec<[f32; 2]> {
+	let cx = 0.5 * (rect[0] + rect[2]);
+	let cy = 0.5 * (rect[1] + rect[3]);
+	let h = 0.28 * (rect[3] - rect[1]);
+	let w = 0.8 * h;
+	if forward {
+		vec![[cx - w, cy - h], [cx + w, cy], [cx - w, cy + h]]
+	} else {
+		vec![[cx + w, cy + h], [cx - w, cy], [cx + w, cy - h]]
+	}
+}
+
+/// One step of the client's position history.
+#[derive(Clone, Debug)]
+pub struct HistoryEntry {
+	pub game: Game,
+	/// What the step shows, e.g. "after P1 MOVE 19->4 (before captures)".
+	pub label: String,
+	/// Half position: the action is placed, captures not yet evaluated.
+	pub half: bool,
+	/// On a half position: the tiles about to be captured and the cause.
+	pub pending: Option<CaptureLight>,
+}
+
+/// Read-only position history: full positions after every action plus
+/// half positions (before captures) for actions that captured. The last
+/// entry is always the live position; `view == None` means live.
+#[derive(Clone, Debug, Default)]
+pub struct History {
+	pub entries: Vec<HistoryEntry>,
+	pub view: Option<usize>,
+}
+
+impl History {
+	pub fn start(game: &Game) -> Self {
+		Self {
+			entries: vec![HistoryEntry {
+				game: game.clone(),
+				label: "start".into(),
+				half: false,
+				pending: None,
+			}],
+			view: None,
+		}
+	}
+
+	/// Record one applied action: `half` is the pre-capture position (kept
+	/// only when the action captured), `after` the resolved one.
+	pub fn record(&mut self, desc: &str, half: Option<(Game, CaptureLight)>, after: &Game) {
+		if let Some((g, light)) = half {
+			self.entries.push(HistoryEntry {
+				game: g,
+				label: format!("{desc} (before captures)"),
+				half: true,
+				pending: Some(light),
+			});
+		}
+		self.entries.push(HistoryEntry {
+			game: after.clone(),
+			label: format!("after {desc}"),
+			half: false,
+			pending: None,
+		});
+	}
+
+	pub fn is_live(&self) -> bool {
+		self.view.is_none()
+	}
+
+	pub fn viewed(&self) -> Option<&HistoryEntry> {
+		self.view.and_then(|i| self.entries.get(i))
+	}
+
+	/// Step back one entry (from live: the entry before the live one).
+	pub fn back(&mut self) {
+		let last = self.entries.len().saturating_sub(1);
+		self.view = match self.view {
+			None if last > 0 => Some(last - 1),
+			None => None,
+			Some(i) => Some(i.saturating_sub(1)),
+		};
+	}
+
+	/// Step forward; reaching the last entry returns to live.
+	pub fn forward(&mut self) {
+		let last = self.entries.len().saturating_sub(1);
+		self.view = match self.view {
+			Some(i) if i + 1 < last => Some(i + 1),
+			_ => None,
+		};
+	}
+
+	pub fn go_live(&mut self) {
+		self.view = None;
+	}
+
+	/// Bar label: "LIVE" or "i/n" (1-based over the non-live entries),
+	/// with a trailing "*" on a half position.
+	pub fn bar_label(&self) -> String {
+		match self.viewed() {
+			None => "LIVE".into(),
+			Some(e) => format!(
+				"{}/{}{}",
+				self.view.unwrap_or(0) + 1,
+				self.entries.len().saturating_sub(1),
+				if e.half { "*" } else { "" }
+			),
+		}
+	}
+}
+
+/// Short action text for history labels.
+pub fn action_desc(player: Player, action: Action) -> String {
+	let p = player.label();
+	match action {
+		Action::Add { node, .. } => format!("{p} ADD {node}"),
+		Action::Move { from, to } => format!("{p} MOVE {from}->{to}"),
+		Action::Swap { from, to } => format!("{p} SWAP {from}<->{to}"),
+		Action::Convert { node } => format!("{p} CONVERT {node}"),
+		Action::Claim { node } => format!("{p} CLAIM {node}"),
+		Action::Recover => format!("{p} RECOVER"),
+		Action::Pass => format!("{p} PASS"),
 	}
 }
 
@@ -2098,7 +2259,35 @@ impl ViewLayout {
 	}
 
 	pub fn graveyard_bottom(&self) -> f32 {
-		self.p1_bench_y + self.budget_stack_reach() + self.bench_tile_radius + BOARD_GAP_PX
+		self.history_bar_rect()[3] + BOARD_GAP_PX
+	}
+
+	/// History bar `[left, bottom, right, top]`: lower-left, in the gutter
+	/// column, just above P1's budget pile (and below the graveyard).
+	pub fn history_bar_rect(&self) -> [f32; 4] {
+		let bot =
+			self.p1_bench_y + self.budget_stack_reach() + self.bench_tile_radius + BOARD_GAP_PX;
+		[self.gy_left, bot, self.gy_right, bot + HISTORY_BAR_PX]
+	}
+
+	/// Back ("<") button rect at the bar's left end.
+	pub fn history_back_rect(&self) -> [f32; 4] {
+		let r = self.history_bar_rect();
+		let w = (r[3] - r[1]).min(0.4 * (r[2] - r[0]));
+		[r[0], r[1], r[0] + w, r[3]]
+	}
+
+	/// Forward (">") button rect at the bar's right end.
+	pub fn history_fwd_rect(&self) -> [f32; 4] {
+		let r = self.history_bar_rect();
+		let w = (r[3] - r[1]).min(0.4 * (r[2] - r[0]));
+		[r[2] - w, r[1], r[2], r[3]]
+	}
+
+	/// Center of the "LIVE" / "12/40" label between the buttons.
+	pub fn history_label_pos(&self) -> [f32; 2] {
+		let r = self.history_bar_rect();
+		[0.5 * (r[0] + r[2]), 0.5 * (r[1] + r[3])]
 	}
 
 	/// World-space rect `[left, bottom, right, top]` of section `section` of
@@ -2296,30 +2485,6 @@ impl ViewLayout {
 		} else {
 			base
 		}
-	}
-
-	/// Mini-tile radius for the last-move capture freeze-frame.
-	pub fn capture_flash_radius(&self) -> f32 {
-		(self.bench_tile_radius * 0.55).max(9.0)
-	}
-
-	/// Column of freeze-frame tiles in the right gutter (the left side is
-	/// the graveyard panel), between the benches.
-	pub fn capture_flash_pos(&self, index: usize, count: usize) -> [f32; 2] {
-		let r = self.capture_flash_radius();
-		let x = self.width / 2.0 - SIDE_MARGIN_PX - r;
-		let top = self.p2_bench_y - self.bench_tile_radius - BOARD_GAP_PX;
-		let bot = self.p1_bench_y + self.bench_tile_radius + BOARD_GAP_PX;
-		let mid = 0.5 * (top + bot);
-		let n = count.max(1) as f32;
-		let gap = (r * 0.28).max(3.0);
-		let mut step = 2.0 * r + gap;
-		let avail = (top - bot).abs();
-		if n > 1.0 && step * (n - 1.0) > (avail - 2.0 * r).max(step) {
-			step = ((avail - 2.0 * r) / (n - 1.0)).max(2.0 * r * 0.52);
-		}
-		let total = step * (n - 1.0);
-		[x, mid + total / 2.0 - index as f32 * step]
 	}
 
 	pub fn board_top(&self) -> f32 {
@@ -5643,28 +5808,6 @@ mod tests {
 	}
 
 	#[test]
-	fn capture_flash_column_sits_in_the_right_gutter() {
-		let layout = ViewLayout::from_window(1280.0, 800.0);
-		let n = 3usize;
-		for i in 0..n {
-			let p = layout.capture_flash_pos(i, n);
-			assert!(
-				p[1] < layout.p2_bench_bottom() && p[1] > layout.p1_bench_top(),
-				"flash[{i}] must sit between benches, p={p:?}"
-			);
-			assert!(
-				p[0] - layout.capture_flash_radius()
-					> layout.origin_x + layout.visual_radius() * 0.15,
-				"flash must stay in the right gutter, not on the board"
-			);
-			assert!(p[0] > layout.gy_right, "flash stays off the graveyard panel");
-		}
-		let a = layout.capture_flash_pos(0, n);
-		let b = layout.capture_flash_pos(1, n);
-		assert!(a[1] > b[1], "flash column reads top-to-bottom");
-	}
-
-	#[test]
 	fn node_marks_follow_team_spawn_and_the_board_spec() {
 		use crate::game::{Game, RuleSet};
 		let cd = Game::new(RuleSet::capture_d(), 300);
@@ -5751,10 +5894,10 @@ mod tests {
 							}
 						}
 					}
-					for i in 0..4 {
-						let f = disc(l.capture_flash_pos(i, 4), l.capture_flash_radius());
-						assert!(!overlap(rect, f), "{w}x{h}: panel overlaps flash {i}");
-					}
+					assert!(
+						!overlap(rect, l.history_bar_rect()),
+						"{w}x{h}: panel overlaps the history bar"
+					);
 					if sections == 2 && s == 1 {
 						let above = l.graveyard_section_rect(0, 2);
 						assert!(above[1] > rect[3], "{w}x{h}: sections touch");
@@ -5771,6 +5914,108 @@ mod tests {
 				}
 			}
 		}
+	}
+
+	/// Lower-left history bar: inside the window, clear of benches, piles,
+	/// board, graveyard and footer.
+	#[test]
+	fn history_bar_sits_lower_left_and_overlaps_nothing() {
+		let overlap =
+			|a: [f32; 4], b: [f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+		let disc = |c: [f32; 2], r: f32| [c[0] - r, c[1] - r, c[0] + r, c[1] + r];
+		for (w, h) in
+			[(1280.0, 900.0), (1024.0, 728.0), (1920.0, 1080.0), (800.0, 600.0), (390.0, 844.0)]
+		{
+			let l = ViewLayout::from_window(w, h);
+			let bar = l.history_bar_rect();
+			assert!(bar[0] >= -w / 2.0 && bar[1] >= l.help_world_top(), "{w}x{h}: {bar:?}");
+			assert!(bar[0] < 0.0 && bar[3] < l.origin_y, "{w}x{h}: bar is lower-left");
+			let board = [
+				l.origin_x - l.visual_radius(),
+				l.board_bottom(),
+				l.origin_x + l.visual_radius(),
+				l.board_top(),
+			];
+			assert!(!overlap(bar, board), "{w}x{h}: bar overlaps the board");
+			for p in [Player::One, Player::Two] {
+				for i in 0..l.n_deck_slots {
+					let b = disc(l.bench_pos(p, i, l.n_deck_slots), l.bench_tile_radius);
+					assert!(!overlap(bar, b), "{w}x{h}: bar overlaps {p:?} bench {i}");
+				}
+				for len in [1usize, 12, 30] {
+					for i in 0..len {
+						let t = disc(l.budget_stack_pos(p, i, len), l.bench_tile_radius);
+						assert!(!overlap(bar, t), "{w}x{h}: bar overlaps {p:?} token {i}/{len}");
+					}
+				}
+			}
+			let back = l.history_back_rect();
+			let fwd = l.history_fwd_rect();
+			assert!(back[2] < fwd[0], "{w}x{h}: buttons apart");
+			assert!(back[2] - back[0] >= 18.0, "{w}x{h}: clickable back button");
+		}
+	}
+
+	#[test]
+	fn history_steps_through_full_and_half_positions_and_back_to_live() {
+		use crate::game::{Action, Game, RuleSet};
+		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut h = History::start(&game);
+		assert_eq!(h.bar_label(), "LIVE");
+		h.back();
+		assert!(h.is_live(), "nothing to step back to yet");
+		let a = game.legal_actions()[0];
+		let half = game.half_position(a).unwrap();
+		game.apply(a).unwrap();
+		h.record("P1 ADD", Some((half, CaptureLight::default())), &game);
+		let a2 = game.legal_actions()[0];
+		game.apply(a2).unwrap();
+		h.record("P2 ADD", None, &game);
+		assert_eq!(h.entries.len(), 4, "start, half, full, full");
+		h.back();
+		assert_eq!(h.view, Some(2));
+		assert_eq!(h.bar_label(), "3/3");
+		h.back();
+		assert!(h.viewed().unwrap().half);
+		assert_eq!(h.bar_label(), "2/3*");
+		h.back();
+		h.back();
+		assert_eq!(h.view, Some(0), "clamps at the start");
+		h.forward();
+		h.forward();
+		h.forward();
+		assert!(h.is_live(), "forward past the last stored step resumes live");
+		let _ = Action::Pass;
+	}
+
+	#[test]
+	fn route_polyline_follows_the_arcs() {
+		use crate::game::{Action, Game, RuleSet};
+		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut traced = 0;
+		for _ in 0..40 {
+			if game.status().is_over() {
+				break;
+			}
+			if let Some(Action::Move { from, to }) =
+				game.legal_actions().into_iter().find(|a| matches!(a, Action::Move { .. }))
+			{
+				let route = game.move_path(from, to).unwrap();
+				let pts = route_polyline(game.board(), from, &route);
+				let d = |a: [f64; 2], b: [f64; 2]| {
+					((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+				};
+				assert!(d(pts[0], game.board().position(from)) < 1e-6);
+				assert!(d(*pts.last().unwrap(), game.board().position(to)) < 1e-6, "ends on {to}");
+				for w in pts.windows(2) {
+					assert!(d(w[0], w[1]) < 0.2, "continuous trace");
+				}
+				traced += 1;
+			}
+			let a = game.legal_actions()[0];
+			game.apply(a).unwrap();
+		}
+		assert!(traced > 0);
 	}
 
 	#[test]

@@ -72,7 +72,7 @@ pub fn write_png_view_preview(
 	draw_marks(&mut img, game, &layout, selected);
 	draw_graveyard_panel(&mut img, game, &layout);
 	draw_benches(&mut img, game, &layout, flash);
-	draw_flash(&mut img, &layout, flash);
+	draw_history_bar(&mut img, &layout);
 	draw_hud(&mut img, game, &layout, caption);
 	img.save(path.as_ref()).map_err(|e| e.to_string())
 }
@@ -682,20 +682,40 @@ fn draw_benches(
 	}
 }
 
-fn draw_flash(img: &mut RgbaImage, layout: &ViewLayout, flash: Option<&CaptureFlash>) {
-	let Some(flash) = flash else {
-		return;
+/// Lower-left history bar, as the desktop client draws it at the live
+/// position (PNG snapshots are always live).
+fn draw_history_bar(img: &mut RgbaImage, layout: &ViewLayout) {
+	let to_img = |pts: Vec<[f32; 2]>| -> Vec<[f32; 2]> {
+		pts.into_iter().map(|p| layout.world_to_image(p)).collect()
 	};
-	if flash.is_empty() {
-		return;
+	let bar = layout.history_bar_rect();
+	fill_polygon(
+		img,
+		&to_img(visual::rounded_rect_points(bar, 8.0)),
+		rgb_of(visual::GRAVEYARD_FILL_RGB),
+	);
+	for (rect, fwd) in [(layout.history_back_rect(), false), (layout.history_fwd_rect(), true)] {
+		fill_polygon(
+			img,
+			&to_img(visual::rounded_rect_points(rect, 8.0)),
+			rgb_of(visual::GRAVEYARD_HEADER_RGB),
+		);
+		fill_polygon(
+			img,
+			&to_img(visual::history_arrow(rect, fwd)),
+			rgb_of(visual::GRAVEYARD_EMPTY_RGB),
+		);
 	}
-	let n = flash.tiles.len();
-	let r = f64::from(layout.capture_flash_radius());
-	for (i, tile) in flash.tiles.iter().enumerate() {
-		let p = layout.capture_flash_pos(i, n);
-		let q = layout.world_to_image(p);
-		draw_tile(img, (f64::from(q[0]), f64::from(q[1])), r, *tile);
-	}
+	let lp = layout.world_to_image(layout.history_label_pos());
+	let label = "LIVE";
+	let w = label.len() as f32 * 12.0 - 2.0;
+	draw_text(
+		img,
+		(lp[0] - w / 2.0).max(0.0) as u32,
+		(lp[1] - 7.0).max(0.0) as u32,
+		label,
+		rgb_of(visual::GRAVEYARD_EMPTY_RGB),
+	);
 }
 
 fn draw_capture_glow(img: &mut RgbaImage, c: (f64, f64), r: f64) {
@@ -1828,7 +1848,7 @@ mod tests {
 	}
 
 	#[test]
-	fn last_capture_flash_paints_in_the_right_gutter() {
+	fn last_capture_glows_on_the_landing_without_a_freeze_column() {
 		use crate::game::CaptureDest;
 		use crate::visual::{self, ViewLayout};
 		let (game, flash) = visual::demo_midgame_capture_flash(CaptureDest::Tokens);
@@ -1840,14 +1860,16 @@ mod tests {
 		let img = image::open(&path).unwrap().to_rgba8();
 		let layout =
 			ViewLayout::from_window_with_deck(w as f32, h as f32, game.rules().bag_size as usize);
-		let p = layout.world_to_image(layout.capture_flash_pos(0, flash.tiles.len()));
-		let px = img.get_pixel(p[0] as u32, p[1] as u32);
+		// The right-gutter freeze-frame column is gone (t302u): the gutter
+		// stays background; the landing glow below still marks the capture.
+		let gx = (w as f32 - visual::SIDE_MARGIN_PX - 14.0) as u32;
+		let px = img.get_pixel(gx, h / 2);
 		let bg = visual::rgb8(visual::BG_RGB);
 		assert!(
-			!channel_near(px[0], bg[0], 12)
-				|| !channel_near(px[1], bg[1], 12)
-				|| !channel_near(px[2], bg[2], 12),
-			"freeze-frame tile should not be the background, got {px:?}"
+			channel_near(px[0], bg[0], 12)
+				&& channel_near(px[1], bg[1], 12)
+				&& channel_near(px[2], bg[2], 12),
+			"no freeze-frame column in the right gutter, got {px:?}"
 		);
 		let glow = visual::rgb8(visual::CAPTURE_GLOW_RGB);
 		let tokens = game.budget_tokens(crate::game::Player::One);
