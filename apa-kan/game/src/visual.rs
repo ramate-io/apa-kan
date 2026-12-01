@@ -8,9 +8,9 @@ use std::f64::consts::PI;
 
 use crate::board::{ArcEdge, Board, NodeId};
 use crate::game::{
-	selected_braid_with, ActionOutcome, BraidScoring, BudgetToken, CaptureDest, CaptureMark,
-	ChannelKind, EdgeChannels, Emblem, Game, GameStatus, Player, RingType, RuleSet, Tile,
-	TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
+	selected_braid_with, Action, ActionOutcome, BraidScoring, BudgetToken, CaptureDest,
+	CaptureMark, ChannelKind, EdgeChannels, Emblem, Game, GameStatus, Objective, Player, RingType,
+	RuleSet, Tile, TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
 };
 
 /// Previous desktop tile radius was 22px at a fixed scale of 210 board-px.
@@ -169,15 +169,51 @@ pub const SIDE_MARGIN_PX: f32 = 16.0;
 pub const GRAVEYARD_PANEL_FRAC: f32 = 0.14;
 pub const GRAVEYARD_PANEL_MIN_PX: f32 = 56.0;
 pub const GRAVEYARD_PANEL_MAX_PX: f32 = 200.0;
-/// Title strip at the top of each graveyard section.
-pub const GRAVEYARD_TITLE_PX: f32 = 22.0;
+/// Header strip at the top of each graveyard section (label + count).
+pub const GRAVEYARD_TITLE_PX: f32 = 34.0;
+/// Inner padding of a graveyard section around its tile grid.
+pub const GRAVEYARD_PAD_PX: f32 = 8.0;
+/// Vertical gap between stacked graveyard sections.
+pub const GRAVEYARD_SECTION_GAP_PX: f32 = 8.0;
+/// Corner radius of the graveyard panel.
+pub const GRAVEYARD_CORNER_PX: f32 = 10.0;
+/// Footer strip for the "click to RECOVER" hint inside a section.
+pub const GRAVEYARD_HINT_PX: f32 = 22.0;
+/// Budget token pile: at most this many discs spread at the full step;
+/// longer piles compress so the pile never reaches past
+/// [`ViewLayout::budget_stack_reach`] (the graveyard panel starts beyond).
+pub const BUDGET_STACK_SPREAD_TOKENS: f32 = 10.0;
+/// How long captured tiles stay lit on the board before they disappear.
+pub const CAPTURE_LIGHT_SECS: f32 = 1.0;
 
 /// ASCII separator: the default Bevy font cannot draw U+00B7 (`·`), which
 /// showed up as tofu boxes between HUD items.
 pub const HUD_SEP: &str = " | ";
 
+/// Footer for the current rules. Short enough to fit one line on a desktop
+/// window (the old fixed text described the retired control game and ran
+/// off the right edge).
+pub fn help_text(rules: &RuleSet) -> String {
+	if rules.objective != Objective::CaptureScore {
+		return HELP_TEXT.to_string();
+	}
+	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
+	let mut s = format!(
+		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
+		rules.score_target
+	);
+	if rules.capture_mode.allows_claim() {
+		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
+	}
+	if rules.graveyard {
+		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
+	}
+	s
+}
+
+/// Control-game footer (ratchet race), kept for `--ruleset` control runs.
 pub const HELP_TEXT: &str =
-	"Opening is 2-2-1-1 (P1 twice, P2 twice, then singles). ADD a bench tile onto a spawn (costs 1 token). MOVE your tile. SWAP a 1-ring normal with an adjacent occupied tile (same pair cannot swap back next). CLAIM any overwhelmed tile for a token. After a ratchet the winner goes next: first reward may SWAP any piece with any occupied tile; after the second they may also FLIP an opponent's piece. Only exact braids score (1-slot +1); other matches still paint, score 0. Win: 5 of 9 ratcheting 4-3-2 with max board+usable (never rises), then lowest pieces if both <=1. No legal add/move/swap/claim/flip loses.";
+	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
 
 pub const SETUP_HELP_TEXT: &str =
 	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
@@ -192,9 +228,18 @@ pub const P1_SPAWN_RGB: [f32; 3] = [0.91, 0.89, 0.82];
 /// Team spawn zone tint for P2 (dark team): a slate that reads on the
 /// dark background where the P2 fill would vanish.
 pub const P2_SPAWN_RGB: [f32; 3] = [0.47, 0.54, 0.70];
-/// Graveyard panel frame and title.
-pub const GRAVEYARD_FRAME_RGB: [f32; 3] = [0.30, 0.32, 0.37];
-pub const GRAVEYARD_TITLE_RGB: [f32; 3] = [0.78, 0.80, 0.84];
+/// Graveyard panel: body fill, header strip, border, label, count badge.
+pub const GRAVEYARD_FILL_RGB: [f32; 3] = [0.13, 0.14, 0.18];
+pub const GRAVEYARD_HEADER_RGB: [f32; 3] = [0.20, 0.22, 0.28];
+pub const GRAVEYARD_FRAME_RGB: [f32; 3] = [0.40, 0.43, 0.52];
+pub const GRAVEYARD_TITLE_RGB: [f32; 3] = [0.93, 0.94, 0.96];
+pub const GRAVEYARD_BADGE_RGB: [f32; 3] = [0.55, 0.36, 0.40];
+pub const GRAVEYARD_EMPTY_RGB: [f32; 3] = [0.52, 0.55, 0.62];
+/// Captured tiles lighting up on the board before removal.
+pub const CAPTURE_LIGHT_RGB: [f32; 3] = [1.00, 0.36, 0.30];
+pub const CAPTURE_LIGHT_CORE_RGB: [f32; 3] = [1.00, 0.86, 0.80];
+/// The acting tile / move that caused the capture.
+pub const CAPTURE_CAUSE_RGB: [f32; 3] = [0.40, 0.90, 1.00];
 pub const NODE_RGB: [f32; 3] = [0.75, 0.75, 0.75];
 pub const CENTER_RGB: [f32; 3] = [0.85, 0.85, 0.85];
 pub const HIGHLIGHT_RGB: [f32; 3] = [0.95, 0.85, 0.25];
@@ -227,6 +272,87 @@ pub const TILE_MARK_TRI_EDGE_SAMPLES: u32 = 10;
 /// Unusable surplus or unfilled blanks: opaque owner-fill face, rim only.
 pub fn budget_slot_is_blank_face(token: &BudgetToken, index: usize, usable: usize) -> bool {
 	index >= usable || matches!(token, BudgetToken::Blank)
+}
+
+/// Desktop light-up of the last capture: the removed tiles stay drawn on
+/// their nodes, glowing, for [`CAPTURE_LIGHT_SECS`], with the acting
+/// tile / move that caused it outlined; then they disappear. Purely
+/// visual: the game has already removed them, and only the desktop client
+/// times it (headless play and benches never wait on it).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CaptureLight {
+	/// Removed tiles at the node they were removed from (pre-removal owner).
+	pub removed: Vec<(NodeId, Tile)>,
+	/// Nodes of the acting tile(s) after the action (ADD / MOVE landing,
+	/// both SWAP ends, CONVERT target).
+	pub cause: Vec<NodeId>,
+	/// MOVE origin, for the cause trail.
+	pub cause_from: Option<NodeId>,
+	/// Tag drawn by the cause, e.g. "P2 ADD".
+	pub cause_label: String,
+}
+
+impl CaptureLight {
+	/// `None` when the action removed nothing.
+	pub fn from_action(action: Action, outcome: &ActionOutcome) -> Option<Self> {
+		if outcome.removals.is_empty() {
+			return None;
+		}
+		let (cause, cause_from, verb) = match action {
+			Action::Add { node, .. } => (vec![node], None, "ADD"),
+			Action::Move { from, to } => (vec![to], Some(from), "MOVE"),
+			Action::Swap { from, to } => (vec![from, to], None, "SWAP"),
+			Action::Convert { node } => (vec![node], None, "CONVERT"),
+			Action::Claim { node } => (vec![node], None, "CLAIM"),
+			_ => (Vec::new(), None, ""),
+		};
+		Some(Self {
+			removed: outcome.removals.iter().map(|r| (r.node, r.tile)).collect(),
+			cause,
+			cause_from,
+			cause_label: format!("{} {verb}", outcome.player.label()).trim().to_string(),
+		})
+	}
+
+	pub fn removed_at(&self, node: NodeId) -> Option<Tile> {
+		self.removed.iter().find(|(n, _)| *n == node).map(|(_, t)| *t)
+	}
+}
+
+/// Glow strength in `[0, 1]` at `t` seconds into the light-up: a fast
+/// rise, two pulses, then a fade so the removal reads as the end of it.
+pub fn capture_light_strength(t: f32) -> f32 {
+	let d = CAPTURE_LIGHT_SECS;
+	if !(0.0..d).contains(&t) {
+		return 0.0;
+	}
+	let u = t / d;
+	let rise = (u / 0.12).min(1.0);
+	let fade = ((1.0 - u) / 0.25).min(1.0);
+	let pulse = 0.75 + 0.25 * (u * std::f32::consts::TAU * 2.0).cos();
+	(rise * fade * pulse).clamp(0.0, 1.0)
+}
+
+/// Closed rounded-rectangle outline (world coords, counter-clockwise,
+/// first point not repeated). `rect` is `[left, bottom, right, top]`.
+pub fn rounded_rect_points(rect: [f32; 4], radius: f32) -> Vec<[f32; 2]> {
+	let [l, b, r, t] = rect;
+	let rad = radius.min(0.5 * (r - l)).min(0.5 * (t - b)).max(0.0);
+	let segs = 6;
+	let corners = [
+		([r - rad, b + rad], -0.5f32),
+		([r - rad, t - rad], 0.0),
+		([l + rad, t - rad], 0.5),
+		([l + rad, b + rad], 1.0),
+	];
+	let mut out = Vec::with_capacity(4 * (segs + 1));
+	for (c, start) in corners {
+		for i in 0..=segs {
+			let a = (start + 0.5 * i as f32 / segs as f32) * std::f32::consts::PI;
+			out.push([c[0] + rad * a.cos(), c[1] + rad * a.sin()]);
+		}
+	}
+	out
 }
 
 /// Visual-only snapshot of captures from the last applied action. Not part of
@@ -1763,8 +1889,8 @@ pub enum NodeMark {
 pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark {
 	let board = game.board();
 	if game.rules().team_spawn {
-		if let Some(t) = board.team_spawn_owner(id) {
-			return NodeMark::TeamSpawn(if t == 0 { Player::One } else { Player::Two });
+		if let Some(p) = game.team_spawn_owner(id) {
+			return NodeMark::TeamSpawn(p);
 		}
 	} else if board.is_spawn(id) {
 		return NodeMark::OpenSpawn;
@@ -1780,8 +1906,22 @@ pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark
 /// first (RECOVER takes index 0).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraveyardSection {
+	/// Header label without the count (the count is drawn as a badge).
 	pub title: String,
 	pub tiles: Vec<crate::game::Tile>,
+	/// False when no graveyard rule is live (header reads "off").
+	pub live: bool,
+}
+
+impl GraveyardSection {
+	/// Badge text: the pile size, or "off".
+	pub fn count_label(&self) -> String {
+		if self.live {
+			self.tiles.len().to_string()
+		} else {
+			"off".into()
+		}
+	}
 }
 
 /// What the left graveyard panel shows: the shared pile under
@@ -1790,17 +1930,21 @@ pub struct GraveyardSection {
 /// "off" section when no graveyard rule is live.
 pub fn graveyard_sections(game: &crate::game::Game) -> Vec<GraveyardSection> {
 	if !game.graveyards_live() {
-		return vec![GraveyardSection { title: "GRAVEYARD off".into(), tiles: Vec::new() }];
+		return vec![GraveyardSection {
+			title: "GRAVEYARD".into(),
+			tiles: Vec::new(),
+			live: false,
+		}];
 	}
 	if game.graveyard_is_shared() {
 		let tiles = game.graveyard(Player::One).to_vec();
-		return vec![GraveyardSection { title: format!("GRAVEYARD {}", tiles.len()), tiles }];
+		return vec![GraveyardSection { title: "GRAVEYARD".into(), tiles, live: true }];
 	}
 	[Player::Two, Player::One]
 		.into_iter()
 		.map(|p| {
 			let tiles = game.graveyard(p).to_vec();
-			GraveyardSection { title: format!("P{} GRAVE {}", p.index() + 1, tiles.len()), tiles }
+			GraveyardSection { title: format!("P{} GRAVEYARD", p.index() + 1), tiles, live: true }
 		})
 		.collect()
 }
@@ -1946,41 +2090,91 @@ impl ViewLayout {
 		}
 	}
 
-	/// Graveyard panel top / bottom (world y): the band between benches.
+	/// Graveyard panel top / bottom (world y): the band between the two
+	/// budget token piles (which grow from the benches toward the board in
+	/// the same left gutter), so the panel never overlaps a bench or a pile.
 	pub fn graveyard_top(&self) -> f32 {
-		self.p2_bench_bottom() - BOARD_GAP_PX
+		self.p2_bench_y - self.budget_stack_reach() - self.bench_tile_radius - BOARD_GAP_PX
 	}
 
 	pub fn graveyard_bottom(&self) -> f32 {
-		self.p1_bench_top() + BOARD_GAP_PX
+		self.p1_bench_y + self.budget_stack_reach() + self.bench_tile_radius + BOARD_GAP_PX
 	}
 
 	/// World-space rect `[left, bottom, right, top]` of section `section` of
-	/// `n_sections` (stacked top to bottom).
+	/// `n_sections` (stacked top to bottom, with a gap between sections).
 	pub fn graveyard_section_rect(&self, section: usize, n_sections: usize) -> [f32; 4] {
 		let n = n_sections.max(1) as f32;
-		let h = (self.graveyard_top() - self.graveyard_bottom()) / n;
-		let top = self.graveyard_top() - h * section as f32;
+		let gap = GRAVEYARD_SECTION_GAP_PX;
+		let h = (self.graveyard_top() - self.graveyard_bottom() - gap * (n - 1.0)) / n;
+		let top = self.graveyard_top() - (h + gap) * section as f32;
 		[self.gy_left, top - h, self.gy_right, top]
+	}
+
+	/// Header strip `[left, bottom, right, top]` of a section.
+	pub fn graveyard_header_rect(&self, section: usize, n_sections: usize) -> [f32; 4] {
+		let r = self.graveyard_section_rect(section, n_sections);
+		[r[0], r[3] - self.graveyard_header_h(), r[2], r[3]]
+	}
+
+	fn graveyard_header_h(&self) -> f32 {
+		GRAVEYARD_TITLE_PX.min(self.graveyard_font_px() + 14.0)
+	}
+
+	/// Header label font size (px): 18 on a desktop window, smaller when
+	/// the panel is narrow so "P2 GRAVEYARD" plus the badge still fit.
+	pub fn graveyard_font_px(&self) -> f32 {
+		let w = self.gy_right - self.gy_left;
+		((w - 2.0 * GRAVEYARD_PAD_PX - 30.0) / 7.2).clamp(9.0, 18.0)
+	}
+
+	/// Center and radius of the count badge at the header's right end.
+	pub fn graveyard_badge(&self, section: usize, n_sections: usize) -> ([f32; 2], f32) {
+		let h = self.graveyard_header_rect(section, n_sections);
+		let r = ((h[3] - h[1]) * 0.36).max(6.0);
+		([h[2] - GRAVEYARD_PAD_PX - r, 0.5 * (h[1] + h[3])], r)
+	}
+
+	/// Left-aligned label anchor (world): x of the text's left edge, y of
+	/// its vertical middle.
+	pub fn graveyard_label_anchor(&self, section: usize, n_sections: usize) -> [f32; 2] {
+		let h = self.graveyard_header_rect(section, n_sections);
+		[h[0] + GRAVEYARD_PAD_PX + 2.0, 0.5 * (h[1] + h[3])]
+	}
+
+	/// Tile grid area `[left, bottom, right, top]` inside a section: under
+	/// the header, above the RECOVER hint strip.
+	pub fn graveyard_grid_rect(&self, section: usize, n_sections: usize) -> [f32; 4] {
+		let r = self.graveyard_section_rect(section, n_sections);
+		let p = GRAVEYARD_PAD_PX;
+		let top = r[3] - self.graveyard_header_h() - p;
+		let bot = (r[1] + GRAVEYARD_HINT_PX).min(top);
+		[r[0] + p, bot, r[2] - p, top]
+	}
+
+	/// Center of the "click to RECOVER" hint at a section's bottom.
+	pub fn graveyard_hint_pos(&self, section: usize, n_sections: usize) -> [f32; 2] {
+		let r = self.graveyard_section_rect(section, n_sections);
+		[0.5 * (r[0] + r[2]), r[1] + GRAVEYARD_HINT_PX * 0.5]
 	}
 
 	/// Mini-tile radius in the graveyard panel.
 	pub fn graveyard_tile_radius(&self) -> f32 {
-		let w = self.gy_right - self.gy_left;
-		let cols = if w >= 110.0 { 3.0 } else { 2.0 };
-		((w - 8.0) / cols * 0.5 - 2.0).clamp(5.0, (self.bench_tile_radius * 0.7).max(5.0))
+		let w = self.gy_right - self.gy_left - 2.0 * GRAVEYARD_PAD_PX;
+		let cols = if w >= 100.0 { 3.0 } else { 2.0 };
+		(w / cols * 0.5 - 3.0).clamp(4.0, (self.bench_tile_radius * 0.72).max(4.0))
 	}
 
 	fn graveyard_cols(&self) -> usize {
-		let w = self.gy_right - self.gy_left;
-		let step = 2.0 * self.graveyard_tile_radius() + 4.0;
-		(((w - 8.0) / step).floor() as usize).max(1)
+		let w = self.gy_right - self.gy_left - 2.0 * GRAVEYARD_PAD_PX;
+		let step = 2.0 * self.graveyard_tile_radius() + 6.0;
+		(((w + 6.0) / step).floor() as usize).max(1)
 	}
 
 	/// Title anchor (world, centered) for a graveyard section.
 	pub fn graveyard_title_pos(&self, section: usize, n_sections: usize) -> [f32; 2] {
-		let r = self.graveyard_section_rect(section, n_sections);
-		[0.5 * (r[0] + r[2]), r[3] - GRAVEYARD_TITLE_PX * 0.5]
+		let r = self.graveyard_header_rect(section, n_sections);
+		[0.5 * (r[0] + r[2]), 0.5 * (r[1] + r[3])]
 	}
 
 	/// Center of tile `index` (0 = oldest, top-left, next to RECOVER) in a
@@ -1992,20 +2186,20 @@ impl ViewLayout {
 		index: usize,
 		count: usize,
 	) -> [f32; 2] {
-		let rect = self.graveyard_section_rect(section, n_sections);
+		let grid = self.graveyard_grid_rect(section, n_sections);
 		let r = self.graveyard_tile_radius();
 		let cols = self.graveyard_cols();
-		let step_x = 2.0 * r + 4.0;
+		let step_x = 2.0 * r + 6.0;
 		let rows = count.max(1).div_ceil(cols);
-		let avail = (rect[3] - rect[1] - GRAVEYARD_TITLE_PX - 2.0 * r - 4.0).max(0.0);
-		let mut step_y = 2.0 * r + 4.0;
+		let avail = (grid[3] - grid[1] - 2.0 * r).max(0.0);
+		let mut step_y = 2.0 * r + 6.0;
 		if rows > 1 && step_y * (rows - 1) as f32 > avail {
 			step_y = avail / (rows - 1) as f32;
 		}
 		let row_w = step_x * (cols - 1) as f32;
-		let cx = 0.5 * (rect[0] + rect[2]);
+		let cx = 0.5 * (grid[0] + grid[2]);
 		let x = cx - row_w / 2.0 + (index % cols) as f32 * step_x;
-		let y = rect[3] - GRAVEYARD_TITLE_PX - r - (index / cols) as f32 * step_y;
+		let y = grid[3] - r - (index / cols) as f32 * step_y;
 		[x, y]
 	}
 
@@ -2067,7 +2261,7 @@ impl ViewLayout {
 
 	/// Overlapping pile just to the left of the full-deck row. Index 0 is
 	/// the back of the stack (opening blanks); later tokens sit toward the board.
-	pub fn budget_stack_pos(&self, player: Player, index: usize, _len: usize) -> [f32; 2] {
+	pub fn budget_stack_pos(&self, player: Player, index: usize, len: usize) -> [f32; 2] {
 		let y = match player {
 			Player::Two => self.p2_bench_y,
 			Player::One => self.p1_bench_y,
@@ -2079,9 +2273,29 @@ impl ViewLayout {
 			Player::One => 1.0,
 			Player::Two => -1.0,
 		};
-		let step = (self.bench_tile_radius * 0.22).max(2.5);
+		let step = self.budget_stack_step(len);
 		let i = index as f32;
 		[x, y + toward_board * i * step]
+	}
+
+	/// Furthest a budget pile's last disc center sits from its bench row.
+	pub fn budget_stack_reach(&self) -> f32 {
+		self.budget_stack_base_step() * (BUDGET_STACK_SPREAD_TOKENS - 1.0)
+	}
+
+	fn budget_stack_base_step(&self) -> f32 {
+		(self.bench_tile_radius * 0.22).max(2.5)
+	}
+
+	/// Disc spacing for a pile of `len`: the base step, compressed so a
+	/// long pile stays within [`Self::budget_stack_reach`].
+	pub fn budget_stack_step(&self, len: usize) -> f32 {
+		let base = self.budget_stack_base_step();
+		if len > 1 && base * (len - 1) as f32 > self.budget_stack_reach() {
+			self.budget_stack_reach() / (len - 1) as f32
+		} else {
+			base
+		}
 	}
 
 	/// Mini-tile radius for the last-move capture freeze-frame.
@@ -4862,10 +5076,8 @@ mod tests {
 		assert!(is_hud_safe(HELP_TEXT), "{HELP_TEXT}");
 		assert!(is_hud_safe(SETUP_HELP_TEXT), "{SETUP_HELP_TEXT}");
 		assert!(HELP_TEXT.contains("5 of 9"));
-		assert!(HELP_TEXT.contains("board+usable"), "{HELP_TEXT}");
 		assert!(HELP_TEXT.contains("1-ring normal"), "{HELP_TEXT}");
-		assert!(HELP_TEXT.contains("exact braids"), "{HELP_TEXT}");
-		assert!(HELP_TEXT.contains("score 0"), "{HELP_TEXT}");
+		assert!(HELP_TEXT.len() <= 150, "footer must fit one line: {}", HELP_TEXT.len());
 		assert!(SETUP_HELP_TEXT.contains("3-braid uses 3 of 6"), "{SETUP_HELP_TEXT}");
 		assert!(SETUP_HELP_TEXT.contains("1-slot braid uses 1"), "{SETUP_HELP_TEXT}");
 		let braid = Tile::with_typed_rings(
@@ -5456,9 +5668,14 @@ mod tests {
 	fn node_marks_follow_team_spawn_and_the_board_spec() {
 		use crate::game::{Game, RuleSet};
 		let cd = Game::new(RuleSet::capture_d(), 300);
-		assert_eq!(node_mark(&cd, 7), NodeMark::TeamSpawn(Player::One));
-		assert_eq!(node_mark(&cd, 5), NodeMark::TeamSpawn(Player::One));
-		assert_eq!(node_mark(&cd, 19), NodeMark::TeamSpawn(Player::Two));
+		// Each team's zone is on its own side: P1 (bottom bench) bottom.
+		assert_eq!(node_mark(&cd, 19), NodeMark::TeamSpawn(Player::One));
+		assert_eq!(node_mark(&cd, 17), NodeMark::TeamSpawn(Player::One));
+		assert_eq!(node_mark(&cd, 7), NodeMark::TeamSpawn(Player::Two));
+		let mut far = RuleSet::capture_d();
+		far.team_spawn_far = true;
+		let legacy = Game::new(far, 300);
+		assert_eq!(node_mark(&legacy, 7), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 2), NodeMark::Plain, "open spawn outside both zones");
 		assert_eq!(node_mark(&cd, 0), NodeMark::Center);
 		let ctl = Game::new(RuleSet::default(), 300);
@@ -5473,13 +5690,15 @@ mod tests {
 		let ctl = Game::new(RuleSet::default(), 1);
 		let off = graveyard_sections(&ctl);
 		assert_eq!(off.len(), 1);
-		assert!(off[0].title.contains("off"));
+		assert!(!off[0].live);
+		assert_eq!(off[0].count_label(), "off");
 		let mut cd = Game::new(RuleSet::capture_d(), 1);
 		cd.push_graveyard_for_test(Player::One, t(900));
 		cd.push_graveyard_for_test(Player::Two, t(901));
 		let shared = graveyard_sections(&cd);
 		assert_eq!(shared.len(), 1, "one shared pile");
-		assert_eq!(shared[0].title, "GRAVEYARD 2");
+		assert_eq!(shared[0].title, "GRAVEYARD");
+		assert_eq!(shared[0].count_label(), "2");
 		assert_eq!(shared[0].tiles.iter().map(|t| t.id).collect::<Vec<_>>(), vec![900, 901]);
 		let mut rules = RuleSet::default();
 		rules.graveyard = true;
@@ -5487,8 +5706,170 @@ mod tests {
 		per.push_graveyard_for_test(Player::One, t(902));
 		let s = graveyard_sections(&per);
 		assert_eq!(s.len(), 2);
-		assert_eq!(s[0].title, "P2 GRAVE 0");
-		assert_eq!(s[1].title, "P1 GRAVE 1");
+		assert_eq!(s[0].title, "P2 GRAVEYARD");
+		assert_eq!(s[1].title, "P1 GRAVEYARD");
+		assert_eq!(s[1].count_label(), "1");
+	}
+
+	/// The graveyard panel must not overlap any other element: benches,
+	/// budget token piles (even long ones), the board, the HUD band, the
+	/// footer, or the capture freeze-frame column.
+	#[test]
+	fn graveyard_panel_overlaps_nothing() {
+		let overlap =
+			|a: [f32; 4], b: [f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+		let disc = |c: [f32; 2], r: f32| [c[0] - r, c[1] - r, c[0] + r, c[1] + r];
+		for (w, h) in
+			[(1280.0, 900.0), (1024.0, 728.0), (1920.0, 1080.0), (800.0, 600.0), (390.0, 844.0)]
+		{
+			let l = ViewLayout::from_window(w, h);
+			for sections in [1usize, 2] {
+				for s in 0..sections {
+					let rect = l.graveyard_section_rect(s, sections);
+					assert!(rect[3] > rect[1] + 40.0, "{w}x{h}: section too short {rect:?}");
+					assert!(rect[3] <= l.hud_world_bottom(), "{w}x{h}: panel under the HUD");
+					assert!(rect[1] >= l.help_world_top(), "{w}x{h}: panel under the footer");
+					let board = [
+						l.origin_x - l.visual_radius(),
+						l.board_bottom(),
+						l.origin_x + l.visual_radius(),
+						l.board_top(),
+					];
+					assert!(!overlap(rect, board), "{w}x{h}: panel overlaps the board");
+					for p in [Player::One, Player::Two] {
+						for i in 0..l.n_deck_slots {
+							let b = disc(l.bench_pos(p, i, l.n_deck_slots), l.bench_tile_radius);
+							assert!(!overlap(rect, b), "{w}x{h}: panel overlaps {p:?} bench {i}");
+						}
+						for len in [1usize, 7, 12, 30] {
+							for i in 0..len {
+								let t = disc(l.budget_stack_pos(p, i, len), l.bench_tile_radius);
+								assert!(
+									!overlap(rect, t),
+									"{w}x{h}: panel overlaps {p:?} token {i}/{len}"
+								);
+							}
+						}
+					}
+					for i in 0..4 {
+						let f = disc(l.capture_flash_pos(i, 4), l.capture_flash_radius());
+						assert!(!overlap(rect, f), "{w}x{h}: panel overlaps flash {i}");
+					}
+					if sections == 2 && s == 1 {
+						let above = l.graveyard_section_rect(0, 2);
+						assert!(above[1] > rect[3], "{w}x{h}: sections touch");
+					}
+					// Header, badge, grid and hint stay inside the section.
+					let head = l.graveyard_header_rect(s, sections);
+					let grid = l.graveyard_grid_rect(s, sections);
+					assert!(head[1] >= rect[1] && head[3] <= rect[3]);
+					assert!(grid[3] <= head[1] && grid[1] >= rect[1], "{w}x{h}: grid {grid:?}");
+					let (bc, br) = l.graveyard_badge(s, sections);
+					assert!(
+						bc[0] + br <= rect[2] && bc[1] - br >= head[1] && bc[1] + br <= head[3]
+					);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn graveyard_header_font_is_bigger_on_desktop() {
+		let l = ViewLayout::from_window(1280.0, 900.0);
+		assert!(l.graveyard_font_px() >= 16.0, "{}", l.graveyard_font_px());
+		assert!(ViewLayout::from_window(390.0, 844.0).graveyard_font_px() >= 9.0);
+	}
+
+	#[test]
+	fn long_budget_piles_compress_instead_of_growing_into_the_panel() {
+		let l = ViewLayout::from_window(1280.0, 900.0);
+		let short =
+			l.budget_stack_pos(Player::One, 1, 3)[1] - l.budget_stack_pos(Player::One, 0, 3)[1];
+		let long =
+			l.budget_stack_pos(Player::One, 1, 40)[1] - l.budget_stack_pos(Player::One, 0, 40)[1];
+		assert!(long < short, "long pile packs tighter");
+		let last = l.budget_stack_pos(Player::One, 39, 40)[1] - l.p1_bench_y;
+		assert!(last <= l.budget_stack_reach() + 0.01);
+	}
+
+	#[test]
+	fn footer_describes_the_capture_game_and_fits_one_line() {
+		let cd = help_text(&RuleSet::capture_d());
+		assert!(is_hud_safe(&cd), "{cd}");
+		assert!(cd.contains("First to 5 captures wins"), "{cd}");
+		assert!(cd.contains("onto your diamond"), "{cd}");
+		assert!(cd.contains("RECOVER"), "{cd}");
+		assert!(!cd.contains("2-2-1-1"), "stale control-game opening text: {cd}");
+		// ~7.5 px per char at 15 px: stays inside a 1280 px window.
+		assert!(cd.len() <= 150, "{} chars: {cd}", cd.len());
+		let ctl = help_text(&RuleSet::default());
+		assert_eq!(ctl, HELP_TEXT, "control runs keep the control footer");
+	}
+
+	#[test]
+	fn capture_light_keeps_removed_tiles_and_names_the_cause() {
+		use crate::game::{Action, Game, RuleSet, TileColor};
+		let mut game = Game::empty(RuleSet::default());
+		let spawn = game.board().spawns()[0];
+		let nbs = game.board().neighbors(spawn).to_vec();
+		let land = nbs[0];
+		let from = *game
+			.board()
+			.neighbors(land)
+			.iter()
+			.find(|n| **n != spawn && !nbs.contains(n))
+			.unwrap_or(&nbs[2]);
+		let opp = game.alloc_tile(Player::Two, TileColor::Green, 2, 1);
+		let opp_id = opp.id;
+		game.place_tile(spawn, opp);
+		let holder = game.alloc_tile(Player::One, TileColor::Orange, 1, 1);
+		game.place_tile(nbs[1], holder);
+		let mover = game.alloc_tile(Player::One, TileColor::Blue, 3, 1);
+		game.place_tile(from, mover);
+		game.set_current(Player::One);
+		let action = Action::Move { from, to: land };
+		let outcome = game.apply(action).unwrap();
+		let light = CaptureLight::from_action(action, &outcome).expect("a capture lights up");
+		let lit = light.removed_at(spawn).expect("captured tile stays drawn at its node");
+		assert_eq!(lit.id, opp_id);
+		assert_eq!(lit.owner, Player::Two, "lit before the flip/route, as it stood");
+		assert!(game.tile_at(spawn).is_none(), "the game already removed it");
+		assert_eq!(light.cause, vec![land], "the moved tile caused it");
+		assert_eq!(light.cause_from, Some(from));
+		assert_eq!(light.cause_label, format!("{} MOVE", Player::One.label()));
+		let quiet = game.apply(Action::Pass);
+		if let Ok(o) = quiet {
+			assert!(CaptureLight::from_action(Action::Pass, &o).is_none());
+		}
+	}
+
+	#[test]
+	fn capture_light_strength_rises_pulses_and_ends_at_one_second() {
+		assert_eq!(capture_light_strength(-0.1), 0.0);
+		assert!(capture_light_strength(0.15) > 0.6);
+		assert!(capture_light_strength(0.5) > 0.3);
+		assert!(capture_light_strength(0.98) < 0.2);
+		assert_eq!(capture_light_strength(CAPTURE_LIGHT_SECS), 0.0);
+		assert!((CAPTURE_LIGHT_SECS - 1.0).abs() < 1e-6);
+	}
+
+	#[test]
+	fn rounded_rect_points_stay_inside_the_rect() {
+		let r = [-10.0, -5.0, 30.0, 25.0];
+		let pts = rounded_rect_points(r, 6.0);
+		assert!(pts.len() >= 8);
+		for p in &pts {
+			assert!(
+				p[0] >= r[0] - 1e-3
+					&& p[0] <= r[2] + 1e-3
+					&& p[1] >= r[1] - 1e-3
+					&& p[1] <= r[3] + 1e-3
+			);
+		}
+		assert!(
+			!pts.iter().any(|p| (p[0] - r[0]).abs() < 1e-3 && (p[1] - r[1]).abs() < 1e-3),
+			"corner cut"
+		);
 	}
 
 	#[test]

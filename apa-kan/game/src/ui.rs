@@ -74,6 +74,8 @@ pub fn run_app(cfg: GameConfig) {
 				warning: String::new(),
 				last_removals: String::new(),
 				flash: visual::CaptureFlash::empty(),
+				light: None,
+				light_t: 0.0,
 				fingerprint: 0,
 				search1: ai::Searcher::with_config(search),
 				search2: ai::Searcher::with_config(search),
@@ -101,7 +103,16 @@ pub fn run_app(cfg: GameConfig) {
 		.add_systems(Startup, setup)
 		.add_systems(
 			Update,
-			(sync_layout, handle_click, bot_turn, refresh_view, update_hud, screenshot_capture),
+			(
+				sync_layout,
+				handle_click,
+				tick_capture_light,
+				bot_turn,
+				refresh_view,
+				update_hud,
+				screenshot_capture,
+			)
+				.chain(),
 		)
 		.run();
 }
@@ -135,6 +146,10 @@ struct PlayState {
 	warning: String,
 	last_removals: String,
 	flash: visual::CaptureFlash,
+	/// Captured tiles lighting up on the board before they vanish, and
+	/// how long (seconds) the light-up has run. UI-only.
+	light: Option<visual::CaptureLight>,
+	light_t: f32,
 	fingerprint: u64,
 	search1: ai::Searcher,
 	search2: ai::Searcher,
@@ -805,6 +820,8 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	match play.game.apply(action) {
 		Ok(outcome) => {
 			play.flash = visual::CaptureFlash::from_outcome(&outcome);
+			play.light = visual::CaptureLight::from_action(action, &outcome);
+			play.light_t = 0.0;
 			play.log = outcome.log_line.clone();
 			if outcome.removals.is_empty() {
 				play.last_removals.clear();
@@ -1047,6 +1064,11 @@ fn bot_turn(
 	if play.game.status().is_over() {
 		return;
 	}
+	// Let a capture light-up finish before the next bot move (desktop only;
+	// headless play and benches never construct a light-up).
+	if play.light.is_some() {
+		return;
+	}
 	let actor = cfg.actor(play.game.current_player());
 	if actor.is_human() {
 		clock.wait = cfg.delay.as_secs_f32();
@@ -1072,6 +1094,120 @@ fn bot_turn(
 		(action, stats)
 	};
 	apply_action_with_stats(&mut play, action, Some(stats));
+}
+
+/// Advance the capture light-up; drop it after [`visual::CAPTURE_LIGHT_SECS`].
+fn tick_capture_light(time: Res<Time>, mut play: ResMut<PlayState>) {
+	if play.light.is_none() {
+		return;
+	}
+	play.light_t += time.delta().as_secs_f32();
+	if play.light_t >= visual::CAPTURE_LIGHT_SECS {
+		play.light = None;
+		play.light_t = 0.0;
+	}
+}
+
+fn rgba(c: [f32; 3], a: f32) -> Color {
+	Color::srgba(c[0], c[1], c[2], a)
+}
+
+/// Removed tiles glowing on their old nodes, plus the cause outline.
+fn draw_capture_light(
+	commands: &mut Commands,
+	meshes: &mut Assets<Mesh>,
+	materials: &mut Assets<ColorMaterial>,
+	layout: &ViewLayout,
+	game: &Game,
+	light: &visual::CaptureLight,
+	t: f32,
+) {
+	let board = game.board();
+	let s = visual::capture_light_strength(t);
+	let r = layout.tile_radius;
+	if let (Some(from), Some(&to)) = (light.cause_from, light.cause.first()) {
+		let a = world_v(layout, board.position(from));
+		let b = world_v(layout, board.position(to));
+		spawn_stroke(
+			commands,
+			meshes,
+			materials,
+			&[[f64::from(a.x), f64::from(a.y)], [f64::from(b.x), f64::from(b.y)]],
+			(r * 0.22).max(3.0),
+			rgba(visual::CAPTURE_CAUSE_RGB, 0.55 * s + 0.15),
+			visual::Z_ARC_OVER + 0.01,
+		);
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			a,
+			r * 0.35,
+			r * 0.35 + 3.0,
+			rgba(visual::CAPTURE_CAUSE_RGB, 0.7),
+			visual::Z_HIGHLIGHT,
+		);
+	}
+	// Cause ring sits outside the capture glow so it still reads when the
+	// acting tile was itself captured (suicide ADD / MOVE).
+	for (i, &n) in light.cause.iter().enumerate() {
+		let p = world_v(layout, board.position(n));
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			p,
+			r + 10.0,
+			r + 14.0,
+			rgba(visual::CAPTURE_CAUSE_RGB, 0.65 + 0.35 * s),
+			visual::Z_HIGHLIGHT + 0.05,
+		);
+		if i == 0 && !light.cause_label.is_empty() {
+			commands.spawn((
+				DynamicView,
+				Text2d::new(light.cause_label.clone()),
+				TextFont { font_size: FontSize::Px(15.0), ..default() },
+				TextColor(rgb(visual::CAPTURE_CAUSE_RGB)),
+				Transform::from_translation((p + Vec2::Y * (r + 24.0)).extend(visual::Z_MARKER)),
+			));
+		}
+	}
+	for &(node, tile) in &light.removed {
+		let p = world_v(layout, board.position(node));
+		// Soft halo behind the tile, then the tile itself, then hot rings.
+		commands.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(r + 6.0 + 10.0 * s))),
+			MeshMaterial2d(
+				materials
+					.add(ColorMaterial::from(rgba(visual::CAPTURE_LIGHT_RGB, 0.20 + 0.35 * s))),
+			),
+			Transform::from_translation(p.extend(visual::Z_NODE + 0.5)),
+		));
+		if game.tile_at(node).is_none() {
+			spawn_tile_at(commands, meshes, materials, p, tile, false, false, r);
+		}
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			p,
+			r + 1.0,
+			r + 3.5,
+			rgba(visual::CAPTURE_LIGHT_CORE_RGB, 0.5 + 0.5 * s),
+			visual::Z_HIGHLIGHT + 0.02,
+		);
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			p,
+			r + 3.5,
+			r + 6.0 + 2.0 * s,
+			rgba(visual::CAPTURE_LIGHT_RGB, 0.45 + 0.55 * s),
+			visual::Z_HIGHLIGHT + 0.03,
+		);
+	}
 }
 
 fn refresh_view(
@@ -1268,6 +1404,18 @@ fn refresh_view(
 		}
 	}
 
+	if let Some(light) = play.light.as_ref() {
+		draw_capture_light(
+			&mut commands,
+			&mut meshes,
+			&mut materials,
+			layout,
+			&play.game,
+			light,
+			play.light_t,
+		);
+	}
+
 	draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, &play.game);
 
 	for player in [Player::Two, Player::One] {
@@ -1365,34 +1513,100 @@ fn draw_graveyard_panel(
 	let n = sections.len();
 	let can_recover = !game.legal_recovers().is_empty();
 	let me = game.current_player();
+	let font = layout.graveyard_font_px();
 	for (si, section) in sections.iter().enumerate() {
 		let rect = layout.graveyard_section_rect(si, n);
-		let inset = 2.0;
-		let (l, b, r, t) = (
-			f64::from(rect[0] + inset),
-			f64::from(rect[1] + inset),
-			f64::from(rect[2] - inset),
-			f64::from(rect[3] - inset),
+		let corner = visual::GRAVEYARD_CORNER_PX;
+		// Body, header strip (rounded on top only: a square strip under the
+		// rounded top half), border.
+		let body = visual::rounded_rect_points(rect, corner);
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&body,
+			rgb(visual::GRAVEYARD_FILL_RGB),
+			visual::Z_ARC - 0.5,
 		);
+		let head = layout.graveyard_header_rect(si, n);
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::rounded_rect_points(head, corner),
+			rgb(visual::GRAVEYARD_HEADER_RGB),
+			visual::Z_ARC - 0.45,
+		);
+		let half = [head[0], head[1], head[2], 0.5 * (head[1] + head[3])];
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::rounded_rect_points(half, 0.0),
+			rgb(visual::GRAVEYARD_HEADER_RGB),
+			visual::Z_ARC - 0.45,
+		);
+		let mut outline: Vec<[f64; 2]> =
+			body.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
+		outline.push(outline[0]);
+		outline.push(outline[1]);
 		spawn_stroke(
 			commands,
 			meshes,
 			materials,
-			&[[l, b], [r, b], [r, t], [l, t], [l, b]],
+			&outline,
 			1.5,
 			rgb(visual::GRAVEYARD_FRAME_RGB),
-			visual::Z_NODE,
+			visual::Z_ARC - 0.4,
 		);
-		let tp = layout.graveyard_title_pos(si, n);
+		let la = layout.graveyard_label_anchor(si, n);
 		commands.spawn((
 			DynamicView,
 			Text2d::new(section.title.clone()),
-			TextFont { font_size: FontSize::Px(12.0), ..default() },
+			TextFont { font_size: FontSize::Px(font), ..default() },
 			TextColor(rgb(visual::GRAVEYARD_TITLE_RGB)),
-			Transform::from_translation(Vec2::new(tp[0], tp[1]).extend(visual::Z_MARKER)),
+			bevy::sprite::Anchor::CENTER_LEFT,
+			Transform::from_translation(Vec2::new(la[0], la[1]).extend(visual::Z_MARKER)),
+		));
+		let (bc, br) = layout.graveyard_badge(si, n);
+		let badge_rgb = if section.live && !section.tiles.is_empty() {
+			visual::GRAVEYARD_BADGE_RGB
+		} else {
+			visual::GRAVEYARD_FRAME_RGB
+		};
+		let label = section.count_label();
+		let bw = if label.len() > 2 { br * 1.1 } else { 0.0 };
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::rounded_rect_points([bc[0] - br - bw, bc[1] - br, bc[0] + br, bc[1] + br], br),
+			rgb(badge_rgb),
+			visual::Z_ARC - 0.35,
+		);
+		commands.spawn((
+			DynamicView,
+			Text2d::new(label),
+			TextFont { font_size: FontSize::Px((font - 2.0).max(9.0)), ..default() },
+			TextColor(rgb(visual::GRAVEYARD_TITLE_RGB)),
+			Transform::from_translation(
+				Vec2::new(bc[0] - 0.5 * bw, bc[1]).extend(visual::Z_MARKER),
+			),
 		));
 		let count = section.tiles.len();
 		let tr = layout.graveyard_tile_radius();
+		if count == 0 {
+			let g = layout.graveyard_grid_rect(si, n);
+			commands.spawn((
+				DynamicView,
+				Text2d::new(if section.live { "empty" } else { "no graveyard rule" }),
+				TextFont { font_size: FontSize::Px((font - 4.0).max(9.0)), ..default() },
+				TextColor(rgb(visual::GRAVEYARD_EMPTY_RGB)),
+				Transform::from_translation(
+					Vec2::new(0.5 * (g[0] + g[2]), g[3] - tr).extend(visual::Z_MARKER),
+				),
+			));
+		}
 		for (i, tile) in section.tiles.iter().enumerate() {
 			let p = layout.graveyard_tile_pos(si, n, i, count);
 			spawn_tile_at(
@@ -1416,11 +1630,18 @@ fn draw_graveyard_panel(
 				materials,
 				Vec2::new(p[0], p[1]),
 				tr + 2.0,
-				tr + 4.0,
+				tr + 4.5,
 				rgb(visual::HIGHLIGHT_RGB),
 				visual::Z_HIGHLIGHT,
 			);
-			spawn_label(commands, Vec2::new(0.5 * (rect[0] + rect[2]), rect[1] + 10.0), "RECOVER");
+			let hp = layout.graveyard_hint_pos(si, n);
+			commands.spawn((
+				DynamicView,
+				Text2d::new("click to RECOVER"),
+				TextFont { font_size: FontSize::Px((font - 4.0).max(9.0)), ..default() },
+				TextColor(rgb(visual::HIGHLIGHT_RGB)),
+				Transform::from_translation(Vec2::new(hp[0], hp[1]).extend(visual::Z_MARKER)),
+			));
 		}
 	}
 }
@@ -2470,9 +2691,9 @@ fn update_hud(
 	}
 	if let Some(mut t) = help.iter_mut().next() {
 		*t = Text::new(if play.setup.is_some() {
-			visual::SETUP_HELP_TEXT
+			visual::SETUP_HELP_TEXT.to_string()
 		} else {
-			visual::HELP_TEXT
+			visual::help_text(g.rules())
 		});
 	}
 }
@@ -2557,6 +2778,10 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 	play.flash.mover.hash(&mut h);
 	play.flash.dest.hash(&mut h);
 	play.flash.tiles.len().hash(&mut h);
+	if let Some(light) = &play.light {
+		light.removed.len().hash(&mut h);
+		((visual::capture_light_strength(play.light_t) * 24.0) as i32).hash(&mut h);
+	}
 	for t in &play.flash.tiles {
 		t.id.hash(&mut h);
 	}
