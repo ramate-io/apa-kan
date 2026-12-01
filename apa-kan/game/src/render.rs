@@ -68,6 +68,7 @@ pub fn write_png_view_preview(
 	draw_nodes(&mut img, game, &layout);
 	draw_tiles_preview(&mut img, game, &layout, characters);
 	draw_marks(&mut img, game, &layout, selected);
+	draw_graveyard_panel(&mut img, game, &layout);
 	draw_benches(&mut img, game, &layout, flash);
 	draw_flash(&mut img, &layout, flash);
 	draw_hud(&mut img, game, &layout, caption);
@@ -438,21 +439,74 @@ fn push_hitch_braid(
 fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	let board = game.board();
 	for id in 0..board.node_count() as u8 {
+		let p = image_pt(layout, board.position(id));
+		let mark = visual::node_mark(game, id);
+		if let visual::NodeMark::TeamSpawn(team) = mark {
+			// Team zone outline, occupied or empty (tiles paint over the
+			// inside; the ring sits just outside the tile radius).
+			stroke_circle(
+				img,
+				tup(p),
+				f64::from(layout.tile_radius + 2.5),
+				rgb_of(visual::team_spawn_rgb(team)),
+				2.0,
+			);
+		}
 		if game.tile_at(id).is_some() {
 			continue;
 		}
-		let p = image_pt(layout, board.position(id));
-		if board.is_spawn(id) {
-			fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(visual::SPAWN_RGB));
-		} else if id == board.center() {
-			fill_circle(
+		match mark {
+			visual::NodeMark::OpenSpawn => {
+				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(visual::SPAWN_RGB))
+			}
+			visual::NodeMark::TeamSpawn(team) => fill_circle(
+				img,
+				tup(p),
+				f64::from(layout.spawn_radius),
+				rgb_of(visual::team_spawn_rgb(team)),
+			),
+			visual::NodeMark::Center => fill_circle(
 				img,
 				tup(p),
 				f64::from(layout.node_radius + 1.5),
 				rgb_of(visual::CENTER_RGB),
-			);
-		} else {
-			fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(visual::NODE_RGB));
+			),
+			visual::NodeMark::Plain => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(visual::NODE_RGB))
+			}
+		}
+	}
+}
+
+/// Left graveyard panel (same layout as the desktop client).
+fn draw_graveyard_panel(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
+	let sections = visual::graveyard_sections(game);
+	let n = sections.len();
+	let frame = rgb_of(visual::GRAVEYARD_FRAME_RGB);
+	let title = rgb_of(visual::GRAVEYARD_TITLE_RGB);
+	for (si, section) in sections.iter().enumerate() {
+		let r = layout.graveyard_section_rect(si, n);
+		let tl = layout.world_to_image([r[0] + 2.0, r[3] - 2.0]);
+		let br = layout.world_to_image([r[2] - 2.0, r[1] + 2.0]);
+		let (x0, y0, x1, y1) =
+			(f64::from(tl[0]), f64::from(tl[1]), f64::from(br[0]), f64::from(br[1]));
+		for (a, b) in
+			[((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
+		{
+			draw_line(img, a, b, frame, 1.5);
+		}
+		draw_text(
+			img,
+			(x0 + 6.0).max(0.0) as u32,
+			(y0 + 5.0).max(0.0) as u32,
+			&section.title,
+			title,
+		);
+		let count = section.tiles.len();
+		let tr = f64::from(layout.graveyard_tile_radius());
+		for (i, tile) in section.tiles.iter().enumerate() {
+			let q = layout.world_to_image(layout.graveyard_tile_pos(si, n, i, count));
+			draw_tile(img, (f64::from(q[0]), f64::from(q[1])), tr, *tile);
 		}
 	}
 }
@@ -1041,6 +1095,72 @@ mod tests {
 	use super::*;
 	use crate::game::{CaptureMark, Emblem, Game, Player, RingType, RuleSet, TileColor};
 
+	fn px_near(img: &RgbaImage, c: [f32; 2], want: [f32; 3], r: i32) -> usize {
+		let w = visual::rgb8(want);
+		let mut n = 0;
+		for dy in -r..=r {
+			for dx in -r..=r {
+				let (x, y) = (c[0] as i32 + dx, c[1] as i32 + dy);
+				if x < 0 || y < 0 || x >= img.width() as i32 || y >= img.height() as i32 {
+					continue;
+				}
+				let p = img.get_pixel(x as u32, y as u32);
+				if (0..3).map(|i| (i32::from(p[i]) - i32::from(w[i])).abs()).sum::<i32>() < 24 {
+					n += 1;
+				}
+			}
+		}
+		n
+	}
+
+	#[test]
+	fn png_shows_team_spawn_zones_and_the_graveyard_panel() {
+		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let gy = crate::game::Tile::mono(900, Player::Two, TileColor::Orange, 1, 0);
+		game.push_graveyard_for_test(Player::One, gy);
+		let dir = std::env::temp_dir().join("apa-kan-spawn-png");
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("cd.png");
+		write_png_sized(&game, &path, "spawn zones", 1280, 900).unwrap();
+		let img = image::open(&path).unwrap().to_rgba8();
+		let layout =
+			ViewLayout::from_window_with_deck(1280.0, 900.0, game.rules().bag_size as usize);
+		let at = |id: NodeId| layout.board_to_image(game.board().position(id));
+		for id in [5, 6, 7, 8] {
+			assert!(px_near(&img, at(id), visual::P1_SPAWN_RGB, 3) > 10, "P1 zone node {id}");
+		}
+		for id in [17, 18, 19, 20] {
+			assert!(px_near(&img, at(id), visual::P2_SPAWN_RGB, 3) > 10, "P2 zone node {id}");
+		}
+		for id in [2, 11, 14, 23] {
+			assert_eq!(
+				px_near(&img, at(id), visual::SPAWN_RGB, 3),
+				0,
+				"open spawn {id} not yellow"
+			);
+		}
+		// Graveyard tile drawn in the left panel, left of the board.
+		let q = layout.world_to_image(layout.graveyard_tile_pos(0, 1, 0, 1));
+		assert!(q[0] < layout.board_to_image([-2.0, 0.0])[0]);
+		let tr = layout.graveyard_tile_radius() as i32;
+		assert!(px_near(&img, q, visual::P2_FILL_RGB, tr / 2) > 4, "graveyard tile fill");
+		assert!(
+			px_near(&img, q, visual::tile_rgb(TileColor::Orange), tr + 2) > 4,
+			"graveyard tile ring"
+		);
+		// Control rules keep the yellow open spawns.
+		let ctl = Game::new(RuleSet::default(), 300);
+		let path2 = dir.join("ctl.png");
+		write_png_sized(&ctl, &path2, "control", 1280, 900).unwrap();
+		let img2 = image::open(&path2).unwrap().to_rgba8();
+		let at2 = |id: NodeId| layout.board_to_image(ctl.board().position(id));
+		for &id in ctl.board().spawns() {
+			if ctl.tile_at(id).is_none() {
+				assert!(px_near(&img2, at2(id), visual::SPAWN_RGB, 3) > 10, "control spawn {id}");
+			}
+		}
+	}
+
 	fn ring_colored_pixels(tile: crate::game::Tile) -> usize {
 		let mut img = RgbaImage::from_pixel(120, 120, rgba(20, 20, 24, 255));
 		draw_tile(&mut img, (60.0, 60.0), 40.0, tile);
@@ -1500,7 +1620,7 @@ mod tests {
 	}
 
 	#[test]
-	fn last_capture_flash_paints_between_the_stacks() {
+	fn last_capture_flash_paints_in_the_right_gutter() {
 		use crate::game::CaptureDest;
 		use crate::visual::{self, ViewLayout};
 		let (game, flash) = visual::demo_midgame_capture_flash(CaptureDest::Tokens);

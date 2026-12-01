@@ -5003,6 +5003,14 @@ impl Game {
 	}
 
 	#[cfg(test)]
+	/// Test helper: append `tile` to `player`'s graveyard pile (the shared
+	/// pile under [`MarkCaptureRouting::Shared`]).
+	#[cfg(test)]
+	pub(crate) fn push_graveyard_for_test(&mut self, player: Player, tile: Tile) {
+		let slot = self.graveyard_slot(player);
+		self.graveyards[slot].push(tile);
+	}
+
 	pub(crate) fn set_status(&mut self, status: GameStatus) {
 		self.status = status;
 	}

@@ -25,6 +25,9 @@ pub struct GameConfig {
 	/// When set with `--screenshot`, capture `Game::start` (opening deal)
 	/// instead of the mid-game fixture.
 	pub screenshot_from_start: bool,
+	/// Skip the interactive 7+4 bench draft even with a human seat: both
+	/// benches are picked like a bot game (`--pick`). `--skip-setup`.
+	pub skip_setup: bool,
 	pub width: u32,
 	pub height: u32,
 	pub rules: RuleSet,
@@ -43,6 +46,7 @@ impl Default for GameConfig {
 			delay: Duration::from_millis(350),
 			screenshot: None,
 			screenshot_from_start: false,
+			skip_setup: false,
 			width: 1280,
 			height: 900,
 			rules: RuleSet::default(),
@@ -134,6 +138,9 @@ impl GameConfig {
 				}
 				"--from-start" => {
 					cfg.screenshot_from_start = true;
+				}
+				"--skip-setup" => {
+					cfg.skip_setup = true;
 				}
 				"--scenario" => {
 					cfg.scenario = Some(Scenario::load(&require_value("--scenario", it.next())?)?);
@@ -579,6 +586,7 @@ pub fn usage() -> &'static str {
 	   --height <px>                              Window height (default: 900)\n\
 	   --screenshot <path>                        Capture a mid-game board PNG and exit\n\
 	   --from-start                               With --screenshot, capture the opening deal\n\
+	   --skip-setup                               Skip the human bench draft; pick both benches like a bot game\n\
 	   --scenario <name|path>                     Opening deck (default|same|complementary|...)\n\
 	   --list-scenarios                           Print builtin deck scenarios\n\
 	   --no-moves-loses <on|off>                  No ADD/MOVE/SWAP/CLAIM/CONVERT loses (default: on)\n\
@@ -605,7 +613,7 @@ pub fn usage() -> &'static str {
 	   --mark-capture-routing <off|b|shared>      Acting tile's mark routes captures. b: dots soak to your graveyard; triangle self-capture -> their graveyard, opponent capture -> your hand. shared: one graveyard for both; triangle opponent capture -> shared, self-capture -> your hand; dot self-capture -> shared, opponent capture -> your hand; RECOVER takes the oldest shared tile (default: off)\n\
 	   --repetition-ends <on|off>                 3-fold repetition of the visible position ends the game on capture score (default: off)\n\
 	   --self-capture-penalty <off|always|match-point>  Self-captured tiles award opponent points (default: off)\n\
-	   --team-spawn <on|off>                      Each team ADDs only on its own spawn diamond; first ADDs forced (default: off)\n\
+	   --team-spawn <on|off>                      Each team ADDs only on its own spawn zone (board spec spawns.p1/p2); first ADDs forced (default: off)\n\
 	   --team-opening-adds <n>                    Forced opening ADDs per player under --team-spawn (default: 3)\n\
 	   --move-support <off|matched|matched-any>   MOVE needs 1 + matched neighbors >= rings (default: off)\n\
 	   --match-gain <flat|minus-rings>            Matches defend only beyond ring count under minus-rings (default: flat)\n\
@@ -717,6 +725,12 @@ mod tests {
 	fn unknown_arg_is_an_error() {
 		let err = GameConfig::parse(["--bot3", "human"]).unwrap_err();
 		assert!(err.contains("unknown argument"));
+	}
+
+	#[test]
+	fn parses_skip_setup() {
+		assert!(GameConfig::parse(["--skip-setup"]).unwrap().skip_setup);
+		assert!(!GameConfig::parse(["--ruleset", "capture-d"]).unwrap().skip_setup);
 	}
 
 	#[test]
