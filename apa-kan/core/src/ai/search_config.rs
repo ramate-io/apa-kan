@@ -173,6 +173,9 @@ pub struct SearchConfig {
 	pub eval_graveyard: i32,
 }
 
+/// [`SearchConfig::exactplay`]'s capture-score leaf weight (t310u).
+pub const EXACTPLAY_EVAL_CAPTURE_SCORE: i32 = 250;
+
 impl SearchConfig {
 	/// Search-tree base: LMR + PVS + quiescence, heuristic playouts, **no** PW.
 	/// Live default is [`Self::exactplay`] (`eval_margin_scale` 200 on this tree).
@@ -336,9 +339,18 @@ impl SearchConfig {
 	/// Coordinate descent from this point (seed 7, 40-game neighbor
 	/// samples, promote if net W−L ≥ 4) did not move `eval_margin_scale`,
 	/// `eval_center_occ`, `eval_inner_ring`, or `eval_center_pressure`.
+	///
+	/// Capture-score leaf (t310u, tuned on `--ruleset capture` H2H):
+	/// `eval_capture_score` 250 beat 0 (63-1-16 of 80) and 100 (see
+	/// `benchmark_results/capture_routing/RESULTS.md`); `eval_graveyard`
+	/// did not beat 0 and stays off. Both only apply under
+	/// [`crate::game::Objective::CaptureScore`], so control games are
+	/// unchanged.
 	pub fn exactplay() -> Self {
 		let mut cfg = Self::enhanced();
 		cfg.eval_margin_scale = 200;
+		cfg.eval_capture_score = EXACTPLAY_EVAL_CAPTURE_SCORE;
+		cfg.eval_graveyard = 0;
 		cfg
 	}
 
@@ -857,6 +869,7 @@ mod tests {
 		assert!(!cfg.prior_widening);
 		assert!(!cfg.mcts_solver);
 		enhanced.eval_margin_scale = 200;
+		enhanced.eval_capture_score = EXACTPLAY_EVAL_CAPTURE_SCORE;
 		assert_eq!(cfg, enhanced);
 		assert_eq!(SearchConfig::parse_profile("playtest").unwrap(), cfg);
 		let overlay = SearchConfig::enhanced().with_spec("eval-margin=250").unwrap();

@@ -11,5 +11,8 @@
 name = "exactplay"
 description = "Braid-only-exact leaf margin scale (hillclimb-confirmed)"
 eval_margin_scale = 200
-# Overlay `eval_capture_score` for `--objective capture-score` (default 0).
-eval_capture_score = 0
+# Capture-score leaf (only under `--objective capture-score`; t310u H2H):
+# 250 per point of capture-score lead beat 0 and 100. The graveyard term
+# did not beat 0, so it stays off.
+eval_capture_score = 250
+eval_graveyard = 0
