@@ -550,6 +550,11 @@ pub struct RulesLog {
 	/// Forced opening ADDs under team spawn. Absent: 3.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub team_opening_adds: Option<u8>,
+	/// [`RuleSet::team_spawn_far`], written whenever team spawn is on.
+	/// Absent on a team-spawn log: `true` (logs before the near-side fix
+	/// spawned each team on the far diamond).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub team_spawn_far: Option<bool>,
 	/// `off` is omitted.
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	pub move_support: String,
@@ -710,6 +715,7 @@ impl RulesLog {
 			team_spawn: r.team_spawn,
 			team_opening_adds: (r.team_spawn && r.team_opening_adds != 3)
 				.then_some(r.team_opening_adds),
+			team_spawn_far: (r.team_spawn || r.team_spawn_far).then_some(r.team_spawn_far),
 			move_support: if r.move_support == crate::game::MoveSupport::Off {
 				String::new()
 			} else {
@@ -821,6 +827,7 @@ impl RulesLog {
 			},
 			team_spawn: self.team_spawn,
 			team_opening_adds: self.team_opening_adds.unwrap_or(3),
+			team_spawn_far: self.team_spawn_far.unwrap_or(self.team_spawn),
 			move_support: if self.move_support.is_empty() {
 				crate::game::MoveSupport::Off
 			} else {
@@ -3007,6 +3014,9 @@ mod tests {
 			"cc_shared_perm",
 			"cc_all",
 			"cc_shared",
+			// t300u: each team spawns on its own side.
+			"cd_near",
+			"cd_near_perm",
 		] {
 			assert_committed_jsonl_gz_replays_n(
 				&format!("benchmark_results/team_spawn/h2h_{cell}_mm.jsonl.gz"),
@@ -3105,6 +3115,22 @@ mod tests {
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 		r.team_opening_adds = 2;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.team_spawn_far = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+	}
+
+	#[test]
+	fn team_spawn_logs_without_the_side_key_replay_on_the_far_diamond() {
+		let mut r = RuleSet::capture_d();
+		let json = serde_json::to_string(&RulesLog::from_rules(r)).unwrap();
+		assert!(json.contains("\"team_spawn_far\":false"), "{json}");
+		let legacy: RulesLog =
+			serde_json::from_str(&json.replace("\"team_spawn_far\":false,", "")).unwrap();
+		assert!(legacy.to_rules().unwrap().team_spawn_far, "pre-fix logs are far-side");
+		r.team_spawn = false;
+		let ctl = serde_json::to_string(&RulesLog::from_rules(r)).unwrap();
+		assert!(!ctl.contains("team_spawn_far"));
+		assert!(!RulesLog::from_rules(r).to_rules().unwrap().team_spawn_far);
 	}
 
 	#[test]

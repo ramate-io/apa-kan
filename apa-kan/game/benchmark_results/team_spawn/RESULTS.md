@@ -245,3 +245,28 @@ Extra columns (lockouts before ply 40/60; own-only = ADDs where the added tile a
 - **The permuted-deck P1 edge persists** in strict (86-63) and shared (79-62), but not in all three (72-76). A seat-swap check is still pending.
 
 **Decision (Liam, t296): all three are locked in as the default.** `--ruleset capture-d` (aliases `capture`, `capture-score`) = capture-c + strict ADD + shared graveyard + 2-ply no-return, and it reproduces `cc_all` game for game (`smoke_cd`). `--ruleset capture-c` stays available as the previous default.
+
+## Near-side diamonds: the capture-d reference on current code (PR #116)
+
+Each team now spawns on its own side (P1 `[17,18,19,20]`, P2 `[5,6,7,8]`).
+Moving the diamonds this way is a symmetric seat swap, so the game is the same.
+`h2h_cd_near_mm` and `h2h_cd_near_perm_mm` are the capture-d reference on
+current main code: minimax vs minimax, 150 games each, seed 300, release,
+`--no-default-features`. Their logs replay in `committed_team_spawn_replays`.
+
+| | cd_near | cd_near_perm |
+|---|---|---|
+| P1 W-D-L | 70-5-75 | 78-3-69 |
+| ends: score / lockout / turn limit | 108 / 21 / 21 | 131 / 12 / 7 |
+| median turns (mean) | 111 (115.6) | 63 (72.9) |
+| opponent captures / game | 6.96 | 7.15 |
+| own-tile captures / game | 11.42 | 12.44 |
+| swaps / game | 21.8 | 6.7 |
+
+The older `cc_all` / `cc_all_perm` cells (73-7-70 and 72-2-76; median 91 and
+60 turns) predate main's deck-generation changes. With the same seed they deal
+different decks, so their numbers are not directly comparable to these.
+
+Qualitative read: seat balance is even on both deck kinds. Captures cluster
+on the victim's diamond. Permuted (similar-color) decks still produce more
+own-tile captures and much shorter games that are decided on score.

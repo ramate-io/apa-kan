@@ -117,8 +117,12 @@ case "$cfg" in
   cc_noreturn_perm) cc_cell cc_noreturn_perm "${NORET[@]}" "${PERM[@]}" ;;
   cc_all) cc_cell cc_all "${STRICT[@]}" "${SHARED[@]}" "${NORET[@]}" ;;
   cc_all_perm) cc_cell cc_all_perm "${STRICT[@]}" "${SHARED[@]}" "${NORET[@]}" "${PERM[@]}" ;;
+  # t300u: each team spawns on its own side (P1 bottom diamond). Same rules
+  # as cc_all / cc_all_perm (which ran with the diamonds swapped).
+  cd_near) run_one h2h_cd_near_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-d ;;
+  cd_near_perm) run_one h2h_cd_near_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-d "${PERM[@]}" ;;
   *)
-    echo "usage: $0 [smoke|base|l1|l3|combo|base_perm|l1_perm|l3_perm|combo_perm|combo_flip|combo_flip_perm|combo_flip_nosuicide|combo_flip_nosuicide_perm|cc_smoke|cd_smoke|cc_strict[_perm]|cc_shared[_perm]|cc_noreturn[_perm]|cc_all[_perm]]" >&2
+    echo "usage: $0 [smoke|base|l1|l3|combo|base_perm|l1_perm|l3_perm|combo_perm|combo_flip|combo_flip_perm|combo_flip_nosuicide|combo_flip_nosuicide_perm|cc_smoke|cd_smoke|cc_strict[_perm]|cc_shared[_perm]|cc_noreturn[_perm]|cc_all[_perm]|cd_near[_perm]]" >&2
     exit 2
     ;;
 esac

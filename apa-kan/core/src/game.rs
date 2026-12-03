@@ -3170,6 +3170,11 @@ pub struct RuleSet {
 	pub team_spawn: bool,
 	/// Forced opening ADDs per player under [`Self::team_spawn`]. Default 3.
 	pub team_opening_adds: u8,
+	/// Legacy (#112-#114) seating: each team uses the *other* team's zone
+	/// from the board spec, i.e. P1 spawned on the top diamond next to
+	/// P2's bench. Default off (each team spawns on its own side). Logs
+	/// recorded before the fix replay with it on. `--team-spawn-far`.
+	pub team_spawn_far: bool,
 	/// Matched-neighborhood moves (MMM). Default off. `--move-support`.
 	pub move_support: MoveSupport,
 	/// How edge matches defend against overwhelm. Default flat.
@@ -3409,6 +3414,7 @@ impl RuleSet {
 		// Capture-C bundle; the other presets reset it so presets compose.
 		self.team_spawn = c;
 		self.team_opening_adds = d.team_opening_adds;
+		self.team_spawn_far = d.team_spawn_far;
 		self.ring_count_weights = if c {
 			RingCountWeights { singles: 10, doubles: 3, triples: 1 }
 		} else {
@@ -3512,6 +3518,7 @@ impl Default for RuleSet {
 			self_capture_penalty: SelfCapturePenalty::Off,
 			team_spawn: false,
 			team_opening_adds: 3,
+			team_spawn_far: false,
 			move_support: MoveSupport::Off,
 			match_gain: MatchGain::Flat,
 			bench_ring_cap: 0,
@@ -5363,10 +5370,24 @@ impl Game {
 	/// [`RuleSet::team_spawn`], else every spawn.
 	pub fn add_spawns(&self, player: Player) -> &[NodeId] {
 		if self.rules.team_spawn {
-			self.board.team_spawns(player.index())
+			self.team_spawn_zone(player)
 		} else {
 			self.board.spawns()
 		}
+	}
+
+	/// `player`'s team spawn zone: the board spec's `spawns.p1` / `spawns.p2`
+	/// ([`RuleSet::team_spawn_far`] swaps them for legacy replays).
+	pub fn team_spawn_zone(&self, player: Player) -> &[NodeId] {
+		let i = player.index();
+		self.board.team_spawns(if self.rules.team_spawn_far { 1 - i } else { i })
+	}
+
+	/// Player whose team spawn zone contains `node`, if any.
+	pub fn team_spawn_owner(&self, node: NodeId) -> Option<Player> {
+		[Player::One, Player::Two]
+			.into_iter()
+			.find(|&p| self.team_spawn_zone(p).contains(&node))
 	}
 
 	/// Nodes the side to move may legally ADD onto right now (any bench
@@ -6292,6 +6313,120 @@ impl Game {
 		}
 		found.sort();
 		found
+	}
+
+	/// One route a MOVE from `from` to `to` can take: the arc indices in
+	/// travel order (a hop lists every arc it crosses). Same search as
+	/// [`Self::destinations`]; the first route found wins when several
+	/// exist. Display only (the client traces it). `None` if `to` is not
+	/// reachable.
+	pub fn move_path(&self, from: NodeId, to: NodeId) -> Option<Vec<usize>> {
+		let tile = self.tile_at(from)?;
+		let steps = tile.dots.max(1);
+		let mut occupancy = self.tiles.clone();
+		occupancy[from as usize] = None;
+		let forbid_node = self.rules.path_constraint.forbids_node_revisit();
+		let forbid_edge = self.rules.path_constraint.forbids_edge_revisit();
+		struct Route {
+			node: NodeId,
+			remaining: u8,
+			visited_nodes: u32,
+			visited_edges: u64,
+			arcs: Vec<usize>,
+		}
+		let mut stack = vec![Route {
+			node: from,
+			remaining: steps,
+			visited_nodes: 1u32 << from,
+			visited_edges: 0,
+			arcs: Vec::new(),
+		}];
+		while let Some(state) = stack.pop() {
+			if state.remaining == 0 {
+				if state.node == to && occupancy[to as usize].is_none() {
+					return Some(state.arcs);
+				}
+				continue;
+			}
+			for &next in self.board.neighbors(state.node) {
+				for edge in self.board.connecting_arc_indices(state.node, next) {
+					if forbid_edge && state.visited_edges & (1u64 << edge) != 0 {
+						continue;
+					}
+					let step = |land: NodeId, nodes: u32, edges: u64, extra: &[usize]| {
+						let mut arcs = state.arcs.clone();
+						arcs.extend_from_slice(extra);
+						Route {
+							node: land,
+							remaining: state.remaining - 1,
+							visited_nodes: state.visited_nodes | nodes,
+							visited_edges: state.visited_edges | edges,
+							arcs,
+						}
+					};
+					let occupant = occupancy[next as usize];
+					if occupant.is_none()
+						|| (self.rules.counted_pass_through
+							&& occupant.is_some_and(|o| {
+								!self.blocks_pass_through(o) && self.pass_through_ok(o, tile)
+							})) {
+						if forbid_node && state.visited_nodes & (1u32 << next) != 0 {
+							continue;
+						}
+						stack.push(step(next, 1u32 << next, 1u64 << edge, &[edge]));
+					} else if !self.rules.counted_pass_through {
+						for (land, hopped_nodes, hopped_edges) in
+							self.hop_from(&occupancy, next, edge, tile, state.visited_edges)
+						{
+							if forbid_edge && state.visited_edges & hopped_edges != 0 {
+								continue;
+							}
+							if forbid_node
+								&& (state.visited_nodes & hopped_nodes != 0
+									|| state.visited_nodes & (1u32 << land) != 0)
+							{
+								continue;
+							}
+							let mut extra = vec![edge];
+							extra.extend(
+								(0..64).filter(|&b| b != edge && hopped_edges & (1u64 << b) != 0),
+							);
+							stack.push(step(
+								land,
+								hopped_nodes | (1u32 << land),
+								hopped_edges,
+								&extra,
+							));
+						}
+					}
+				}
+			}
+		}
+		None
+	}
+
+	/// The position right after `action` is placed (ADD / MOVE / SWAP /
+	/// CONVERT / RECOVER) and before any capture, flip, score or win check
+	/// resolves: the client's history "half position". CLAIM's half
+	/// position is the position before the claim (the claim *is* the
+	/// capture). Display only; `None` when the action is illegal here.
+	pub fn half_position(&self, action: Action) -> Option<Game> {
+		if self.status.is_over() {
+			return None;
+		}
+		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
+			return None;
+		}
+		let mut g = self.clone();
+		let placed = match action {
+			Action::Add { bench_index, node } => g.apply_add(bench_index, node),
+			Action::Move { from, to } => g.apply_move(from, to),
+			Action::Swap { from, to } => g.apply_swap(from, to),
+			Action::Convert { node } => g.apply_convert(node),
+			Action::Recover => g.apply_recover(),
+			Action::Claim { .. } | Action::Pass => Ok(()),
+		};
+		placed.ok().map(|_| g)
 	}
 
 	fn pass_through_ok(&self, occupant: Tile, mover: Tile) -> bool {
@@ -15810,21 +15945,26 @@ mod team_spawn_rules_tests {
 	#[test]
 	fn team_diamonds_sit_on_opposite_sides() {
 		let b = Board::rosette_8();
-		assert_eq!(b.team_spawns(0), &[5, 6, 7, 8]);
-		assert_eq!(b.team_spawns(1), &[17, 18, 19, 20]);
+		// P1's bench is drawn at the bottom (-Y), P2's at the top.
+		assert_eq!(b.team_spawns(0), &[17, 18, 19, 20]);
+		assert_eq!(b.team_spawns(1), &[5, 6, 7, 8]);
 		for &n in b.team_spawns(0) {
-			assert!(b.position(n)[1] > 0.0, "P1 diamond is on +Y");
+			assert!(b.position(n)[1] < 0.0, "P1 diamond is on -Y, by P1's bench");
 		}
 		for &n in b.team_spawns(1) {
-			assert!(b.position(n)[1] < 0.0, "P2 diamond is on -Y");
+			assert!(b.position(n)[1] > 0.0, "P2 diamond is on +Y, by P2's bench");
 		}
+		let mut far = ts_rules();
+		far.team_spawn_far = true;
+		let legacy = Game::new(far, 1);
+		assert_eq!(legacy.team_spawn_zone(Player::One), &[5, 6, 7, 8], "legacy replays");
 	}
 
 	#[test]
 	fn team_spawn_zones_come_from_the_board_spec() {
 		let text = crate::board::DEFAULT_BOARD_TOML
-			.replace("p1 = [5, 6, 7, 8]", "p1 = [2, 23, 24]")
-			.replace("p2 = [17, 18, 19, 20]", "p2 = [11, 13, 14]");
+			.replace("p1 = [17, 18, 19, 20]", "p1 = [2, 23, 24]")
+			.replace("p2 = [5, 6, 7, 8]", "p2 = [11, 13, 14]");
 		let board = Arc::new(Board::from_toml_str(&text).unwrap());
 		let mut game = Game::new_on(board, ts_rules(), 7, crate::deck::SetupConfig::for_seed(7));
 		for _ in 0..6 {
@@ -16129,5 +16269,67 @@ mod team_spawn_rules_tests {
 				assert_eq!(permute_palette(a.rings[k]), b.rings[k]);
 			}
 		}
+	}
+}
+
+#[cfg(test)]
+mod display_route_tests {
+	#![allow(clippy::unwrap_used, clippy::expect_used)]
+	use super::*;
+	use rand::rngs::StdRng;
+	use rand::{Rng, SeedableRng};
+
+	/// Every legal MOVE has a traced route: a chain of arcs from `from`
+	/// that ends on `to`, one arc per dot under counted pass-through.
+	#[test]
+	fn move_path_traces_every_legal_move() {
+		let mut checked = 0;
+		for seed in [300u64, 301, 302] {
+			let mut game = Game::new(RuleSet::capture_d(), seed);
+			let mut rng = StdRng::seed_from_u64(seed);
+			for _ in 0..60 {
+				if game.status().is_over() {
+					break;
+				}
+				for (from, to) in game.legal_moves().into_iter().filter_map(|a| match a {
+					Action::Move { from, to } => Some((from, to)),
+					_ => None,
+				}) {
+					let arcs = game.move_path(from, to).expect("legal move has a route");
+					let dots = game.tile_at(from).unwrap().dots.max(1) as usize;
+					assert_eq!(arcs.len(), dots, "{from}->{to}");
+					let mut at = from;
+					for &i in &arcs {
+						let a = &game.board().arcs()[i];
+						at = if a.from == at {
+							a.to
+						} else {
+							assert_eq!(a.to, at, "route breaks at arc {i}");
+							a.from
+						};
+					}
+					assert_eq!(at, to);
+					checked += 1;
+				}
+				let moves = game.legal_actions();
+				let pick = moves[rng.gen_range(0..moves.len())];
+				game.apply(pick).unwrap();
+			}
+		}
+		assert!(checked > 50, "exercised {checked} moves");
+	}
+
+	#[test]
+	fn half_position_places_without_resolving() {
+		let game = Game::new(RuleSet::capture_d(), 300);
+		let action = game.legal_actions()[0];
+		let half = game.half_position(action).expect("legal");
+		let mut live = game.clone();
+		live.apply(action).unwrap();
+		if let Action::Add { node, .. } = action {
+			assert!(half.tile_at(node).is_some());
+		}
+		assert_eq!(half.current_player(), game.current_player(), "turn not handed over yet");
+		assert!(game.half_position(Action::Move { from: 0, to: 0 }).is_none());
 	}
 }

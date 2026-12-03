@@ -72,7 +72,7 @@ pub fn write_png_view_preview(
 	draw_marks(&mut img, game, &layout, selected);
 	draw_graveyard_panel(&mut img, game, &layout);
 	draw_benches(&mut img, game, &layout, flash);
-	draw_flash(&mut img, &layout, flash);
+	draw_history_bar(&mut img, &layout);
 	draw_hud(&mut img, game, &layout, caption);
 	img.save(path.as_ref()).map_err(|e| e.to_string())
 }
@@ -480,28 +480,67 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	}
 }
 
-/// Left graveyard panel (same layout as the desktop client).
+/// Left graveyard panel (same layout and palette as the desktop client).
 fn draw_graveyard_panel(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	let sections = visual::graveyard_sections(game);
 	let n = sections.len();
 	let frame = rgb_of(visual::GRAVEYARD_FRAME_RGB);
 	let title = rgb_of(visual::GRAVEYARD_TITLE_RGB);
+	let to_img = |pts: Vec<[f32; 2]>| -> Vec<[f32; 2]> {
+		pts.into_iter().map(|p| layout.world_to_image(p)).collect()
+	};
+	let can_recover = !game.legal_recovers().is_empty();
+	let me = game.current_player();
+	// 5x7 glyphs: scale 3 (18px advance) when the label fits, else 2.
 	for (si, section) in sections.iter().enumerate() {
 		let r = layout.graveyard_section_rect(si, n);
-		let tl = layout.world_to_image([r[0] + 2.0, r[3] - 2.0]);
-		let br = layout.world_to_image([r[2] - 2.0, r[1] + 2.0]);
-		let (x0, y0, x1, y1) =
-			(f64::from(tl[0]), f64::from(tl[1]), f64::from(br[0]), f64::from(br[1]));
-		for (a, b) in
-			[((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
-		{
-			draw_line(img, a, b, frame, 1.5);
-		}
+		let corner = visual::GRAVEYARD_CORNER_PX;
+		let body = visual::rounded_rect_points(r, corner);
+		fill_polygon(img, &to_img(body.clone()), rgb_of(visual::GRAVEYARD_FILL_RGB));
+		let head = layout.graveyard_header_rect(si, n);
+		let header = rgb_of(visual::GRAVEYARD_HEADER_RGB);
+		fill_polygon(img, &to_img(visual::rounded_rect_points(head, corner)), header);
+		let half = [head[0], head[1], head[2], 0.5 * (head[1] + head[3])];
+		fill_polygon(img, &to_img(visual::rounded_rect_points(half, 0.0)), header);
+		let mut outline: Vec<[f64; 2]> =
+			to_img(body).into_iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
+		outline.push(outline[0]);
+		stroke_polyline(img, &outline, frame, 1.5);
+		let (bc, br) = layout.graveyard_badge(si, n);
+		let label_w = f64::from(bc[0] - br - layout.graveyard_label_anchor(si, n)[0] - 4.0);
+		let scale = if (section.title.len() as f64) * 18.0 <= label_w { 3 } else { 2 };
+		let la = layout.world_to_image(layout.graveyard_label_anchor(si, n));
+		let glyph_h = 7.0 * scale as f32;
+		draw_text_scaled(
+			img,
+			la[0].max(0.0) as u32,
+			(la[1] - glyph_h / 2.0).max(0.0) as u32,
+			&section.title,
+			title,
+			scale,
+		);
+		let badge_rgb = if section.live && !section.tiles.is_empty() {
+			visual::GRAVEYARD_BADGE_RGB
+		} else {
+			visual::GRAVEYARD_FRAME_RGB
+		};
+		let label = section.count_label();
+		let bw = if label.len() > 2 { br * 1.1 } else { 0.0 };
+		fill_polygon(
+			img,
+			&to_img(visual::rounded_rect_points(
+				[bc[0] - br - bw, bc[1] - br, bc[0] + br, bc[1] + br],
+				br,
+			)),
+			rgb_of(badge_rgb),
+		);
+		let bci = layout.world_to_image([bc[0] - 0.5 * bw, bc[1]]);
+		let text_w = label.len() as f32 * 12.0 - 2.0;
 		draw_text(
 			img,
-			(x0 + 6.0).max(0.0) as u32,
-			(y0 + 5.0).max(0.0) as u32,
-			&section.title,
+			(bci[0] - text_w / 2.0).max(0.0) as u32,
+			(bci[1] - 7.0).max(0.0) as u32,
+			&label,
 			title,
 		);
 		let count = section.tiles.len();
@@ -509,6 +548,27 @@ fn draw_graveyard_panel(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		for (i, tile) in section.tiles.iter().enumerate() {
 			let q = layout.world_to_image(layout.graveyard_tile_pos(si, n, i, count));
 			draw_tile(img, (f64::from(q[0]), f64::from(q[1])), tr, *tile);
+		}
+		let mover_pile = n == 1 || (si == 0) == (me == Player::Two);
+		if can_recover && mover_pile && count > 0 {
+			let q = layout.world_to_image(layout.graveyard_tile_pos(si, n, 0, count));
+			stroke_circle(
+				img,
+				(f64::from(q[0]), f64::from(q[1])),
+				tr + 3.2,
+				rgb_of(visual::HIGHLIGHT_RGB),
+				2.5,
+			);
+			let hint = "RECOVER";
+			let hp = layout.world_to_image(layout.graveyard_hint_pos(si, n));
+			let w = hint.len() as f32 * 12.0 - 2.0;
+			draw_text(
+				img,
+				(hp[0] - w / 2.0).max(0.0) as u32,
+				(hp[1] - 7.0).max(0.0) as u32,
+				hint,
+				rgb_of(visual::HIGHLIGHT_RGB),
+			);
 		}
 	}
 }
@@ -622,20 +682,40 @@ fn draw_benches(
 	}
 }
 
-fn draw_flash(img: &mut RgbaImage, layout: &ViewLayout, flash: Option<&CaptureFlash>) {
-	let Some(flash) = flash else {
-		return;
+/// Lower-left history bar, as the desktop client draws it at the live
+/// position (PNG snapshots are always live).
+fn draw_history_bar(img: &mut RgbaImage, layout: &ViewLayout) {
+	let to_img = |pts: Vec<[f32; 2]>| -> Vec<[f32; 2]> {
+		pts.into_iter().map(|p| layout.world_to_image(p)).collect()
 	};
-	if flash.is_empty() {
-		return;
+	let bar = layout.history_bar_rect();
+	fill_polygon(
+		img,
+		&to_img(visual::rounded_rect_points(bar, 8.0)),
+		rgb_of(visual::GRAVEYARD_FILL_RGB),
+	);
+	for (rect, fwd) in [(layout.history_back_rect(), false), (layout.history_fwd_rect(), true)] {
+		fill_polygon(
+			img,
+			&to_img(visual::rounded_rect_points(rect, 8.0)),
+			rgb_of(visual::GRAVEYARD_HEADER_RGB),
+		);
+		fill_polygon(
+			img,
+			&to_img(visual::history_arrow(rect, fwd)),
+			rgb_of(visual::GRAVEYARD_EMPTY_RGB),
+		);
 	}
-	let n = flash.tiles.len();
-	let r = f64::from(layout.capture_flash_radius());
-	for (i, tile) in flash.tiles.iter().enumerate() {
-		let p = layout.capture_flash_pos(i, n);
-		let q = layout.world_to_image(p);
-		draw_tile(img, (f64::from(q[0]), f64::from(q[1])), r, *tile);
-	}
+	let lp = layout.world_to_image(layout.history_label_pos());
+	let label = "LIVE";
+	let w = label.len() as f32 * 12.0 - 2.0;
+	draw_text(
+		img,
+		(lp[0] - w / 2.0).max(0.0) as u32,
+		(lp[1] - 7.0).max(0.0) as u32,
+		label,
+		rgb_of(visual::GRAVEYARD_EMPTY_RGB),
+	);
 }
 
 fn draw_capture_glow(img: &mut RgbaImage, c: (f64, f64), r: f64) {
@@ -652,7 +732,7 @@ fn draw_hud(img: &mut RgbaImage, game: &Game, layout: &ViewLayout, caption: &str
 	draw_text(img, 16, 30, caption, mid);
 	let turn = visual::format_turn_line(game, "human");
 	draw_text(img, 16, 48, &turn, mid);
-	draw_text(img, 16, (layout.height - 22.0) as u32, visual::HELP_TEXT, lo);
+	draw_text(img, 16, (layout.height - 22.0) as u32, &visual::help_text(game.rules()), lo);
 }
 
 fn draw_solid_token(img: &mut RgbaImage, c: (f64, f64), r: f64, player: Player) {
@@ -1061,6 +1141,11 @@ fn draw_line(img: &mut RgbaImage, a: (f64, f64), b: (f64, f64), color: Rgba<u8>,
 }
 
 fn draw_text(img: &mut RgbaImage, x: u32, y: u32, text: &str, color: Rgba<u8>) {
+	draw_text_scaled(img, x, y, text, color, 2);
+}
+
+/// 5x7 glyph text with `scale` px per glyph pixel (advance `6 * scale`).
+fn draw_text_scaled(img: &mut RgbaImage, x: u32, y: u32, text: &str, color: Rgba<u8>, scale: i32) {
 	let mut cx = x as i32;
 	let cy = y as i32;
 	for ch in text.chars() {
@@ -1068,12 +1153,12 @@ fn draw_text(img: &mut RgbaImage, x: u32, y: u32, text: &str, color: Rgba<u8>) {
 		for (row, bits) in g.iter().enumerate() {
 			for col in 0..5 {
 				if bits & (1 << (4 - col)) != 0 {
-					for oy in 0..2 {
-						for ox in 0..2 {
+					for oy in 0..scale {
+						for ox in 0..scale {
 							put(
 								img,
-								cx + col as i32 * 2 + ox,
-								cy + row as i32 * 2 + oy,
+								cx + col as i32 * scale + ox,
+								cy + row as i32 * scale + oy,
 								color,
 								1.0,
 							);
@@ -1082,7 +1167,7 @@ fn draw_text(img: &mut RgbaImage, x: u32, y: u32, text: &str, color: Rgba<u8>) {
 				}
 			}
 		}
-		cx += 12;
+		cx += 6 * scale;
 	}
 }
 
@@ -1177,10 +1262,11 @@ mod tests {
 		let layout =
 			ViewLayout::from_window_with_deck(1280.0, 900.0, game.rules().bag_size as usize);
 		let at = |id: NodeId| layout.board_to_image(game.board().position(id));
-		for id in [5, 6, 7, 8] {
-			assert!(px_near(&img, at(id), visual::P1_SPAWN_RGB, 3) > 10, "P1 zone node {id}");
-		}
 		for id in [17, 18, 19, 20] {
+			assert!(px_near(&img, at(id), visual::P1_SPAWN_RGB, 3) > 10, "P1 zone node {id}");
+			assert!(layout.board_to_world(game.board().position(id))[1] < layout.origin_y);
+		}
+		for id in [5, 6, 7, 8] {
 			assert!(px_near(&img, at(id), visual::P2_SPAWN_RGB, 3) > 10, "P2 zone node {id}");
 		}
 		for id in [2, 11, 14, 23] {
@@ -1762,7 +1848,7 @@ mod tests {
 	}
 
 	#[test]
-	fn last_capture_flash_paints_in_the_right_gutter() {
+	fn last_capture_glows_on_the_landing_without_a_freeze_column() {
 		use crate::game::CaptureDest;
 		use crate::visual::{self, ViewLayout};
 		let (game, flash) = visual::demo_midgame_capture_flash(CaptureDest::Tokens);
@@ -1774,14 +1860,16 @@ mod tests {
 		let img = image::open(&path).unwrap().to_rgba8();
 		let layout =
 			ViewLayout::from_window_with_deck(w as f32, h as f32, game.rules().bag_size as usize);
-		let p = layout.world_to_image(layout.capture_flash_pos(0, flash.tiles.len()));
-		let px = img.get_pixel(p[0] as u32, p[1] as u32);
+		// The right-gutter freeze-frame column is gone (t302u): the gutter
+		// stays background; the landing glow below still marks the capture.
+		let gx = (w as f32 - visual::SIDE_MARGIN_PX - 14.0) as u32;
+		let px = img.get_pixel(gx, h / 2);
 		let bg = visual::rgb8(visual::BG_RGB);
 		assert!(
-			!channel_near(px[0], bg[0], 12)
-				|| !channel_near(px[1], bg[1], 12)
-				|| !channel_near(px[2], bg[2], 12),
-			"freeze-frame tile should not be the background, got {px:?}"
+			channel_near(px[0], bg[0], 12)
+				&& channel_near(px[1], bg[1], 12)
+				&& channel_near(px[2], bg[2], 12),
+			"no freeze-frame column in the right gutter, got {px:?}"
 		);
 		let glow = visual::rgb8(visual::CAPTURE_GLOW_RGB);
 		let tokens = game.budget_tokens(crate::game::Player::One);

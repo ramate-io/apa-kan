@@ -24,7 +24,9 @@ offset_deg = 67.5
 
 [spawns]
 open = [2, 5, 8, 11, 14, 17, 20, 23]
-# Top diamond: spawns 5 and 8, inner 6, outer tip 7.
-p1 = [5, 6, 7, 8]
+# Each team spawns on its own side, next to its bench: P1's bench is at
+# the bottom of the client, P2's at the top.
 # Bottom diamond: spawns 17 and 20, inner 18, outer tip 19.
-p2 = [17, 18, 19, 20]
+p1 = [17, 18, 19, 20]
+# Top diamond: spawns 5 and 8, inner 6, outer tip 7.
+p2 = [5, 6, 7, 8]

@@ -63,6 +63,7 @@ pub fn run_app(cfg: GameConfig) {
 		.insert_resource(ConfigRes(cfg))
 		.insert_resource({
 			let mut play = PlayState {
+				history: visual::History::start(&game),
 				game,
 				setup: setup_session,
 				selection: Selection::None,
@@ -74,6 +75,8 @@ pub fn run_app(cfg: GameConfig) {
 				warning: String::new(),
 				last_removals: String::new(),
 				flash: visual::CaptureFlash::empty(),
+				light: None,
+				light_t: 0.0,
 				fingerprint: 0,
 				search1: ai::Searcher::with_config(search),
 				search2: ai::Searcher::with_config(search),
@@ -101,7 +104,16 @@ pub fn run_app(cfg: GameConfig) {
 		.add_systems(Startup, setup)
 		.add_systems(
 			Update,
-			(sync_layout, handle_click, bot_turn, refresh_view, update_hud, screenshot_capture),
+			(
+				sync_layout,
+				handle_click,
+				tick_capture_light,
+				bot_turn,
+				refresh_view,
+				update_hud,
+				screenshot_capture,
+			)
+				.chain(),
 		)
 		.run();
 }
@@ -135,6 +147,12 @@ struct PlayState {
 	warning: String,
 	last_removals: String,
 	flash: visual::CaptureFlash,
+	/// Captured tiles lighting up on the board before they vanish, and
+	/// how long (seconds) the light-up has run. UI-only.
+	light: Option<visual::CaptureLight>,
+	light_t: f32,
+	/// Read-only position history (full + pre-capture half positions).
+	history: visual::History,
 	fingerprint: u64,
 	search1: ai::Searcher,
 	search2: ai::Searcher,
@@ -600,8 +618,40 @@ fn handle_click(
 		play.warning.clear();
 		return;
 	}
+	if play.setup.is_none() {
+		let step = if keys.just_pressed(KeyCode::ArrowLeft) {
+			Some(false)
+		} else if keys.just_pressed(KeyCode::ArrowRight) {
+			Some(true)
+		} else {
+			None
+		};
+		if let Some(fwd) = step {
+			step_history(&mut play, fwd);
+			return;
+		}
+	}
 	if !buttons.just_pressed(MouseButton::Left) {
 		return;
+	}
+	if play.setup.is_none() {
+		if let Some(pos) = click_world_pos(&windows, &cameras) {
+			let p = [pos.x, pos.y];
+			if in_rect(p, layout.history_back_rect()) {
+				step_history(&mut play, false);
+				return;
+			}
+			if in_rect(p, layout.history_fwd_rect()) {
+				step_history(&mut play, true);
+				return;
+			}
+			if !play.history.is_live() {
+				// Read-only: any other click returns to the live position
+				// without acting, so a stale board can never be played on.
+				play.history.go_live();
+				return;
+			}
+		}
 	}
 	if play.game.status().is_over() {
 		return;
@@ -639,6 +689,33 @@ fn handle_click(
 		return;
 	}
 	try_click(&mut play, &layout.0, world_pos);
+}
+
+fn click_world_pos(
+	windows: &Query<&Window>,
+	cameras: &Query<(&Camera, &GlobalTransform)>,
+) -> Option<Vec2> {
+	let cursor = windows.iter().next()?.cursor_position()?;
+	let (camera, cam_tf) = cameras.iter().next()?;
+	camera.viewport_to_world_2d(cam_tf, cursor).ok()
+}
+
+fn in_rect(p: [f32; 2], r: [f32; 4]) -> bool {
+	p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
+}
+
+fn step_history(play: &mut PlayState, forward: bool) {
+	if forward {
+		play.history.forward();
+	} else {
+		play.history.back();
+	}
+	play.selection = Selection::None;
+	play.warning.clear();
+	// Leaving live ends the light-up (same as clicking during it).
+	if !play.history.is_live() {
+		play.light = None;
+	}
 }
 
 fn try_click_setup(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
@@ -699,6 +776,7 @@ fn complete_setup_if_ready(play: &mut PlayState) {
 	let seed = session.seed;
 	let rec = session.finish();
 	play.game = Game::from_setup_record(rules, seed, rec);
+	play.history = visual::History::start(&play.game);
 	play.log = "Setup complete. 11-tile benches are public.".into();
 	play.warning.clear();
 	play.selection = Selection::None;
@@ -802,9 +880,22 @@ fn apply_action(play: &mut PlayState, action: Action) {
 fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<SearchStats>) {
 	let piece = bench_log::piece_for_action(&play.game, action);
 	let partner = bench_log::partner_for_action(&play.game, action);
+	let mover = play.game.current_player();
+	let half = play.game.half_position(action);
+	let route = match action {
+		Action::Move { from, to } => play.game.move_path(from, to).unwrap_or_default(),
+		_ => Vec::new(),
+	};
 	match play.game.apply(action) {
 		Ok(outcome) => {
 			play.flash = visual::CaptureFlash::from_outcome(&outcome);
+			play.light =
+				visual::CaptureLight::from_action(action, &outcome).map(|l| l.with_route(route));
+			play.light_t = 0.0;
+			let desc = visual::action_desc(mover, action);
+			let pending = half.zip(play.light.clone());
+			let PlayState { history, game, .. } = &mut *play;
+			history.record(&desc, pending, game);
 			play.log = outcome.log_line.clone();
 			if outcome.removals.is_empty() {
 				play.last_removals.clear();
@@ -1047,6 +1138,15 @@ fn bot_turn(
 	if play.game.status().is_over() {
 		return;
 	}
+	// Let a capture light-up finish before the next bot move (desktop only;
+	// headless play and benches never construct a light-up).
+	if play.light.is_some() {
+		return;
+	}
+	// Bots wait while you look back through the history.
+	if !play.history.is_live() {
+		return;
+	}
 	let actor = cfg.actor(play.game.current_player());
 	if actor.is_human() {
 		clock.wait = cfg.delay.as_secs_f32();
@@ -1074,6 +1174,187 @@ fn bot_turn(
 	apply_action_with_stats(&mut play, action, Some(stats));
 }
 
+/// Advance the capture light-up; drop it after [`visual::CAPTURE_LIGHT_SECS`].
+fn tick_capture_light(time: Res<Time>, mut play: ResMut<PlayState>) {
+	if play.light.is_none() {
+		return;
+	}
+	play.light_t += time.delta().as_secs_f32();
+	if play.light_t >= visual::CAPTURE_LIGHT_SECS {
+		play.light = None;
+		play.light_t = 0.0;
+	}
+}
+
+fn rgba(c: [f32; 3], a: f32) -> Color {
+	Color::srgba(c[0], c[1], c[2], a)
+}
+
+/// Removed tiles glowing on their old nodes, plus the cause outline.
+fn draw_capture_light(
+	commands: &mut Commands,
+	meshes: &mut Assets<Mesh>,
+	materials: &mut Assets<ColorMaterial>,
+	layout: &ViewLayout,
+	game: &Game,
+	light: &visual::CaptureLight,
+	t: f32,
+) {
+	let board = game.board();
+	let s = visual::capture_light_strength(t);
+	let r = layout.tile_radius;
+	if let (Some(from), Some(&to)) = (light.cause_from, light.cause.first()) {
+		let a = world_v(layout, board.position(from));
+		let b = world_v(layout, board.position(to));
+		// Trace the route the tile took along the arcs (straight only as a
+		// fallback when no route was recorded).
+		let pts: Vec<[f64; 2]> = if light.route.is_empty() {
+			vec![[f64::from(a.x), f64::from(a.y)], [f64::from(b.x), f64::from(b.y)]]
+		} else {
+			visual::route_polyline(board, from, &light.route)
+				.into_iter()
+				.map(|p| {
+					let w = layout.board_to_world(p);
+					[f64::from(w[0]), f64::from(w[1])]
+				})
+				.collect()
+		};
+		spawn_stroke(
+			commands,
+			meshes,
+			materials,
+			&pts,
+			(r * 0.22).max(3.0),
+			rgba(visual::CAPTURE_CAUSE_RGB, 0.55 * s + 0.15),
+			visual::Z_ARC_OVER + 0.01,
+		);
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			a,
+			r * 0.35,
+			r * 0.35 + 3.0,
+			rgba(visual::CAPTURE_CAUSE_RGB, 0.7),
+			visual::Z_HIGHLIGHT,
+		);
+	}
+	// Cause ring sits outside the capture glow so it still reads when the
+	// acting tile was itself captured (suicide ADD / MOVE).
+	for (i, &n) in light.cause.iter().enumerate() {
+		let p = world_v(layout, board.position(n));
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			p,
+			r + 10.0,
+			r + 14.0,
+			rgba(visual::CAPTURE_CAUSE_RGB, 0.65 + 0.35 * s),
+			visual::Z_HIGHLIGHT + 0.05,
+		);
+		if i == 0 && !light.cause_label.is_empty() {
+			commands.spawn((
+				DynamicView,
+				Text2d::new(light.cause_label.clone()),
+				TextFont { font_size: FontSize::Px(15.0), ..default() },
+				TextColor(rgb(visual::CAPTURE_CAUSE_RGB)),
+				Transform::from_translation((p + Vec2::Y * (r + 24.0)).extend(visual::Z_MARKER)),
+			));
+		}
+	}
+	for &(node, tile) in &light.removed {
+		let p = world_v(layout, board.position(node));
+		// Soft halo behind the tile, then the tile itself, then hot rings.
+		commands.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(r + 6.0 + 10.0 * s))),
+			MeshMaterial2d(
+				materials
+					.add(ColorMaterial::from(rgba(visual::CAPTURE_LIGHT_RGB, 0.20 + 0.35 * s))),
+			),
+			Transform::from_translation(p.extend(visual::Z_NODE + 0.5)),
+		));
+		if game.tile_at(node).is_none() {
+			spawn_tile_at(commands, meshes, materials, p, tile, false, false, r);
+		}
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			p,
+			r + 1.0,
+			r + 3.5,
+			rgba(visual::CAPTURE_LIGHT_CORE_RGB, 0.5 + 0.5 * s),
+			visual::Z_HIGHLIGHT + 0.02,
+		);
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			p,
+			r + 3.5,
+			r + 6.0 + 2.0 * s,
+			rgba(visual::CAPTURE_LIGHT_RGB, 0.45 + 0.55 * s),
+			visual::Z_HIGHLIGHT + 0.03,
+		);
+	}
+}
+
+/// Lower-left history bar: back button, "LIVE" / "i/n" label, forward.
+fn draw_history_bar(
+	commands: &mut Commands,
+	meshes: &mut Assets<Mesh>,
+	materials: &mut Assets<ColorMaterial>,
+	layout: &ViewLayout,
+	history: &visual::History,
+) {
+	let bar = layout.history_bar_rect();
+	let live = history.is_live();
+	spawn_filled_poly(
+		commands,
+		meshes,
+		materials,
+		&visual::rounded_rect_points(bar, 8.0),
+		rgb(if live { visual::GRAVEYARD_FILL_RGB } else { visual::HISTORY_ACTIVE_RGB }),
+		visual::Z_ARC - 0.5,
+	);
+	let can_back = history.entries.len() > 1 && history.view != Some(0);
+	for (rect, fwd, enabled) in
+		[(layout.history_back_rect(), false, can_back), (layout.history_fwd_rect(), true, !live)]
+	{
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::rounded_rect_points(rect, 8.0),
+			rgb(visual::GRAVEYARD_HEADER_RGB),
+			visual::Z_ARC - 0.45,
+		);
+		let col = if enabled { visual::GRAVEYARD_TITLE_RGB } else { visual::GRAVEYARD_EMPTY_RGB };
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::history_arrow(rect, fwd),
+			rgb(col),
+			visual::Z_ARC - 0.4,
+		);
+	}
+	let lp = layout.history_label_pos();
+	commands.spawn((
+		DynamicView,
+		Text2d::new(history.bar_label()),
+		TextFont { font_size: FontSize::Px(15.0), ..default() },
+		TextColor(rgb(if live {
+			visual::GRAVEYARD_EMPTY_RGB
+		} else {
+			visual::GRAVEYARD_TITLE_RGB
+		})),
+		Transform::from_translation(Vec2::new(lp[0], lp[1]).extend(visual::Z_MARKER)),
+	));
+}
+
 fn refresh_view(
 	mut commands: Commands,
 	mut play: ResMut<PlayState>,
@@ -1091,24 +1372,29 @@ fn refresh_view(
 		commands.entity(e).despawn();
 	}
 	let layout = &layout.0;
-	let board = play.game.board().clone();
+	let play = &*play;
+	// History view: draw the stored position instead of the live one.
+	let viewed = play.history.viewed();
+	let live = viewed.is_none();
+	let game: &Game = viewed.map(|e| &e.game).unwrap_or(&play.game);
+	let board = game.board().clone();
 	// Legal landings under the current RuleSet (counted pass-through by
 	// default; graph hops when `--graph-hops` is on). Occupied pass-through
 	// nodes are never highlighted because they are never destinations.
 	let dests: Vec<NodeId> = match play.selection {
-		Selection::Piece(n) => play.game.legal_destinations(n),
+		Selection::Piece(n) => game.legal_destinations(n),
 		_ => Vec::new(),
 	};
 	// Pink rings on legal SWAP partners only. Under NormalOnly that is
 	// empty unless the selected tile is a 1-ring normal.
 	let swap_partners: Vec<NodeId> = match play.selection {
-		Selection::Piece(n) => play.game.legal_swap_partners(n),
+		Selection::Piece(n) => game.legal_swap_partners(n),
 		_ => Vec::new(),
 	};
 	// ADD markers follow the engine's legal ADDs for the selected bench
 	// tile (team spawn zones under team spawn, suicide bans, occupancy).
 	let add_targets: Vec<NodeId> = match play.selection {
-		Selection::Bench(idx) if play.setup.is_none() => play.game.add_target_nodes_for(idx),
+		Selection::Bench(idx) if play.setup.is_none() => game.add_target_nodes_for(idx),
 		_ => Vec::new(),
 	};
 	let convert_targets: Vec<NodeId> = play
@@ -1128,16 +1414,16 @@ fn refresh_view(
 			&mut materials,
 			layout,
 			arc,
-			play.game.tile_at(arc.from),
-			play.game.tile_at(arc.to),
+			game.tile_at(arc.from),
+			game.tile_at(arc.to),
 			board.center(),
-			play.game.rules(),
+			game.rules(),
 		);
 	}
 
 	for id in 0..board.node_count() as NodeId {
 		let p = world_v(layout, board.position(id));
-		let mark = visual::node_mark(&play.game, id);
+		let mark = visual::node_mark(game, id);
 		if let visual::NodeMark::TeamSpawn(team) = mark {
 			// Team zone outline, drawn occupied or empty so the zone reads.
 			spawn_ring(
@@ -1151,7 +1437,7 @@ fn refresh_view(
 				visual::Z_NODE,
 			);
 		}
-		if play.game.tile_at(id).is_none() {
+		if game.tile_at(id).is_none() {
 			spawn_empty_node(&mut commands, &mut meshes, &mut materials, layout, p, mark);
 		}
 		if add_targets.contains(&id) {
@@ -1230,9 +1516,8 @@ fn refresh_view(
 	}
 
 	for id in 0..board.node_count() as NodeId {
-		if let Some(tile) = play.game.tile_at(id) {
-			let claimable =
-				play.game.rules().capture_mode.allows_claim() && play.game.is_overwhelmed(id);
+		if let Some(tile) = game.tile_at(id) {
+			let claimable = game.rules().capture_mode.allows_claim() && game.is_overwhelmed(id);
 			spawn_tile_at(
 				&mut commands,
 				&mut meshes,
@@ -1268,11 +1553,19 @@ fn refresh_view(
 		}
 	}
 
-	draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, &play.game);
+	let pending = viewed.and_then(|e| e.pending.as_ref());
+	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
+	// A half position shows the tiles about to be captured, lit, and the cause.
+	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {
+		draw_capture_light(&mut commands, &mut meshes, &mut materials, layout, game, light, t);
+	}
+	draw_history_bar(&mut commands, &mut meshes, &mut materials, layout, &play.history);
+
+	draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, game, live);
 
 	for player in [Player::Two, Player::One] {
-		let deck = play.game.deck_slots(player);
-		let selected = play.game.current_player() == player;
+		let deck = game.deck_slots(player);
+		let selected = game.current_player() == player;
 		let n = deck.len();
 		for (i, slot) in deck.iter().enumerate() {
 			let p = layout.bench_pos(player, i, n);
@@ -1288,13 +1581,14 @@ fn refresh_view(
 					false,
 				),
 				DeckSlot::Live(tile) => {
-					let bench_i = play.game.bench(player).iter().position(|t| t.id == tile.id);
+					let bench_i = game.bench(player).iter().position(|t| t.id == tile.id);
 					let highlight = selected
 						&& bench_i
 							.map(|idx| play.selection == Selection::Bench(idx))
 							.unwrap_or(false);
-					let just_captured = play.flash.highlights_tile(tile.id, CaptureDest::Bench)
-						|| play.flash.highlights_tile(tile.id, CaptureDest::Owner);
+					let just_captured = live
+						&& (play.flash.highlights_tile(tile.id, CaptureDest::Bench)
+							|| play.flash.highlights_tile(tile.id, CaptureDest::Owner));
 					spawn_tile_at(
 						&mut commands,
 						&mut meshes,
@@ -1309,13 +1603,13 @@ fn refresh_view(
 				DeckSlot::Spent(_) => {}
 			}
 		}
-		let tokens = play.game.budget_tokens(player);
+		let tokens = game.budget_tokens(player);
 		let n = tokens.len();
 		for i in 0..n {
 			let p = layout.budget_stack_pos(player, i, n);
 			let just_captured = match tokens[i] {
 				BudgetToken::Captured(tile) => {
-					play.flash.highlights_tile(tile.id, CaptureDest::Tokens)
+					live && play.flash.highlights_tile(tile.id, CaptureDest::Tokens)
 				}
 				BudgetToken::Blank => false,
 			};
@@ -1331,24 +1625,6 @@ fn refresh_view(
 			);
 		}
 	}
-
-	if !play.flash.is_empty() {
-		let n = play.flash.tiles.len();
-		let r = layout.capture_flash_radius();
-		for (i, tile) in play.flash.tiles.iter().enumerate() {
-			let p = layout.capture_flash_pos(i, n);
-			spawn_tile_at(
-				&mut commands,
-				&mut meshes,
-				&mut materials,
-				Vec2::new(p[0], p[1]),
-				*tile,
-				false,
-				false,
-				r,
-			);
-		}
-	}
 }
 
 /// Left panel: graveyard piles, oldest first. Under the shared graveyard
@@ -1360,39 +1636,106 @@ fn draw_graveyard_panel(
 	materials: &mut Assets<ColorMaterial>,
 	layout: &ViewLayout,
 	game: &Game,
+	live: bool,
 ) {
 	let sections = visual::graveyard_sections(game);
 	let n = sections.len();
-	let can_recover = !game.legal_recovers().is_empty();
+	let can_recover = live && !game.legal_recovers().is_empty();
 	let me = game.current_player();
+	let font = layout.graveyard_font_px();
 	for (si, section) in sections.iter().enumerate() {
 		let rect = layout.graveyard_section_rect(si, n);
-		let inset = 2.0;
-		let (l, b, r, t) = (
-			f64::from(rect[0] + inset),
-			f64::from(rect[1] + inset),
-			f64::from(rect[2] - inset),
-			f64::from(rect[3] - inset),
+		let corner = visual::GRAVEYARD_CORNER_PX;
+		// Body, header strip (rounded on top only: a square strip under the
+		// rounded top half), border.
+		let body = visual::rounded_rect_points(rect, corner);
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&body,
+			rgb(visual::GRAVEYARD_FILL_RGB),
+			visual::Z_ARC - 0.5,
 		);
+		let head = layout.graveyard_header_rect(si, n);
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::rounded_rect_points(head, corner),
+			rgb(visual::GRAVEYARD_HEADER_RGB),
+			visual::Z_ARC - 0.45,
+		);
+		let half = [head[0], head[1], head[2], 0.5 * (head[1] + head[3])];
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::rounded_rect_points(half, 0.0),
+			rgb(visual::GRAVEYARD_HEADER_RGB),
+			visual::Z_ARC - 0.45,
+		);
+		let mut outline: Vec<[f64; 2]> =
+			body.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
+		outline.push(outline[0]);
+		outline.push(outline[1]);
 		spawn_stroke(
 			commands,
 			meshes,
 			materials,
-			&[[l, b], [r, b], [r, t], [l, t], [l, b]],
+			&outline,
 			1.5,
 			rgb(visual::GRAVEYARD_FRAME_RGB),
-			visual::Z_NODE,
+			visual::Z_ARC - 0.4,
 		);
-		let tp = layout.graveyard_title_pos(si, n);
+		let la = layout.graveyard_label_anchor(si, n);
 		commands.spawn((
 			DynamicView,
 			Text2d::new(section.title.clone()),
-			TextFont { font_size: FontSize::Px(12.0), ..default() },
+			TextFont { font_size: FontSize::Px(font), ..default() },
 			TextColor(rgb(visual::GRAVEYARD_TITLE_RGB)),
-			Transform::from_translation(Vec2::new(tp[0], tp[1]).extend(visual::Z_MARKER)),
+			bevy::sprite::Anchor::CENTER_LEFT,
+			Transform::from_translation(Vec2::new(la[0], la[1]).extend(visual::Z_MARKER)),
+		));
+		let (bc, br) = layout.graveyard_badge(si, n);
+		let badge_rgb = if section.live && !section.tiles.is_empty() {
+			visual::GRAVEYARD_BADGE_RGB
+		} else {
+			visual::GRAVEYARD_FRAME_RGB
+		};
+		let label = section.count_label();
+		let bw = if label.len() > 2 { br * 1.1 } else { 0.0 };
+		spawn_filled_poly(
+			commands,
+			meshes,
+			materials,
+			&visual::rounded_rect_points([bc[0] - br - bw, bc[1] - br, bc[0] + br, bc[1] + br], br),
+			rgb(badge_rgb),
+			visual::Z_ARC - 0.35,
+		);
+		commands.spawn((
+			DynamicView,
+			Text2d::new(label),
+			TextFont { font_size: FontSize::Px((font - 2.0).max(9.0)), ..default() },
+			TextColor(rgb(visual::GRAVEYARD_TITLE_RGB)),
+			Transform::from_translation(
+				Vec2::new(bc[0] - 0.5 * bw, bc[1]).extend(visual::Z_MARKER),
+			),
 		));
 		let count = section.tiles.len();
 		let tr = layout.graveyard_tile_radius();
+		if count == 0 {
+			let g = layout.graveyard_grid_rect(si, n);
+			commands.spawn((
+				DynamicView,
+				Text2d::new(if section.live { "empty" } else { "no graveyard rule" }),
+				TextFont { font_size: FontSize::Px((font - 4.0).max(9.0)), ..default() },
+				TextColor(rgb(visual::GRAVEYARD_EMPTY_RGB)),
+				Transform::from_translation(
+					Vec2::new(0.5 * (g[0] + g[2]), g[3] - tr).extend(visual::Z_MARKER),
+				),
+			));
+		}
 		for (i, tile) in section.tiles.iter().enumerate() {
 			let p = layout.graveyard_tile_pos(si, n, i, count);
 			spawn_tile_at(
@@ -1416,11 +1759,18 @@ fn draw_graveyard_panel(
 				materials,
 				Vec2::new(p[0], p[1]),
 				tr + 2.0,
-				tr + 4.0,
+				tr + 4.5,
 				rgb(visual::HIGHLIGHT_RGB),
 				visual::Z_HIGHLIGHT,
 			);
-			spawn_label(commands, Vec2::new(0.5 * (rect[0] + rect[2]), rect[1] + 10.0), "RECOVER");
+			let hp = layout.graveyard_hint_pos(si, n);
+			commands.spawn((
+				DynamicView,
+				Text2d::new("click to RECOVER"),
+				TextFont { font_size: FontSize::Px((font - 4.0).max(9.0)), ..default() },
+				TextColor(rgb(visual::HIGHLIGHT_RGB)),
+				Transform::from_translation(Vec2::new(hp[0], hp[1]).extend(visual::Z_MARKER)),
+			));
 		}
 	}
 }
@@ -2445,7 +2795,8 @@ fn update_hud(
 		(With<HelpHud>, Without<StatusHud>, Without<TurnHud>, Without<LogHud>, Without<WarnHud>),
 	>,
 ) {
-	let g = &play.game;
+	let viewed = play.history.viewed();
+	let g = viewed.map(|e| &e.game).unwrap_or(&play.game);
 	let a1 = cfg.bot1.name();
 	let a2 = cfg.bot2.name();
 	if let Some(mut t) = status.iter_mut().next() {
@@ -2461,18 +2812,25 @@ fn update_hud(
 	if let Some(mut t) = log.iter_mut().next() {
 		*t = Text::new(if play.setup.is_some() {
 			play.log.clone()
+		} else if let Some(e) = viewed {
+			format!("HISTORY {}: {}", play.history.bar_label(), e.label)
 		} else {
 			visual::format_log_line(&play.log, &play.last_removals)
 		});
 	}
 	if let Some(mut t) = warn.iter_mut().next() {
-		*t = Text::new(play.warning.clone());
+		*t = Text::new(if viewed.is_some() {
+			"Viewing history (read-only): < > or arrow keys to step, click elsewhere for live."
+				.to_string()
+		} else {
+			play.warning.clone()
+		});
 	}
 	if let Some(mut t) = help.iter_mut().next() {
 		*t = Text::new(if play.setup.is_some() {
-			visual::SETUP_HELP_TEXT
+			visual::SETUP_HELP_TEXT.to_string()
 		} else {
-			visual::HELP_TEXT
+			visual::help_text(g.rules())
 		});
 	}
 }
@@ -2557,6 +2915,12 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 	play.flash.mover.hash(&mut h);
 	play.flash.dest.hash(&mut h);
 	play.flash.tiles.len().hash(&mut h);
+	play.history.view.hash(&mut h);
+	play.history.entries.len().hash(&mut h);
+	if let Some(light) = &play.light {
+		light.removed.len().hash(&mut h);
+		((visual::capture_light_strength(play.light_t) * 24.0) as i32).hash(&mut h);
+	}
 	for t in &play.flash.tiles {
 		t.id.hash(&mut h);
 	}
