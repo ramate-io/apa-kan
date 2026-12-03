@@ -636,11 +636,11 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d (alias capture, capture-score) = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e / capture-f1 / capture-f2 = capture-d with split discard routing (see --mark-capture-routing). Later flags override (default: control)\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
-	   --mark-capture-routing <off|b|shared|e|f1|f2>      Acting tile's mark routes captures. b: dots soak to your graveyard; triangle self-capture -> their graveyard, opponent capture -> your hand. shared: one graveyard for both; triangle opponent capture -> shared, self-capture -> your hand; dot self-capture -> shared, opponent capture -> your hand. e: triangle opponent discard / self -> shared; dot opponent -> shared / self discard. f1: all self-captures discarded; triangle opponent -> shared, dot opponent discarded. f2: all self-captures discarded; triangle opponent discarded, dot opponent -> shared. CLAIM, Pass and RECOVER count as triangle. RECOVER takes the oldest shared tile. Discarded opponent captures still score. (default: off)\n\
+	   --mark-capture-routing <off|b|shared|e|f1|f2>      Acting tile's mark routes captures. b: dots soak to your graveyard; triangle self-capture -> their graveyard, opponent capture -> your hand. shared: one graveyard for both; triangle opponent capture -> shared, self-capture -> your hand; dot self-capture -> shared, opponent capture -> your hand. e: triangle opponent discard / self -> shared; dot opponent -> shared / self discard. f1: all self-captures discarded; triangle opponent -> shared, dot opponent discarded. f2: all self-captures discarded; triangle opponent discarded, dot opponent -> shared. CLAIM has no acting tile and routes as triangle (Pass and RECOVER never capture). RECOVER takes the oldest shared tile. Discarded opponent captures still score. (default: off)\n\
 	   --repetition-ends <on|off>                 3-fold repetition of the visible position ends the game on capture score (default: off)\n\
 	   --self-capture-penalty <off|always|match-point>  Self-captured tiles award opponent points (default: off)\n\
 	   --team-spawn <on|off>                      Each team ADDs only on its own spawn zone (board spec spawns.p1/p2); first ADDs forced (default: off)\n\
@@ -1009,7 +1009,9 @@ mod tests {
 	#[test]
 	fn ruleset_capture_c_and_new_toggles_parse() {
 		let c = GameConfig::parse(["--ruleset", "capture"]).unwrap();
-		assert_eq!(c.rules, RuleSet::capture_d());
+		assert_eq!(c.rules, RuleSet::capture_e(), "capture = capture-e (t310u)");
+		let d = GameConfig::parse(["--ruleset", "capture-d"]).unwrap();
+		assert_eq!(d.rules, RuleSet::capture_d(), "capture-d stays explicit");
 		let c = GameConfig::parse(["--ruleset", "capture-c"]).unwrap();
 		assert_eq!(c.rules, RuleSet::capture_c());
 		let t = GameConfig::parse([

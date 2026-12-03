@@ -1,17 +1,18 @@
 # Capture-e / capture-f mark routing (t301u)
 
 `--ruleset capture-e`, `capture-f1` and `capture-f2` are capture-d with a
-different shared-graveyard routing table. The default capture game
-(`--ruleset capture-d`, aliases `capture` and `capture-score`) is unchanged.
-Full capture-d definitions are in `../team_spawn/RULES.md`.
+different shared-graveyard routing table. Since t310u capture-e is the
+default capture game: `--ruleset capture` and `--ruleset capture-score`
+select it. `--ruleset capture-d` keeps the old shared routing so its
+benchmarks replay. Full capture-d definitions are in `../team_spawn/RULES.md`.
 
 Playing capture-d, Liam saw bots self-capture heavily on color-permuted
 (similar-color) decks, "almost like they don't want to play", and thought
 every capture was going into the player's hand.
 
 **That second observation is not a bug.** Under `--mark-capture-routing shared`,
-the acting tile's mark routes each removal (CLAIM, Pass and RECOVER count as
-triangle):
+the acting tile's mark routes each removal (CLAIM has no acting tile and
+routes as triangle; Pass and RECOVER never remove a tile):
 
 | acting tile | opponent tile | own tile |
 |---|---|---|
@@ -29,8 +30,9 @@ its own tile back into hand.
 
 ## New routing (graveyard stays shared)
 
-CLAIM, Pass and RECOVER still count as triangle. RECOVER still takes the
-oldest shared tile; the taker owns it.
+CLAIM still routes as triangle (it removes a tile but has no acting tile;
+kept as-is for now, t310u). Pass and RECOVER never remove a tile. RECOVER
+still takes the oldest shared tile; the taker owns it.
 
 **Scoring does not depend on destination.** Each opponent tile removed still
 scores 1 for the capturer, including discarded tiles. Self-captures never

@@ -2773,8 +2773,8 @@ pub enum MarkCaptureRouting {
 	/// Shared graveyard, capture-e routing (Liam, t301u). Triangle: opponent
 	/// captures are discarded, self-captures go to the shared graveyard.
 	/// Dot (circle): opponent captures go to the shared graveyard,
-	/// self-captures are discarded. CLAIM, Pass and RECOVER still count as
-	/// triangle, as in [`Self::Shared`].
+	/// self-captures are discarded. CLAIM has no acting tile and routes as
+	/// triangle (see `Game::acting_capture`). This is `--ruleset capture`.
 	E,
 	/// Shared graveyard, capture-f1: every self-capture is discarded.
 	/// Triangle opponent captures go to the shared graveyard (softer,
@@ -3393,12 +3393,14 @@ pub enum RulesetPreset {
 	/// max(rings, matches) (L3), a 17-ring bench cap, surround flip and no
 	/// bare suicide ADDs (#111 / #112).
 	CaptureC,
-	/// The default capture-score game (#111 / #113): [`Self::CaptureC`]
-	/// plus strict suicide ADDs, [`MarkCaptureRouting::Shared`] (one shared
-	/// graveyard) and a 2-ply no-return window. `--ruleset capture` and
-	/// `--ruleset capture-score` select it.
+	/// The #113 capture game: [`Self::CaptureC`] plus strict suicide ADDs,
+	/// [`MarkCaptureRouting::Shared`] (one shared graveyard, self-captures
+	/// can return to hand) and a 2-ply no-return window. Kept as an explicit
+	/// `--ruleset capture-d` so its benchmarks replay.
 	CaptureD,
-	/// [`Self::CaptureD`] with [`MarkCaptureRouting::E`].
+	/// The default capture game (t310u): [`Self::CaptureD`] with
+	/// [`MarkCaptureRouting::E`]. `--ruleset capture` and
+	/// `--ruleset capture-score` select it.
 	CaptureE,
 	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F1`].
 	CaptureF1,
@@ -3423,8 +3425,8 @@ impl RulesetPreset {
 			"control" | "default" => Ok(Self::Control),
 			"capture-b" | "capture_b" => Ok(Self::CaptureB),
 			"capture-c" | "capture_c" => Ok(Self::CaptureC),
-			"capture-d" | "capture_d" | "capture" | "capture-score" => Ok(Self::CaptureD),
-			"capture-e" | "capture_e" => Ok(Self::CaptureE),
+			"capture-d" | "capture_d" => Ok(Self::CaptureD),
+			"capture-e" | "capture_e" | "capture" | "capture-score" => Ok(Self::CaptureE),
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
 			other => Err(format!(
@@ -3518,15 +3520,16 @@ impl RuleSet {
 		r
 	}
 
-	/// [`RuleSet::default`] with [`RulesetPreset::CaptureD`] applied: the
-	/// default capture-score game.
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureD`] applied (the
+	/// #113 capture game, `--ruleset capture-d`).
 	pub fn capture_d() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureD);
 		r
 	}
 
-	/// [`RuleSet::default`] with [`RulesetPreset::CaptureE`] applied.
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureE`] applied: the
+	/// default capture game (`--ruleset capture`).
 	pub fn capture_e() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureE);
@@ -7357,13 +7360,18 @@ impl Game {
 
 	/// Capture mark of the tile that was MOVEd, ADDed, or SWAPped this action.
 	/// SWAP uses the initiator (now at `to`).
+	///
+	/// CLAIM removes a tile but has no acting tile on the board, so it routes
+	/// as triangle (kept as-is for now, t310u). Pass and RECOVER never remove
+	/// a tile, so the mark returned for them is never used.
 	fn acting_capture(&self, action: Action) -> CaptureMark {
 		let node = match action {
 			Action::Add { node, .. }
 			| Action::Move { to: node, .. }
 			| Action::Swap { to: node, .. }
 			| Action::Convert { node } => node,
-			Action::Claim { .. } | Action::Pass | Action::Recover => return CaptureMark::Triangle,
+			Action::Claim { .. } => return CaptureMark::Triangle,
+			Action::Pass | Action::Recover => return CaptureMark::Triangle,
 		};
 		self.tile_at(node).map(|t| t.capture).unwrap_or(CaptureMark::Triangle)
 	}
@@ -16506,8 +16514,8 @@ mod team_spawn_rules_tests {
 	#[test]
 	fn capture_d_is_the_default_capture_game() {
 		let d = RuleSet::capture_d();
-		assert_eq!(RulesetPreset::parse("capture"), Ok(RulesetPreset::CaptureD));
-		assert_eq!(RulesetPreset::parse("capture-score"), Ok(RulesetPreset::CaptureD));
+		assert_eq!(RulesetPreset::parse("capture"), Ok(RulesetPreset::CaptureE));
+		assert_eq!(RulesetPreset::parse("capture-score"), Ok(RulesetPreset::CaptureE));
 		assert_eq!(RulesetPreset::parse("capture-d"), Ok(RulesetPreset::CaptureD));
 		assert_eq!(RulesetPreset::parse("capture-c"), Ok(RulesetPreset::CaptureC));
 		let mut c = RuleSet::capture_c();

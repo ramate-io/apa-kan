@@ -2,7 +2,9 @@
 
 Stacked on `--ruleset capture-b` (#110). Every rule below is a toggle that is off by default. Design discussion is in #111.
 
-**Default capture game: `--ruleset capture-d`** (aliases `capture`, `capture-score`; Liam, t296). It is capture-c plus `--strict-suicide-add on`, `--mark-capture-routing shared` and `--no-return-turns 2`. It plays the committed `cc_all` games exactly (`smoke_cd.jsonl.gz`, seeds 300 and 10300, is identical to `h2h_cc_all_mm` for the same seeds, actions and end included). Shared-graveyard semantics for now: the acting tile's mark routes each removal (CLAIM, Pass and RECOVER count as triangle), RECOVER takes the oldest tile in the shared pile, either player may take it, and the taker owns it.
+**Default capture game: `--ruleset capture`** (alias `capture-score`; = `--ruleset capture-e`, Liam t310u). It is capture-d with `--mark-capture-routing e` (see the capture-e section below and `../capture_routing/`). Bots score the capture count and the shared graveyard under it (`eval_capture_score`, `eval_graveyard` in the `exactplay` profile).
+
+**`--ruleset capture-d`** (Liam, t296; the default until t310u, now explicit only) is capture-c plus `--strict-suicide-add on`, `--mark-capture-routing shared` and `--no-return-turns 2`. It plays the committed `cc_all` games exactly (`smoke_cd.jsonl.gz`, seeds 300 and 10300, is identical to `h2h_cc_all_mm` for the same seeds, actions and end included). Shared-graveyard semantics: the acting tile's mark routes each removal. CLAIM has no acting tile and routes as triangle; Pass and RECOVER never remove a tile. RECOVER takes the oldest tile in the shared pile, either player may take it, and the taker owns it.
 
 **`--ruleset capture-c`** is capture-b plus team spawn, `--ring-count-weights 10,3,1`, `--move-support matched` (L1), `--match-gain minus-rings` (L3), `--bench-ring-cap 17`, `--surround-flip on` and `--no-suicide-add on`. It plays the committed `ts_l1_l3_cap17_flip_nosuicide` games exactly and is the baseline for the cc_* cells. The individual toggles stay for ablations, and later flags override the preset. `--ruleset capture-b` is still the old #110 game.
 
@@ -86,7 +88,7 @@ Each team ADDs only onto its own **spawn diamond**, all game long. The two diamo
 
 ## Capture-e / capture-f routing (t301u)
 
-`--ruleset capture-e`, `capture-f1` and `capture-f2` are capture-d with a different `--mark-capture-routing`. The graveyard stays shared, CLAIM, Pass and RECOVER still count as triangle, and RECOVER is unchanged (oldest shared tile, taker owns it). `--ruleset capture` / `capture-score` / `capture-d` are unchanged.
+`--ruleset capture-e`, `capture-f1` and `capture-f2` are capture-d with a different `--mark-capture-routing`. The graveyard stays shared, CLAIM still routes as triangle (Pass and RECOVER never capture), and RECOVER is unchanged (oldest shared tile, taker owns it). Since t310u `--ruleset capture` / `capture-score` select capture-e; `--ruleset capture-d` keeps the old routing.
 
 **Scoring is independent of destination.** Under capture-score, each opponent tile removed still awards 1 to the capturer, even if that tile is discarded. Self-captures never score. A discarded tile leaves the game: it is not in a hand, graveyard, or token pile.
 
