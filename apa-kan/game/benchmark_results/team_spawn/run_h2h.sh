@@ -121,8 +121,17 @@ case "$cfg" in
   # as cc_all / cc_all_perm (which ran with the diamonds swapped).
   cd_near) run_one h2h_cd_near_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-d ;;
   cd_near_perm) run_one h2h_cd_near_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-d "${PERM[@]}" ;;
+  # capture-d baseline + e/f routing (t301u). --ruleset sets the full bundle.
+  cd|capture_d) run_one "h2h_cd_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-d ;;
+  cd_perm|capture_d_perm) run_one "h2h_cd_perm_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-d --mirror-palette permute ;;
+  ce|capture_e) run_one "h2h_ce_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-e ;;
+  ce_perm|capture_e_perm) run_one "h2h_ce_perm_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-e --mirror-palette permute ;;
+  cf1|capture_f1) run_one "h2h_cf1_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-f1 ;;
+  cf1_perm|capture_f1_perm) run_one "h2h_cf1_perm_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-f1 --mirror-palette permute ;;
+  cf2|capture_f2) run_one "h2h_cf2_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-f2 ;;
+  cf2_perm|capture_f2_perm) run_one "h2h_cf2_perm_mm" "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-f2 --mirror-palette permute ;;
   *)
-    echo "usage: $0 [smoke|base|l1|l3|combo|base_perm|l1_perm|l3_perm|combo_perm|combo_flip|combo_flip_perm|combo_flip_nosuicide|combo_flip_nosuicide_perm|cc_smoke|cd_smoke|cc_strict[_perm]|cc_shared[_perm]|cc_noreturn[_perm]|cc_all[_perm]|cd_near[_perm]]" >&2
+    echo "usage: $0 [smoke|base|l1|l3|combo|base_perm|l1_perm|l3_perm|combo_perm|combo_flip|combo_flip_perm|combo_flip_nosuicide|combo_flip_nosuicide_perm|cc_smoke|cd_smoke|cc_strict[_perm]|cc_shared[_perm]|cc_noreturn[_perm]|cc_all[_perm]|cd_near[_perm]|cd[_perm]|ce[_perm]|cf1[_perm]|cf2[_perm]]" >&2
     exit 2
     ;;
 esac
