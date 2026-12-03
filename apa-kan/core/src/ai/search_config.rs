@@ -163,6 +163,14 @@ pub struct SearchConfig {
 	/// [`crate::game::Objective::CaptureScore`]. Default 0 (control games
 	/// ignore it). Tune from H2H; do not bake capture tactics into search.
 	pub eval_capture_score: i32,
+
+	/// Percent of the next RECOVER's value credited in the leaf under
+	/// [`crate::game::Objective::CaptureScore`] with live graveyards. A
+	/// shared pile's oldest tile goes to the side to move (whoever can
+	/// RECOVER it first); separate piles credit each owner's oldest tile.
+	/// 0 = the graveyard is invisible to the leaf (pre-#119 behaviour).
+	/// Clamped to 0..=200.
+	pub eval_graveyard: i32,
 }
 
 impl SearchConfig {
@@ -218,6 +226,7 @@ impl SearchConfig {
 			order_vacate_overwhelmed: 1_200,
 			eval_margin_scale: 100,
 			eval_capture_score: 0,
+			eval_graveyard: 0,
 		}
 	}
 
@@ -538,6 +547,9 @@ impl SearchConfig {
 				"eval-capture-score" | "eval_capture_score" | "eval-capture" | "capture-score" => {
 					self.eval_capture_score = parse_i32(&key, val)?;
 				}
+				"eval-graveyard" | "eval_graveyard" | "eval-gy" | "eval_gy" => {
+					self.eval_graveyard = parse_i32(&key, val)?;
+				}
 				other => {
 					return Err(format!(
 						"unknown --search key '{other}' (see --list-search-profiles)"
@@ -617,11 +629,12 @@ impl SearchConfig {
 			self.eval_margin_scale = self.eval_margin_scale.clamp(1, 400);
 		}
 		self.eval_capture_score = self.eval_capture_score.clamp(0, 4_000);
+		self.eval_graveyard = self.eval_graveyard.clamp(0, 200);
 	}
 
 	pub fn label(self) -> String {
 		format!(
-			"profile={} ordering={} tt={}/{} lmr={} pvs={} q={}/{} pw={} heur_playouts={} puct={:.2} cutoff={} threads={} priors={} pw_order={} reuse={} mcts_tt={} factored={} leaf={} solver={} eval_center={} eval_inner={} eval_pressure={} order_claim_c={} order_threat={} eval_margin={} eval_capture={} root_noise={:.2}/{:.2}",
+			"profile={} ordering={} tt={}/{} lmr={} pvs={} q={}/{} pw={} heur_playouts={} puct={:.2} cutoff={} threads={} priors={} pw_order={} reuse={} mcts_tt={} factored={} leaf={} solver={} eval_center={} eval_inner={} eval_pressure={} order_claim_c={} order_threat={} eval_margin={} eval_capture={} eval_gy={} root_noise={:.2}/{:.2}",
 			self.profile_name(),
 			on_off(self.move_ordering),
 			on_off(self.transposition),
@@ -649,6 +662,7 @@ impl SearchConfig {
 			self.order_center_threat,
 			self.eval_margin_scale,
 			self.eval_capture_score,
+			self.eval_graveyard,
 			self.mcts_root_noise,
 			self.mcts_root_dirichlet_alpha
 		)
