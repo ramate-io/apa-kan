@@ -9,13 +9,15 @@ directory. Capture-d baseline is the committed `cc_all` / `cc_all_perm`
 cells (identical rules; a 2-game `--ruleset capture-d` smoke on this
 branch matched `smoke_cd.jsonl.gz` exactly for seeds 300 and 10300).
 
-**Status:** all eight cells are in. capture-f2 on normal decks finished
-at 21:59 Europe/London, 1 Dec 2026 (`h2h_cf2_mm`, elapsed 3915.7s).
+**Status:** all eight t301u cells are in (see below). t310u follow-up
+(4 Dec 2026): `--ruleset capture` is now capture-e, and exactplay uses
+`eval_capture_score=250`. New light cells `h2h_capture_mm` /
+`h2h_capture_perm_mm` are in; write-up at the end.
 
 ## Capture-d "everything goes to hand" is the rule, not a bug
 
 Under `--mark-capture-routing shared` the acting tile's mark routes each
-removal (CLAIM, Pass and RECOVER count as triangle):
+removal (CLAIM has no acting tile and routes as triangle; Pass and RECOVER never remove a tile):
 
 | acting tile | opponent tile | own tile |
 |---|---|---|
@@ -283,3 +285,130 @@ wanted, pick f1 rather than f2.
 - `eval_capture_score` is 0 in exactplay, and the shared graveyard is
   invisible in the leaf. Worth a results-tuned eval pass, separate from
   any routing change.
+
+
+## t310u: capture-e becomes `--ruleset capture`, and exactplay scores progress
+
+Liam, 3 Dec 2026: keep CLAIM as it is; clean up capture-e so it becomes
+`--ruleset capture`; make bot scoring reflect reasonable values; re-benchmark.
+
+`--ruleset capture` and `--ruleset capture-score` now select capture-e
+routing (triangle: opponent discarded, own → shared graveyard; circle:
+opponent → shared graveyard, own discarded). `--ruleset capture-d` stays
+as an explicit flag so the committed capture-d benches replay. `capture-f1`
+/ `capture-f2` and `--mark-capture-routing` are unchanged. CLAIM still
+routes as triangle. Help text no longer says Pass and RECOVER count as
+triangle (they never remove a tile).
+
+### Eval
+
+Two parameterized leaf knobs, no move-generation tactics:
+
+- `eval_capture_score` (already existed, was 0): now **250** in
+  `exactplay` / `bots/exactplay.toml`. Only applies under the
+  capture-score objective.
+- `eval_graveyard` (new): credits the next RECOVER (oldest shared-pile
+  tile: bench value plus the budget it would add) to the side to move.
+  Stays **0**.
+
+Tuned from mm-vs-mm on `--ruleset capture-e`, seed 300, light package,
+challenger vs old exactplay (`0/0`), both seats:
+
+| cell | challenger spec | n | challenger W-D-L | TL | turns med |
+|---|---|---|---|---|---|
+| t1 A | cap 100, gy 0 vs 0/0 | 80 | 62-3-15 | 15 | 94 |
+| t1 B | cap 250, gy 0 vs 0/0 | 80 | **63-1-16** | 18 | **83** |
+| t1 C | cap 100, gy 50 vs 0/0 | 80 | 63-1-16 | 14 | 103 |
+| t1 D | cap 0, gy 75 vs 0/0 | 80 | 37-4-39 | 17 | 111 |
+| r2 B | cap 250 vs cap 100 (both gy 0) | 40 | **30-0-10** | 11 | 125 |
+| r2 G | cap 100 + gy 25 vs cap 100 | 23 (stopped) | 9-2-12 | 4 | 95 |
+| r3 H | cap 400 vs cap 250 | 25 (stopped) | 9-0-16 | 4 | 105 |
+
+250 beat both 0 and 100. 400 lost to 250. The graveyard term did not
+beat a score-weight baseline, so it stays off.
+
+### Light re-benchmark (150 games, seed 300, mm vs mm)
+
+Same package as the t301u cells, except `--jobs 2`. Logs:
+`h2h_capture_mm` and `h2h_capture_perm_mm`. These run on current main
+geometry (near-side spawn diamonds, #116 / `b59eaa8`). The #117
+capture-e rows below were run before that board change, so the
+comparison is confounded by geometry as well as eval. Liam asked not to
+spend a cell on a same-geometry old-eval baseline.
+
+`TL (draws)` is turn-limit games, with draws in parentheses (some
+turn-limit games still name a winner).
+
+| cell | eval | P1 W-D-L | turns med | lockouts (med, <40/<60) | TL (draws) | score wins | self-caps/g | opp-caps/g | RECOVER/g |
+|---|---|---|---|---|---|---|---|---|---|
+| capture-e #117 (normal) | 0 | 66-15-69 | 107.5 | 34 (109, 4/6) | 28 (15) | 82 | 5.33 | 6.75 | 5.07 |
+| `--ruleset capture` (normal) | 250 | 65-16-69 | **134.0** | 43 (116, 1/3) | **41 (16)** | 63 | **7.83** | 6.41 | 6.44 |
+| capture-e #117 (perm) | 0 | 77-4-69 | 54.0 | 26 (48, 10/19) | 3 (3) | 120 | 6.67 | 7.33 | 5.58 |
+| `--ruleset capture` (perm) | 250 | **95-2-53** | 66.0 | 31 (64, 8/14) | 5 (2) | 114 | **9.43** | 7.47 | 7.25 |
+
+The 250 weight does **not** fix the normal-deck stall. Turn-limit games
+rise 28 → 41, median turns 107.5 → 134, and score-target wins fall 82 →
+63. Self-captures go up, not down (5.33 → 7.83 normal, 6.67 → 9.43
+perm). Seat balance on normal decks is about the same (65-16-69 vs
+66-15-69). On permuted decks the new cell is much more P1-lean
+(95-2-53 vs 77-4-69), slightly slower (med 66 vs 54), and still
+decisive (only 5 turn-limit games).
+
+### Why self-captures, under eval 250
+
+Same forced / collateral / preferred split as t305u (`selfcap_diag`,
+leaf only). #117 capture-e numbers in parentheses.
+
+| cell | self-cap actions | forced | collateral | preferred | leaf likes / dislikes | leaf Δ mean/med |
+|---|---|---|---|---|---|---|
+| capture normal (250) | 1006 | 21 (2.1%) | 751 (74.7%) | 234 (23.3%) | 5 / 229 | −226 / −202 |
+| capture-e #117 normal | 677 | 19 (2.8%) | 547 (80.8%) | 111 (16.4%) | 5 / 106 | −294 / −262 |
+| capture perm (250) | 1243 | 31 (2.5%) | 966 (77.7%) | 246 (19.8%) | 3 / 243 | −240 / −207 |
+| capture-e #117 perm | 876 | 18 (2.1%) | 712 (81.3%) | 146 (16.7%) | 9 / 137 | −230 / −209 |
+
+Forced stays ~2%. Preferred share is *higher* than under capture-e with
+eval 0 (23% / 20% vs 16% / 17%). The leaf still almost never likes a
+pure self-capture (5/234 and 3/246). So 250 is not making self-captures
+look good on the leaf; search is still choosing them as look-ahead
+sacrifices or as collateral fights, and there are simply more of them.
+
+### Qualitative
+
+Normal decks (`h2h_capture_mm`): 41 turn-limit games. Ten of those end
+4–4; many others are a 4–x leader who never converts. Late game is
+MOVE/SWAP-heavy (4,318 MOVE and 1,738 SWAP after turn 100, only 336
+ADD). In 19 of the 41, the last opponent capture is at turn 150 or
+later — they are still fighting and just miss the target — but others
+are the familiar “sit on a lead” stall (e.g. seed 10305, 4–4, last
+opponent capture at 94, then 100 plies of MOVE/SWAP; seed 336, 4–4,
+last capture at 76, then 100 straight MOVEs). Lockouts are later and
+more frequent than #117 (43, median 116, only 1 before ply 40). Center
+is occupied at the end of 86/150 games. CLAIM is rare (0.08/game).
+1-ring tiles still do most of the acting (15,112 vs 4,763 two-ring and
+477 three-ring).
+
+Permuted decks (`h2h_capture_perm_mm`): still a short, decisive fight
+(114 score wins, med 66). The five turn-limit games include two 4–4
+draws and three 4–x leads where the last capture was early (seeds
+10303 / 338, last opponent capture at 48 and 45, then ~150 plies of
+MOVE/SWAP). Self-caps are high in long score wins too (seed 303: 20
+self-caps, 17 RECOVER, 5–4 in 198 turns). P1 wins 95 of 150.
+
+### Recommendation
+
+Shipping capture-e as `--ruleset capture` still matches what Liam
+asked: the hand-recycle free pass is gone, and CLAIM is unchanged.
+I would not treat `eval_capture_score=250` as a stall fix. Against the
+#117 capture-e rows it is associated with *more* turn-limit games,
+*more* self-captures, and fewer score-target finishes on normal decks,
+plus a heavy P1 lean on similar-color decks. Some of that may be the
+near-side diamond change rather than the weight; we did not rerun eval
+0 on this geometry.
+
+Open questions for Liam:
+
+- Keep 250 anyway, because it beat 0 and 100 in direct H2H, even if
+  the 150-game cell looks stall-heavier than #117?
+- Revisit the weight (or turn 250 off) now that the full cell is in?
+- Is the 95–53 P1 lean on permuted decks acceptable?
+- CLAIM still routes as triangle; should it get its own routing later?
