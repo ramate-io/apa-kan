@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 apa-kan-account = { workspace = true }
 apa-kan-core = { workspace = true }
+apa-kan-tx = { workspace = true }
 axum.workspace = true
 dioxus = { version = "=0.6.2", default-features = false, features = ["html", "macro", "signals"] }
 dioxus-ssr = "=0.6.2"

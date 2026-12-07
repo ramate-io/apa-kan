@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod admin;
 pub mod api;
 pub mod games;
@@ -6,6 +7,7 @@ pub mod service;
 pub mod session;
 pub mod starter;
 pub mod state;
+pub mod streams;
 
 pub mod testutil;
 
