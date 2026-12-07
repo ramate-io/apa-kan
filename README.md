@@ -35,9 +35,11 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **How the game ends.** You win by occupying the current control target, by eliminating the opponent (nothing on the board and nothing left on their bench), or by **lockout**: if the player to move has no legal add, move, swap, claim, or flip, they lose. When both sides are down to at most one piece of material, the lowest remaining pieces decide. Turn 200 is a draw.
 
+**Capture-score experiment** (`--ruleset capture-b`). One switch turns on the capture-score game: you score 1 per opponent piece captured, first to 5 wins, and control, cascade and ratchet wins are off. It also turns on unlimited spawn, the 1-1-1-1 opening, a graveyard with RECOVER, mark routing B, no-immediate-return and repetition-ends. Rules and results are in `apa-kan/game/benchmark_results/capture_score/RULES.md`. The building blocks stay available as separate flags for comparisons: `--objective capture-score`, `--score-target`, `--unlimited-spawn`, `--graveyard`, `--mark-capture-routing off|b`, `--no-immediate-return` and `--repetition-ends`.
+
 ## Locked defaults
 
-Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles; other experiment flags were removed.
+Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
 
 - 2-2-1-1 opening; ratchet reward on (cascade drops count; flips anywhere after the second ratchet)
 - Additive channels, braid-only-exact, single braids on, beads separate
@@ -77,6 +79,10 @@ Usage: apa-kan [OPTIONS]
   --cascade-winner-swap <on|off>             Ratchet reward (default: on)
   --ratchet-cascade <on|off>                 Cascade drops count as ratchets (default: on)
   --opening-double <on|off> / --opening <2-2-1-1|1-1-1-1>
+  --objective <control|capture-score>        Win condition (default: control)
+  --ruleset <control|capture-b>              One-switch preset; later flags override (default: control)
+  --score-target <n> / --unlimited-spawn / --graveyard / --mark-capture-routing <off|b>
+  --no-immediate-return / --repetition-ends
   --cascade-turn-gain <on|off>               Extra-turn on cascade drop when the ratchet is off (default: on)
   --endgame-rule <control-cascade|low-value>
   --capture-mode <local-claim|cascade>

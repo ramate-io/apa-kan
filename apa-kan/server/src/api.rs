@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use apa_kan_account::id::AccountId;
 use apa_kan_account::PasskeyWrappedSeed;
+use apa_kan_store::StoreError;
 use apa_kan_tx::{SignedTx, TxError};
 use apa_kan_view::{AccountKeyView, AccountView, HostedGameView, RolesView};
 
@@ -39,6 +40,19 @@ pub struct AccountProfileView {
 	pub elo_milli: Option<i32>,
 }
 
+pub(crate) fn store_error(e: StoreError) -> (StatusCode, String) {
+	match e {
+		StoreError::NotFound => (StatusCode::NOT_FOUND, "not found".into()),
+		StoreError::Conflict(msg) => (StatusCode::CONFLICT, msg),
+		StoreError::BadNonce => (StatusCode::CONFLICT, "bad nonce".into()),
+		StoreError::Expired => (StatusCode::GONE, "expired".into()),
+		StoreError::InvalidInput(msg) => (StatusCode::BAD_REQUEST, msg),
+		StoreError::Forbidden => (StatusCode::FORBIDDEN, "forbidden".into()),
+		StoreError::Account(err) => (StatusCode::UNAUTHORIZED, err.to_string()),
+		StoreError::Storage(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+	}
+}
+
 pub fn router(state: AppState) -> Router {
 	Router::new()
 		.route("/health", get(health))
@@ -51,6 +65,7 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/accounts/{account_id}/keys", get(get_account_keys))
 		.route("/v1/accounts/{account_id}/passkeys/{credential_id}", post(get_passkey_backup))
 		.route("/v1/admin/roles", get(get_roles))
+		.merge(crate::admin::router())
 		.layer(cors_layer())
 		.with_state(state)
 }
@@ -61,8 +76,8 @@ pub fn router(state: AppState) -> Router {
 ///
 /// `APAKAN_CORS_ORIGINS` (comma-separated) restricts origins; unset allows any.
 fn cors_layer() -> tower_http::cors::CorsLayer {
-	use axum::http::{header, HeaderValue, Method};
-	use tower_http::cors::{AllowOrigin, CorsLayer};
+	use axum::http::HeaderValue;
+	use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 	let origins: Vec<HeaderValue> = std::env::var("APAKAN_CORS_ORIGINS")
 		.unwrap_or_default()
 		.split(',')
@@ -73,8 +88,9 @@ fn cors_layer() -> tower_http::cors::CorsLayer {
 	let allow = if origins.is_empty() { AllowOrigin::any() } else { AllowOrigin::list(origins) };
 	CorsLayer::new()
 		.allow_origin(allow)
-		.allow_methods([Method::GET, Method::POST])
-		.allow_headers([header::CONTENT_TYPE])
+		// Admin routes use other methods and the Authorization header.
+		.allow_methods(Any)
+		.allow_headers(Any)
 }
 
 /// JSON error body plus status for ledger routes.

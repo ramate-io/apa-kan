@@ -12,20 +12,15 @@ use apa_kan_store::repos::*;
 use apa_kan_store::Clock;
 use apa_kan_store::StoreError;
 
-use crate::starter::starter_grants;
-
 pub const DEFAULT_ELO_MILLI: i32 = 1_500_000;
 
-pub struct AccountService<S> {
-	store: Arc<S>,
+pub struct AccountService {
+	store: Arc<dyn Store>,
 	clock: Arc<dyn Clock>,
 }
 
-impl<S> AccountService<S>
-where
-	S: Store,
-{
-	pub fn new(store: Arc<S>, clock: Arc<dyn Clock>) -> Self {
+impl AccountService {
+	pub fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Self {
 		Self { store, clock }
 	}
 
@@ -59,7 +54,14 @@ where
 				usable_at_unix: None,
 			})
 			.await?;
-		self.store.grant_tiles(&account_id, &starter_grants(), now).await?;
+		let (grants, cores, types) = crate::starter::starter_kit();
+		self.store.grant_tiles(&account_id, &grants, now).await?;
+		for rec in cores {
+			self.store.upsert_core_tile(rec).await?;
+		}
+		for rec in types {
+			self.store.upsert_tile_type(rec).await?;
+		}
 		self.store.upsert_default_rating(&account_id, DEFAULT_ELO_MILLI).await?;
 		Ok(row)
 	}
@@ -78,10 +80,7 @@ where
 /// Registration projects into the store: account row, genesis key, starter
 /// tiles, default rating. Re-running for an existing account is a no-op.
 #[async_trait::async_trait]
-impl<S> crate::accounts::Projection for AccountService<S>
-where
-	S: Store + Send + Sync + 'static,
-{
+impl crate::accounts::Projection for AccountService {
 	async fn registered(&self, id: AccountId, genesis_vk: VerifyingKeyBytes) -> Result<(), String> {
 		if self.store.get_account(&id).await.map_err(|e| e.to_string())?.is_some() {
 			return Ok(());
@@ -99,14 +98,14 @@ mod tests {
 
 	use apa_kan_account::crypto::{generate_keypair, Seed};
 	use apa_kan_store::memory::MemoryStore;
-	use apa_kan_store::FakeClock;
+	use apa_kan_store::{FakeClock, Store};
 
 	use super::*;
 	use crate::starter::STARTER_TILE_COUNT;
 
 	#[tokio::test]
 	async fn create_grants_starter_tiles() {
-		let store = Arc::new(MemoryStore::new());
+		let store: Arc<dyn Store> = Arc::new(MemoryStore::new());
 		let clock = Arc::new(FakeClock::new(100));
 		let svc = AccountService::new(store, clock);
 		let (_sk, vk) = generate_keypair(&Seed::random());
