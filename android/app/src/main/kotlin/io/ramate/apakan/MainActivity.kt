@@ -20,7 +20,8 @@ class MainActivity : GameActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        WindowCompat.enableEdgeToEdge(window)
+        // core 1.15 has setDecorFitsSystemWindows; enableEdgeToEdge landed in 1.16.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         forwardIncomingUrl(intent)
     }
 
