@@ -16,12 +16,14 @@ path = "src/main.rs"
 
 [features]
 default = ["sqlite", "postgres"]
-sqlite = ["apa-kan-store/sqlite"]
-postgres = ["apa-kan-store/postgres"]
+sqlite = ["apa-kan-store/sqlite", "apa-kan-game-store/sqlite"]
+# Durable hosted games and accounts in Postgres (`APAKAN_GAME_STORE_URL=postgres://…`).
+postgres = ["apa-kan-store/postgres", "apa-kan-game-store/postgres"]
 
 [dependencies]
 apa-kan-account = { workspace = true }
 apa-kan-core = { workspace = true }
+apa-kan-game-store = { workspace = true }
 apa-kan-store = { workspace = true, features = ["sqlite", "postgres", "memory"] }
 apa-kan-tx = { workspace = true }
 apa-kan-view = { workspace = true }
@@ -38,6 +40,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+apa-kan-game-store = { workspace = true, features = ["sqlite"] }
 apa-kan-account = { workspace = true }
 apa-kan-view = { workspace = true }
 ml-dsa.workspace = true

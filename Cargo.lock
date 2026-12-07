@@ -262,11 +262,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "apa-kan-game-store"
+version = "0.1.0"
+dependencies = [
+ "apa-kan-core",
+ "apa-kan-view",
+ "async-trait",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "apa-kan-server"
 version = "0.1.0"
 dependencies = [
  "apa-kan-account",
  "apa-kan-core",
+ "apa-kan-game-store",
  "apa-kan-store",
  "apa-kan-tx",
  "apa-kan-view",

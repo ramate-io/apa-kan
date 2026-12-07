@@ -36,6 +36,12 @@ impl AppState {
 		}
 	}
 
+	/// Swap in a game host (e.g. one backed by a durable store).
+	pub fn with_games(mut self, games: GameHost) -> Self {
+		self.games = Arc::new(games);
+		self
+	}
+
 	pub fn service(&self) -> crate::service::AccountService {
 		crate::service::AccountService::new(
 			self.store.clone(),

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use apa_kan_server::admin;
 use apa_kan_server::api;
+use apa_kan_server::games::{game_store_url_from_env, GameHost, DEFAULT_MAX_GAMES};
 use apa_kan_server::mailer::NoopMailer;
 use apa_kan_server::state::AppState;
 use apa_kan_store::sqlite::SqliteStore;
@@ -31,7 +32,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			let path = database_url.strip_prefix("sqlite:").unwrap_or(&database_url);
 			Arc::new(SqliteStore::connect_file(path).await?)
 		};
-	let state = AppState::new(store, Arc::new(SystemClock), Arc::new(NoopMailer));
+	let game_store_url = game_store_url_from_env();
+	let game_store = apa_kan_game_store::connect(&game_store_url).await?;
+	tracing::info!(backend = game_store.backend(), "hosted game store ready");
+	let state = AppState::new(store, Arc::new(SystemClock), Arc::new(NoopMailer))
+		.with_games(GameHost::new(game_store, DEFAULT_MAX_GAMES));
 	admin::seed_if_needed(&state).await?;
 
 	let app = api::router(state);
