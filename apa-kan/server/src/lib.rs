@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod api;
+pub mod games;
 pub mod mailer;
 pub mod service;
 pub mod session;
