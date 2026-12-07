@@ -1,0 +1,32 @@
+# Default Apa Kan board: the 8-petal rosette.
+#
+# Board files have two parts:
+#   [geometry]  how the node graph is built (nodes = circle intersections,
+#               edges = arcs between consecutive nodes on each circle).
+#   [spawns]    which nodes take ADDs. `open` is every spawn (used when
+#               team spawn is off); `p1` / `p2` are each team's spawn zone
+#               (the only ADD targets under team spawn, e.g. capture-d).
+#
+# Node ids are canonical: 0 is the node nearest the origin, the rest are
+# sorted by angle counter-clockwise from +x, then by radius. Run
+# `apa-kan-bench --print-board <file>` to list ids with positions.
+#
+# On this board: 0 = center, inner ring 1 3 6 9 12 16 18 21, spawn ring
+# 2 5 8 11 14 17 20 23, outer tips 4 7 10 13 15 19 22 24.
+
+name = "rosette-8"
+
+[geometry]
+kind = "rosette"
+circles = 8
+radius = 1.0
+offset_deg = 67.5
+
+[spawns]
+open = [2, 5, 8, 11, 14, 17, 20, 23]
+# Each team spawns on its own side, next to its bench: P1's bench is at
+# the bottom of the client, P2's at the top.
+# Bottom diamond: spawns 17 and 20, inner 18, outer tip 19.
+p1 = [17, 18, 19, 20]
+# Top diamond: spawns 5 and 8, inner 6, outer tip 7.
+p2 = [5, 6, 7, 8]
