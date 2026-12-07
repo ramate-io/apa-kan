@@ -1,7 +1,8 @@
-# Live default (`--search-profile enhanced`).
+# Search-tree base (`--search-profile enhanced`). Live default is `exactplay`
+# (this tree plus eval_margin_scale 200).
 # LMR + PVS + quiescence on; MCTS progressive widening off.
 name = "enhanced"
-description = "Recommended search defaults"
+description = "Search tree without the exactplay leaf-margin scale"
 move_ordering = true
 transposition = true
 tt_bits = 18
@@ -13,3 +14,4 @@ mcts_heuristic_playouts = true
 mcts_root_threads = 1
 puct = 1.6
 playout_cutoff = 12
+eval_capture_score = 0

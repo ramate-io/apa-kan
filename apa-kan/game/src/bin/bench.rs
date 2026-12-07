@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use apa_kan::ai::{
-	self, Actor, BranchingReport, SearchConfig, SearchLimit, Searcher, CALIBRATED_ITERS_PER_MOVE,
-	CALIBRATED_NODES_PER_MOVE,
+	self, Actor, BranchingReport, SearchConfig, SearchLimit, SearchMove, Searcher,
+	CALIBRATED_ITERS_PER_MOVE, CALIBRATED_NODES_PER_MOVE,
 };
 use apa_kan::bench_log::{self, GameLog};
 use apa_kan::config::{apply_rule_flag, validate_rule_flags};
@@ -65,6 +65,9 @@ struct BenchConfig {
 	ply_probe: Option<u8>,
 	/// When true, both players start from the identical 27-tile collection.
 	same_deck: bool,
+	/// Replay a JSONL.gz of games and dump light-budget vs logged (deep) root
+	/// decisions with `cheap_order` fit features. Then exit.
+	compare_roots: Option<PathBuf>,
 }
 
 fn usage() -> &'static str {
@@ -81,12 +84,12 @@ fn usage() -> &'static str {
 	   --think-ms <n>       Wall-clock think time in ms (not reproducible). Mutually exclusive with --budget.\n\
 	   --jobs <n>           Independent games in parallel (default: available_parallelism).\n\
 	                        Each search stays single-threaded unless --search-threads > 1.\n\
-	   --search-profile <enhanced|classic|plain|tactical|positional|explorative|deep_mcts|counterplay|exactplay>\n\
-	                        Search preset (default: enhanced; aliases: aggressive, cautious, explore, deep, focused, contest, playtest)\n\
-	   --bot-config <path.toml>  Load a SearchConfig TOML (missing keys = enhanced defaults)\n\
+	   --search-profile <exactplay|enhanced|classic|plain|tactical|positional|explorative|deep_mcts|counterplay>\n\
+	                        Search preset (default: exactplay; aliases: playtest, default, aggressive, cautious, explore, deep, focused, contest)\n\
+	   --bot-config <path.toml>  Load a SearchConfig TOML (missing keys = enhanced tree, eval_margin_scale 100)\n\
 	   --list-search-profiles    Print named presets and their labels\n\
 	   --search <k=v,...>   Overlay any knob (ordering, tt, lmr, pvs, q-depth, pw, puct, priors,\n\
-	                        pw-order, reuse, mcts-tt, factored, leaf, solver, threads, eval-margin, ...)\n\
+	                        pw-order, reuse, mcts-tt, factored, leaf, solver, threads, eval-margin, eval-capture-score, ...)\n\
 	   --p1-search-profile / --p2-search-profile  Per-seat profile (default: --search-profile)\n\
 	   --p1-bot-config / --p2-bot-config          Per-seat TOML profile\n\
 	   --p1-search / --p2-search                  Per-seat overlay\n\
@@ -111,6 +114,9 @@ fn usage() -> &'static str {
 	   --record <path>      Full minimax vs mcts game record\n\
 	   --games-log <path>   Per-game JSONL (default: <out>.jsonl.gz; gzip if .gz)\n\
 	   --no-games-log       Disable the per-game JSONL (on by default)\n\
+	   --compare-roots <jsonl[.gz]>  Replay logged games; at each ply run light search\n\
+	                        and dump cheap_order features vs the logged (deep) action, then exit.\n\
+	                        Writes JSONL to --out.\n\
 	   --label <text>       Header label written into the log\n\
 	   --scenario <name|path> Opening deck preset or TOML file\n\
 	   --list-scenarios     Print builtin deck scenarios\n\
@@ -124,7 +130,9 @@ fn usage() -> &'static str {
 	   --max-rings, --ring-count-weights, --color-drift, --zag-chance, --zags, --braid-chance, --braids, --bead-chance, --dot-chance, --zag-mismatch,\n\
 	   --single-braids, --capture-mode, --singles-swap,\n\
 	   --emblem-weights, --emblems, --blocker-blocks,\n\
-	   --path-constraint, --no-repeated-edge, --turn-limit\n\
+	   --path-constraint, --no-repeated-edge, --turn-limit,\n\
+	   --ruleset, --objective, --score-target, --unlimited-spawn, --graveyard, --mark-capture-routing, --no-immediate-return, --repetition-ends\n\
+	   --print-board <file|default>   list a board file's node ids and spawn zones, then exit\n\
 	   -h, --help\n"
 }
 
@@ -162,7 +170,7 @@ where
 		setup: SetupConfig::default(),
 		pairings: None,
 		matchups: Vec::new(),
-		search: SearchConfig::enhanced(),
+		search: SearchConfig::default(),
 		p1_search: None,
 		p2_search: None,
 		p1_limit: None,
@@ -170,6 +178,7 @@ where
 		ablate: false,
 		ply_probe: None,
 		same_deck: false,
+		compare_roots: None,
 	};
 	let mut it = args.into_iter();
 	while let Some(raw) = it.next() {
@@ -177,6 +186,18 @@ where
 		match arg {
 			"-h" | "--help" => {
 				print!("{}", usage());
+				std::process::exit(0);
+			}
+			"--print-board" => {
+				// Authoring aid: node ids, positions and spawn roles of a
+				// board file (`default` = the embedded rosette-8).
+				let path = need("--print-board", it.next())?;
+				let board = if path == "default" {
+					apa_kan::board::Board::rosette_8()
+				} else {
+					apa_kan::board::Board::from_file(std::path::Path::new(&path))?
+				};
+				print!("{}", board.describe());
 				std::process::exit(0);
 			}
 			"--games" => {
@@ -329,6 +350,9 @@ where
 					return Err("invalid --search-threads (expected 1..32)".into());
 				}
 				cfg.search = cfg.search.with_threads(n as u8);
+			}
+			"--compare-roots" => {
+				cfg.compare_roots = Some(PathBuf::from(need("--compare-roots", it.next())?));
 			}
 			"--ablate-search" => cfg.ablate = true,
 			"--ply-probe" => {
@@ -600,6 +624,12 @@ struct SeatStats {
 	low_value_piece_count: u32,
 	turn_limit: u32,
 	double_pass: u32,
+	score: u32,
+	repetition: u32,
+	score_p1: u32,
+	score_p2: u32,
+	score_margin_abs: u32,
+	turn_limit_wins: u32,
 	games_repeat_ge2: u32,
 	games_repeat_ge3: u32,
 	games_occ_repeat_ge3: u32,
@@ -673,6 +703,162 @@ fn seat_search(cfg: &BenchConfig, p1: bool) -> SearchConfig {
 	s
 }
 
+fn actor_for_pairing(pairing: &str, p1: bool) -> Result<Actor, String> {
+	let mut parts = pairing.split(" vs ");
+	let left = parts.next().ok_or_else(|| format!("bad pairing '{pairing}'"))?;
+	let right = parts.next().ok_or_else(|| format!("bad pairing '{pairing}'"))?;
+	Actor::parse(if p1 { left.trim() } else { right.trim() })
+}
+
+fn action_tag(action: Action) -> serde_json::Value {
+	match action {
+		Action::Add { bench_index, node } => serde_json::json!({
+			"kind": "ADD", "bench_index": bench_index, "to": node
+		}),
+		Action::Move { from, to } => serde_json::json!({
+			"kind": "MOVE", "from": from, "to": to
+		}),
+		Action::Claim { node } => serde_json::json!({
+			"kind": "CLAIM", "to": node
+		}),
+		Action::Swap { from, to } => serde_json::json!({
+			"kind": "SWAP", "from": from, "to": to
+		}),
+		Action::Convert { node } => serde_json::json!({
+			"kind": "CONVERT", "to": node
+		}),
+		Action::Pass => serde_json::json!({"kind": "PASS"}),
+		Action::Recover => serde_json::json!({"kind": "RECOVER"}),
+	}
+}
+
+fn features_json(game: &Game, mv: SearchMove) -> serde_json::Value {
+	let f = apa_kan::ai::order_fit_features(game, mv);
+	serde_json::json!({
+		"vacate_healthy": f.vacate_healthy,
+		"vacate_overwhelmed": f.vacate_overwhelmed,
+		"center_threat": f.center_threat,
+		"claim_center": f.claim_center,
+		"onto_center": f.onto_center,
+		"off_center": f.off_center,
+		"base": f.base,
+		"cheap": apa_kan::ai::cheap_order(game, mv, SearchConfig::exactplay()),
+	})
+}
+
+fn run_compare_roots(cfg: &BenchConfig) -> Result<(), String> {
+	let path = cfg.compare_roots.as_ref().ok_or("missing --compare-roots")?;
+	let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+	let logs = if path.extension().is_some_and(|e| e == "gz")
+		|| path.to_string_lossy().ends_with(".jsonl.gz")
+	{
+		bench_log::decode_jsonl_gz(&bytes)?
+	} else {
+		let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+		bench_log::decode_jsonl(&text)?
+	};
+	let search = cfg.search;
+	let limit = cfg.limit;
+	let jobs: Vec<&GameLog> = logs.iter().collect();
+	println!(
+		"compare-roots {} games from {} at {} ({})...",
+		jobs.len(),
+		path.display(),
+		limit.label(),
+		search.profile_name()
+	);
+	let rows = run_parallel(cfg.jobs, jobs, |log| dump_one_root_game(log, search, limit));
+	let mut out = String::new();
+	let mut n = 0u32;
+	let mut disagree = 0u32;
+	for game_rows in rows {
+		let game_rows = game_rows?;
+		for row in game_rows {
+			if row.get("disagree").and_then(|v| v.as_bool()) == Some(true) {
+				disagree += 1;
+			}
+			n += 1;
+			out.push_str(&serde_json::to_string(&row).map_err(|e| e.to_string())?);
+			out.push('\n');
+		}
+	}
+	fs::write(&cfg.out, out.as_bytes()).map_err(|e| format!("write {}: {e}", cfg.out.display()))?;
+	println!("compare-roots wrote {} roots ({} disagree) to {}", n, disagree, cfg.out.display());
+	Ok(())
+}
+
+fn dump_one_root_game(
+	log: &GameLog,
+	search: SearchConfig,
+	limit: SearchLimit,
+) -> Result<Vec<serde_json::Value>, String> {
+	let mut game = bench_log::start_from_log(log)?;
+	let mut rng = StdRng::seed_from_u64(log.search_rng_seed);
+	let mut searcher = Searcher::with_config(search);
+	let mut rows = Vec::new();
+	for (i, act) in log.actions.iter().enumerate() {
+		if game.status().is_over() {
+			break;
+		}
+		let deep = act.to_action().map_err(|e| format!("game {} action {i}: {e}", log.game))?;
+		let p1 = game.current_player() == Player::One;
+		let actor = actor_for_pairing(&log.pairing, p1)?;
+		let light = searcher.choose_with(&game, actor, &mut rng, limit);
+		let deep_mv = SearchMove::from_action(&game, deep);
+		let light_mv = SearchMove::from_action(&game, light);
+		let legal = apa_kan::ai::legal_search_moves(&game);
+		let mut legal_json = Vec::with_capacity(legal.len());
+		for mv in &legal {
+			let action = mv.to_action(&game).unwrap_or(Action::Pass);
+			let mut obj = features_json(&game, *mv);
+			if let serde_json::Value::Object(map) = &mut obj {
+				if let serde_json::Value::Object(tag) = action_tag(action) {
+					for (k, v) in tag {
+						map.insert(k, v);
+					}
+				}
+			}
+			legal_json.push(obj);
+		}
+		let center_touch = legal_json.iter().any(|v| {
+			v.get("onto_center").and_then(|x| x.as_i64()) == Some(1)
+				|| v.get("off_center").and_then(|x| x.as_i64()) == Some(1)
+				|| v.get("center_threat").and_then(|x| x.as_i64()) == Some(1)
+		}) || matches!(
+			deep,
+			Action::Move { from: 0, .. }
+				| Action::Move { to: 0, .. }
+				| Action::Swap { from: 0, .. }
+				| Action::Swap { to: 0, .. }
+				| Action::Claim { node: 0 }
+				| Action::Convert { node: 0 }
+				| Action::Add { node: 0, .. }
+		);
+		rows.push(serde_json::json!({
+			"pairing": log.pairing,
+			"game": log.game,
+			"turn": act.turn,
+			"player": if p1 { 1 } else { 2 },
+			"actor": actor.name(),
+			"disagree": deep_mv != light_mv,
+			"center_touch": center_touch,
+			"n_legal": legal.len(),
+			"deep": {
+				"action": action_tag(deep),
+				"features": features_json(&game, deep_mv),
+			},
+			"light": {
+				"action": action_tag(light),
+				"features": features_json(&game, light_mv),
+			},
+			"legal": legal_json,
+		}));
+		let _ = game.apply(deep).map_err(|e| format!("game {} apply {i}: {e}", log.game))?;
+		searcher.advance(&game);
+	}
+	Ok(rows)
+}
+
 fn run(cfg: BenchConfig) {
 	if cfg.calibrate {
 		run_calibrate(&cfg);
@@ -684,6 +870,13 @@ fn run(cfg: BenchConfig) {
 	}
 	if cfg.ply_probe.is_some() {
 		run_ply_probe(&cfg);
+		return;
+	}
+	if cfg.compare_roots.is_some() {
+		if let Err(err) = run_compare_roots(&cfg) {
+			eprintln!("{err}");
+			std::process::exit(1);
+		}
 		return;
 	}
 	let started = Instant::now();
@@ -728,7 +921,7 @@ fn run(cfg: BenchConfig) {
 		));
 	}
 	lines.push(format!(
-		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
+		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
 		on_off(rules.no_moves_loses),
 		on_off(rules.center_hold_win),
 		rules.center_hold_n,
@@ -747,6 +940,23 @@ fn run(cfg: BenchConfig) {
 		on_off(rules.cascade_winner_swap),
 		on_off(rules.ratchet_cascade),
 		on_off(rules.opening_double),
+		rules.objective.name(),
+		rules.score_target,
+		on_off(rules.unlimited_spawn),
+		on_off(rules.graveyard),
+		rules.mark_capture_routing.name(),
+		on_off(rules.repetition_ends),
+		on_off(rules.no_immediate_return),
+        rules.self_capture_penalty.name(),
+        rules.team_spawn,
+        rules.move_support.name(),
+        rules.match_gain.name(),
+        rules.bench_ring_cap,
+        rules.mirror_palette,
+        rules.surround_flip,
+        rules.no_suicide_add,
+        rules.strict_suicide_add,
+        rules.no_return_turns,
 		rules.insufficient_tiles_loss.name(),
 		rules.starting_bench_size,
 		rules.bag_size,
@@ -954,6 +1164,13 @@ fn run(cfg: BenchConfig) {
 	let mut end_low_value_piece_count = 0u32;
 	let mut end_limit = 0u32;
 	let mut end_pass = 0u32;
+	let mut end_score = 0u32;
+	let mut end_repetition = 0u32;
+	let mut end_turn_limit_wins = 0u32;
+	let mut score_p1_sum = 0u32;
+	let mut score_p2_sum = 0u32;
+	let mut score_margin_sum = 0u32;
+	let mut all_turns: Vec<u32> = Vec::new();
 	let mut captures = 0u32;
 	let mut self_captures = 0u32;
 	let mut center_captures = 0u32;
@@ -1030,6 +1247,12 @@ fn run(cfg: BenchConfig) {
 		end_low_value_piece_count += stats.low_value_piece_count;
 		end_limit += stats.turn_limit;
 		end_pass += stats.double_pass;
+		end_score += stats.score;
+		end_repetition += stats.repetition;
+		end_turn_limit_wins += stats.turn_limit_wins;
+		score_p1_sum += stats.score_p1;
+		score_p2_sum += stats.score_p2;
+		score_margin_sum += stats.score_margin_abs;
 		captures += stats.captures;
 		self_captures += stats.self_captures;
 		center_captures += stats.center_captures;
@@ -1081,7 +1304,7 @@ fn run(cfg: BenchConfig) {
 		p1_w + p1_d + p1_l
 	));
 	lines.push(format!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
 	));
 	lines.push(format!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1090,7 +1313,7 @@ fn run(cfg: BenchConfig) {
 		"# low_value_pairs  pair0={end_low_value_pair0} later={end_low_value_later} piece_count={end_low_value_piece_count}"
 	));
 	println!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
 	);
 	println!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1099,6 +1322,36 @@ fn run(cfg: BenchConfig) {
 		"# low_value_pairs  pair0={end_low_value_pair0} later={end_low_value_later} piece_count={end_low_value_piece_count}"
 	);
 	let games_n = p1_w + p1_d + p1_l;
+	for results in &by_pair {
+		for r in results {
+			all_turns.push(r.turns);
+		}
+	}
+	let mean_turns = if games_n == 0 {
+		0.0
+	} else {
+		f64::from(all_turns.iter().copied().sum::<u32>()) / f64::from(games_n)
+	};
+	all_turns.sort_unstable();
+	let median_turns = if all_turns.is_empty() {
+		0.0
+	} else if all_turns.len() % 2 == 1 {
+		f64::from(all_turns[all_turns.len() / 2])
+	} else {
+		let mid = all_turns.len() / 2;
+		f64::from(all_turns[mid - 1] + all_turns[mid]) / 2.0
+	};
+	let avg_p1_score =
+		if games_n == 0 { 0.0 } else { f64::from(score_p1_sum) / f64::from(games_n) };
+	let avg_p2_score =
+		if games_n == 0 { 0.0 } else { f64::from(score_p2_sum) / f64::from(games_n) };
+	let avg_margin =
+		if games_n == 0 { 0.0 } else { f64::from(score_margin_sum) / f64::from(games_n) };
+	let capture_score_line = format!(
+		"# capture_score  target_wins={end_score} turn_limit_wins={end_turn_limit_wins} turn_limit_total={end_limit}  mean_p1={avg_p1_score:.2} mean_p2={avg_p2_score:.2} mean_abs_margin={avg_margin:.2}  mean_turns={mean_turns:.2} median_turns={median_turns:.1}"
+	);
+	lines.push(capture_score_line.clone());
+	println!("{capture_score_line}");
 	let avg_cap = if games_n == 0 { 0.0 } else { f64::from(captures) / f64::from(games_n) };
 	let avg_self = if games_n == 0 { 0.0 } else { f64::from(self_captures) / f64::from(games_n) };
 	let avg_center =
@@ -1671,6 +1924,9 @@ fn summarize_pairing(
 		stats.extra_used_move += result.extra_used_move;
 		stats.extra_used_add += result.extra_used_add;
 		stats.extra_used_claim += result.extra_used_claim;
+		stats.score_p1 += u32::from(result.p1_score);
+		stats.score_p2 += u32::from(result.p2_score);
+		stats.score_margin_abs += u32::from(result.p1_score.abs_diff(result.p2_score));
 		match result.status {
 			GameStatus::Won { winner, reason } => {
 				if winner == Player::One {
@@ -1679,6 +1935,9 @@ fn summarize_pairing(
 					stats.losses += 1;
 				}
 				tally_reason(&mut stats, reason);
+				if reason == EndReason::TurnLimit {
+					stats.turn_limit_wins += 1;
+				}
 			}
 			GameStatus::Draw { reason } => {
 				stats.draws += 1;
@@ -1754,6 +2013,8 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::Control => stats.control += 1,
 		EndReason::InsufficientTiles => stats.insuff += 1,
 		EndReason::LowValue => stats.low_value += 1,
+		EndReason::Score => stats.score += 1,
+		EndReason::Repetition => stats.repetition += 1,
 		EndReason::Flag | EndReason::FlagDraw => {}
 	}
 }
@@ -2048,6 +2309,8 @@ struct PlayResult {
 	low_value: Option<LowValueResolution>,
 	control_target: Option<u8>,
 	control_immediate: bool,
+	p1_score: u8,
+	p2_score: u8,
 	turns: u32,
 	max_repeat: u32,
 	max_occ_repeat: u32,
@@ -2343,7 +2606,7 @@ fn play_game(
 					center_converts += 1;
 				}
 			}
-			Action::Claim { .. } | Action::Pass => {}
+			Action::Claim { .. } | Action::Recover | Action::Pass => {}
 		}
 		let before_overwhelmed: Vec<(u8, u32)> = game
 			.tiles()
@@ -2400,7 +2663,7 @@ fn play_game(
 						Action::Move { .. } => extra_used_move += 1,
 						Action::Add { .. } => extra_used_add += 1,
 						Action::Claim { .. } => extra_used_claim += 1,
-						Action::Pass => {}
+						Action::Recover | Action::Pass => {}
 					}
 				}
 				let healed_now = before_overwhelmed
@@ -2498,6 +2761,8 @@ fn play_game(
 			_ => game.cascade_control_target(),
 		},
 		control_immediate: game.control_win_immediate(),
+		p1_score: game.capture_score(Player::One),
+		p2_score: game.capture_score(Player::Two),
 		turns: game.turn_count(),
 		max_repeat,
 		max_occ_repeat: max_occ,
@@ -3011,6 +3276,7 @@ mod tests {
 					|| line.starts_with("# fight_gain")
 					|| line.starts_with("# low_value_pairs")
 					|| line.starts_with("# captures")
+					|| line.starts_with("# capture_score")
 					|| line.starts_with("# center_captures")
 					|| line.starts_with("# capture_dest")
 					|| line.starts_with("# bead_captures")
@@ -3110,6 +3376,24 @@ mod tests {
 	}
 
 	#[test]
+	fn parse_compare_roots_exits_after_dump() {
+		let cfg = parse(vec![
+			"--compare-roots".to_string(),
+			"apa-kan/game/benchmark_results/exactplay/h2h_deep4x_self.jsonl.gz".to_string(),
+			"--search-profile".to_string(),
+			"exactplay".to_string(),
+			"--budget".to_string(),
+			"nodes:33000,iters:650".to_string(),
+			"--out".to_string(),
+			"/tmp/roots.jsonl".to_string(),
+		])
+		.unwrap();
+		assert!(cfg.compare_roots.is_some());
+		assert_eq!(cfg.search, SearchConfig::exactplay());
+		assert_eq!(cfg.limit, SearchLimit::work(33_000, 650));
+	}
+
+	#[test]
 	fn think_ms_and_budget_are_mutually_exclusive() {
 		let err = match parse(vec![
 			"--think-ms".to_string(),
@@ -3129,6 +3413,7 @@ mod tests {
 		assert_eq!(cfg.limit, SearchLimit::calibrated());
 		assert!(cfg.jobs >= 1);
 		assert_eq!(cfg.matchups, vec![(DeckArchetype::Mixed, DeckArchetype::Mixed)]);
+		assert_eq!(cfg.search, SearchConfig::exactplay());
 	}
 
 	#[test]
