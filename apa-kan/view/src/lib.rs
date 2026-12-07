@@ -47,12 +47,27 @@ pub fn player_of(seat: Seat) -> Option<Player> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ActionWire {
-	Add { bench_index: usize, node: NodeId },
-	Move { from: NodeId, to: NodeId },
-	Claim { node: NodeId },
-	Swap { from: NodeId, to: NodeId },
-	Convert { node: NodeId },
+	Add {
+		bench_index: usize,
+		node: NodeId,
+	},
+	Move {
+		from: NodeId,
+		to: NodeId,
+	},
+	Claim {
+		node: NodeId,
+	},
+	Swap {
+		from: NodeId,
+		to: NodeId,
+	},
+	Convert {
+		node: NodeId,
+	},
 	Pass,
+	/// Take the oldest tile from the shared graveyard (capture rules).
+	Recover,
 }
 
 impl From<Action> for ActionWire {
@@ -64,6 +79,7 @@ impl From<Action> for ActionWire {
 			Action::Swap { from, to } => Self::Swap { from, to },
 			Action::Convert { node } => Self::Convert { node },
 			Action::Pass => Self::Pass,
+			Action::Recover => Self::Recover,
 		}
 	}
 }
@@ -77,6 +93,7 @@ impl From<ActionWire> for Action {
 			ActionWire::Swap { from, to } => Self::Swap { from, to },
 			ActionWire::Convert { node } => Self::Convert { node },
 			ActionWire::Pass => Self::Pass,
+			ActionWire::Recover => Self::Recover,
 		}
 	}
 }
