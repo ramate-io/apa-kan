@@ -158,7 +158,7 @@ pub fn token_stack_rim_z(index: usize) -> f32 {
 }
 
 /// Top HUD band (title, turn, last action, warning) in window pixels.
-pub const HUD_TOP_PX: f32 = 112.0;
+pub const HUD_TOP_PX: f32 = 76.0;
 /// Bottom help line in window pixels.
 pub const HELP_BOTTOM_PX: f32 = 36.0;
 pub const MARGIN_PX: f32 = 14.0;
@@ -199,16 +199,16 @@ pub fn help_text(rules: &RuleSet) -> String {
 	if rules.objective != Objective::CaptureScore {
 		return HELP_TEXT.to_string();
 	}
-	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
+	let spawn = if rules.team_spawn { "then your spawn" } else { "then a spawn" };
 	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
+		"First to {} captures wins{HUD_SEP}ADD: deck tile, {spawn}{HUD_SEP}MOVE: your tile, then a spot",
 		rules.score_target
 	);
 	if rules.capture_mode.allows_claim() {
-		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
+		s.push_str(&format!("{HUD_SEP}CLAIM: overwhelmed tile"));
 	}
 	if rules.graveyard {
-		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
+		s.push_str(&format!("{HUD_SEP}RECOVER: click graveyard"));
 	}
 	s
 }
@@ -454,10 +454,16 @@ impl History {
 	/// Bar label: "LIVE" or "i/n" (1-based over the non-live entries),
 	/// with a trailing "*" on a half position.
 	pub fn bar_label(&self) -> String {
+		let turn = self
+			.viewed()
+			.map(|e| &e.game)
+			.or_else(|| self.entries.last().map(|e| &e.game))
+			.map(|g| g.turn_count() + 1)
+			.unwrap_or(1);
 		match self.viewed() {
-			None => "LIVE".into(),
+			None => format!("T{turn}"),
 			Some(e) => format!(
-				"{}/{}{}",
+				"T{turn} {}/{}{}",
 				self.view.unwrap_or(0) + 1,
 				self.entries.len().saturating_sub(1),
 				if e.half { "*" } else { "" }
@@ -2146,6 +2152,9 @@ pub struct ViewLayout {
 	/// Left graveyard panel, world x range (`gy_left` < `gy_right`).
 	pub gy_left: f32,
 	pub gy_right: f32,
+	/// Right toast column, mirroring the graveyard (`toast_left` < `toast_right`).
+	pub toast_left: f32,
+	pub toast_right: f32,
 }
 
 impl ViewLayout {
@@ -2162,14 +2171,16 @@ impl ViewLayout {
 		let fixed_h = HUD_TOP_PX + HELP_BOTTOM_PX + 2.0 * MARGIN_PX + 2.0 * BOARD_GAP_PX;
 		let h_denom = 4.0 * tile_u + 2.0 * extent_u;
 		let scale_h = (height - fixed_h) / h_denom;
-		// Reserve the graveyard panel on the left; the board centers in
-		// the remaining width.
+		// Reserve the graveyard on the left and a matching toast column on
+		// the right; the board centers in the remaining width.
 		let gy_w =
 			(width * GRAVEYARD_PANEL_FRAC).clamp(GRAVEYARD_PANEL_MIN_PX, GRAVEYARD_PANEL_MAX_PX);
 		let gy_left = -width / 2.0 + SIDE_MARGIN_PX;
 		let gy_right = gy_left + gy_w;
+		let toast_right = width / 2.0 - SIDE_MARGIN_PX;
+		let toast_left = toast_right - gy_w;
 		let board_left = gy_right + BOARD_GAP_PX;
-		let board_right = width / 2.0 - SIDE_MARGIN_PX;
+		let board_right = toast_left - BOARD_GAP_PX;
 		let scale_w = (board_right - board_left) / (2.0 * extent_u);
 		let scale = scale_h.min(scale_w).max(8.0);
 
@@ -2248,6 +2259,8 @@ impl ViewLayout {
 			braid_amp_center,
 			gy_left,
 			gy_right,
+			toast_left,
+			toast_right,
 		}
 	}
 
@@ -2393,6 +2406,28 @@ impl ViewLayout {
 	}
 
 	/// Is world point `p` inside the graveyard panel?
+	/// World-space box of the right toast column: `[left, bottom, right, top]`.
+	/// Same vertical span as the graveyard, so it sits between the benches
+	/// and clear of the board.
+	pub fn toast_column_rect(&self) -> [f32; 4] {
+		[self.toast_left, self.graveyard_bottom(), self.toast_right, self.graveyard_top()]
+	}
+
+	/// Bevy UI box for the toast column: `[top, right, bottom, width]` in
+	/// window pixels, measured from the top-left of the window.
+	pub fn toast_column_ui(&self) -> [f32; 4] {
+		let r = self.toast_column_rect();
+		let top = self.height / 2.0 - r[3];
+		let bottom = self.height / 2.0 + r[1];
+		let width = r[2] - r[0];
+		[top, SIDE_MARGIN_PX, bottom, width]
+	}
+
+	pub fn in_toast_column(&self, p: [f32; 2]) -> bool {
+		let r = self.toast_column_rect();
+		p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
+	}
+
 	pub fn in_graveyard_panel(&self, p: [f32; 2]) -> bool {
 		p[0] >= self.gy_left
 			&& p[0] <= self.gy_right
@@ -3393,6 +3428,46 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 		}
 		GameStatus::Draw { reason } => format!("Draw ({reason:?})"),
 	}
+}
+
+/// Friendly name for the ruleset/objective, shown as the top-left mode line.
+pub fn game_mode_name(rules: &RuleSet) -> &'static str {
+	if rules.is_capture_score() {
+		"Capture"
+	} else {
+		"Control"
+	}
+}
+
+/// Compact top-left HUD: the game mode, each side's score (or a control/tile
+/// count), and which player's icon should be lit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusLine {
+	pub mode: String,
+	/// P1 then P2, e.g. `"0/5"`.
+	pub scores: [String; 2],
+	/// The player to move, or the winner. `None` on a draw.
+	pub active: Option<Player>,
+}
+
+pub fn status_line(game: &Game) -> StatusLine {
+	let mode = game_mode_name(game.rules()).to_string();
+	let scores = if game.rules().is_capture_score() {
+		let target = game.rules().score_target;
+		[Player::One, Player::Two].map(|p| format!("{}/{}", game.capture_score(p), target))
+	} else if game.rules().control_win {
+		let need = game.control_need();
+		[Player::One, Player::Two].map(|p| format!("{}/{}", game.control_count(p), need))
+	} else {
+		[Player::One, Player::Two]
+			.map(|p| game.tiles().filter(|(_, t)| t.owner == p).count().to_string())
+	};
+	let active = match game.status() {
+		GameStatus::InProgress => Some(game.current_player()),
+		GameStatus::Won { winner, .. } => Some(winner),
+		GameStatus::Draw { .. } => None,
+	};
+	StatusLine { mode, scores, active }
 }
 
 pub fn format_log_line(log: &str, last_removals: &str) -> String {
@@ -5962,7 +6037,7 @@ mod tests {
 		use crate::game::{Action, Game, RuleSet};
 		let mut game = Game::new(RuleSet::capture_d(), 300);
 		let mut h = History::start(&game);
-		assert_eq!(h.bar_label(), "LIVE");
+		assert_eq!(h.bar_label(), "T1");
 		h.back();
 		assert!(h.is_live(), "nothing to step back to yet");
 		let a = game.legal_actions()[0];
@@ -5975,10 +6050,10 @@ mod tests {
 		assert_eq!(h.entries.len(), 4, "start, half, full, full");
 		h.back();
 		assert_eq!(h.view, Some(2));
-		assert_eq!(h.bar_label(), "3/3");
+		assert!(h.bar_label().ends_with("3/3"), "{}", h.bar_label());
 		h.back();
 		assert!(h.viewed().unwrap().half);
-		assert_eq!(h.bar_label(), "2/3*");
+		assert!(h.bar_label().ends_with("2/3*"), "{}", h.bar_label());
 		h.back();
 		h.back();
 		assert_eq!(h.view, Some(0), "clamps at the start");
@@ -6043,7 +6118,7 @@ mod tests {
 		let cd = help_text(&RuleSet::capture_d());
 		assert!(is_hud_safe(&cd), "{cd}");
 		assert!(cd.contains("First to 5 captures wins"), "{cd}");
-		assert!(cd.contains("onto your diamond"), "{cd}");
+		assert!(cd.contains("then your spawn"), "{cd}");
 		assert!(cd.contains("RECOVER"), "{cd}");
 		assert!(!cd.contains("2-2-1-1"), "stale control-game opening text: {cd}");
 		// ~7.5 px per char at 15 px: stays inside a 1280 px window.
@@ -6133,13 +6208,32 @@ mod tests {
 				l.origin_x - l.visual_radius(),
 				l.gy_right
 			);
-			assert!(l.origin_x + l.visual_radius() <= w / 2.0 + slack, "{w}x{h}: board off right");
+			assert!(
+				l.origin_x + l.visual_radius() <= l.toast_left + slack,
+				"{w}x{h}: board overlaps toasts"
+			);
 			assert!(l.graveyard_top() < l.p2_bench_bottom(), "{w}x{h}: panel under P2 bench");
 			assert!(l.graveyard_bottom() > l.p1_bench_top(), "{w}x{h}: panel under P1 bench");
-			// Board centered in the space right of the panel.
+			// Board centered between the graveyard and the toast column.
 			let left_gap = l.origin_x - (l.gy_right + BOARD_GAP_PX);
-			let right_gap = (w / 2.0 - SIDE_MARGIN_PX) - l.origin_x;
+			let right_gap = (l.toast_left - BOARD_GAP_PX) - l.origin_x;
 			assert!((left_gap - right_gap).abs() < 0.5, "{w}x{h}: board not centered");
+			let toast = l.toast_column_rect();
+			let board = [
+				l.origin_x - l.visual_radius(),
+				l.board_bottom(),
+				l.origin_x + l.visual_radius(),
+				l.board_top(),
+			];
+			let overlap =
+				|a: [f32; 4], b: [f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+			assert!(!overlap(toast, board), "{w}x{h}: toasts overlap the board");
+			assert!(toast[3] < l.p2_bench_bottom(), "{w}x{h}: toasts under P2 bench");
+			assert!(toast[1] > l.p1_bench_top(), "{w}x{h}: toasts under P1 bench");
+			assert!(
+				(toast[2] - toast[0] - (l.gy_right - l.gy_left)).abs() < 0.5,
+				"{w}x{h}: width mismatch"
+			);
 			for sections in [1usize, 2] {
 				for s in 0..sections {
 					let rect = l.graveyard_section_rect(s, sections);

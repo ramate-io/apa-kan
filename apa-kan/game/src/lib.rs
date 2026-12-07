@@ -21,6 +21,7 @@ pub mod render;
 pub mod route;
 #[cfg(feature = "desktop")]
 pub mod shell;
+pub mod toast;
 #[cfg(feature = "desktop")]
 pub mod ui;
 pub mod visual;

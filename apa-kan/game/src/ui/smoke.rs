@@ -111,7 +111,6 @@ fn match_snapshot(
 		"player": play.game.current_player().label(),
 		"over": over,
 		"status": format!("{status:?}"),
-		"log": play.log,
 		"warning": play.warning,
 		"selection": format!("{:?}", play.selection),
 		"clicks": clicks,
