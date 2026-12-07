@@ -1394,9 +1394,35 @@ fn handle_start_match(
 	screen.set(AppScreen::Match);
 }
 
+/// Attach `play` to the server-hosted game `id` when an API is configured.
+/// Without one, the seeded local stub stays (offline).
+fn attach_hosted_game(
+	play: &mut PlayState,
+	cfg: &mut GameConfig,
+	host: &crate::host::HostConfig,
+	id: &str,
+) {
+	if host.api_url.is_none() || !remote::HTTP_AVAILABLE {
+		play.log = format!("Offline game {id}: seeded locally (no API configured).");
+		return;
+	}
+	let mut session = remote::RemoteSession::new(id.to_string(), remote::identity::account_hex());
+	session.inflight = remote::request_view(host, id);
+	cfg.bot1 = crate::ai::Actor::Human;
+	cfg.bot2 = crate::ai::Actor::Human;
+	play.setup = None;
+	play.game_log = None;
+	play.log_meta = None;
+	play.log = format!("Loading game {id} from the server…");
+	play.remote = Some(session);
+	play.outbox = None;
+	play.fingerprint = 0;
+}
+
 /// After [`handle_game_deep_link`] builds the match, attach it to the
-/// server-hosted game when an API is configured. Without one the seeded local
-/// stub stays (offline).
+/// server-hosted game when an API is configured. Also invoked at the end of
+/// the deep-link handler so a later hash-route rebuild cannot leave the local
+/// setup stub on screen.
 fn attach_remote_session(
 	mut links: MessageReader<IncomingUrl>,
 	mut play: ResMut<PlayState>,
@@ -1407,28 +1433,13 @@ fn attach_remote_session(
 	for IncomingUrl { uri } in links.read() {
 		let link = DeepLink::parse(uri);
 		if let Route::Game { id } = &link.route {
-			last = Some((id.clone(), link.query.clone()));
+			last = Some(id.clone());
 		}
 	}
-	let Some((id, query)) = last else {
+	let Some(id) = last else {
 		return;
 	};
-	if host.0.api_url.is_none() || !remote::HTTP_AVAILABLE {
-		play.log = format!("Offline game {id}: seeded locally (no API configured).");
-		return;
-	}
-	let _ = query;
-	let mut session = remote::RemoteSession::new(id.clone(), remote::identity::account_hex());
-	session.inflight = remote::request_view(&host.0, &id);
-	cfg.0.bot1 = crate::ai::Actor::Human;
-	cfg.0.bot2 = crate::ai::Actor::Human;
-	play.setup = None;
-	play.game_log = None;
-	play.log_meta = None;
-	play.log = format!("Loading game {id} from the server…");
-	play.remote = Some(session);
-	play.outbox = None;
-	play.fingerprint = 0;
+	attach_hosted_game(&mut play, &mut cfg.0, &host.0, &id);
 }
 
 /// Invite link from a just-created hosted game, carried into the session.
@@ -1678,6 +1689,7 @@ fn handle_game_deep_link(
 	mut clock: ResMut<BotClock>,
 	mut layout: ResMut<UiLayout>,
 	mut screen: ResMut<NextState<AppScreen>>,
+	host: Res<shell::HostRes>,
 ) {
 	let mut id = None;
 	for IncomingUrl { uri } in links.read() {
@@ -1688,13 +1700,21 @@ fn handle_game_deep_link(
 	let Some(id) = id else {
 		return;
 	};
+	let hosted = host.0.api_url.is_some() && remote::HTTP_AVAILABLE;
 	let mut next = cfg.0.clone();
 	next.match_id = Some(id.clone());
 	next.seed = shell::seed_from_match_id(&id);
 	next.setup.deck_seed = Some(next.seed);
 	next.show_shell = false;
 	next.bot1 = crate::ai::Actor::Human;
-	next.bot2 = crate::ai::Actor::Greedy;
+	// A hosted game is two humans on a server deal; skip the local draft stub
+	// so the setup HUD cannot cover the attach / offline log.
+	if hosted {
+		next.bot2 = crate::ai::Actor::Human;
+		next.skip_setup = true;
+	} else {
+		next.bot2 = crate::ai::Actor::Greedy;
+	}
 	cfg.0 = next.clone();
 	*play = play_state_from_config(&next);
 	play.from_shell = true;
@@ -1705,8 +1725,9 @@ fn handle_game_deep_link(
 		layout.height,
 		play.game.rules().bag_size as usize,
 	);
-	replace_browser_route(&Route::Game { id });
+	replace_browser_route(&Route::Game { id: id.clone() });
 	screen.set(AppScreen::Match);
+	attach_hosted_game(&mut play, &mut cfg.0, &host.0, &id);
 }
 
 /// Advance the capture light-up; drop it after [`visual::CAPTURE_LIGHT_SECS`].
