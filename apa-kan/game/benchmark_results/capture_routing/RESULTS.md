@@ -381,7 +381,7 @@ ADD). In 19 of the 41, the last opponent capture is at turn 150 or
 later — they are still fighting and just miss the target — but others
 are the familiar “sit on a lead” stall (e.g. seed 10305, 4–4, last
 opponent capture at 94, then 100 plies of MOVE/SWAP; seed 336, 4–4,
-last capture at 76, then 100 straight MOVEs). Lockouts are later and
+last opponent capture at 76, then 124 plies that are almost all MOVE (119 MOVE, 3 RECOVER, 2 ADD)). Lockouts are later and
 more frequent than #117 (43, median 116, only 1 before ply 40). Center
 is occupied at the end of 86/150 games. CLAIM is rare (0.08/game).
 1-ring tiles still do most of the acting (15,112 vs 4,763 two-ring and
@@ -394,6 +394,80 @@ draws and three 4–x leads where the last capture was early (seeds
 MOVE/SWAP). Self-caps are high in long score wins too (seed 303: 20
 self-caps, 17 RECOVER, 5–4 in 198 turns). P1 wins 95 of 150.
 
+
+### Counterplay vs. staleness
+
+Read from the same logs as the table above, plus the #117 capture-e
+jsonl (`h2h_ce_mm`, `h2h_ce_perm`) for comparison. No new benches.
+A *quiet* stretch is a run of plies with no opponent capture and no
+score change (self-captures, RECOVER, SWAP, and MOVE without a score
+do not break it). *Stale* here means a quiet stretch of at least 80
+plies, or at least 80 plies after the last opponent capture while
+someone is already at 4+, or a match-point sit of at least 80 plies.
+*Active* means at least one score-lead change and a longest quiet
+stretch under 40. Geometry is still a confound vs #117.
+
+| metric | capture 250 normal | #117 e normal | capture 250 perm | #117 e perm |
+|---|---|---|---|---|
+| score-lead changes / game, mean (med) | 0.55 (0) | 0.73 (0) | 0.85 (1) | 0.67 (1) |
+| games with ≥1 / ≥2 lead changes | 61 / 18 | 74 / 29 | 84 / 31 | 79 / 18 |
+| come-from-behind wins (% of decided) | 72 (53.7%) | 77 (57.0%) | 89 (60.1%) | 81 (55.5%) |
+| longest quiet stretch, mean / med; games ≥80 | 61.5 / 54.5; 35 | 51.7 / 40; 27 | 31.1 / 23; 10 | 25.1 / 20; 5 |
+| plies after last opponent capture, mean / med; games ≥80 | 27.5 / 2; 20 | 18.7 / 0; 16 | 5.9 / 0; 4 | 3.6 / 0; 2 |
+| match-point games; sit mean / med; sits ≥80 | 108; 43.3 / 34; 18 | 121; 37 / 22; 17 | 138; 26.2 / 16; 7 | 136; 21.5 / 12; 6 |
+| repeated SWAP-pair share of SWAP | 33.8% | 32.5% | 16.6% | 13.1% |
+| immediate MOVE/SWAP reversals (tile returns to the node it just left) | 17.7% | 17.3% | 13.2% | 10.3% |
+| center occupied, share of turns; longest hold mean | 56.5%; 26.6 | 60.4%; 24.1 | 29.5%; 13.3 | 43.7%; 18.9 |
+| trailing-side opponent captures / game | 2.46 | 2.41 | 2.73 | 2.40 |
+| stale / active share of games | 28% / 19% | 23% / 27% | 7% / 44% | 4% / 44% |
+
+The games are not dead, but they get staler under eval 250 than under
+#117 capture-e, especially on normal decks. Trailing players still
+fight: come-from-behind rates stay in the mid-50s to 60% of decided
+games, and the trailing side still takes about 2.5 opponent captures
+per game. What gets worse is the late-game stall. On normal decks
+there are fewer swinging games (0.55 lead changes vs 0.73; 61 vs 74
+games with any swing), longer quiet stretches (median 54.5 vs 40;
+35 vs 27 games with an 80-ply quiet), and longer sits after the last
+capture or at match point. Repeated SWAP pairs (~33%) and immediate
+reversals (~17%) are about the same as #117, so the extra staleness
+is longer empty shuffling, not a new oscillation pattern. Center
+occupancy is slightly *lower* than #117, so this is not a new “sit
+on the center” problem. CLAIM stays rare and is not forming
+CLAIM/RECOVER loops; RECOVER usually just follows a capture.
+Opponent captures use both discard and shared-graveyard destinations
+(585 vs 377 on the new normal cell), so both marks still show up.
+
+Permuted decks stay much more of a fight (44% active, quiet median
+23, only 5 turn-limit games). They are only slightly quieter than
+#117 e. The bigger perm issue is the 95–53 P1 lean, not freeze-outs.
+
+Concrete games (new-eval logs):
+
+- **Seed 10350, game 51 (normal, stale sit).** P1 scores 1–0 at turn 5
+  by moving onto the center and taking one opponent tile, then there
+  are 195 more plies (112 MOVE, 66 SWAP, 16 ADD, 1 RECOVER) with no
+  further score change. P1 wins on the turn limit, sitting on a
+  single point. Seed 10312 is the mirror (0–1 at turn 6, then 194
+  quiet plies). #117 e had no normal-deck turn-limit game whose last
+  capture was this early.
+- **Seed 10305, game 6 (normal, fight then freeze).** Real
+  back-and-forth to 4–4 by turn 94 (P1 reached 4–2; P2 clawed back
+  at 92 and 94). Then 106 plies of MOVE/SWAP and a 4–4 turn-limit
+  draw. Seed 336 is the same shape: 4–4 by turn 76, then 124 almost
+  all-MOVE plies.
+- **Seed 330, game 31 (normal, active counterplay).** P2 leads 0–1,
+  P1 surges to 3–1, P2 fights back through 3–2 and 3–3 to 3–4, P1
+  ties 4–4 at turn 63 and wins 5–4 at turn 88. Three lead changes;
+  the last opponent capture is the winning point.
+- **Seed 10334, game 35 (perm, active).** Four lead changes in 54
+  turns: 1–0, 1–2, 3–2, 3–4, then P1 ties and wins 5–4. Both sides
+  answer immediately. Contrast seed 338, game 39: 4–2 by turn 45,
+  then 155 plies of MOVE/SWAP, and P1 wins on the turn limit.
+
+Lockouts are mixed: many still have a late capture in the last few
+plies (someone finally runs out of moves after a fight). A minority
+are long sits that end in lockout instead of the turn limit.
 ### Recommendation
 
 Shipping capture-e as `--ruleset capture` still matches what Liam
