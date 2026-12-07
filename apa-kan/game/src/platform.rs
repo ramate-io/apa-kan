@@ -191,6 +191,26 @@ pub unsafe extern "C" fn apa_kan_push_deep_link(url: *const std::os::raw::c_char
 	push_incoming_url(s);
 }
 
+#[cfg(target_os = "android")]
+mod android_jni {
+	use jni::objects::{JClass, JString};
+	use jni::JNIEnv;
+
+	/// Called from `io.ramate.apakan.MainActivity` when a VIEW intent arrives.
+	#[allow(non_snake_case)]
+	#[no_mangle]
+	pub extern "system" fn Java_io_ramate_apakan_MainActivity_nativeOnIncomingUrl(
+		mut env: JNIEnv,
+		_class: JClass,
+		uri: JString,
+	) {
+		let Ok(s) = env.get_string(&uri) else {
+			return;
+		};
+		super::push_incoming_url(s.to_string_lossy());
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	#![allow(clippy::unwrap_used)]

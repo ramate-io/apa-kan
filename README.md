@@ -56,6 +56,8 @@ nix develop
 cargo run -p apa-kan
 ```
 
+iOS (Mac, unsigned Simulator): [`packaging/ios/README.md`](packaging/ios/README.md). Bundle id `io.ramate.apakan`.
+
 Web (Bevy WebGL2 on `wasm32-unknown-unknown`; no Dioxus chrome):
 
 ```bash
