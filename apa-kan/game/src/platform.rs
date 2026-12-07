@@ -193,21 +193,25 @@ pub unsafe extern "C" fn apa_kan_push_deep_link(url: *const std::os::raw::c_char
 
 #[cfg(target_os = "android")]
 mod android_jni {
+	use jni::errors::ThrowRuntimeExAndDefault;
 	use jni::objects::{JClass, JString};
-	use jni::JNIEnv;
+	use jni::EnvUnowned;
 
 	/// Called from `io.ramate.apakan.MainActivity` when a VIEW intent arrives.
 	#[allow(non_snake_case)]
 	#[no_mangle]
-	pub extern "system" fn Java_io_ramate_apakan_MainActivity_nativeOnIncomingUrl(
-		mut env: JNIEnv,
-		_class: JClass,
-		uri: JString,
+	pub extern "system" fn Java_io_ramate_apakan_MainActivity_nativeOnIncomingUrl<'frame>(
+		mut unowned_env: EnvUnowned<'frame>,
+		_class: JClass<'frame>,
+		uri: JString<'frame>,
 	) {
-		let Ok(s) = env.get_string(&uri) else {
-			return;
-		};
-		super::push_incoming_url(s.to_string_lossy());
+		unowned_env
+			.with_env(|env| -> jni::errors::Result<()> {
+				let s = uri.try_to_string(env)?;
+				super::push_incoming_url(s);
+				Ok(())
+			})
+			.resolve::<ThrowRuntimeExAndDefault>();
 	}
 }
 

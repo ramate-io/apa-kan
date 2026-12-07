@@ -9,6 +9,9 @@ use bevy::render::view::window::screenshot::{save_to_disk, Capturing, Screenshot
 use bevy::window::WindowResolution;
 #[cfg(target_os = "android")]
 use bevy::window::{MonitorSelection, WindowMode};
+#[cfg(target_os = "android")]
+use bevy::winit::WinitSettings;
+#[cfg(not(target_os = "android"))]
 use bevy::winit::{UpdateMode, WinitSettings};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
