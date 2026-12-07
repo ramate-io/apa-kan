@@ -56,10 +56,10 @@ impl KeyDirectory for GenesisOnly {
 }
 
 /// Directory backed by the account store's `authorized_keys`.
-pub struct AccountStoreKeys<S>(pub Arc<S>);
+pub struct AccountStoreKeys<S: ?Sized>(pub Arc<S>);
 
 #[async_trait]
-impl<S: AccountRepo + KeyRepo + Send + Sync> KeyDirectory for AccountStoreKeys<S> {
+impl<S: AccountRepo + KeyRepo + Send + Sync + ?Sized> KeyDirectory for AccountStoreKeys<S> {
 	async fn status(
 		&self,
 		account: &AccountId,

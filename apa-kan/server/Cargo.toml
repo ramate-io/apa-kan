@@ -15,16 +15,16 @@ name = "apa-kan-server"
 path = "src/main.rs"
 
 [features]
-default = ["sqlite"]
+default = ["sqlite", "postgres"]
 sqlite = ["apa-kan-store/sqlite", "apa-kan-ledger/sqlite"]
-# Ledger in Postgres (`APAKAN_LEDGER_URL=postgres://…`).
-postgres = ["apa-kan-ledger/postgres"]
+# Accounts and ledger in Postgres (`APA_KAN_DATABASE_URL`, `APAKAN_LEDGER_URL=postgres://…`).
+postgres = ["apa-kan-store/postgres", "apa-kan-ledger/postgres"]
 
 [dependencies]
 apa-kan-account = { workspace = true }
 apa-kan-core = { workspace = true }
 apa-kan-ledger = { workspace = true }
-apa-kan-store = { workspace = true, features = ["sqlite"] }
+apa-kan-store = { workspace = true, features = ["sqlite", "postgres", "memory"] }
 apa-kan-tx = { workspace = true }
 apa-kan-view = { workspace = true }
 async-trait.workspace = true
