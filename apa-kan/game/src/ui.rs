@@ -142,6 +142,13 @@ pub fn run_app(cfg: GameConfig) {
 }
 
 fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
+	// iOS owns the window size (safe areas, rotation); the app fills the screen.
+	#[cfg(target_os = "ios")]
+	{
+		let _ = (cfg, resolution);
+		Window { title: "Apa Kan".into(), resizable: false, ..default() }
+	}
+	#[cfg(not(target_os = "ios"))]
 	Window {
 		title: "Apa Kan".into(),
 		resolution,

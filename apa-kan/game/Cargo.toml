@@ -49,6 +49,9 @@ serde_json = "1"
 toml = "0.8"
 webbrowser = { version = "1", optional = true }
 
+[build-dependencies]
+cc = "1"
+
 # HTTP for server-hosted `/game/<id>`: browser fetch on web, a thread on
 # desktop. Android/iOS keep the offline stub until their wrappers pick a client.
 [target.'cfg(any(target_arch = "wasm32", not(any(target_os = "android", target_os = "ios"))))'.dependencies]
@@ -58,6 +61,7 @@ ehttp = { version = "0.7", optional = true }
 # android-activity into the browser bundle.
 [target.'cfg(target_os = "android")'.dependencies]
 bevy = { workspace = true, optional = true, features = ["android-native-activity"] }
+jni = "0.22"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { workspace = true, optional = true, features = ["webgl2"] }
