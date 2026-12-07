@@ -5,21 +5,33 @@ use apa_kan_account::crypto::{generate_keypair, sign_bytes, Seed};
 use apa_kan_server::mailer::NoopMailer;
 use apa_kan_server::testutil::{base_url, spawn_test_server};
 use apa_kan_store::FakeClock;
+use apa_kan_tx::{TxPayload, TxSigner, GENESIS_PREV};
 
 const NOW: i64 = 1_700_000_000;
 
 async fn sign_in(client: &reqwest::Client, root: &str, seed: [u8; 32]) -> (String, String) {
 	let (sk, vk) = generate_keypair(&Seed::from_bytes(seed));
-	let create: serde_json::Value = client
-		.post(format!("{root}/v1/accounts"))
-		.json(&serde_json::json!({ "genesis_vk_hex": hex::encode(&vk.0) }))
+	let signer = TxSigner::from_seed(&Seed::from_bytes(seed));
+	let account_id = signer.account().to_hex();
+	let info: serde_json::Value = client
+		.get(format!("{root}/v1/ledger"))
 		.send()
 		.await
 		.unwrap()
 		.json()
 		.await
 		.unwrap();
-	let account_id = create["account_id"].as_str().unwrap().to_string();
+	let tx = signer
+		.sign(
+			info["chain"].as_str().unwrap(),
+			&format!("account/{account_id}"),
+			0,
+			GENESIS_PREV,
+			TxPayload::AccountRegister { label: "admin".into() },
+		)
+		.unwrap();
+	let res = client.post(format!("{root}/v1/tx")).json(&tx).send().await.unwrap();
+	assert!(res.status().is_success(), "register: {}", res.status());
 	let challenge: serde_json::Value = client
 		.post(format!("{root}/v1/auth/challenge"))
 		.json(&serde_json::json!({

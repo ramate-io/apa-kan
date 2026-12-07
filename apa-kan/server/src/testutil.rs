@@ -9,19 +9,24 @@ use apa_kan_store::Store;
 
 use crate::admin;
 use crate::api;
-use crate::games::GameHost;
 use crate::mailer::Mailer;
 use crate::state::AppState;
+use apa_kan_ledger::LedgerStore;
 use apa_kan_store::Clock;
+use apa_kan_tx::TxSigner;
+
+async fn test_store() -> Result<Arc<dyn Store>, std::io::Error> {
+	let sqlite = SqliteStore::connect_in_memory()
+		.await
+		.map_err(|e| std::io::Error::other(e.to_string()))?;
+	Ok(Arc::new(sqlite))
+}
 
 async fn test_state(
 	clock: Arc<dyn Clock>,
 	mailer: Arc<dyn Mailer>,
 ) -> Result<AppState, std::io::Error> {
-	let sqlite = SqliteStore::connect_in_memory()
-		.await
-		.map_err(|e| std::io::Error::other(e.to_string()))?;
-	let store: Arc<dyn Store> = Arc::new(sqlite);
+	let store = test_store().await?;
 	let mut state = AppState::new(store, clock, mailer);
 	state.allow_first_admin = true;
 	admin::seed_if_needed(&state)
@@ -37,17 +42,30 @@ pub async fn spawn_test_server(
 	serve(test_state(clock, mailer).await?).await
 }
 
-/// Like [`spawn_test_server`], with a caller-chosen game host (e.g. one over a
-/// durable ledger, to exercise restarts). Its key directory is replaced by the
-/// test server's account store.
-pub async fn spawn_test_server_with_games(
+/// Like [`spawn_test_server`], over a caller-chosen ledger and chain (e.g. a
+/// durable one, to exercise restarts) with a fixed operator key.
+pub async fn spawn_test_server_with_ledger(
 	clock: Arc<dyn Clock>,
 	mailer: Arc<dyn Mailer>,
-	games: GameHost,
+	ledger: Arc<dyn LedgerStore>,
+	chain: &str,
+	operator: TxSigner,
 ) -> Result<(SocketAddr, JoinHandle<()>), std::io::Error> {
-	let state = test_state(clock, mailer).await?;
-	let keys = state.account_keys();
-	serve(state.with_games(games.with_keys(keys))).await
+	let store = test_store().await?;
+	let mut state = AppState::with_ledger(
+		store,
+		clock,
+		mailer,
+		ledger,
+		chain,
+		Some(operator),
+		crate::games::DEFAULT_MAX_GAMES,
+	);
+	state.allow_first_admin = true;
+	admin::seed_if_needed(&state)
+		.await
+		.map_err(|e| std::io::Error::other(e.to_string()))?;
+	serve(state).await
 }
 
 async fn serve(state: AppState) -> Result<(SocketAddr, JoinHandle<()>), std::io::Error> {
