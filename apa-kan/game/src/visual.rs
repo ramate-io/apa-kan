@@ -3705,7 +3705,8 @@ pub fn demo_midgame_capture_flash(dest: CaptureDest) -> (Game, CaptureFlash) {
 		CaptureDest::Hand
 		| CaptureDest::Graveyard
 		| CaptureDest::OppGraveyard
-		| CaptureDest::SharedGraveyard => game.bench(Player::One).iter().copied().take(2).collect(),
+		| CaptureDest::SharedGraveyard
+		| CaptureDest::Discard => game.bench(Player::One).iter().copied().take(2).collect(),
 	};
 	(game, CaptureFlash { mover: Player::One, dest: Some(dest), tiles })
 }

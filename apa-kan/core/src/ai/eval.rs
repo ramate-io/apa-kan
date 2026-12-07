@@ -1,7 +1,7 @@
 //! Heuristic evaluation. Positive is good for `me`.
 
 use super::SearchConfig;
-use crate::game::{Game, GameStatus, LowValueResolution, Player};
+use crate::game::{Game, GameStatus, LowValueResolution, Player, Tile};
 
 pub const WIN: i32 = 50_000;
 
@@ -340,6 +340,9 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 		let my_s = i32::from(game.capture_score(me));
 		let opp_s = i32::from(game.capture_score(opp));
 		score += config.eval_capture_score * (my_s - opp_s);
+		if config.eval_graveyard != 0 && game.graveyards_live() {
+			score += graveyard_score(game, me, opp) * config.eval_graveyard / 100;
+		}
 	}
 
 	if contact_pairs == 0 && my_board > 0 && opp_board > 0 {
@@ -509,6 +512,40 @@ fn can_reach_center(game: &Game, player: Player) -> bool {
 
 /// Prefer a mixed capture-mark bench. All dots starve spawn tokens; all
 /// triangles starve later ADDs once the opening bench is spent.
+/// What the next RECOVER is worth to `player`: the bench value of the
+/// oldest tile in the pile it would take, plus the +1 usable budget a bench
+/// tile adds (unlimited spawn, or a token waiting on an empty-ish bench).
+fn recover_value(game: &Game, player: Player, pile: &[Tile]) -> i32 {
+	let Some(tile) = pile.first() else {
+		return 0;
+	};
+	let budget_up =
+		game.rules().unlimited_spawn || game.budget_token_count(player) > game.bench(player).len();
+	28 + 10 * i32::from(tile.weight)
+		+ 8 * i32::from(tile.emblem.cost())
+		+ if budget_up { 90 } else { 0 }
+}
+
+/// Recoverable material in the graveyard, from `me`'s side (before the
+/// `eval_graveyard` percent). A shared pile belongs to whoever RECOVERs
+/// first, so its oldest tile is credited to the side to move (and debited
+/// when the opponent is to move). Separate piles credit each owner's oldest
+/// tile. Discarded tiles are simply gone: they already left `material` /
+/// `bench_score` and are not in any pile.
+fn graveyard_score(game: &Game, me: Player, opp: Player) -> i32 {
+	if game.graveyard_is_shared() {
+		let to_move = game.current_player();
+		let v = recover_value(game, to_move, game.graveyard(to_move));
+		if to_move == me {
+			v
+		} else {
+			-v
+		}
+	} else {
+		recover_value(game, me, game.graveyard(me)) - recover_value(game, opp, game.graveyard(opp))
+	}
+}
+
 fn capture_mix_score(game: &Game, player: Player) -> i32 {
 	let bench = game.bench(player);
 	let n = bench.len() as i32;
@@ -1142,6 +1179,45 @@ mod tests {
 			evaluate_with(&ahead, Player::One, 0, cfg),
 			evaluate_with(&behind, Player::One, 0, cfg)
 		);
+	}
+
+	#[test]
+	fn shared_graveyard_credits_the_side_to_move() {
+		use crate::game::TileColor;
+		let rules = RuleSet::capture_e();
+		let mut empty = Game::empty(rules);
+		let spawn = empty.board().spawns()[0];
+		let other = empty.board().spawns()[4];
+		let p1 = empty.alloc_tile(Player::One, TileColor::Green, 3, 1);
+		let p2 = empty.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+		empty.place_tile(spawn, p1);
+		empty.place_tile(other, p2);
+		empty.pad_above_low_value();
+		let mut pile = empty.clone();
+		let dead = pile.alloc_tile(Player::Two, TileColor::Orange, 2, 1);
+		pile.push_graveyard_for_test(Player::One, dead);
+		let mut cfg = SearchConfig::exactplay();
+		cfg.eval_graveyard = 0;
+		assert_eq!(
+			evaluate_with(&pile, Player::One, 0, cfg),
+			evaluate_with(&empty, Player::One, 0, cfg),
+			"weight 0: the pile is invisible"
+		);
+		cfg.eval_graveyard = 100;
+		empty.set_current(Player::One);
+		pile.set_current(Player::One);
+		let mine =
+			evaluate_with(&pile, Player::One, 0, cfg) - evaluate_with(&empty, Player::One, 0, cfg);
+		assert!(mine > 0, "P1 to move can RECOVER first: {mine}");
+		empty.set_current(Player::Two);
+		pile.set_current(Player::Two);
+		let theirs =
+			evaluate_with(&pile, Player::One, 0, cfg) - evaluate_with(&empty, Player::One, 0, cfg);
+		assert_eq!(theirs, -mine, "P2 to move gets the same tile");
+		cfg.eval_graveyard = 50;
+		let half =
+			evaluate_with(&pile, Player::Two, 0, cfg) - evaluate_with(&empty, Player::Two, 0, cfg);
+		assert_eq!(half, mine / 2);
 	}
 
 	#[test]
