@@ -250,6 +250,7 @@ version = "0.1.0"
 dependencies = [
  "apa-kan-account",
  "apa-kan-core",
+ "apa-kan-tx",
  "axum",
  "dioxus",
  "dioxus-ssr",

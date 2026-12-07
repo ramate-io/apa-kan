@@ -1,6 +1,7 @@
 use apa_kan_account::auth::{AuthChallengePayload, AuthChallengeResponse};
 use apa_kan_account::crypto::{generate_keypair, sign_bytes, Seed};
 use apa_kan_account::id::AccountId;
+use apa_kan_tx::{TxPayload, TxSigner, GENESIS_PREV};
 use reqwest::multipart;
 use serde_json::Value;
 
@@ -15,23 +16,54 @@ impl Api {
 		Self { root, http: reqwest::Client::new() }
 	}
 
+	/// Registers `seed`'s account with a signed `account.register` transaction
+	/// on `POST /v1/tx` (a no-op when the account already exists).
 	pub async fn ensure_account(
 		&self,
 		seed: &Seed,
 	) -> Result<(String, apa_kan_account::crypto::VerifyingKeyBytes), String> {
 		let (_sk, vk) = generate_keypair(seed);
-		let account_id = AccountId::from_genesis_vk(&vk).to_hex();
+		let signer = TxSigner::from_seed(seed);
+		let account_id = signer.account().to_hex();
+		let existing = self
+			.http
+			.get(format!("{}/v1/accounts/{account_id}", self.root))
+			.send()
+			.await
+			.map_err(|e| e.to_string())?;
+		if existing.status().is_success() {
+			return Ok((account_id, vk));
+		}
+		let info: Value = self
+			.http
+			.get(format!("{}/v1/ledger", self.root))
+			.send()
+			.await
+			.map_err(|e| e.to_string())?
+			.json()
+			.await
+			.map_err(|e| e.to_string())?;
+		let chain = info["chain"].as_str().ok_or("ledger info has no chain")?;
+		let tx = signer
+			.sign(
+				chain,
+				&format!("account/{account_id}"),
+				0,
+				GENESIS_PREV,
+				TxPayload::AccountRegister { label: "admin".into() },
+			)
+			.map_err(|e| e.to_string())?;
 		let resp = self
 			.http
-			.post(format!("{}/v1/accounts", self.root))
-			.json(&serde_json::json!({ "genesis_vk_hex": hex::encode(&vk.0) }))
+			.post(format!("{}/v1/tx", self.root))
+			.json(&tx)
 			.send()
 			.await
 			.map_err(|e| e.to_string())?;
 		if resp.status() == 409 || resp.status().is_success() {
 			return Ok((account_id, vk));
 		}
-		Err(format!("create account: {}", resp.status()))
+		Err(format!("register account: {}", resp.status()))
 	}
 
 	pub async fn sign_in(&self, seed: &Seed) -> Result<(String, String, bool), String> {
