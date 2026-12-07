@@ -24,6 +24,7 @@
 pub mod ai;
 pub mod bench_log;
 pub mod board;
+pub mod camera;
 pub mod canonical;
 pub mod character_pass;
 pub mod characters;
@@ -31,9 +32,12 @@ pub mod clock;
 pub mod core_pass;
 pub mod deck;
 pub mod game;
+pub mod puzzle;
 pub mod scenario;
 pub mod vocabulary;
 
 pub use board::{Board, NodeId};
+pub use camera::{CameraConfig, CameraView};
 pub use clock::{Clock, ClockTick, TimeControl};
 pub use game::{Action, ActionOutcome, EndReason, Game, GameStatus, Player, RuleSet};
+pub use puzzle::PuzzleSpec;

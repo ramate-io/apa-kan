@@ -1,0 +1,119 @@
+# Grove ascent — first puzzle-mode board.
+#
+# A tree-shaped graph taller than the 8-petal rosette, so the default H2H
+# framing cannot show every node. Spawn at the leaf-roots (bottom); the
+# CROWN is node 0 at the top. Hand tiles are a fixed forest-themed set.
+#
+# Node ids are the index in geometry.nodes (not angle-sorted). A 3-dot tile
+# added on spawn 24 can reach the crown in two MOVEs of 3:
+#   24 → 18 → 11 → 5 → 2 → 1 → 0
+
+name = "grove-ascent"
+description = "Climb the grove and land a tile on the crown."
+
+[theme]
+name = "forest"
+background = [0.06, 0.09, 0.06]
+spawn = [0.55, 0.70, 0.30]
+crown = [0.93, 0.78, 0.22]
+node = [0.30, 0.40, 0.24]
+arc = [0.36, 0.46, 0.30]
+
+[board]
+name = "grove"
+crown = 0
+
+[board.geometry]
+kind = "graph"
+nodes = [
+	[0.00, 6.20],
+	[0.00, 5.15],
+	[-2.40, 4.10],
+	[0.00, 4.10],
+	[2.40, 4.10],
+	[-3.20, 3.05],
+	[-1.60, 3.05],
+	[-0.60, 3.05],
+	[0.60, 3.05],
+	[1.60, 3.05],
+	[3.20, 3.05],
+	[-3.60, 2.00],
+	[-2.40, 2.00],
+	[-1.20, 2.00],
+	[0.00, 2.00],
+	[1.20, 2.00],
+	[2.40, 2.00],
+	[3.60, 2.00],
+	[-3.60, 0.95],
+	[-2.20, 0.95],
+	[-0.80, 0.95],
+	[0.80, 0.95],
+	[2.20, 0.95],
+	[3.60, 0.95],
+	[-3.80, -0.10],
+	[-2.50, -0.10],
+	[-1.20, -0.10],
+	[0.00, -0.10],
+	[1.20, -0.10],
+	[2.50, -0.10],
+	[3.80, -0.10],
+]
+edges = [
+	[0, 1],
+	[1, 2],
+	[1, 3],
+	[1, 4],
+	[2, 5],
+	[2, 6],
+	[3, 7],
+	[3, 8],
+	[4, 9],
+	[4, 10],
+	[5, 11],
+	[6, 12],
+	[7, 13],
+	[8, 14],
+	[9, 15],
+	[10, 16],
+	[10, 17],
+	[11, 18],
+	[12, 19],
+	[13, 20],
+	[14, 21],
+	[15, 22],
+	[16, 23],
+	[18, 24],
+	[19, 25],
+	[20, 26],
+	[21, 27],
+	[22, 28],
+	[23, 29],
+	[17, 30],
+]
+
+[board.spawns]
+open = [24, 25, 26, 27, 28, 29, 30]
+
+[[hand]]
+colors = ["green"]
+dots = 3
+
+[[hand]]
+colors = ["green"]
+dots = 2
+
+[[hand]]
+colors = ["teal"]
+dots = 2
+
+[[hand]]
+colors = ["orange"]
+dots = 1
+
+[[hand]]
+colors = ["green", "green"]
+dots = 3
+
+[[hand]]
+colors = ["blue"]
+dots = 1

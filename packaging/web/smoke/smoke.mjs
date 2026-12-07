@@ -294,6 +294,71 @@ async function hostedJoin(browser) {
 	await b.close();
 }
 
+async function puzzleGrove(browser) {
+	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	const page = await ctx.newPage();
+	watch(page, "puzzle");
+	await load(page, "/", "puzzle-home");
+	await clickButton(page, "Puzzles");
+	await waitSnap(page, (s) => s.buttons.some((b) => /Grove/i.test(b.label)), "puzzles page");
+	await shot(page, "20-puzzles-menu");
+	await clickButton(page, "Play Grove Ascent");
+	const opened = await waitSnap(
+		page,
+		(s) => s.screen === "match" && s.match && s.match.solo,
+		"puzzle match",
+		90_000,
+	);
+	log(`puzzle open zoom=${opened.match.zoom} status=${opened.match.status}`);
+	await shot(page, "21-puzzle-start");
+	const z0 = opened.match.zoom;
+	await page.mouse.move(640, 400);
+	await page.mouse.wheel(0, -480);
+	await page.waitForTimeout(300);
+	await page.keyboard.down("KeyD");
+	await page.waitForTimeout(250);
+	await page.keyboard.up("KeyD");
+	await waitSnap(
+		page,
+		(s) => s.match && Math.abs((s.match.zoom ?? z0) - z0) > 0.02,
+		"puzzle zoomed",
+		20_000,
+	);
+	await shot(page, "22-puzzle-zoom");
+	await clickButton(page, "Recenter");
+	await page.waitForTimeout(300);
+	await shot(page, "23-puzzle-recenter");
+	if (!(await humanAction(page, "puzzle 1", 60_000))) {
+		throw new Error("puzzle: could not make a single move");
+	}
+	const first = await snap(page);
+	if (!first?.match?.log) {
+		throw new Error(
+			`puzzle: first click did not apply a move: ${JSON.stringify(first?.match)?.slice(0, 400)}`,
+		);
+	}
+	let moves = 1;
+	for (; moves < 16; moves++) {
+		const s = await snap(page);
+		if (s?.match?.over) break;
+		if (!(await humanAction(page, `puzzle ${moves + 1}`, 60_000))) break;
+	}
+	const after = await snap(page);
+	log(`puzzle moves=${moves} over=${after?.match?.over} status=${after?.match?.status} log=${after?.match?.log}`);
+	await shot(page, "24-puzzle-play");
+	if (after?.buttons?.some((b) => b.label.trim() === "Retry")) {
+		await clickButton(page, "Retry");
+		await waitSnap(page, (s) => s.screen === "match" && !s.match?.over, "puzzle retry", 20_000);
+		await shot(page, "25-puzzle-retry");
+	}
+	if ((await snap(page))?.buttons?.some((b) => /Give up/i.test(b.label))) {
+		await clickButton(page, "Give up");
+		await waitSnap(page, (s) => s.match?.over, "puzzle fail", 15_000);
+		await shot(page, "26-puzzle-fail");
+	}
+	await ctx.close();
+}
+
 const browser = await chromium.launch({
 	headless: true,
 	args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
@@ -301,6 +366,7 @@ const browser = await chromium.launch({
 let code = 0;
 try {
 	await offlineBotGame(browser);
+	await puzzleGrove(browser);
 	if (HOSTED) await hostedJoin(browser);
 } catch (e) {
 	failures.push(String(e?.stack || e));

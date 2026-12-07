@@ -1,0 +1,17 @@
+# Board camera tuning. Used by puzzle mode (and available in H2H without
+# changing the default identity framing). Speeds are world units / second
+# at zoom 1; zoom is BoardRoot uniform scale (1 = current H2H framing).
+
+pan_speed = 520.0
+edge_pan_speed = 360.0
+edge_pan_px = 28.0
+drag_sensitivity = 1.0
+zoom_min = 0.28
+zoom_max = 2.6
+zoom_step = 1.12
+zoom_pixel_scale = 0.0016
+pinch_sensitivity = 1.0
+pan_margin = 80.0
+fit_margin = 56.0
+follow_lerp = 6.0
+follow_placed = true

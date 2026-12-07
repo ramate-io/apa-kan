@@ -50,6 +50,7 @@ fn publish_snapshot(
 	play: Res<PlayState>,
 	cfg: Res<ConfigRes>,
 	layout: Res<UiLayout>,
+	cam: Res<super::camera::BoardCamera>,
 	cameras: Query<(&Camera, &GlobalTransform)>,
 ) {
 	*frames += 1;
@@ -83,7 +84,7 @@ fn publish_snapshot(
 	}
 	out.insert("buttons".into(), list.into());
 	if *screen.get() == AppScreen::Match {
-		out.insert("match".into(), match_snapshot(&play, &cfg, &layout, &cameras));
+		out.insert("match".into(), match_snapshot(&play, &cfg, &layout, &cam, &cameras));
 	}
 	write(&serde_json::Value::Object(out).to_string());
 }
@@ -92,11 +93,12 @@ fn match_snapshot(
 	play: &PlayState,
 	cfg: &ConfigRes,
 	layout: &UiLayout,
+	cam: &super::camera::BoardCamera,
 	cameras: &Query<(&Camera, &GlobalTransform)>,
 ) -> serde_json::Value {
 	let status = play.game.status();
 	let over = status.is_over();
-	let points: Vec<Vec2> = if over { Vec::new() } else { next_clicks(play, cfg, layout) };
+	let points: Vec<Vec2> = if over { Vec::new() } else { next_clicks(play, cfg, layout, cam) };
 	let clicks: Vec<serde_json::Value> = match cameras.iter().next() {
 		Some((camera, cam_tf)) => points
 			.iter()
@@ -115,11 +117,19 @@ fn match_snapshot(
 		"warning": play.warning,
 		"selection": format!("{:?}", play.selection),
 		"clicks": clicks,
+		"zoom": cam.view.zoom,
+		"pan": cam.view.pan,
+		"solo": play.game.rules().solo,
 	})
 }
 
 /// World points that make one legal action for the local human right now.
-fn next_clicks(play: &PlayState, cfg: &ConfigRes, layout: &UiLayout) -> Vec<Vec2> {
+fn next_clicks(
+	play: &PlayState,
+	cfg: &ConfigRes,
+	layout: &UiLayout,
+	cam: &super::camera::BoardCamera,
+) -> Vec<Vec2> {
 	if let Some(session) = play.setup.as_ref() {
 		let human = match session.actor_player() {
 			Some(p) => cfg.actor(p).is_human(),
@@ -156,7 +166,7 @@ fn next_clicks(play: &PlayState, cfg: &ConfigRes, layout: &UiLayout) -> Vec<Vec2
 		// Clear a half-made selection first (clicking empty space resets it).
 		return Vec::new();
 	}
-	let node_pos = |id| world_v(layout, play.game.board().position(id));
+	let node_pos = |id| cam.to_world(world_v(layout, play.game.board().position(id)));
 	for action in play.game.legal_actions() {
 		match action {
 			Action::Move { from, to } => return vec![node_pos(from), node_pos(to)],
@@ -176,7 +186,13 @@ fn next_clicks(play: &PlayState, cfg: &ConfigRes, layout: &UiLayout) -> Vec<Vec2
 				if hit_bench(&play.game, layout, current, bench) != Some(bench_index) {
 					continue;
 				}
-				return vec![bench, node_pos(node)];
+				let dest = node_pos(node);
+				// Fitted trees can park a spawn on the P1 bench; skip those
+				// so the smoke driver does not click a tile instead of a node.
+				if dest.y < layout.p1_bench_top() + layout.tile_radius {
+					continue;
+				}
+				return vec![bench, dest];
 			}
 			_ => {}
 		}

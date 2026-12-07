@@ -1838,6 +1838,10 @@ pub enum EndReason {
 	/// Flag-fall draw: opponent cannot win by cheap checks (issue #50 rec).
 	/// OPEN-Q #23.
 	FlagDraw,
+	/// Occupied the crown node under [`Objective::Crown`].
+	Crown,
+	/// Solo puzzle: no remaining line to the crown (give-up or stuck).
+	PuzzleFail,
 }
 
 /// Restriction on moving the same tile on two consecutive own turns.
@@ -2731,6 +2735,8 @@ pub enum Objective {
 	#[default]
 	Control,
 	CaptureScore,
+	/// Land a tile on the board's crown node. Solo puzzle mode.
+	Crown,
 }
 
 impl Objective {
@@ -2738,7 +2744,10 @@ impl Objective {
 		match s.to_ascii_lowercase().as_str() {
 			"control" | "control-cascade" | "hold" => Ok(Self::Control),
 			"capture-score" | "capture_score" | "score" | "scoring" => Ok(Self::CaptureScore),
-			other => Err(format!("unknown --objective '{other}' (expected control|capture-score)")),
+			"crown" | "puzzle" => Ok(Self::Crown),
+			other => {
+				Err(format!("unknown --objective '{other}' (expected control|capture-score|crown)"))
+			}
 		}
 	}
 
@@ -2746,6 +2755,7 @@ impl Objective {
 		match self {
 			Self::Control => "control",
 			Self::CaptureScore => "capture-score",
+			Self::Crown => "crown",
 		}
 	}
 
@@ -2755,6 +2765,10 @@ impl Objective {
 
 	pub fn is_control(self) -> bool {
 		matches!(self, Self::Control)
+	}
+
+	pub fn is_crown(self) -> bool {
+		matches!(self, Self::Crown)
 	}
 }
 
@@ -3267,6 +3281,10 @@ pub struct RuleSet {
 	/// from the board does. ADD, CLAIM and RECOVER are never blocked.
 	/// 0 = off. `--no-return-turns`.
 	pub no_return_turns: u8,
+	/// Single-player table: the side never passes to P2, elimination of the
+	/// vacant seat is ignored, and occupancy wins (control / cascade) stay
+	/// off. Default false. Puzzle mode sets this.
+	pub solo: bool,
 }
 
 /// Matched-neighborhood move rule (MMM): a piece may MOVE only if
@@ -3418,6 +3436,8 @@ pub enum RulesetPreset {
 	CaptureF1,
 	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F2`].
 	CaptureF2,
+	/// Solo crown-race on a data-driven board (`--mode puzzle` / `--ruleset puzzle`).
+	Puzzle,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3441,8 +3461,9 @@ impl RulesetPreset {
 			"capture-e" | "capture_e" | "capture" | "capture-score" => Ok(Self::CaptureE),
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
+			"puzzle" | "crown" => Ok(Self::Puzzle),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|puzzle)"
 			)),
 		}
 	}
@@ -3456,12 +3477,13 @@ impl RulesetPreset {
 			Self::CaptureE => "capture-e",
 			Self::CaptureF1 => "capture-f1",
 			Self::CaptureF2 => "capture-f2",
+			Self::Puzzle => "puzzle",
 		}
 	}
 
-	/// Any capture-score preset (not live control).
+	/// Any capture-score preset (not live control, not puzzle).
 	pub fn is_capture(self) -> bool {
-		!matches!(self, Self::Control)
+		!matches!(self, Self::Control | Self::Puzzle)
 	}
 
 	/// Capture-c bundle (team spawn, L1/L3, cap 17, flip, no-suicide-add).
@@ -3479,7 +3501,7 @@ impl RulesetPreset {
 
 	pub fn mark_capture_routing(self) -> MarkCaptureRouting {
 		match self {
-			Self::Control => MarkCaptureRouting::Off,
+			Self::Control | Self::Puzzle => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
 			Self::CaptureE => MarkCaptureRouting::E,
@@ -3492,6 +3514,10 @@ impl RulesetPreset {
 impl RuleSet {
 	/// Overwrite the fields [`RulesetPreset`] owns; everything else stays.
 	pub fn apply_preset(&mut self, preset: RulesetPreset) {
+		if matches!(preset, RulesetPreset::Puzzle) {
+			*self = Self::puzzle();
+			return;
+		}
 		let d = RuleSet::default();
 		let capture = preset.is_capture();
 		let c = preset.has_capture_c_bundle();
@@ -3523,6 +3549,7 @@ impl RuleSet {
 		self.strict_suicide_add = dd;
 		self.no_return_turns = if dd { CAPTURE_D_NO_RETURN_TURNS } else { 0 };
 		self.mirror_palette = false;
+		self.solo = false;
 	}
 
 	/// [`RuleSet::default`] with [`RulesetPreset::CaptureC`] applied.
@@ -3566,6 +3593,29 @@ impl RuleSet {
 	pub fn capture_b() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureB);
+		r
+	}
+
+	/// Solo crown-race: ADD/MOVE/SWAP reuse live rules, occupancy wins and
+	/// the vacant P2 seat are off, spawn tokens are not spent.
+	pub fn puzzle() -> Self {
+		let mut r = Self::default();
+		r.solo = true;
+		r.objective = Objective::Crown;
+		r.control_win = false;
+		r.center_hold_win = false;
+		r.petal_majority_win = false;
+		r.opening_double = false;
+		r.unlimited_spawn = true;
+		r.graveyard = false;
+		r.cascade_turn_gain = false;
+		r.cascade_winner_swap = false;
+		r.ratchet_cascade = false;
+		r.insufficient_tiles_loss = InsufficientTilesLoss::Off;
+		r.bag_one_of_each_kind = false;
+		r.identical_bags = false;
+		r.no_moves_loses = true;
+		r.endgame_rule = EndgameRule::LowValue;
 		r
 	}
 }
@@ -3643,6 +3693,7 @@ impl Default for RuleSet {
 			no_suicide_add: false,
 			strict_suicide_add: false,
 			no_return_turns: 0,
+			solo: false,
 		}
 	}
 }
@@ -4138,6 +4189,13 @@ impl Game {
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
 		game
+	}
+
+	/// Solo puzzle HUD: mark the run as failed so Retry can rebuild it.
+	pub fn fail_puzzle(&mut self) {
+		if self.rules.solo && !self.status.is_over() {
+			self.status = GameStatus::Won { winner: Player::Two, reason: EndReason::PuzzleFail };
+		}
 	}
 
 	pub fn empty_on(board: Arc<Board>, rules: RuleSet) -> Self {
@@ -6830,7 +6888,16 @@ impl Game {
 		}
 		let log_line = format_log(player, action, &removals, draws, self.board.as_ref());
 
-		self.check_elimination();
+		if !self.rules.solo {
+			self.check_elimination();
+		}
+		if !self.status.is_over() && self.rules.objective.is_crown() {
+			self.check_crown(player);
+		}
+		if !self.status.is_over() && self.rules.solo && !crate::puzzle::can_still_reach_crown(self)
+		{
+			self.status = GameStatus::Won { winner: player.other(), reason: EndReason::PuzzleFail };
+		}
 		if !self.status.is_over() {
 			self.check_immediate_control_drop();
 		}
@@ -6884,7 +6951,7 @@ impl Game {
 		if !self.status.is_over() {
 			self.update_control(who);
 		}
-		if !self.status.is_over() {
+		if !self.status.is_over() && !self.rules.solo {
 			self.check_insufficient_tiles();
 		}
 		self.actions_this_turn = 0;
@@ -6897,6 +6964,18 @@ impl Game {
 				self.resolve_by_score(EndReason::TurnLimit);
 			} else {
 				self.status = GameStatus::Draw { reason: EndReason::TurnLimit };
+			}
+			return;
+		}
+		if self.rules.solo {
+			self.playing_ratchet_reward = false;
+			self.active_ratchet_tier = None;
+			self.prev_finished_extra = self.playing_extra_turn;
+			self.playing_extra_turn = false;
+			self.playing_opening_double = false;
+			self.current = who;
+			if self.rules.no_moves_loses && !self.has_add_or_move() {
+				self.status = GameStatus::Won { winner: who.other(), reason: EndReason::LockedOut };
 			}
 			return;
 		}
@@ -6945,7 +7024,7 @@ impl Game {
 			self.status =
 				GameStatus::Won { winner: self.current.other(), reason: EndReason::LockedOut };
 		}
-		if !self.status.is_over() {
+		if !self.status.is_over() && !self.rules.solo {
 			self.check_low_value();
 		}
 	}
@@ -7511,8 +7590,14 @@ impl Game {
 		Ok(())
 	}
 
+	fn check_crown(&mut self, who: Player) {
+		if self.tile_at(self.board.center()).map(|t| t.owner == who).unwrap_or(false) {
+			self.status = GameStatus::Won { winner: who, reason: EndReason::Crown };
+		}
+	}
+
 	fn check_elimination(&mut self) {
-		if self.status.is_over() {
+		if self.status.is_over() || self.rules.solo {
 			return;
 		}
 		let p1 = self.is_alive(Player::One);

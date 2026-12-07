@@ -16,6 +16,7 @@ use bevy::winit::{UpdateMode, WinitSettings};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
+mod camera;
 mod smoke;
 
 use crate::ai::{self, SearchLimit, SearchStats};
@@ -83,17 +84,14 @@ pub fn run_app(cfg: GameConfig) {
 			..default()
 		}),
 	)
-	.insert_resource(ClearColor(Color::srgb(
-		visual::BG_RGB[0],
-		visual::BG_RGB[1],
-		visual::BG_RGB[2],
-	)))
+	.insert_resource(ClearColor(puzzle_clear_color(&cfg)))
 	// Keep ticking when the window/canvas is unfocused. Bevy's default drops to
 	// reactive low-power then; on the web the canvas usually is not focused
 	// (pointer events are prevent-defaulted), and the low-power wakeup could be
 	// lost, freezing bot turns, the clock and hosted-game polling until the
 	// next input event.
 	.insert_resource(winit_settings())
+	.insert_resource(camera::BoardCamera::from_config(&cfg))
 	.insert_resource(ConfigRes(cfg))
 	.insert_resource(play)
 	.insert_resource(RngRes(rng))
@@ -109,6 +107,8 @@ pub fn run_app(cfg: GameConfig) {
 	.add_plugins(PlatformPlugin)
 	.add_plugins(shell::plugin)
 	.add_plugins(smoke::plugin)
+	.add_plugins(crate::toast::plugin)
+	.add_plugins(camera::plugin)
 	.add_systems(Startup, setup_camera)
 	.add_systems(OnEnter(AppScreen::Match), spawn_match_hud)
 	.add_systems(OnExit(AppScreen::Match), despawn_match_hud)
@@ -122,6 +122,12 @@ pub fn run_app(cfg: GameConfig) {
 			tick_clock,
 			refresh_view,
 			update_hud,
+			puzzle_chrome,
+			puzzle_toasts,
+			sync_camera_follow,
+			camera::camera_input,
+			camera::follow_placed,
+			camera::apply_board_root,
 			screenshot_capture,
 			record_division_result,
 			prompt_passkey_after_game,
@@ -188,11 +194,21 @@ fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
 	}
 }
 
+fn puzzle_clear_color(cfg: &GameConfig) -> Color {
+	let rgb = cfg.puzzle.as_ref().map(|p| p.theme.background).unwrap_or(visual::BG_RGB);
+	Color::srgb(rgb[0], rgb[1], rgb[2])
+}
+
 fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	let screenshot = cfg.screenshot.clone();
 	let from_start = cfg.screenshot_from_start;
 	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
-	let (mut game, setup_session) = if screenshot.is_some() && !from_start {
+	let (mut game, setup_session) = if let Some(spec) = cfg.puzzle.as_ref() {
+		match spec.build_game() {
+			Ok(g) => (g, None),
+			Err(err) => fatal(&err),
+		}
+	} else if screenshot.is_some() && !from_start {
 		(visual::demo_midgame(), None)
 	} else if screenshot.is_some() || !interactive_setup {
 		match Game::start_with(cfg.rules, cfg.seed, cfg.scenario.as_ref(), cfg.setup) {
@@ -234,6 +250,7 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		game_log: None,
 		remote: None,
 		outbox: None,
+		last_board_node: None,
 	};
 	if play.setup.is_none() {
 		begin_play_log(&mut play);
@@ -307,6 +324,8 @@ struct PlayState {
 	remote: Option<remote::RemoteSession>,
 	/// Transaction for the move just played locally, waiting to be sent.
 	outbox: Option<apa_kan_tx::SignedTx>,
+	/// Last ADD/MOVE landing, for camera follow.
+	last_board_node: Option<crate::board::NodeId>,
 }
 
 struct PlayLogMeta {
@@ -708,6 +727,139 @@ fn spawn_match_hud(mut commands: Commands, font: Res<UiFont>) {
 	));
 }
 
+#[derive(Component)]
+struct PuzzleHudRoot;
+
+#[derive(Component, Clone, Copy)]
+enum PuzzleBtn {
+	Recenter,
+	Retry,
+	GiveUp,
+}
+
+fn puzzle_chrome(
+	mut commands: Commands,
+	font: Res<UiFont>,
+	existing: Query<Entity, With<PuzzleHudRoot>>,
+	mut clicks: Query<(&Interaction, &PuzzleBtn), Changed<Interaction>>,
+	cfg: Res<ConfigRes>,
+	mut play: ResMut<PlayState>,
+	mut cam: ResMut<camera::BoardCamera>,
+	layout: Res<UiLayout>,
+	windows: Query<&Window>,
+	keys: Res<ButtonInput<KeyCode>>,
+) {
+	if !play.game.rules().solo {
+		for e in &existing {
+			commands.entity(e).despawn();
+		}
+		return;
+	}
+	if existing.iter().next().is_none() {
+		let root = commands
+			.spawn((
+				PuzzleHudRoot,
+				Node {
+					position_type: PositionType::Absolute,
+					top: Val::Px(8.0),
+					right: Val::Px(12.0),
+					flex_direction: FlexDirection::Row,
+					column_gap: Val::Px(8.0),
+					..default()
+				},
+			))
+			.id();
+		for (btn, label) in [
+			(PuzzleBtn::Recenter, "Recenter"),
+			(PuzzleBtn::Retry, "Retry"),
+			(PuzzleBtn::GiveUp, "Give up"),
+		] {
+			let child = commands
+				.spawn((
+					Button,
+					btn,
+					Node {
+						padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+						border_radius: BorderRadius::all(Val::Px(4.0)),
+						..default()
+					},
+					BackgroundColor(Color::srgb(0.22, 0.28, 0.20)),
+				))
+				.with_children(|p| {
+					p.spawn((
+						Text::new(label),
+						ui_text_font(&font, 15.0),
+						TextColor(Color::srgb(0.93, 0.94, 0.88)),
+					));
+				})
+				.id();
+			commands.entity(root).add_child(child);
+		}
+	}
+	let vs = windows
+		.iter()
+		.next()
+		.map(|w| [w.width().max(1.0), w.height().max(1.0)])
+		.unwrap_or([1280.0, 900.0]);
+	for (interaction, btn) in &mut clicks {
+		if *interaction != Interaction::Pressed {
+			continue;
+		}
+		match btn {
+			PuzzleBtn::Recenter => {
+				camera::fit_now(&mut cam, &play, &layout, vs);
+			}
+			PuzzleBtn::Retry => {
+				retry_puzzle(&mut play, &cfg.0);
+				cam.fit_pending = true;
+			}
+			PuzzleBtn::GiveUp => play.game.fail_puzzle(),
+		}
+		play.fingerprint = 0;
+	}
+	if keys.just_pressed(KeyCode::KeyR) {
+		retry_puzzle(&mut play, &cfg.0);
+		cam.fit_pending = true;
+		play.fingerprint = 0;
+	}
+}
+
+fn puzzle_toasts(
+	play: Res<PlayState>,
+	mut toasts: ResMut<crate::toast::Toasts>,
+	mut seen: Local<String>,
+) {
+	if !play.game.rules().solo {
+		return;
+	}
+	let key = format!("{:?}", play.game.status());
+	if key == *seen {
+		return;
+	}
+	*seen = key;
+	use crate::puzzle::{is_crown_win, is_puzzle_fail};
+	use crate::toast::ToastKind;
+	if is_crown_win(play.game.status()) {
+		toasts.push("Crown reached!", ToastKind::Win);
+	} else if is_puzzle_fail(play.game.status()) {
+		toasts.push("No more ways to the crown.", ToastKind::Fail);
+	}
+}
+
+fn sync_camera_follow(
+	play: Res<PlayState>,
+	mut cam: ResMut<camera::BoardCamera>,
+	layout: Res<UiLayout>,
+	mut seen: Local<Option<crate::board::NodeId>>,
+) {
+	if play.last_board_node != *seen {
+		*seen = play.last_board_node;
+		if let Some(id) = play.last_board_node {
+			camera::note_placed(&mut cam, &layout.0, play.game.board().position(id));
+		}
+	}
+}
+
 fn despawn_match_hud(
 	mut commands: Commands,
 	hud: Query<
@@ -718,7 +870,9 @@ fn despawn_match_hud(
 			With<LogHud>,
 			With<WarnHud>,
 			With<HelpHud>,
+			With<PuzzleHudRoot>,
 			With<DynamicView>,
+			With<camera::BoardRoot>,
 		)>,
 	>,
 ) {
@@ -781,6 +935,8 @@ fn handle_click(
 	cfg: Res<ConfigRes>,
 	keys: Res<ButtonInput<KeyCode>>,
 	layout: Res<UiLayout>,
+	cam: Res<camera::BoardCamera>,
+	ui_hover: Query<&Interaction, With<Button>>,
 	mut leave: MessageWriter<LeaveMatch>,
 ) {
 	if keys.just_pressed(KeyCode::Escape) {
@@ -800,7 +956,7 @@ fn handle_click(
 		play.warning.clear();
 		return;
 	}
-	if play.setup.is_none() {
+	if play.setup.is_none() && !play.game.rules().solo {
 		let step = if keys.just_pressed(KeyCode::ArrowLeft) {
 			Some(false)
 		} else if keys.just_pressed(KeyCode::ArrowRight) {
@@ -816,7 +972,10 @@ fn handle_click(
 	if !buttons.just_pressed(MouseButton::Left) {
 		return;
 	}
-	if play.setup.is_none() {
+	if ui_hover.iter().any(|i| *i != Interaction::None) {
+		return;
+	}
+	if play.setup.is_none() && !play.game.rules().solo {
 		if let Some(pos) = click_world_pos(&windows, &cameras) {
 			let p = [pos.x, pos.y];
 			if in_rect(p, layout.history_back_rect()) {
@@ -876,7 +1035,7 @@ fn handle_click(
 		complete_setup_if_ready(&mut play, cfg.time_control);
 		return;
 	}
-	try_click(&mut play, &layout.0, world_pos);
+	try_click(&mut play, &layout.0, world_pos, cam.to_board(world_pos));
 }
 
 fn click_world_pos(
@@ -975,8 +1134,9 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 	begin_play_log(play);
 }
 
-fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
+fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos: Vec2) {
 	let current = play.game.current_player();
+	let pos = hud_pos;
 	if layout.in_graveyard_panel([pos.x, pos.y]) {
 		if play.game.legal_recovers().is_empty() {
 			play.warning = if play.game.graveyards_live() {
@@ -1002,7 +1162,7 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 		}
 		return;
 	}
-	if let Some(node) = hit_node(&play.game, layout, pos) {
+	if let Some(node) = hit_node(&play.game, layout, board_pos) {
 		match play.selection {
 			// Legal targets come from the engine (team spawn zones, suicide
 			// bans). Other empty spawn-zone nodes still try the ADD so the
@@ -1068,6 +1228,29 @@ fn apply_action(play: &mut PlayState, action: Action) {
 	apply_action_with_stats(play, action, None);
 }
 
+fn retry_puzzle(play: &mut PlayState, cfg: &GameConfig) {
+	let Some(spec) = cfg.puzzle.as_ref() else {
+		return;
+	};
+	match spec.build_game() {
+		Ok(game) => {
+			play.game = game;
+			play.selection = Selection::None;
+			play.log.clear();
+			play.warning.clear();
+			play.last_removals.clear();
+			play.flash = visual::CaptureFlash::empty();
+			play.light = None;
+			play.light_t = 0.0;
+			play.history = visual::History::start(&play.game);
+			play.fingerprint = 0;
+			play.bot_thinking = false;
+			play.last_board_node = None;
+		}
+		Err(err) => play.warning = err,
+	}
+}
+
 fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<SearchStats>) {
 	let piece = bench_log::piece_for_action(&play.game, action);
 	let partner = bench_log::partner_for_action(&play.game, action);
@@ -1117,6 +1300,12 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 			play.selection = Selection::None;
 			play.warning.clear();
 			play.bot_thinking = false;
+			play.last_board_node = match action {
+				Action::Add { node, .. }
+				| Action::Move { to: node, .. }
+				| Action::Swap { to: node, .. } => Some(node),
+				_ => play.last_board_node,
+			};
 			play.game.credit_increment(outcome.player);
 			play.search1.advance(&play.game);
 			play.search2.advance(&play.game);
@@ -1404,6 +1593,8 @@ fn handle_start_match(
 	mut rng: ResMut<RngRes>,
 	mut clock: ResMut<BotClock>,
 	mut layout: ResMut<UiLayout>,
+	mut cam: ResMut<camera::BoardCamera>,
+	mut clear: ResMut<ClearColor>,
 	mut screen: ResMut<NextState<AppScreen>>,
 ) {
 	let Some(next) = starts.read().map(|StartMatch { cfg }| cfg.clone()).last() else {
@@ -1419,6 +1610,8 @@ fn handle_start_match(
 		layout.height,
 		play.game.rules().bag_size as usize,
 	);
+	*cam = camera::BoardCamera::from_config(&next);
+	*clear = ClearColor(puzzle_clear_color(&next));
 	screen.set(AppScreen::Match);
 }
 
@@ -1672,6 +1865,9 @@ fn prompt_passkey_after_game(
 	mut lobby: ResMut<shell::ShellState>,
 	mut was_over: Local<bool>,
 ) {
+	if play.game.rules().solo {
+		return;
+	}
 	let over = play.setup.is_none() && shell::division_outcome(play.game.status()).is_some();
 	if over == *was_over {
 		return;
@@ -1838,27 +2034,35 @@ fn draw_capture_light(
 			visual::Z_HIGHLIGHT + 0.05,
 		);
 		if i == 0 && !light.cause_label.is_empty() {
-			commands.spawn((
-				DynamicView,
-				Text2d::new(light.cause_label.clone()),
-				TextFont { font_size: FontSize::Px(15.0), ..default() },
-				TextColor(rgb(visual::CAPTURE_CAUSE_RGB)),
-				Transform::from_translation((p + Vec2::Y * (r + 24.0)).extend(visual::Z_MARKER)),
-			));
+			let e = commands
+				.spawn((
+					DynamicView,
+					Text2d::new(light.cause_label.clone()),
+					TextFont { font_size: FontSize::Px(15.0), ..default() },
+					TextColor(rgb(visual::CAPTURE_CAUSE_RGB)),
+					Transform::from_translation(
+						(p + Vec2::Y * (r + 24.0)).extend(visual::Z_MARKER),
+					),
+				))
+				.id();
+			camera::attach_view(commands, e);
 		}
 	}
 	for &(node, tile) in &light.removed {
 		let p = world_v(layout, board.position(node));
 		// Soft halo behind the tile, then the tile itself, then hot rings.
-		commands.spawn((
-			DynamicView,
-			Mesh2d(meshes.add(Circle::new(r + 6.0 + 10.0 * s))),
-			MeshMaterial2d(
-				materials
-					.add(ColorMaterial::from(rgba(visual::CAPTURE_LIGHT_RGB, 0.20 + 0.35 * s))),
-			),
-			Transform::from_translation(p.extend(visual::Z_NODE + 0.5)),
-		));
+		let e = commands
+			.spawn((
+				DynamicView,
+				Mesh2d(meshes.add(Circle::new(r + 6.0 + 10.0 * s))),
+				MeshMaterial2d(
+					materials
+						.add(ColorMaterial::from(rgba(visual::CAPTURE_LIGHT_RGB, 0.20 + 0.35 * s))),
+				),
+				Transform::from_translation(p.extend(visual::Z_NODE + 0.5)),
+			))
+			.id();
+		camera::attach_view(commands, e);
 		if game.tile_at(node).is_none() {
 			spawn_tile_at(commands, meshes, materials, p, tile, false, false, r);
 		}
@@ -1945,6 +2149,7 @@ fn refresh_view(
 	layout: Res<UiLayout>,
 	font: Res<UiFont>,
 	existing: Query<Entity, With<DynamicView>>,
+	board_root: Query<Entity, With<camera::BoardRoot>>,
 	mut meshes: ResMut<Assets<Mesh>>,
 	mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
@@ -1956,6 +2161,12 @@ fn refresh_view(
 	for e in existing.iter() {
 		commands.entity(e).despawn();
 	}
+	let root = board_root.iter().next().unwrap_or_else(|| {
+		commands
+			.spawn((camera::BoardRoot, Transform::default(), Visibility::Visible))
+			.id()
+	});
+	camera::set_board_parent(Some(root));
 	let layout = &layout.0;
 	let play = &*play;
 	// History view: draw the stored position instead of the live one.
@@ -2090,6 +2301,7 @@ fn refresh_view(
 	}
 
 	if play.setup.is_some() {
+		camera::set_board_parent(None);
 		draw_setup_view(
 			&mut commands,
 			&mut meshes,
@@ -2148,11 +2360,15 @@ fn refresh_view(
 	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {
 		draw_capture_light(&mut commands, &mut meshes, &mut materials, layout, game, light, t);
 	}
-	draw_history_bar(&mut commands, &mut meshes, &mut materials, layout, &play.history);
+	camera::set_board_parent(None);
+	if !play.game.rules().solo {
+		draw_history_bar(&mut commands, &mut meshes, &mut materials, layout, &play.history);
+		draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, game, live);
+	}
 
-	draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, game, live);
-
-	for player in [Player::Two, Player::One] {
+	let bench_players: &[Player] =
+		if play.game.rules().solo { &[Player::One] } else { &[Player::Two, Player::One] };
+	for player in bench_players.iter().copied() {
 		let deck = game.deck_slots(player);
 		let selected = game.current_player() == player;
 		let n = deck.len();
@@ -2191,6 +2407,9 @@ fn refresh_view(
 				}
 				DeckSlot::Spent(_) => {}
 			}
+		}
+		if game.rules().solo {
+			continue;
 		}
 		let tokens = game.budget_tokens(player);
 		let n = tokens.len();
@@ -2438,14 +2657,18 @@ fn spawn_empty_node(
 			(layout.spawn_radius, rgb(visual::team_spawn_rgb(team)))
 		}
 		visual::NodeMark::Center => (layout.node_radius + 1.5, rgb(visual::CENTER_RGB)),
+		visual::NodeMark::Crown => (layout.node_radius + 2.0, rgb(visual::CROWN_RGB)),
 		visual::NodeMark::Plain => (layout.node_radius, rgb(visual::NODE_RGB)),
 	};
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Circle::new(r))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_translation(pos.extend(visual::Z_NODE)),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(r))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_translation(pos.extend(visual::Z_NODE)),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn spawn_arc(
@@ -2946,12 +3169,15 @@ fn spawn_stroke(
 		return;
 	}
 	let mesh = polyline_mesh(pts, width);
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(mesh)),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_xyz(0.0, 0.0, z),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(mesh)),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_xyz(0.0, 0.0, z),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn spawn_stroke_capped(
@@ -2966,12 +3192,15 @@ fn spawn_stroke_capped(
 	spawn_stroke(commands, meshes, materials, pts, width, color, z);
 	let cap = (width * 0.5).max(0.35);
 	for p in [pts.first(), pts.last()].into_iter().flatten() {
-		commands.spawn((
-			DynamicView,
-			Mesh2d(meshes.add(Circle::new(cap))),
-			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-			Transform::from_translation(Vec2::new(p[0] as f32, p[1] as f32).extend(z)),
-		));
+		let e = commands
+			.spawn((
+				DynamicView,
+				Mesh2d(meshes.add(Circle::new(cap))),
+				MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+				Transform::from_translation(Vec2::new(p[0] as f32, p[1] as f32).extend(z)),
+			))
+			.id();
+		camera::attach_view(commands, e);
 	}
 }
 
@@ -3000,12 +3229,15 @@ fn spawn_filled_tris(
 	if tris.is_empty() {
 		return;
 	}
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(tris_mesh(tris))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_xyz(0.0, 0.0, z),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(tris_mesh(tris))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_xyz(0.0, 0.0, z),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn tris_mesh(tris: &[[[f32; 2]; 3]]) -> Mesh {
@@ -3077,12 +3309,15 @@ fn spawn_ring(
 	if outer <= inner {
 		return;
 	}
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Annulus::new(inner, outer))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_translation(pos.extend(z)),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Annulus::new(inner, outer))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_translation(pos.extend(z)),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn spawn_solid_token(
@@ -3100,12 +3335,15 @@ fn spawn_solid_token(
 	let fill = rgb(visual::owner_fill_rgb(player));
 	// Color::srgb is alpha 1, so From<Color> already picks Opaque. Named
 	// here so a later tint cannot silently flip the stack back to Blend.
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Circle::new(radius))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
-		Transform::from_translation(pos.extend(fill_z)),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(radius))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
+			Transform::from_translation(pos.extend(fill_z)),
+		))
+		.id();
+	camera::attach_view(commands, e);
 	let rim = (radius * 0.10).max(1.4);
 	spawn_ring(
 		commands,
@@ -3165,12 +3403,15 @@ fn spawn_tile_at(
 	let fill = rgb(visual::owner_fill_rgb(tile.owner));
 	let primary = rgb(visual::tile_rgb(tile.primary()));
 	let z = visual::Z_TILE;
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Circle::new(radius))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
-		Transform::from_translation(pos.extend(z)),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(radius))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
+			Transform::from_translation(pos.extend(z)),
+		))
+		.id();
+	camera::attach_view(commands, e);
 	let draw = visual::TileRingDraw::for_radius(radius);
 	let ring_half = draw.stroke * 0.5;
 	let marks = visual::capture_mark_count(tile);
@@ -3224,14 +3465,17 @@ fn spawn_tile_at(
 					visual::tile_ring_notched(center, rr, &notches, visual::TILE_BEAD_SAMPLES)
 				{
 					for p in [rim.first(), rim.last()].into_iter().flatten() {
-						commands.spawn((
-							DynamicView,
-							Mesh2d(meshes.add(Circle::new(cap))),
-							MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-							Transform::from_translation(
-								Vec2::new(p[0] as f32, p[1] as f32).extend(z),
-							),
-						));
+						let e = commands
+							.spawn((
+								DynamicView,
+								Mesh2d(meshes.add(Circle::new(cap))),
+								MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+								Transform::from_translation(
+									Vec2::new(p[0] as f32, p[1] as f32).extend(z),
+								),
+							))
+							.id();
+						camera::attach_view(commands, e);
 					}
 				}
 			} else {
@@ -3280,15 +3524,18 @@ fn spawn_tile_at(
 					);
 					let cap = (w * 0.5).max(0.28);
 					for p in [thread.pts.first(), thread.pts.last()].into_iter().flatten() {
-						commands.spawn((
-							DynamicView,
-							Mesh2d(meshes.add(Circle::new(cap))),
-							MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-							Transform::from_translation(
-								Vec2::new(p[0] as f32, p[1] as f32)
-									.extend(visual::Z_TILE_RING + 0.08),
-							),
-						));
+						let e = commands
+							.spawn((
+								DynamicView,
+								Mesh2d(meshes.add(Circle::new(cap))),
+								MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+								Transform::from_translation(
+									Vec2::new(p[0] as f32, p[1] as f32)
+										.extend(visual::Z_TILE_RING + 0.08),
+								),
+							))
+							.id();
+						camera::attach_view(commands, e);
 					}
 				}
 			}
@@ -3348,13 +3595,16 @@ fn spawn_tile_at(
 }
 
 fn spawn_label(commands: &mut Commands, font: &UiFont, pos: Vec2, text: &str) {
-	commands.spawn((
-		DynamicView,
-		Text2d::new(text),
-		ui_text_font(font, 12.0),
-		TextColor(Color::srgb(0.95, 0.86, 0.30)),
-		Transform::from_translation(pos.extend(visual::Z_MARKER)),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Text2d::new(text),
+			ui_text_font(font, 12.0),
+			TextColor(Color::srgb(0.95, 0.86, 0.30)),
+			Transform::from_translation(pos.extend(visual::Z_MARKER)),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn rgb(c: [f32; 3]) -> Color {
@@ -3390,7 +3640,12 @@ fn update_hud(
 	let a1 = cfg.bot1.name();
 	let a2 = cfg.bot2.name();
 	if let Some(mut t) = status.iter_mut().next() {
-		*t = Text::new(visual::format_title(a1, a2));
+		*t = Text::new(if g.rules().solo {
+			let name = cfg.puzzle.as_ref().map(|p| p.name.as_str()).unwrap_or("puzzle");
+			format!("Apa Kan    Puzzle: {name}")
+		} else {
+			visual::format_title(a1, a2)
+		});
 	}
 	if let Some(mut t) = turn.iter_mut().next() {
 		*t = Text::new(if let Some(session) = play.setup.as_ref() {

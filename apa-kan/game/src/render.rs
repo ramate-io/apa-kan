@@ -473,6 +473,12 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 				f64::from(layout.node_radius + 1.5),
 				rgb_of(visual::CENTER_RGB),
 			),
+			visual::NodeMark::Crown => fill_circle(
+				img,
+				tup(p),
+				f64::from(layout.node_radius + 2.0),
+				rgb_of(visual::CROWN_RGB),
+			),
 			visual::NodeMark::Plain => {
 				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(visual::NODE_RGB))
 			}

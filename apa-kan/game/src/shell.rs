@@ -141,6 +141,7 @@ enum ShellBtn {
 	Reward(RewardKind),
 	Clock(ClockKind),
 	Play,
+	PlayPuzzle,
 	OpenMarket,
 	OpenLegal,
 	OpenPay,
@@ -242,14 +243,7 @@ fn build_page(commands: &mut Commands, shell: &ShellState, host: &HostConfig, fo
 	match shell.page {
 		ShellPage::Home => fill_home(commands, root, shell, font),
 		ShellPage::HeadToHead => fill_h2h(commands, root, shell, font),
-		ShellPage::Puzzles => fill_stub(
-			commands,
-			root,
-			font,
-			"Puzzles",
-			"Coming Soon. Chapter rewards are a later grant path; there is no puzzle runtime in this phase.",
-			&[],
-		),
+		ShellPage::Puzzles => fill_puzzles(commands, root, font),
 		ShellPage::Market => fill_stub(
 			commands,
 			root,
@@ -333,10 +327,10 @@ fn fill_home(commands: &mut Commands, root: Entity, shell: &ShellState, font: &U
 	children.push(spawn_full_btn(
 		commands,
 		font,
-		"Puzzles — Coming Soon",
+		"Puzzles",
 		ShellBtn::Page(ShellPage::Puzzles),
-		BG_ALT,
-		false,
+		GREEN,
+		true,
 	));
 	children.push(spawn_full_btn(
 		commands,
@@ -471,6 +465,21 @@ fn push_opponent_axes(
 			("minimax", ShellBtn::Bot(Actor::Minimax), shell.bot == Actor::Minimax),
 			("mcts", ShellBtn::Bot(Actor::Mcts), shell.bot == Actor::Mcts),
 		],
+	);
+}
+
+fn fill_puzzles(commands: &mut Commands, root: Entity, font: &UiFont) {
+	let spec = crate::puzzle::PuzzleSpec::grove();
+	fill_stub(
+		commands,
+		root,
+		font,
+		"Puzzles",
+		&format!(
+			"{}\nTheme: {}. Spawn at the grove roots, land a tile on the crown.\nWASD/arrows pan, wheel zooms, F fits the board.",
+			spec.description, spec.theme.name
+		),
+		&[(ShellBtn::PlayPuzzle, "Play Grove Ascent")],
 	);
 }
 
@@ -750,6 +759,14 @@ fn handle_clicks(
 				}
 				Err(msg) => shell.notice = msg,
 			},
+			ShellBtn::PlayPuzzle => match start_puzzle_cfg(&base.0) {
+				Ok(cfg) => {
+					division.pending = None;
+					replace_browser_route(&Route::Puzzles);
+					start.write(StartMatch { cfg });
+				}
+				Err(msg) => shell.notice = msg,
+			},
 			ShellBtn::OpenMarket => {
 				let _ = open_url(&host.0.market_url);
 			}
@@ -892,21 +909,48 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 				}
 			}
 		}
-		Route::Puzzles => shell.page = ShellPage::Puzzles,
+		Route::Puzzles => {
+			shell.page = ShellPage::Puzzles;
+			if let Some(play) = link.query.get("play") {
+				shell.notice = format!("play={play}");
+			}
+		}
 		Route::Market => shell.page = ShellPage::Market,
 		Route::Settings => shell.page = ShellPage::Settings,
 		Route::Game { .. } => {}
 	}
 }
 
-fn apply_deep_links(mut shell: ResMut<ShellState>, mut links: MessageReader<IncomingUrl>) {
+fn apply_deep_links(
+	mut shell: ResMut<ShellState>,
+	mut links: MessageReader<IncomingUrl>,
+	base: Res<crate::ui::ConfigRes>,
+	mut start: MessageWriter<StartMatch>,
+) {
 	for IncomingUrl { uri } in links.read() {
 		let link = DeepLink::parse(uri);
 		if matches!(link.route, Route::Game { .. }) {
 			continue;
 		}
 		apply_link_to_shell(&mut shell, &link);
+		if matches!(link.route, Route::Puzzles) {
+			if let Some(name) = link.query.get("play") {
+				if let Ok(cfg) = start_puzzle_named(&base.0, name) {
+					start.write(StartMatch { cfg });
+				}
+			}
+		}
 	}
+}
+
+fn start_puzzle_cfg(base: &GameConfig) -> Result<GameConfig, String> {
+	start_puzzle_named(base, "grove")
+}
+
+fn start_puzzle_named(base: &GameConfig, name: &str) -> Result<GameConfig, String> {
+	let mut cfg = base.clone();
+	cfg.apply_puzzle(name)?;
+	Ok(cfg)
 }
 
 /// Seed a local match from `/game/<id>` until the server hosts real ids.

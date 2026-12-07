@@ -196,6 +196,9 @@ pub const HUD_SEP: &str = " | ";
 /// window (the old fixed text described the retired control game and ran
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
+	if rules.objective.is_crown() {
+		return PUZZLE_HELP_TEXT.to_string();
+	}
 	if rules.objective != Objective::CaptureScore {
 		return HELP_TEXT.to_string();
 	}
@@ -216,6 +219,10 @@ pub fn help_text(rules: &RuleSet) -> String {
 /// Control-game footer (ratchet race), kept for `--ruleset` control runs.
 pub const HELP_TEXT: &str =
 	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
+
+/// Puzzle-mode footer. Camera chords stay on the Recenter button too.
+pub const PUZZLE_HELP_TEXT: &str =
+	"Land a tile on the crown. WASD/arrows pan | edge pan | right-drag pan | wheel/pinch zoom | F fit | R retry";
 
 pub const SETUP_HELP_TEXT: &str =
 	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
@@ -246,6 +253,8 @@ pub const CAPTURE_LIGHT_CORE_RGB: [f32; 3] = [1.00, 0.86, 0.80];
 pub const CAPTURE_CAUSE_RGB: [f32; 3] = [0.40, 0.90, 1.00];
 pub const NODE_RGB: [f32; 3] = [0.75, 0.75, 0.75];
 pub const CENTER_RGB: [f32; 3] = [0.85, 0.85, 0.85];
+/// Crown node in puzzle mode (gold).
+pub const CROWN_RGB: [f32; 3] = [0.93, 0.78, 0.22];
 pub const HIGHLIGHT_RGB: [f32; 3] = [0.95, 0.85, 0.25];
 pub const DEST_RGB: [f32; 3] = [0.55, 0.85, 1.00];
 /// Occupied SWAP partner highlight. Distinct from MOVE-dest cyan.
@@ -2038,6 +2047,8 @@ pub fn team_spawn_rgb(player: Player) -> [f32; 3] {
 pub enum NodeMark {
 	Plain,
 	Center,
+	/// Crown node under [`crate::game::Objective::Crown`].
+	Crown,
 	/// Open spawn (yellow): an ADD target when team spawn is off.
 	OpenSpawn,
 	/// A team's spawn zone under [`crate::game::RuleSet::team_spawn`]; the
@@ -2057,7 +2068,11 @@ pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark
 		return NodeMark::OpenSpawn;
 	}
 	if id == board.center() {
-		NodeMark::Center
+		if game.rules().objective.is_crown() {
+			NodeMark::Crown
+		} else {
+			NodeMark::Center
+		}
 	} else {
 		NodeMark::Plain
 	}
@@ -2509,6 +2524,18 @@ impl ViewLayout {
 
 	pub fn help_world_top(&self) -> f32 {
 		-self.height / 2.0 + HELP_BOTTOM_PX
+	}
+
+	/// Window region the board camera should fit into, in world pixels.
+	/// Leaves the HUD, help line, and benches in screen space around it.
+	pub fn camera_slot_size(&self, solo: bool) -> [f32; 2] {
+		let top = if solo {
+			self.hud_world_bottom() - BOARD_GAP_PX
+		} else {
+			self.p2_bench_bottom() - BOARD_GAP_PX
+		};
+		let bot = self.p1_bench_top() + BOARD_GAP_PX;
+		[(self.width - 2.0 * SIDE_MARGIN_PX).max(80.0), (top - bot).max(80.0)]
 	}
 }
 
@@ -3297,6 +3324,21 @@ pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
 }
 
 pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
+	if game.rules().solo {
+		return match game.status() {
+			GameStatus::InProgress => format!(
+				"Turn {}{HUD_SEP}climb to the crown{HUD_SEP}hand {}",
+				game.turn_count() + 1,
+				game.bench(Player::One).len(),
+			),
+			GameStatus::Won { reason: crate::game::EndReason::Crown, .. } => {
+				"Crown reached!".into()
+			}
+			GameStatus::Won { .. } | GameStatus::Draw { .. } => {
+				"No more ways to the crown. Retry.".into()
+			}
+		};
+	}
 	match game.status() {
 		GameStatus::InProgress => {
 			let mut extra = String::new();
@@ -5240,6 +5282,7 @@ mod tests {
 		assert!(is_hud_safe(&turn), "{turn}");
 		assert!(is_hud_safe(&log), "{log}");
 		assert!(is_hud_safe(HELP_TEXT), "{HELP_TEXT}");
+		assert!(is_hud_safe(PUZZLE_HELP_TEXT), "{PUZZLE_HELP_TEXT}");
 		assert!(is_hud_safe(SETUP_HELP_TEXT), "{SETUP_HELP_TEXT}");
 		assert!(HELP_TEXT.contains("5 of 9"));
 		assert!(HELP_TEXT.contains("1-ring normal"), "{HELP_TEXT}");
@@ -5383,6 +5426,17 @@ mod tests {
 		assert!(turn.contains("P1 light 5/11 bud 5+4"), "{turn}");
 		assert!(turn.contains("P2 dark 5/11 bud 5+3"), "{turn}");
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
+	}
+
+	#[test]
+	fn puzzle_turn_line_hides_the_vacant_seat() {
+		let game = crate::puzzle::PuzzleSpec::grove().build_game().unwrap();
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("climb to the crown"), "{turn}");
+		assert!(turn.contains("hand 6"), "{turn}");
+		assert!(!turn.contains("P2"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		assert!(is_hud_safe(PUZZLE_HELP_TEXT), "{PUZZLE_HELP_TEXT}");
 	}
 
 	#[test]

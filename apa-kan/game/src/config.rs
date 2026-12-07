@@ -7,6 +7,7 @@ use std::process;
 use std::time::Duration;
 
 use crate::ai::{Actor, SearchConfig};
+use crate::camera::CameraConfig;
 use crate::clock::TimeControl;
 use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, DECK_SIZE_MAX};
 use crate::game::{
@@ -14,6 +15,7 @@ use crate::game::{
 	Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet, SamePieceTwice,
 	SwapMode, ZagMismatchCount, BAG_SIZE,
 };
+use crate::puzzle::PuzzleSpec;
 use crate::scenario::Scenario;
 
 #[derive(Clone, Debug)]
@@ -48,6 +50,10 @@ pub struct GameConfig {
 	pub games_log_off: bool,
 	/// `--public-url` / `--api-url` overrides. See [`crate::host`].
 	pub host: crate::host::HostOverrides,
+	/// Solo puzzle (`--mode puzzle` / `--puzzle`). `None` is H2H.
+	pub puzzle: Option<PuzzleSpec>,
+	/// Pan/zoom speeds and clamps (`assets/camera.toml`, `--camera-config`).
+	pub camera: CameraConfig,
 }
 
 impl Default for GameConfig {
@@ -73,11 +79,24 @@ impl Default for GameConfig {
 			games_log: None,
 			games_log_off: false,
 			host: crate::host::HostOverrides::default(),
+			puzzle: None,
+			camera: CameraConfig::default(),
 		}
 	}
 }
 
 impl GameConfig {
+	/// Load a puzzle board + hand and switch to the solo crown ruleset.
+	pub fn apply_puzzle(&mut self, name_or_path: &str) -> Result<(), String> {
+		self.puzzle = Some(PuzzleSpec::load(name_or_path)?);
+		self.rules.apply_preset(crate::game::RulesetPreset::Puzzle);
+		self.skip_setup = true;
+		self.bot1 = Actor::Human;
+		self.bot2 = Actor::Human;
+		self.show_shell = false;
+		Ok(())
+	}
+
 	pub fn from_args() -> Self {
 		#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
 		{
@@ -255,6 +274,30 @@ impl GameConfig {
 					}
 					cfg.rules.turn_limit = n as u32;
 				}
+				"--mode" => {
+					let v = require_value("--mode", it.next())?;
+					match v.to_ascii_lowercase().as_str() {
+						"puzzle" | "crown" => cfg.apply_puzzle("grove")?,
+						"h2h" | "head-to-head" | "control" => {
+							cfg.puzzle = None;
+							if cfg.rules.solo {
+								cfg.rules = RuleSet::default();
+							}
+						}
+						other => {
+							return Err(format!("unknown --mode '{other}' (expected puzzle|h2h)"));
+						}
+					}
+				}
+				"--puzzle" => {
+					cfg.apply_puzzle(&require_value("--puzzle", it.next())?)?;
+				}
+				"--camera-config" => {
+					let path = require_value("--camera-config", it.next())?;
+					let text = std::fs::read_to_string(&path)
+						.map_err(|e| format!("camera config {path}: {e}"))?;
+					cfg.camera = CameraConfig::from_toml_str(&text)?;
+				}
 				other => {
 					if apply_rule_flag(&mut cfg.rules, other, &mut it)? {
 						continue;
@@ -271,6 +314,9 @@ impl GameConfig {
 			cfg.rules.identical_bags = false;
 		}
 		validate_rule_flags(&cfg.rules)?;
+		if cfg.puzzle.is_none() && (cfg.rules.solo || cfg.rules.objective.is_crown()) {
+			cfg.apply_puzzle("grove")?;
+		}
 		if cfg.setup.deck_seed.is_none() {
 			cfg.setup.deck_seed = Some(cfg.seed);
 		}
@@ -654,6 +700,9 @@ pub fn usage() -> &'static str {
 	   --width <px>                               Window width (default: 1280)\n\
 	   --height <px>                              Window height (default: 900)\n\
 	   --shell / --no-shell                       Bevy home + H2H lobby (web/mobile default: on)\n\
+	   --mode <h2h|puzzle>                        Match type. puzzle is a solo crown-race on a themed board (default: h2h)\n\
+	   --puzzle <grove|path>                      Puzzle TOML (implies --mode puzzle). Builtin: grove\n\
+	   --camera-config <path>                     Pan/zoom TOML (default: apa-kan/game/assets/camera.toml)\n\
 	   --time-control <5+0|2+1|off>               Fischer clock; off is unclocked (default: off)\n\
 	   --screenshot <path>                        Capture a mid-game board PNG and exit\n\
 	   --from-start                               With --screenshot, capture the opening deal\n\
@@ -676,8 +725,8 @@ pub fn usage() -> &'static str {
 	   --ratchet-cascade <on|off>                 Count non-winning control-cascade drops as ratchets when --cascade-winner-swap is on (default: on)\n\
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
-	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. Later flags override (default: control)\n\
+	   --objective <control|capture-score|crown>  Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. crown: land a tile on the crown node (puzzle)\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|puzzle>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. puzzle = solo crown-race. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -846,6 +895,28 @@ mod tests {
 	fn parses_skip_setup() {
 		assert!(GameConfig::parse(["--skip-setup"]).unwrap().skip_setup);
 		assert!(!GameConfig::parse(["--ruleset", "capture-d"]).unwrap().skip_setup);
+	}
+
+	#[test]
+	fn parses_puzzle_mode() {
+		let cfg = GameConfig::parse(["--mode", "puzzle"]).unwrap();
+		assert!(cfg.rules.solo);
+		assert!(cfg.rules.objective.is_crown());
+		assert!(cfg.skip_setup);
+		assert!(cfg.bot2.is_human());
+		assert_eq!(cfg.puzzle.as_ref().map(|p| p.name.as_str()), Some("grove-ascent"));
+		let named = GameConfig::parse(["--puzzle", "grove"]).unwrap();
+		assert!(named.rules.solo);
+		assert_eq!(
+			GameConfig::parse(["--ruleset", "puzzle"])
+				.unwrap()
+				.puzzle
+				.as_ref()
+				.unwrap()
+				.hand
+				.len(),
+			6
+		);
 	}
 
 	#[test]

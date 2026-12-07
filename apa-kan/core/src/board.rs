@@ -25,6 +25,10 @@ pub struct BoardSpec {
 	pub name: String,
 	pub geometry: GeometrySpec,
 	pub spawns: SpawnSpec,
+	/// Optional crown / objective node. Puzzle boards set this; the default
+	/// rosette leaves it unset and uses the geometric origin (node 0).
+	#[serde(default)]
+	pub crown: Option<NodeId>,
 }
 
 /// How the node graph is generated.
@@ -39,6 +43,13 @@ pub enum GeometrySpec {
 		circles: Vec<CircleEntry>,
 		#[serde(default = "default_tolerance")]
 		tolerance: f64,
+	},
+	/// Explicit node coordinates and undirected edges. Node ids are indices
+	/// into `nodes` (not angle-sorted). Used by puzzle boards.
+	Graph {
+		nodes: Vec<[f64; 2]>,
+		#[serde(default)]
+		edges: Vec<[u8; 2]>,
 	},
 }
 
@@ -110,8 +121,23 @@ pub struct ArcEdge {
 
 impl ArcEdge {
 	/// Sample the arc, travelling CCW from `from` to `to`.
+	///
+	/// Graph boards store a straight segment with `radius <= 0`: `center` is
+	/// the midpoint and `angle_from` is the heading from `from` to `to`.
 	pub fn sample(&self, n: usize) -> Vec<[f64; 2]> {
 		let n = n.max(2);
+		if self.radius <= 0.0 {
+			let half = self.radius.abs();
+			let (c, s) = (self.angle_from.cos(), self.angle_from.sin());
+			let from = [self.center[0] - c * half, self.center[1] - s * half];
+			let to = [self.center[0] + c * half, self.center[1] + s * half];
+			return (0..n)
+				.map(|i| {
+					let t = i as f64 / (n - 1) as f64;
+					[from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]
+				})
+				.collect();
+		}
 		let mut sweep = self.angle_to - self.angle_from;
 		if sweep <= 0.0 {
 			sweep += 2.0 * PI;
@@ -201,6 +227,9 @@ impl Board {
 					.collect();
 				Self::from_circles(&spec.name, &circles, *tolerance)
 			}
+			GeometrySpec::Graph { nodes, edges } => {
+				Self::from_graph(&spec.name, nodes, edges, spec.crown.unwrap_or(0))?
+			}
 		};
 		let n = board.node_count();
 		let check = |label: &str, ids: &[NodeId]| -> Result<(), String> {
@@ -222,9 +251,88 @@ impl Board {
 		if let Some(id) = spec.spawns.p1.iter().find(|id| spec.spawns.p2.contains(id)) {
 			return Err(format!("board spec: node {id} is in both spawns.p1 and spawns.p2"));
 		}
-		Ok(board
+		let board = board
 			.with_spawns(spec.spawns.open.clone())
-			.with_team_spawns([spec.spawns.p1.clone(), spec.spawns.p2.clone()]))
+			.with_team_spawns([spec.spawns.p1.clone(), spec.spawns.p2.clone()]);
+		Ok(match spec.crown {
+			Some(id) => board.with_center(id)?,
+			None => board,
+		})
+	}
+
+	/// Explicit node list. Node ids are indices into `positions`. `crown` is
+	/// stored as [`Self::center`]. Caps at 32 nodes (MOVE path bitset).
+	pub fn from_graph(
+		name: &str,
+		positions: &[[f64; 2]],
+		edges: &[[u8; 2]],
+		crown: NodeId,
+	) -> Result<Self, String> {
+		let n = positions.len();
+		if n == 0 {
+			return Err("board spec: graph has no nodes".into());
+		}
+		if n > 32 {
+			return Err(format!("board spec: graph has {n} nodes; MOVE paths allow at most 32"));
+		}
+		if usize::from(crown) >= n {
+			return Err(format!("board spec: crown node {crown} out of range ({n} nodes)"));
+		}
+		let mut neighbors = vec![Vec::new(); n];
+		let mut arcs = Vec::new();
+		let mut incident_arcs = vec![Vec::new(); n];
+		for (ei, pair) in edges.iter().enumerate() {
+			let a = pair[0];
+			let b = pair[1];
+			if usize::from(a) >= n || usize::from(b) >= n {
+				return Err(format!("board spec: edge [{a}, {b}] out of range ({n} nodes)"));
+			}
+			if a == b {
+				return Err(format!("board spec: edge [{a}, {b}] is a self-loop"));
+			}
+			if !neighbors[a as usize].contains(&b) {
+				neighbors[a as usize].push(b);
+			}
+			if !neighbors[b as usize].contains(&a) {
+				neighbors[b as usize].push(a);
+			}
+			let pa = positions[a as usize];
+			let pb = positions[b as usize];
+			let mid = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
+			let dx = pb[0] - pa[0];
+			let dy = pb[1] - pa[1];
+			let len = (dx * dx + dy * dy).sqrt();
+			let heading = dy.atan2(dx);
+			arcs.push(ArcEdge {
+				circle: 0,
+				from: a,
+				to: b,
+				center: mid,
+				radius: -len * 0.5,
+				angle_from: heading,
+				angle_to: heading,
+			});
+			incident_arcs[a as usize].push(ei);
+			incident_arcs[b as usize].push(ei);
+		}
+		let construction_radius = positions
+			.iter()
+			.map(|p| (p[0] * p[0] + p[1] * p[1]).sqrt())
+			.fold(1.0, f64::max)
+			.max(1.0);
+		Ok(Self {
+			name: name.to_string(),
+			positions: positions.to_vec(),
+			neighbors,
+			incident_arcs,
+			arcs,
+			circles: Vec::new(),
+			circle_cycles: Vec::new(),
+			spawns: Vec::new(),
+			team_spawns: [Vec::new(), Vec::new()],
+			center: crown,
+			construction_radius,
+		})
 	}
 
 	pub fn from_toml_str(text: &str) -> Result<Self, String> {
@@ -348,6 +456,34 @@ impl Board {
 	pub fn with_team_spawns(mut self, teams: [Vec<NodeId>; 2]) -> Self {
 		self.team_spawns = teams;
 		self
+	}
+
+	pub fn with_center(mut self, center: NodeId) -> Result<Self, String> {
+		if usize::from(center) >= self.node_count() {
+			return Err(format!(
+				"board spec: crown node {center} out of range (board has {} nodes)",
+				self.node_count()
+			));
+		}
+		self.center = center;
+		Ok(self)
+	}
+
+	/// Inclusive axis-aligned bounds of every node, in board units.
+	pub fn aabb(&self) -> ([f64; 2], [f64; 2]) {
+		let mut min = [f64::MAX, f64::MAX];
+		let mut max = [f64::MIN, f64::MIN];
+		for p in &self.positions {
+			min[0] = min[0].min(p[0]);
+			min[1] = min[1].min(p[1]);
+			max[0] = max[0].max(p[0]);
+			max[1] = max[1].max(p[1]);
+		}
+		if self.positions.is_empty() {
+			([0.0, 0.0], [0.0, 0.0])
+		} else {
+			(min, max)
+		}
 	}
 
 	/// Team spawn zone for player index `team` (0 = P1, 1 = P2), from the
@@ -900,5 +1036,33 @@ mod tests {
 			u
 		};
 		assert_eq!(unique.len(), 4, "center + three rings");
+	}
+
+	#[test]
+	fn graph_geometry_keeps_author_ids_and_straight_edges() {
+		let spec = BoardSpec::from_toml_str(
+			r#"
+name = "stick"
+crown = 2
+[geometry]
+kind = "graph"
+nodes = [[0.0, 0.0], [1.0, 0.0], [2.0, 1.0]]
+edges = [[0, 1], [1, 2]]
+[spawns]
+open = [0]
+"#,
+		)
+		.unwrap();
+		let b = Board::from_spec(&spec).unwrap();
+		assert_eq!(b.node_count(), 3);
+		assert_eq!(b.center(), 2);
+		assert_eq!(b.spawns(), &[0]);
+		assert_eq!(b.neighbors(1), &[0, 2]);
+		let pts = b.arcs()[0].sample(3);
+		assert!((pts[0][0] - 0.0).abs() < 1e-9);
+		assert!((pts[2][0] - 1.0).abs() < 1e-9);
+		let (min, max) = b.aabb();
+		assert!((min[0] - 0.0).abs() < 1e-9);
+		assert!((max[1] - 1.0).abs() < 1e-9);
 	}
 }
