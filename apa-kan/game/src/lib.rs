@@ -12,6 +12,7 @@ pub mod characters;
 pub mod config;
 pub mod play_log;
 pub mod render;
+pub mod toast;
 #[cfg(feature = "desktop")]
 pub mod ui;
 pub mod visual;

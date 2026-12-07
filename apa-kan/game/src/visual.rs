@@ -199,16 +199,16 @@ pub fn help_text(rules: &RuleSet) -> String {
 	if rules.objective != Objective::CaptureScore {
 		return HELP_TEXT.to_string();
 	}
-	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
+	let spawn = if rules.team_spawn { "then your spawn" } else { "then a spawn" };
 	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
+		"First to {} captures wins{HUD_SEP}ADD: deck tile, {spawn}{HUD_SEP}MOVE: your tile, then a spot",
 		rules.score_target
 	);
 	if rules.capture_mode.allows_claim() {
-		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
+		s.push_str(&format!("{HUD_SEP}CLAIM: overwhelmed tile"));
 	}
 	if rules.graveyard {
-		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
+		s.push_str(&format!("{HUD_SEP}RECOVER: click graveyard"));
 	}
 	s
 }
@@ -3395,6 +3395,42 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 	}
 }
 
+/// Compact, player-facing status line for capture-score games: turn, whose
+/// move (or the result), and the score. Bench counts, budgets and other
+/// bookkeeping stay out of it (the board shows them).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusLine {
+	pub turn: String,
+	pub who: String,
+	/// Whose color `who` is drawn in; `None` for a draw.
+	pub who_player: Option<Player>,
+	/// "P1 0 / 5" and "P2 1 / 5".
+	pub score: Option<[String; 2]>,
+}
+
+/// `None` unless the rules are capture-score (those keep the legacy line).
+pub fn status_line(game: &Game) -> Option<StatusLine> {
+	if !game.rules().is_capture_score() {
+		return None;
+	}
+	let target = game.rules().score_target;
+	let (who, who_player) = match game.status() {
+		GameStatus::InProgress => {
+			(format!("{} to play", game.current_player().label()), Some(game.current_player()))
+		}
+		GameStatus::Won { winner, .. } => (format!("{} wins", winner.label()), Some(winner)),
+		GameStatus::Draw { .. } => ("Draw".to_string(), None),
+	};
+	let score = [Player::One, Player::Two]
+		.map(|p| format!("{} {} / {}", p.label(), game.capture_score(p), target));
+	Some(StatusLine {
+		turn: format!("Turn {}", game.turn_count() + 1),
+		who,
+		who_player,
+		score: Some(score),
+	})
+}
+
 pub fn format_log_line(log: &str, last_removals: &str) -> String {
 	if log.is_empty() && last_removals.is_empty() {
 		return String::new();
@@ -6043,7 +6079,7 @@ mod tests {
 		let cd = help_text(&RuleSet::capture_d());
 		assert!(is_hud_safe(&cd), "{cd}");
 		assert!(cd.contains("First to 5 captures wins"), "{cd}");
-		assert!(cd.contains("onto your diamond"), "{cd}");
+		assert!(cd.contains("then your spawn"), "{cd}");
 		assert!(cd.contains("RECOVER"), "{cd}");
 		assert!(!cd.contains("2-2-1-1"), "stale control-game opening text: {cd}");
 		// ~7.5 px per char at 15 px: stays inside a 1280 px window.
