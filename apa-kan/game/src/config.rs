@@ -1,16 +1,18 @@
 //! Fail-closed CLI parsing. Unknown arguments print usage and exit 1.
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 use std::env;
 use std::path::PathBuf;
 use std::process;
 use std::time::Duration;
 
 use crate::ai::{Actor, SearchConfig};
+use crate::clock::TimeControl;
 use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, DECK_SIZE_MAX};
 use crate::game::{
 	color_drift_diagonal, BlockerBlocks, CaptureMode, EmblemWeights, EndgameRule, HopWeightCmp,
-	PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet, SamePieceTwice, SwapMode,
-	ZagMismatchCount, BAG_SIZE,
+	Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet, SamePieceTwice,
+	SwapMode, ZagMismatchCount, BAG_SIZE,
 };
 use crate::scenario::Scenario;
 
@@ -25,12 +27,27 @@ pub struct GameConfig {
 	/// When set with `--screenshot`, capture `Game::start` (opening deal)
 	/// instead of the mid-game fixture.
 	pub screenshot_from_start: bool,
+	/// Skip the interactive 7+4 bench draft even with a human seat: both
+	/// benches are picked like a bot game (`--pick`). `--skip-setup`.
+	pub skip_setup: bool,
 	pub width: u32,
 	pub height: u32,
 	pub rules: RuleSet,
 	pub scenario: Option<Scenario>,
 	pub setup: SetupConfig,
 	pub search: SearchConfig,
+	/// Bevy home / H2H lobby instead of jumping into a match.
+	pub show_shell: bool,
+	/// Optional Fischer clock. `None` is today's unclocked default.
+	pub time_control: Option<TimeControl>,
+	/// Deep-link match id (`/game/<id>` or `apakan://game/<id>`).
+	pub match_id: Option<String>,
+	/// Explicit play-log path (`--games-log`). `None` means the documented default.
+	pub games_log: Option<PathBuf>,
+	/// `--no-games-log` / `APA_KAN_GAME_LOG=off`.
+	pub games_log_off: bool,
+	/// `--public-url` / `--api-url` overrides. See [`crate::host`].
+	pub host: crate::host::HostOverrides,
 }
 
 impl Default for GameConfig {
@@ -43,23 +60,33 @@ impl Default for GameConfig {
 			delay: Duration::from_millis(350),
 			screenshot: None,
 			screenshot_from_start: false,
+			skip_setup: false,
 			width: 1280,
 			height: 900,
 			rules: RuleSet::default(),
 			scenario: None,
 			setup: SetupConfig::default(),
 			search: SearchConfig::default(),
+			show_shell: cfg!(any(target_arch = "wasm32", target_os = "android", target_os = "ios")),
+			time_control: None,
+			match_id: None,
+			games_log: None,
+			games_log_off: false,
+			host: crate::host::HostOverrides::default(),
 		}
 	}
 }
 
 impl GameConfig {
 	pub fn from_args() -> Self {
-		#[cfg(any(target_os = "android", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
 		{
-			return Self::default();
+			let mut cfg = Self::default();
+			cfg.show_shell = true;
+			cfg.games_log_off = true;
+			return cfg;
 		}
-		#[cfg(not(any(target_os = "android", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 		{
 			match Self::parse(env::args().skip(1)) {
 				Ok(cfg) => cfg,
@@ -78,6 +105,7 @@ impl GameConfig {
 	{
 		let mut cfg = Self::default();
 		let mut same_deck = None;
+		let mut games_log_cli = false;
 		let mut it = args.into_iter();
 		while let Some(raw) = it.next() {
 			let arg = raw.as_ref();
@@ -135,6 +163,9 @@ impl GameConfig {
 				"--from-start" => {
 					cfg.screenshot_from_start = true;
 				}
+				"--skip-setup" => {
+					cfg.skip_setup = true;
+				}
 				"--scenario" => {
 					cfg.scenario = Some(Scenario::load(&require_value("--scenario", it.next())?)?);
 				}
@@ -147,6 +178,20 @@ impl GameConfig {
 				}
 				"--height" => {
 					cfg.height = parse_u32("--height", &require_value("--height", it.next())?)?;
+				}
+				"--shell" => {
+					cfg.show_shell = true;
+				}
+				"--no-shell" => {
+					cfg.show_shell = false;
+				}
+				"--time-control" => {
+					let raw = require_value("--time-control", it.next())?;
+					if raw.eq_ignore_ascii_case("off") || raw.eq_ignore_ascii_case("none") {
+						cfg.time_control = None;
+					} else {
+						cfg.time_control = Some(TimeControl::parse(&raw)?);
+					}
 				}
 				"--search-profile" => {
 					cfg.search = SearchConfig::parse_profile(&require_value(
@@ -164,6 +209,27 @@ impl GameConfig {
 				}
 				"--search" => {
 					cfg.search = cfg.search.with_spec(&require_value("--search", it.next())?)?;
+				}
+				"--games-log" => {
+					games_log_cli = true;
+					let v = require_value("--games-log", it.next())?;
+					match v.trim().to_ascii_lowercase().as_str() {
+						"off" | "none" | "false" | "0" | "no" => cfg.games_log_off = true,
+						_ => {
+							cfg.games_log_off = false;
+							cfg.games_log = Some(PathBuf::from(v));
+						}
+					}
+				}
+				"--public-url" => {
+					cfg.host.public_url = Some(require_value("--public-url", it.next())?);
+				}
+				"--api-url" => {
+					cfg.host.api_url = Some(require_value("--api-url", it.next())?);
+				}
+				"--no-games-log" => {
+					games_log_cli = true;
+					cfg.games_log_off = true;
 				}
 				"--search-threads" => {
 					let n = parse_u64(
@@ -210,6 +276,9 @@ impl GameConfig {
 		}
 		cfg.setup.p1_search = cfg.search;
 		cfg.setup.p2_search = cfg.search;
+		if !games_log_cli {
+			crate::play_log::apply_env(&mut cfg.games_log_off, &mut cfg.games_log);
+		}
 		Ok(cfg)
 	}
 
@@ -336,6 +405,91 @@ where
 		}
 		"--opening" => {
 			rules.opening_double = parse_opening(&require_value(arg, it.next())?)?;
+		}
+		"--objective" => {
+			rules.objective = Objective::parse(&require_value(arg, it.next())?)?;
+		}
+		"--score-target" => {
+			let n = parse_u64(arg, &require_value(arg, it.next())?)?;
+			if n == 0 || n > 64 {
+				return Err("invalid --score-target (expected 1..64)".into());
+			}
+			rules.score_target = n as u8;
+		}
+		"--ruleset" => {
+			rules.apply_preset(crate::game::RulesetPreset::parse(&require_value(arg, it.next())?)?);
+		}
+		"--majority-spawn-bonus"
+		| "--majority-spawn-set"
+		| "--capture-cascade"
+		| "--capture-to-capturer" => {
+			return Err(format!(
+				"{arg} was removed with the capture-score simplification; use --ruleset capture-b"
+			));
+		}
+		"--unlimited-spawn" => {
+			rules.unlimited_spawn = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--graveyard" => {
+			rules.graveyard = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--mark-capture-routing" => {
+			rules.mark_capture_routing =
+				crate::game::MarkCaptureRouting::parse(&require_value(arg, it.next())?)?;
+		}
+		"--repetition-ends" => {
+			rules.repetition_ends = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--team-spawn" => {
+			rules.team_spawn = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--team-spawn-far" => {
+			rules.team_spawn_far = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--team-opening-adds" => {
+			rules.team_opening_adds = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --team-opening-adds: {e}"))?;
+		}
+		"--move-support" => {
+			rules.move_support = crate::game::MoveSupport::parse(&require_value(arg, it.next())?)?;
+		}
+		"--match-gain" => {
+			rules.match_gain = crate::game::MatchGain::parse(&require_value(arg, it.next())?)?;
+		}
+		"--bench-ring-cap" => {
+			rules.bench_ring_cap = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --bench-ring-cap: {e}"))?;
+		}
+		"--mirror-palette" => {
+			let v = require_value(arg, it.next())?;
+			rules.mirror_palette = match v.as_str() {
+				"permute" | "on" => true,
+				"off" => false,
+				_ => return Err(format!("invalid --mirror-palette '{v}' (expected off|permute)")),
+			};
+		}
+		"--surround-flip" => {
+			rules.surround_flip = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--no-suicide-add" => {
+			rules.no_suicide_add = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--strict-suicide-add" => {
+			rules.strict_suicide_add = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--no-return-turns" => {
+			rules.no_return_turns = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --no-return-turns: {e}"))?;
+		}
+		"--self-capture-penalty" => {
+			rules.self_capture_penalty =
+				crate::game::SelfCapturePenalty::parse(&require_value(arg, it.next())?)?;
+		}
+		"--no-immediate-return" => {
+			rules.no_immediate_return = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
 		"--starting-bench" | "--starting-tokens" => {
 			let n = parse_u64(arg, &require_value(arg, it.next())?)?;
@@ -473,14 +627,18 @@ pub fn usage() -> &'static str {
 	 Options:\n\
 	   --bot1 <human|random|greedy|minimax|minimax-legacy|mcts>  Player 1, light (default: human)\n\
 	   --bot2 <human|random|greedy|minimax|minimax-legacy|mcts>  Player 2, dark (default: greedy)\n\
-	   --search-profile <enhanced|classic|plain|tactical|positional|explorative|deep_mcts|counterplay|exactplay>\n\
-	                                              Search preset (default: enhanced; aliases: aggressive, cautious, explore, deep, focused, contest, playtest)\n\
-	   --bot-config <path.toml>                   Load a SearchConfig TOML (overlays missing keys with enhanced defaults)\n\
+	   --search-profile <exactplay|enhanced|classic|plain|tactical|positional|explorative|deep_mcts|counterplay>\n\
+	                                              Search preset (default: exactplay; aliases: playtest, default, aggressive, cautious, explore, deep, focused, contest)\n\
+	   --bot-config <path.toml>                   Load a SearchConfig TOML (missing keys = enhanced tree, eval_margin_scale 100)\n\
 	   --list-search-profiles                     Print named presets and their labels\n\
 	   --search <k=v,...>                         Overlay any knob: ordering, tt, lmr, pvs, q-depth, pw, puct,\n\
 	                                              priors, pw-order, reuse, mcts-tt, factored, leaf, solver, threads,\n\
-	                                              eval-margin, ...\n\
+	                                              eval-margin, eval-capture-score, ...\n\
 	   --search-threads <1..32>                   MCTS root-parallel trees (default: 1; 1 keeps benches deterministic)\n\
+	   --games-log <path|off>                     Per-game JSONL (default: $XDG_DATA_HOME/apa-kan/logs or ~/.local/share/apa-kan/logs)\n\
+	   --no-games-log                             Disable play JSONL (on by default; also APA_KAN_GAME_LOG=off)\n\
+	   --public-url <url>                         Public origin for share links (also APAKAN_PUBLIC_URL)\n\
+	   --api-url <url>                            Platform API base for /game/<id> (also APAKAN_API_URL)\n\
 	   --seed <u64>                               Deal/shuffle seed (default: 1)\n\
 	   --deck-seed <u64>                          Collection generation seed (default: --seed)\n\
 	   --deck-noise <0..100>                      Resample that percent of a mirrored collection (default: 0)\n\
@@ -495,8 +653,11 @@ pub fn usage() -> &'static str {
 	   --turn-limit <n>                           Safety-net draw (default: 200)\n\
 	   --width <px>                               Window width (default: 1280)\n\
 	   --height <px>                              Window height (default: 900)\n\
+	   --shell / --no-shell                       Bevy home + H2H lobby (web/mobile default: on)\n\
+	   --time-control <5+0|2+1|off>               Fischer clock; off is unclocked (default: off)\n\
 	   --screenshot <path>                        Capture a mid-game board PNG and exit\n\
 	   --from-start                               With --screenshot, capture the opening deal\n\
+	   --skip-setup                               Skip the human bench draft; pick both benches like a bot game\n\
 	   --scenario <name|path>                     Opening deck (default|same|complementary|...)\n\
 	   --list-scenarios                           Print builtin deck scenarios\n\
 	   --no-moves-loses <on|off>                  No ADD/MOVE/SWAP/CLAIM/CONVERT loses (default: on)\n\
@@ -515,6 +676,26 @@ pub fn usage() -> &'static str {
 	   --ratchet-cascade <on|off>                 Count non-winning control-cascade drops as ratchets when --cascade-winner-swap is on (default: on)\n\
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
+	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. Later flags override (default: control)\n\
+	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
+	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
+	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
+	   --mark-capture-routing <off|b|shared|e|f1|f2>      Acting tile's mark routes captures. b: dots soak to your graveyard; triangle self-capture -> their graveyard, opponent capture -> your hand. shared: one graveyard for both; triangle opponent capture -> shared, self-capture -> your hand; dot self-capture -> shared, opponent capture -> your hand. e: triangle opponent discard / self -> shared; dot opponent -> shared / self discard. f1: all self-captures discarded; triangle opponent -> shared, dot opponent discarded. f2: all self-captures discarded; triangle opponent discarded, dot opponent -> shared. CLAIM has no acting tile and routes as triangle (Pass and RECOVER never capture). RECOVER takes the oldest shared tile. Discarded opponent captures still score. (default: off)\n\
+	   --repetition-ends <on|off>                 3-fold repetition of the visible position ends the game on capture score (default: off)\n\
+	   --self-capture-penalty <off|always|match-point>  Self-captured tiles award opponent points (default: off)\n\
+	   --team-spawn <on|off>                      Each team ADDs only on its own spawn zone (board spec spawns.p1/p2); first ADDs forced (default: off)\n\
+	   --team-opening-adds <n>                    Forced opening ADDs per player under --team-spawn (default: 3)\n\
+	   --team-spawn-far <on|off>                  Legacy seating: each team spawns on the other side's zone (pre-fix logs; default: off)\n\
+	   --move-support <off|matched|matched-any>   MOVE needs 1 + matched neighbors >= rings (default: off)\n\
+	   --match-gain <flat|minus-rings>            Matches defend only beyond ring count under minus-rings (default: flat)\n\
+	   --bench-ring-cap <n>                       Max total rings on the picked 11-tile bench, 0 = off (default: 0)\n\
+	   --mirror-palette <off|permute>             P2's mirrored collection gets permuted colors (default: off)\n\
+	   --surround-flip <on|off>                   A tile with every neighbor enemy-held flips owner (default: off)\n\
+	   --no-suicide-add <on|off>                  ADD that only loses the added tile is illegal (default: off)\n\
+	   --strict-suicide-add <on|off>              ADD whose added tile dies is illegal unless it also removes an enemy tile (default: off)\n\
+	   --no-return-turns <0..255>                 A tile that left a node by MOVE/SWAP (either side, swap partner too) cannot be put back there for N turns (plies); 2 = the opponent's reply and your next turn (default: 0 = off)\n\
+	   --no-immediate-return <on|off>             a tile may not move straight back to the node it left on its own last move (default: off)\n\
 	   --starting-tokens <1..27>                  Opening spawn tokens (default: 7; alias --starting-bench)\n\
 	   --deck-size <1..27>                        Collection size per player (default: 27; alias --bag-size)\n\
 	   --self-capture-budget <on|off>             Own-tile capture earns budget (default: on)\n\
@@ -546,7 +727,7 @@ mod tests {
 	#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 	use super::*;
-	use crate::game::BAG_SIZE_DEFAULT;
+	use crate::game::{BAG_SIZE_DEFAULT, SCORE_TARGET_DEFAULT};
 
 	#[test]
 	fn parses_bot_flags() {
@@ -555,7 +736,17 @@ mod tests {
 		assert_eq!(cfg.bot1, Actor::Mcts);
 		assert_eq!(cfg.bot2, Actor::Minimax);
 		assert_eq!(cfg.seed, 42);
-		assert_eq!(cfg.search, SearchConfig::enhanced());
+		assert_eq!(cfg.search, SearchConfig::exactplay());
+	}
+
+	#[test]
+	fn parses_shell_and_time_control() {
+		let shell = GameConfig::parse(["--shell", "--time-control", "2+1"]).unwrap();
+		assert!(shell.show_shell);
+		assert_eq!(shell.time_control, Some(TimeControl::TwoPlusOne));
+		let off = GameConfig::parse(["--no-shell", "--time-control", "off"]).unwrap();
+		assert!(!off.show_shell);
+		assert_eq!(off.time_control, None);
 	}
 
 	#[test]
@@ -605,6 +796,39 @@ mod tests {
 	}
 
 	#[test]
+	fn parses_games_log_flags() {
+		let cfg = GameConfig::parse(["--no-games-log"]).unwrap();
+		assert!(cfg.games_log_off);
+		let cfg = GameConfig::parse(["--games-log", "/tmp/play.jsonl"]).unwrap();
+		assert!(!cfg.games_log_off);
+		assert_eq!(cfg.games_log, Some(PathBuf::from("/tmp/play.jsonl")));
+		let cfg = GameConfig::parse(["--games-log", "off"]).unwrap();
+		assert!(cfg.games_log_off);
+	}
+
+	#[test]
+	fn parses_host_flags() {
+		let cfg = GameConfig::parse([
+			"--public-url",
+			"https://play.example",
+			"--api-url",
+			"http://127.0.0.1:8787",
+		])
+		.unwrap();
+		assert_eq!(cfg.host.public_url.as_deref(), Some("https://play.example"));
+		assert_eq!(cfg.host.api_url.as_deref(), Some("http://127.0.0.1:8787"));
+		assert!(GameConfig::parse(["--api-url"]).is_err());
+	}
+
+	#[test]
+	fn default_search_profile_is_exactplay() {
+		let cfg = GameConfig::parse(Vec::<&str>::new()).unwrap();
+		assert_eq!(cfg.search, SearchConfig::exactplay());
+		assert_eq!(cfg.setup.p1_search, SearchConfig::exactplay());
+		assert!(!cfg.games_log_off);
+	}
+
+	#[test]
 	fn parses_bot_config_toml() {
 		let path = format!("{}/bots/tactical.toml", env!("CARGO_MANIFEST_DIR"));
 		let cfg = GameConfig::parse(["--bot-config", &path]).unwrap();
@@ -616,6 +840,12 @@ mod tests {
 	fn unknown_arg_is_an_error() {
 		let err = GameConfig::parse(["--bot3", "human"]).unwrap_err();
 		assert!(err.contains("unknown argument"));
+	}
+
+	#[test]
+	fn parses_skip_setup() {
+		assert!(GameConfig::parse(["--skip-setup"]).unwrap().skip_setup);
+		assert!(!GameConfig::parse(["--ruleset", "capture-d"]).unwrap().skip_setup);
 	}
 
 	#[test]
@@ -782,6 +1012,113 @@ mod tests {
 		assert_eq!(cfg.rules.swap_mode, crate::game::SwapMode::NormalOnly);
 		assert!(cfg.rules.cascade_winner_swap);
 		assert!(cfg.rules.opening_double);
+		assert_eq!(cfg.rules.objective, crate::game::Objective::Control);
+		assert_eq!(cfg.rules.score_target, SCORE_TARGET_DEFAULT);
+		assert!(!cfg.rules.unlimited_spawn);
+	}
+
+	#[test]
+	fn parses_capture_score_objective_and_toggles() {
+		let def = GameConfig::parse([] as [&str; 0]).unwrap();
+		assert_eq!(def.rules.objective, crate::game::Objective::Control);
+		let score = GameConfig::parse([
+			"--objective",
+			"capture-score",
+			"--score-target",
+			"8",
+			"--unlimited-spawn",
+			"on",
+		])
+		.unwrap();
+		assert_eq!(score.rules.objective, crate::game::Objective::CaptureScore);
+		assert_eq!(score.rules.score_target, 8);
+		for gone in [
+			"--majority-spawn-bonus",
+			"--majority-spawn-set",
+			"--capture-cascade",
+			"--capture-to-capturer",
+		] {
+			let err = GameConfig::parse([gone, "on"]).unwrap_err();
+			assert!(err.contains("removed"), "{err}");
+		}
+		assert!(GameConfig::parse(["--mark-capture-routing", "a"])
+			.unwrap_err()
+			.contains("removed"));
+		assert!(score.rules.unlimited_spawn);
+		assert!(score.rules.control_win, "control_win flag is unchanged; logic ignores it");
+		assert!(!score.rules.control_wins_active());
+		let alias = GameConfig::parse(["--objective", "score"]).unwrap();
+		assert_eq!(alias.rules.objective, crate::game::Objective::CaptureScore);
+		assert!(GameConfig::parse(["--objective", "points"]).is_err());
+		assert!(GameConfig::parse(["--score-target", "0"]).is_err());
+	}
+
+	#[test]
+	fn ruleset_capture_b_is_one_switch() {
+		let b = GameConfig::parse(["--ruleset", "capture-b"]).unwrap();
+		assert_eq!(b.rules, RuleSet::capture_b());
+		assert_eq!(b.rules.objective, crate::game::Objective::CaptureScore);
+		assert_eq!(b.rules.score_target, 5);
+		assert!(b.rules.unlimited_spawn && b.rules.graveyard);
+		assert!(!b.rules.opening_double);
+		assert_eq!(b.rules.mark_capture_routing, crate::game::MarkCaptureRouting::B);
+		assert!(b.rules.no_immediate_return && b.rules.repetition_ends);
+		let tweak =
+			GameConfig::parse(["--ruleset", "capture-b", "--repetition-ends", "off"]).unwrap();
+		assert!(!tweak.rules.repetition_ends, "later flags override the preset");
+		let back = GameConfig::parse(["--ruleset", "capture-b", "--ruleset", "control"]).unwrap();
+		assert_eq!(back.rules, RuleSet::default());
+		assert!(GameConfig::parse(["--ruleset", "mode-a"]).is_err());
+	}
+
+	#[test]
+	fn ruleset_capture_c_and_new_toggles_parse() {
+		let c = GameConfig::parse(["--ruleset", "capture"]).unwrap();
+		assert_eq!(c.rules, RuleSet::capture_e(), "capture = capture-e (t310u)");
+		let d = GameConfig::parse(["--ruleset", "capture-d"]).unwrap();
+		assert_eq!(d.rules, RuleSet::capture_d(), "capture-d stays explicit");
+		let c = GameConfig::parse(["--ruleset", "capture-c"]).unwrap();
+		assert_eq!(c.rules, RuleSet::capture_c());
+		let t = GameConfig::parse([
+			"--ruleset",
+			"capture-c",
+			"--strict-suicide-add",
+			"on",
+			"--no-return-turns",
+			"2",
+			"--mark-capture-routing",
+			"shared",
+		])
+		.unwrap();
+		assert!(t.rules.strict_suicide_add);
+		assert_eq!(t.rules.no_return_turns, 2);
+		assert_eq!(t.rules.mark_capture_routing, crate::game::MarkCaptureRouting::Shared);
+		assert!(GameConfig::parse(["--no-return-turns", "x"]).is_err());
+	}
+
+	#[test]
+	fn ruleset_capture_e_and_f_parse() {
+		let e = GameConfig::parse(["--ruleset", "capture-e"]).unwrap();
+		assert_eq!(e.rules, crate::game::RuleSet::capture_e());
+		assert_eq!(e.rules.mark_capture_routing, crate::game::MarkCaptureRouting::E);
+		let f1 = GameConfig::parse(["--ruleset", "capture-f1"]).unwrap();
+		assert_eq!(f1.rules, crate::game::RuleSet::capture_f1());
+		let f2 = GameConfig::parse(["--mark-capture-routing", "f2"]).unwrap();
+		assert_eq!(f2.rules.mark_capture_routing, crate::game::MarkCaptureRouting::F2);
+		let tweak =
+			GameConfig::parse(["--ruleset", "capture-d", "--mark-capture-routing", "e"]).unwrap();
+		assert_eq!(tweak.rules, crate::game::RuleSet::capture_e(), "later flag overrides routing");
+	}
+
+	#[test]
+	fn parses_self_capture_penalty() {
+		let def = GameConfig::parse(["--ruleset", "capture-b"]).unwrap();
+		assert_eq!(def.rules.self_capture_penalty, crate::game::SelfCapturePenalty::Off);
+		let mp =
+			GameConfig::parse(["--ruleset", "capture-b", "--self-capture-penalty", "match-point"])
+				.unwrap();
+		assert_eq!(mp.rules.self_capture_penalty, crate::game::SelfCapturePenalty::MatchPoint);
+		assert!(GameConfig::parse(["--self-capture-penalty", "sometimes"]).is_err());
 	}
 
 	#[test]

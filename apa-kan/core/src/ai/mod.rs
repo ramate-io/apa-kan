@@ -9,13 +9,17 @@ mod zobrist;
 
 use std::time::Duration;
 
+use web_time::Instant;
+
 use rand::Rng;
 
 use crate::game::{Action, Game, Player, RuleSet};
 
 pub use eval::{evaluate, evaluate_with, terminal_score, WIN};
 pub use search_config::SearchConfig;
-pub use search_move::legal_search_moves;
+pub use search_move::{
+	cheap_order, legal_search_moves, order_fit_features, OrderFitFeatures, SearchMove,
+};
 pub use zobrist::{hash as visible_hash, occupancy_hash};
 
 /// Mean minimax nodes per move at 1000 ms, single-threaded, release, this VM.
@@ -29,6 +33,11 @@ pub const CALIBRATED_NODES_PER_MOVE: u64 = 132_000;
 /// Mean MCTS iterations per move at 1000 ms, single-threaded, release, this VM.
 /// Same calibrate run: n=24, mean=2635, min=1327, max=3961. Rounded to 2600.
 pub const CALIBRATED_ITERS_PER_MOVE: u32 = 2_600;
+
+/// Light work budget used by locked-ruleset sanity / exactplay H2H cells
+/// (`nodes:33000,iters:650` ≈ 250 ms at the calibrated rate).
+pub const LIGHT_NODES_PER_MOVE: u64 = 33_000;
+pub const LIGHT_ITERS_PER_MOVE: u32 = 650;
 
 /// How a search is bounded. Work budgets replay identically; time budgets do not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +93,7 @@ impl SearchLimit {
 }
 
 use eval::evaluate as eval_pos;
-use search_move::{apply_move, legal_search_moves as search_moves, SearchMove};
+use search_move::{apply_move, legal_search_moves as search_moves};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Actor {
@@ -157,6 +166,35 @@ pub struct SearchStats {
 	pub root_best_stability: f32,
 	/// Legal real moves at the root (not factored).
 	pub root_legal: u16,
+	/// Root value of the last fully completed ID iteration (side to move).
+	pub score: i32,
+}
+
+/// Alpha-beta accounting for one minimax call. Counters only; they do not
+/// change move choice.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchTrace {
+	pub tt_probes: u64,
+	pub tt_hits: u64,
+	pub tt_cuts: u64,
+	pub beta_cuts: u64,
+	pub first_move_cuts: u64,
+	pub lmr_reductions: u64,
+	pub lmr_researches: u64,
+	pub pvs_nulls: u64,
+	pub pvs_researches: u64,
+	pub q_nodes: u64,
+	pub terminals: u64,
+	pub terminal_wins: u64,
+	pub terminal_losses: u64,
+	pub terminal_draws: u64,
+	pub same_side_children: u64,
+	pub opening_children: u64,
+	pub ratchet_children: u64,
+	pub max_ply: u8,
+	/// First ply (from root=1) that returned a win score for the side to move; 0 if none.
+	pub first_win_ply: u8,
+	pub first_loss_ply: u8,
 }
 
 pub struct HistoryTable {
@@ -191,7 +229,7 @@ impl HistoryTable {
 			SearchMove::Claim { node } => self.claims[node as usize],
 			SearchMove::Swap { from, to } => self.swaps[from as usize * 32 + to as usize],
 			SearchMove::Convert { node } => self.converts[node as usize],
-			SearchMove::Pass => 0,
+			SearchMove::Recover | SearchMove::Pass => 0,
 		}
 	}
 
@@ -218,9 +256,18 @@ impl HistoryTable {
 				let slot = &mut self.converts[node as usize];
 				*slot = (*slot + inc).min(20_000);
 			}
-			SearchMove::Pass => {}
+			SearchMove::Recover | SearchMove::Pass => {}
 		}
 	}
+}
+
+struct SliceJob {
+	hash: u64,
+	actor: Actor,
+	started: Instant,
+	nodes: u64,
+	iters: u32,
+	last: Option<Action>,
 }
 
 /// Persistent searcher: TT, killers, MCTS tree reuse, repetition list.
@@ -229,7 +276,10 @@ pub struct Searcher {
 	mcts: Option<mcts::MctsTree>,
 	played_hashes: Vec<u64>,
 	stats: SearchStats,
+	trace: SearchTrace,
+	pv: Vec<Action>,
 	config: SearchConfig,
+	slice: Option<SliceJob>,
 }
 
 impl Default for Searcher {
@@ -249,12 +299,28 @@ impl Searcher {
 			mcts: None,
 			played_hashes: Vec::new(),
 			stats: SearchStats::default(),
+			trace: SearchTrace::default(),
+			pv: Vec::new(),
 			config,
+			slice: None,
 		}
 	}
 
 	pub fn stats(&self) -> SearchStats {
 		self.stats
+	}
+
+	pub fn trace(&self) -> SearchTrace {
+		self.trace
+	}
+
+	pub fn principal_variation(&self) -> &[Action] {
+		&self.pv
+	}
+
+	/// Cap iterative deepening (1..=16). Used by the log-analyze tool.
+	pub fn set_max_id_depth(&mut self, depth: u8) {
+		self.minimax.max_id_depth = depth.clamp(1, 16);
 	}
 
 	pub fn observe(&mut self, game: &Game) {
@@ -267,6 +333,8 @@ impl Searcher {
 	/// Walk trees to `game` (after an action was applied).
 	pub fn advance(&mut self, game: &Game) {
 		self.observe(game);
+		self.slice = None;
+		self.minimax.clear_ponder();
 		mcts::advance(&mut self.mcts, game, self.config);
 	}
 
@@ -287,8 +355,109 @@ impl Searcher {
 		rng: &mut impl Rng,
 		limit: SearchLimit,
 	) -> Action {
+		self.slice = None;
+		self.minimax.clear_ponder();
+		self.choose_inner(game, actor, rng, limit, None)
+	}
+
+	/// Run up to `slice` of wall time, then return to the caller.
+	///
+	/// Live clients (especially wasm) call this once per frame so bot search
+	/// does not freeze the UI. `None` means keep pumping; `Some` is the move.
+	/// Blocking [`Self::choose_with`] is unchanged: benches and tests still
+	/// run one complete search.
+	///
+	/// **Why not a web worker?** `wasm32-unknown-unknown` has no threads
+	/// without `atomics` + `SharedArrayBuffer` (COOP/COEP). The minimax TT is
+	/// too large to clone into a worker each ply. Time-sliced search reuses
+	/// the same [`Searcher`] (TT + MCTS tree) on the animation frame.
+	pub fn think_slice(
+		&mut self,
+		game: &Game,
+		actor: Actor,
+		rng: &mut impl Rng,
+		limit: SearchLimit,
+		slice: Duration,
+	) -> Option<Action> {
+		if !actor.thinks() {
+			return Some(self.choose_with(game, actor, rng, limit));
+		}
+		self.observe(game);
+		let hash = occupancy_hash(game);
+		let fresh = self.slice.as_ref().is_none_or(|j| j.hash != hash || j.actor != actor);
+		if fresh {
+			self.minimax.clear_ponder();
+			self.slice = Some(SliceJob {
+				hash,
+				actor,
+				started: Instant::now(),
+				nodes: 0,
+				iters: 0,
+				last: None,
+			});
+		}
+		let (started, nodes_done, iters_done, last) = {
+			let job = self.slice.as_ref()?;
+			(job.started, job.nodes, job.iters, job.last)
+		};
+		let inner_limit = match limit {
+			SearchLimit::Time(total) => {
+				let remaining = total.saturating_sub(started.elapsed());
+				if remaining.is_zero() {
+					self.slice = None;
+					return last;
+				}
+				SearchLimit::Time(remaining.min(slice))
+			}
+			SearchLimit::Work { nodes, iters } => {
+				let rem_n = nodes.saturating_sub(nodes_done);
+				let rem_i = iters.saturating_sub(iters_done);
+				let mcts_done = matches!(actor, Actor::Mcts) && rem_i == 0;
+				let mm_done = !matches!(actor, Actor::Mcts) && rem_n == 0;
+				if mcts_done || mm_done {
+					self.slice = None;
+					return last;
+				}
+				SearchLimit::Work { nodes: rem_n.max(1), iters: rem_i.max(1) }
+			}
+		};
+		let yield_at = Some(Instant::now() + slice);
+		let action = self.choose_inner(game, actor, rng, inner_limit, yield_at);
+		let stats = self.stats;
+		if let Some(job) = self.slice.as_mut() {
+			job.nodes = job.nodes.saturating_add(stats.nodes);
+			job.iters = job.iters.saturating_add(stats.iterations);
+			job.last = Some(action);
+		}
+		let done = match limit {
+			SearchLimit::Time(total) => {
+				self.slice.as_ref().is_some_and(|j| j.started.elapsed() >= total)
+			}
+			SearchLimit::Work { nodes, iters } => self.slice.as_ref().is_some_and(|j| {
+				(actor.thinks() && matches!(actor, Actor::Mcts) && j.iters >= iters)
+					|| (!matches!(actor, Actor::Mcts) && j.nodes >= nodes)
+			}),
+		};
+		if done {
+			self.slice = None;
+			Some(action)
+		} else {
+			None
+		}
+	}
+
+	fn choose_inner(
+		&mut self,
+		game: &Game,
+		actor: Actor,
+		rng: &mut impl Rng,
+		limit: SearchLimit,
+		yield_at: Option<Instant>,
+	) -> Action {
 		self.observe(game);
 		self.stats = SearchStats::default();
+		self.trace = SearchTrace::default();
+		self.pv.clear();
 		let legal = game.legal_actions();
 		if legal.is_empty() {
 			return Action::Pass;
@@ -300,21 +469,46 @@ impl Searcher {
 			Actor::Minimax | Actor::MinimaxLegacy => {
 				self.minimax.legacy = actor == Actor::MinimaxLegacy;
 				self.minimax.config = self.config;
-				let (action, stats) =
-					minimax::search(&mut self.minimax, game, &self.played_hashes, rng, limit);
+				let (action, stats, trace, pv) = match yield_at {
+					None => {
+						minimax::search(&mut self.minimax, game, &self.played_hashes, rng, limit)
+					}
+					Some(_) => minimax::search_with_yield(
+						&mut self.minimax,
+						game,
+						&self.played_hashes,
+						rng,
+						limit,
+						yield_at,
+					),
+				};
 				self.stats = stats;
+				self.trace = trace;
+				self.pv = pv;
 				action
 			}
 			Actor::Mcts => {
-				let (action, stats) = mcts::search(
-					&mut self.mcts,
-					game,
-					&self.played_hashes,
-					self.minimax.last_move,
-					rng,
-					limit,
-					self.config,
-				);
+				let (action, stats) = match yield_at {
+					None => mcts::search(
+						&mut self.mcts,
+						game,
+						&self.played_hashes,
+						self.minimax.last_move,
+						rng,
+						limit,
+						self.config,
+					),
+					Some(_) => mcts::search_with_yield(
+						&mut self.mcts,
+						game,
+						&self.played_hashes,
+						self.minimax.last_move,
+						rng,
+						limit,
+						self.config,
+						yield_at,
+					),
+				};
 				self.stats = stats;
 				action
 			}
@@ -635,6 +829,36 @@ mod tests {
 		assert_eq!(
 			game.status(),
 			GameStatus::Won { winner: Player::One, reason: EndReason::CenterHold }
+		);
+	}
+
+	#[test]
+	fn minimax_takes_the_tied_match_point_capture_under_capture_b() {
+		use crate::game::{EndReason, GameStatus, Player, TileColor};
+
+		let mut game = Game::empty(RuleSet::capture_b());
+		let spawn = game.board().spawns()[0];
+		let nbs = game.board().neighbors(spawn).to_vec();
+		for (node, color) in [(nbs[0], TileColor::Green), (nbs[1], TileColor::Orange)] {
+			let t = game.alloc_tile(Player::One, color, 3, 1);
+			game.place_tile(node, t);
+		}
+		let weak = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.place_tile(spawn, weak);
+		let far = game.board().spawns()[4];
+		let t = game.alloc_tile(Player::Two, TileColor::Green, 3, 1);
+		game.place_tile(far, t);
+		assert!(game.is_overwhelmed(spawn));
+		game.set_capture_score_for_test(Player::One, 4);
+		game.set_capture_score_for_test(Player::Two, 4);
+		game.set_current(Player::One);
+		let mut rng = StdRng::seed_from_u64(1);
+		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
+		game.apply(action).unwrap();
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Score },
+			"minimax must see the 4-4 capture as a win, chose {action:?}"
 		);
 	}
 
@@ -1037,5 +1261,44 @@ mod tests {
 		assert!(report.add_n > 0);
 		assert!(report.add_max >= 8);
 		assert!(report.all_avg() > 0.0);
+	}
+
+	#[test]
+	fn think_slice_work_budget_finishes_and_stays_legal() {
+		let game = Game::new(RuleSet::default(), 11);
+		let limit = SearchLimit::work(240, 8);
+		let mut searcher = Searcher::new();
+		let mut rng = StdRng::seed_from_u64(11);
+		let mut action = None;
+		for _ in 0..8 {
+			if let Some(a) = searcher.think_slice(
+				&game,
+				Actor::Minimax,
+				&mut rng,
+				limit,
+				Duration::from_secs(30),
+			) {
+				action = Some(a);
+				break;
+			}
+		}
+		let action = action.expect("work budget should finish in one long slice");
+		assert!(game.legal_actions().contains(&action));
+	}
+
+	#[test]
+	fn think_slice_greedy_is_immediate() {
+		let game = Game::new(RuleSet::default(), 4);
+		let mut searcher = Searcher::new();
+		let mut rng = StdRng::seed_from_u64(4);
+		let action = searcher.think_slice(
+			&game,
+			Actor::Greedy,
+			&mut rng,
+			SearchLimit::time_ms(80),
+			Duration::from_millis(1),
+		);
+		assert!(action.is_some());
+		assert!(game.legal_actions().contains(&action.unwrap()));
 	}
 }

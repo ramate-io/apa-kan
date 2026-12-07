@@ -4,7 +4,8 @@
 //! Optional levers ([`SearchConfig`]): progressive widening, heuristic vs
 //! uniform cut-off playouts, move priors + prior-ordered widening, tree
 //! reuse, transposition-aware stats, factored ADDs, 1–2 ply leaf search,
-//! MCTS-solver, and root-parallel independent trees.
+//! MCTS-solver, Dirichlet root noise (`mcts_root_noise`), and
+//! root-parallel independent trees.
 //!
 //! Root-parallel seeding: worker `t` uses `StdRng::seed_from_u64(base ^
 //! (t+1).wrapping_mul(GOLDEN))` where `base` is drawn once from the caller's
@@ -13,7 +14,7 @@
 //! joins, so the chosen move does not depend on completion order.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use web_time::Instant;
 
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -75,12 +76,15 @@ pub struct MctsTree {
 	nodes: Vec<Node>,
 	root: usize,
 	transpo: HashMap<u64, Transpo>,
+	/// Dirichlet sample `η` over current root children (node index → weight).
+	/// Resampled at the start of each search and whenever the child set grows.
+	root_eta: HashMap<usize, f64>,
 }
 
 impl MctsTree {
 	fn new_with(game: &Game, last_move: Option<SearchMove>, config: SearchConfig) -> Self {
 		let root = make_root_with(game, last_move, None, config);
-		Self { nodes: vec![root], root: 0, transpo: HashMap::new() }
+		Self { nodes: vec![root], root: 0, transpo: HashMap::new(), root_eta: HashMap::new() }
 	}
 
 	fn sync(&mut self, game: &Game, last_move: Option<SearchMove>, config: SearchConfig) {
@@ -281,20 +285,36 @@ pub fn search(
 	limit: SearchLimit,
 	config: SearchConfig,
 ) -> (Action, SearchStats) {
+	search_with_yield(tree, game, played, last_move, rng, limit, config, None)
+}
+
+pub fn search_with_yield(
+	tree: &mut Option<MctsTree>,
+	game: &Game,
+	played: &[u64],
+	last_move: Option<SearchMove>,
+	rng: &mut impl Rng,
+	limit: SearchLimit,
+	config: SearchConfig,
+	yield_at: Option<Instant>,
+) -> (Action, SearchStats) {
 	let legal = legal_search_moves(game);
 	let fallback = legal.first().and_then(|m| m.to_action(game)).unwrap_or(Action::Pass);
 	if legal.is_empty() {
 		return (Action::Pass, SearchStats::default());
 	}
 
-	let threads = config.mcts_root_threads.max(1);
+	// wasm32-unknown-unknown has no threads; keep the sequential path so
+	// `std::thread::scope` is never reached in the browser.
+	let threads = if cfg!(target_arch = "wasm32") { 1 } else { config.mcts_root_threads.max(1) };
 	if threads > 1 {
 		return search_root_parallel(game, played, last_move, rng, limit, config, &legal, fallback);
 	}
 
 	let t = tree.get_or_insert_with(|| MctsTree::new_with(game, last_move, config));
 	t.sync(game, last_move, config);
-	let (iters, snaps) = run_iterations(t, game, played, last_move, rng, limit, config, &legal);
+	let (iters, snaps) =
+		run_iterations(t, game, played, last_move, rng, limit, config, &legal, yield_at);
 	let best = pick_best(t, last_move, &legal);
 	let (mcts_max_depth, mcts_avg_depth) = tree_depth_stats(t);
 	let spread = root_spread(t, last_move, legal.len(), &snaps, best, config);
@@ -326,7 +346,9 @@ fn run_iterations(
 	limit: SearchLimit,
 	config: SearchConfig,
 	legal: &[SearchMove],
+	yield_at: Option<Instant>,
 ) -> (u32, Vec<SearchMove>) {
+	tree.root_eta.clear();
 	let mut iterations = 0u32;
 	let mut snaps: Vec<SearchMove> = Vec::new();
 	const MAX_ITERS: u32 = 8_000;
@@ -334,10 +356,14 @@ fn run_iterations(
 		SearchLimit::Work { iters, .. } => (iters / 8).max(1),
 		SearchLimit::Time(_) => 8,
 	};
+	let yielded = |now: Instant| yield_at.is_some_and(|t| now >= t);
 	match limit {
 		SearchLimit::Time(think) => {
 			let deadline = Instant::now() + think;
 			while Instant::now() < deadline && iterations < MAX_ITERS {
+				if yielded(Instant::now()) {
+					break;
+				}
 				iterations += 1;
 				iterate(tree, game, played, last_move, rng, config);
 				if iterations % sample_every == 0 {
@@ -346,13 +372,16 @@ fn run_iterations(
 				if config.mcts_solver && tree.nodes[tree.root].proven.is_some() {
 					break;
 				}
-				if iterations % 8 == 0 && Instant::now() >= deadline {
+				if iterations % 8 == 0 && (Instant::now() >= deadline || yielded(Instant::now())) {
 					break;
 				}
 			}
 		}
 		SearchLimit::Work { iters, .. } => {
 			while iterations < iters {
+				if yielded(Instant::now()) {
+					break;
+				}
 				iterations += 1;
 				iterate(tree, game, played, last_move, rng, config);
 				if iterations % sample_every == 0 {
@@ -466,6 +495,7 @@ fn search_root_parallel(
 					worker_limit,
 					config,
 					&legal,
+					None,
 				);
 				let (max_d, avg_d) = tree_depth_stats(&tree);
 				let best = if legal.is_empty() {
@@ -690,6 +720,9 @@ fn iterate(
 			break;
 		}
 		if !tree.nodes[idx].children.is_empty() && !should_expand(&tree.nodes[idx], config) {
+			if idx == tree.root && config.mcts_root_noise > 0.0 {
+				ensure_root_dirichlet(tree, rng, config);
+			}
 			let next = puct_child(tree, idx, config, &path);
 			if let Some(edge) = tree.nodes[next].action {
 				if let Edge::Real(mv) = edge {
@@ -935,6 +968,70 @@ fn child_vis_q(tree: &MctsTree, idx: usize, config: SearchConfig) -> (f64, f64) 
 	(vis, q)
 }
 
+/// Gamma(α, 1) via Marsaglia–Tsang (α≥1) and the α<1 reduction.
+fn sample_gamma(rng: &mut impl Rng, alpha: f64) -> f64 {
+	let a = alpha.max(1e-6);
+	if a < 1.0 {
+		let u: f64 = rng.gen::<f64>().max(1e-12);
+		return sample_gamma(rng, a + 1.0) * u.powf(1.0 / a);
+	}
+	let d = a - 1.0 / 3.0;
+	let c = 1.0 / (9.0 * d).sqrt();
+	loop {
+		let u1: f64 = rng.gen::<f64>().max(1e-12);
+		let u2: f64 = rng.gen::<f64>();
+		let x = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+		let v = (1.0 + c * x).powi(3);
+		if v <= 0.0 {
+			continue;
+		}
+		let u: f64 = rng.gen::<f64>().max(1e-12);
+		if u < 1.0 - 0.0331 * x.powi(4) {
+			return d * v;
+		}
+		if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+			return d * v;
+		}
+	}
+}
+
+fn sample_dirichlet(rng: &mut impl Rng, alpha: f64, n: usize) -> Vec<f64> {
+	if n == 0 {
+		return Vec::new();
+	}
+	let mut g: Vec<f64> = (0..n).map(|_| sample_gamma(rng, alpha).max(1e-12)).collect();
+	let s: f64 = g.iter().sum();
+	if s <= 0.0 {
+		let u = 1.0 / n as f64;
+		return vec![u; n];
+	}
+	for x in &mut g {
+		*x /= s;
+	}
+	g
+}
+
+fn ensure_root_dirichlet(tree: &mut MctsTree, rng: &mut impl Rng, config: SearchConfig) {
+	if config.mcts_root_noise <= 0.0 {
+		return;
+	}
+	let children = tree.nodes[tree.root].children.clone();
+	if children.is_empty() {
+		return;
+	}
+	if tree.root_eta.len() == children.len()
+		&& children.iter().all(|c| tree.root_eta.contains_key(c))
+	{
+		return;
+	}
+	let alpha = f64::from(config.mcts_root_dirichlet_alpha).max(0.01);
+	let weights = sample_dirichlet(rng, alpha, children.len());
+	tree.root_eta.clear();
+	for (&c, w) in children.iter().zip(weights.iter()) {
+		tree.root_eta.insert(c, *w);
+	}
+}
+
 fn puct_child(tree: &MctsTree, idx: usize, config: SearchConfig, path: &[usize]) -> usize {
 	let chooser = tree.nodes[idx].to_move;
 	let children = &tree.nodes[idx].children;
@@ -983,7 +1080,12 @@ fn puct_child(tree: &MctsTree, idx: usize, config: SearchConfig, path: &[usize])
 		let (rv, rn) = rave_q(n, n.action);
 		let beta = if vis + rn <= 0.0 { 0.0 } else { rn / (vis + rn + 4.0 * vis * rn / rave_eq) };
 		let mixed = (1.0 - beta) * q + beta * rv;
-		let p = n.prior.max(0.05) / prior_sum;
+		let mut p = n.prior.max(0.05) / prior_sum;
+		if idx == tree.root && config.mcts_root_noise > 0.0 {
+			let eps = f64::from(config.mcts_root_noise).clamp(0.0, 1.0);
+			let eta = tree.root_eta.get(&c).copied().unwrap_or(0.0);
+			p = (1.0 - eps) * p + eps * eta;
+		}
 		let u = c_puct * p * parent_n.sqrt() / (1.0 + vis);
 		let score = mixed + u;
 		if score > best {
@@ -1544,5 +1646,32 @@ mod tests {
 		assert!(st.root_eff_branch >= 1.0);
 		assert!(st.root_top1_share > 0.0 && st.root_top1_share <= 1.0 + 1e-3);
 		assert!(st.root_entropy >= 0.0);
+	}
+
+	#[test]
+	fn dirichlet_samples_are_a_simplex() {
+		let mut rng = StdRng::seed_from_u64(11);
+		let p = sample_dirichlet(&mut rng, 0.3, 8);
+		assert_eq!(p.len(), 8);
+		let s: f64 = p.iter().sum();
+		assert!((s - 1.0).abs() < 1e-9, "sum={s}");
+		assert!(p.iter().all(|&x| x > 0.0));
+	}
+
+	#[test]
+	fn root_noise_search_returns_a_legal_move() {
+		let game = Game::new(RuleSet::default(), 9);
+		let mut cfg = SearchConfig::exactplay();
+		cfg.mcts_root_noise = 0.25;
+		cfg.mcts_root_dirichlet_alpha = 0.3;
+		cfg.puct = 8.0;
+		cfg.move_ordering = false;
+		cfg.mcts_untried_random = 1.0;
+		let mut rng = StdRng::seed_from_u64(9);
+		let mut tree = None;
+		let (action, stats) =
+			search(&mut tree, &game, &[], None, &mut rng, SearchLimit::work(200, 48), cfg);
+		assert_ne!(action, Action::Pass);
+		assert!(stats.iterations > 0);
 	}
 }

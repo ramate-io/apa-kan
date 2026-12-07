@@ -29,6 +29,8 @@ pub enum SearchMove {
 	Convert {
 		node: NodeId,
 	},
+	/// [`Action::Recover`] (graveyard → bench).
+	Recover,
 	Pass,
 }
 
@@ -47,6 +49,7 @@ impl SearchMove {
 			Action::Claim { node } => SearchMove::Claim { node },
 			Action::Swap { from, to } => SearchMove::Swap { from, to },
 			Action::Convert { node } => SearchMove::Convert { node },
+			Action::Recover => SearchMove::Recover,
 			Action::Pass => SearchMove::Pass,
 		}
 	}
@@ -64,6 +67,7 @@ impl SearchMove {
 			SearchMove::Claim { node } => Some(Action::Claim { node }),
 			SearchMove::Swap { from, to } => Some(Action::Swap { from, to }),
 			SearchMove::Convert { node } => Some(Action::Convert { node }),
+			SearchMove::Recover => Some(Action::Recover),
 			SearchMove::Pass => Some(Action::Pass),
 		}
 	}
@@ -87,6 +91,7 @@ impl SearchMove {
 			SearchMove::Claim { node } => (u16::MAX - 1, node, 0),
 			SearchMove::Swap { from, to } => (u16::MAX - 3, from, to),
 			SearchMove::Convert { node } => (u16::MAX - 4, node, 0),
+			SearchMove::Recover => (u16::MAX - 5, 0, 0),
 			SearchMove::Pass => (u16::MAX, 0, 0),
 		}
 	}
@@ -97,6 +102,7 @@ impl SearchMove {
 			k if k == u16::MAX - 1 => Some(SearchMove::Claim { node: a }),
 			k if k == u16::MAX - 3 => Some(SearchMove::Swap { from: a, to: b }),
 			k if k == u16::MAX - 4 => Some(SearchMove::Convert { node: a }),
+			k if k == u16::MAX - 5 => Some(SearchMove::Recover),
 			0 => Some(SearchMove::Move { from: a, to: b }),
 			state
 				if (1..=crate::game::COLOR_STATES as u16).contains(&state)
@@ -145,8 +151,7 @@ pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
 	if game.budget(current) > 0 && !bench.is_empty() {
 		let mut seen = std::collections::HashSet::<u32>::new();
 		let dests: Vec<NodeId> = if game.rules().add_only_on_spawns {
-			game.board()
-				.spawns()
+			game.add_spawns(current)
 				.iter()
 				.copied()
 				.filter(|&s| game.tile_at(s).is_none())
@@ -156,12 +161,15 @@ pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
 				.filter(|&id| game.tile_at(id).is_none())
 				.collect()
 		};
-		for tile in bench {
+		for (i, tile) in bench.iter().enumerate() {
 			let k = search_kind(*tile);
 			if !seen.insert(k) {
 				continue;
 			}
 			for &node in &dests {
+				if game.add_is_banned_suicide(i, node) {
+					continue;
+				}
 				out.push(SearchMove::Add { kind: k, node });
 			}
 		}
@@ -177,6 +185,9 @@ pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
 	}
 	for claim in game.legal_claims() {
 		out.push(SearchMove::from_action(game, claim));
+	}
+	for rec in game.legal_recovers() {
+		out.push(SearchMove::from_action(game, rec));
 	}
 	if out.is_empty() && !game.rules().no_moves_loses {
 		out.push(SearchMove::Pass);
@@ -400,7 +411,95 @@ pub fn cheap_order(game: &Game, mv: SearchMove, config: SearchConfig) -> i32 {
 			}
 			s
 		}
+		// Neutral: no ordering bias for graveyard returns.
+		SearchMove::Recover => 0,
 		SearchMove::Pass => -1_000,
+	}
+}
+
+/// Binary `cheap_order` knobs for a move, plus the score with those knobs zeroed.
+///
+/// Fitted integers are `order_vacate_center`, `order_vacate_overwhelmed`,
+/// `order_center_threat`, and `order_claim_center`. `onto_center` / `off_center`
+/// are diagnostics only (not new tactics).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrderFitFeatures {
+	pub vacate_healthy: i8,
+	pub vacate_overwhelmed: i8,
+	pub center_threat: i8,
+	pub claim_center: i8,
+	pub onto_center: i8,
+	pub off_center: i8,
+	pub base: i32,
+}
+
+/// `cheap_order` = `base` − vacate_healthy * vacate − vacate_overwhelmed * ow
+/// + center_threat * threat + claim_center * claim_center.
+pub fn order_fit_features(game: &Game, mv: SearchMove) -> OrderFitFeatures {
+	let center = game.board().center();
+	let inner = game.board().inner_ring();
+	let mut vacate_healthy = 0i8;
+	let mut vacate_overwhelmed = 0i8;
+	let mut onto_center = 0i8;
+	let mut off_center = 0i8;
+	let dest = match mv {
+		SearchMove::Move { from, to } | SearchMove::Swap { from, to } => {
+			if to == center {
+				onto_center = 1;
+			}
+			if from == center {
+				off_center = 1;
+				if game.rules().center_hold_win || game.rules().control_win {
+					if game.is_overwhelmed(from) {
+						vacate_overwhelmed = 1;
+					} else {
+						vacate_healthy = 1;
+					}
+				}
+			}
+			Some(to)
+		}
+		SearchMove::Add { node, .. } => {
+			if node == center {
+				onto_center = 1;
+			}
+			Some(node)
+		}
+		SearchMove::Claim { node } => {
+			if node == center {
+				onto_center = 1;
+			}
+			None
+		}
+		SearchMove::Convert { node } => {
+			if node == center {
+				onto_center = 1;
+			}
+			Some(node)
+		}
+		SearchMove::Pass | SearchMove::Recover => None,
+	};
+	let mut probe = SearchConfig::enhanced();
+	probe.order_center_threat = 1;
+	let center_threat =
+		dest.map(|to| i8::from(center_threat_bonus(game, to, probe) != 0)).unwrap_or(0);
+	let claim_center = match mv {
+		SearchMove::Claim { node } if node == center || inner.contains(&node) => 1,
+		_ => 0,
+	};
+	let mut zero = SearchConfig::enhanced();
+	zero.order_vacate_center = 0;
+	zero.order_vacate_overwhelmed = 0;
+	zero.order_center_threat = 0;
+	zero.order_claim_center = 0;
+	OrderFitFeatures {
+		vacate_healthy,
+		vacate_overwhelmed,
+		center_threat,
+		claim_center,
+		onto_center,
+		off_center,
+		base: cheap_order(game, mv, zero),
 	}
 }
 
