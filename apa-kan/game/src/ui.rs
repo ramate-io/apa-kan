@@ -636,27 +636,28 @@ enum Selection {
 #[derive(Component)]
 struct DynamicView;
 
-/// One piece of a HUD row (brand, matchup, turn, who, score ...). Pieces
-/// are separate text nodes so each can carry its own size and color.
+/// Text pieces of the two-line top-left HUD.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum HudSeg {
-	Brand,
-	Matchup,
-	Turn,
-	Who,
-	ScoreLabel,
+	Mode,
 	ScoreP1,
+	Versus,
 	ScoreP2,
 }
 
-/// Soft one-line hint under the status line (selection guidance, history).
+/// Small player-coloured disc next to a score. Highlighted when that
+/// player is to move (or has won).
+#[derive(Component, Clone, Copy)]
+struct PlayerIcon(Player);
+
+/// Root of the top-left mode + score HUD, so it can be despawned as a tree.
 #[derive(Component)]
-struct HintHud;
+struct MatchHud;
 
 #[derive(Component)]
 struct HelpHud;
 
-/// Column that stacks the pop-up toasts under the HUD band.
+/// Right-side column that stacks the pop-up toasts, mirroring the graveyard.
 #[derive(Component)]
 struct ToastLayer;
 
@@ -674,32 +675,66 @@ struct ActiveToasts(Vec<ActiveToast>);
 const HUD_DIM_RGB: [f32; 3] = [0.62, 0.66, 0.62];
 const HUD_TEXT_RGB: [f32; 3] = [0.92, 0.93, 0.90];
 const HUD_BRAND_RGB: [f32; 3] = [0.96, 0.86, 0.55];
-const HUD_HINT_RGB: [f32; 3] = [0.66, 0.78, 0.92];
+const ICON_PX: f32 = 20.0;
 
 fn setup_camera(mut commands: Commands) {
 	commands.spawn(Camera2d::default());
 }
 
 fn spawn_match_hud(mut commands: Commands, font: Res<UiFont>) {
-	spawn_hud_row(
-		&mut commands,
-		&font,
-		8.0,
-		&[(HudSeg::Brand, 22.0, HUD_BRAND_RGB), (HudSeg::Matchup, 14.0, HUD_DIM_RGB)],
-	);
-	spawn_hud_row(
-		&mut commands,
-		&font,
-		38.0,
-		&[
-			(HudSeg::Turn, 20.0, HUD_DIM_RGB),
-			(HudSeg::Who, 20.0, HUD_TEXT_RGB),
-			(HudSeg::ScoreLabel, 20.0, HUD_DIM_RGB),
-			(HudSeg::ScoreP1, 20.0, toast::P1_TOAST_RGB),
-			(HudSeg::ScoreP2, 20.0, toast::P2_TOAST_RGB),
-		],
-	);
-	spawn_hud_line(&mut commands, &font, HintHud, 16.0, 72.0, 15.0, rgb(HUD_HINT_RGB));
+	commands
+		.spawn((
+			MatchHud,
+			Node {
+				position_type: PositionType::Absolute,
+				top: Val::Px(10.0),
+				left: Val::Px(16.0),
+				flex_direction: FlexDirection::Column,
+				row_gap: Val::Px(6.0),
+				align_items: AlignItems::FlexStart,
+				..default()
+			},
+		))
+		.with_children(|col| {
+			col.spawn((
+				HudSeg::Mode,
+				Text::new(""),
+				ui_text_font(&font, 22.0),
+				TextColor(rgb(HUD_BRAND_RGB)),
+				TextLayout::no_wrap(),
+			));
+			col.spawn(Node {
+				flex_direction: FlexDirection::Row,
+				align_items: AlignItems::Center,
+				column_gap: Val::Px(8.0),
+				..default()
+			})
+			.with_children(|row| {
+				spawn_player_icon(row, Player::One);
+				row.spawn((
+					HudSeg::ScoreP1,
+					Text::new(""),
+					ui_text_font(&font, 22.0),
+					TextColor(rgb(HUD_TEXT_RGB)),
+					TextLayout::no_wrap(),
+				));
+				row.spawn((
+					HudSeg::Versus,
+					Text::new("v."),
+					ui_text_font(&font, 18.0),
+					TextColor(rgb(HUD_DIM_RGB)),
+					TextLayout::no_wrap(),
+				));
+				row.spawn((
+					HudSeg::ScoreP2,
+					Text::new(""),
+					ui_text_font(&font, 22.0),
+					TextColor(rgb(HUD_TEXT_RGB)),
+					TextLayout::no_wrap(),
+				));
+				spawn_player_icon(row, Player::Two);
+			});
+		});
 	commands.spawn((
 		HelpHud,
 		Text::new(visual::HELP_TEXT),
@@ -719,80 +754,61 @@ fn spawn_match_hud(mut commands: Commands, font: Res<UiFont>) {
 		ToastLayer,
 		Node {
 			position_type: PositionType::Absolute,
-			top: Val::Px(6.0),
-			right: Val::Px(16.0),
+			top: Val::Px(visual::HUD_TOP_PX),
+			right: Val::Px(visual::SIDE_MARGIN_PX),
+			bottom: Val::Px(visual::HELP_BOTTOM_PX),
+			width: Val::Px(visual::GRAVEYARD_PANEL_MIN_PX),
 			flex_direction: FlexDirection::Column,
-			align_items: AlignItems::FlexEnd,
-			row_gap: Val::Px(6.0),
+			align_items: AlignItems::Stretch,
+			row_gap: Val::Px(8.0),
 			..default()
 		},
 	));
 }
 
-fn spawn_hud_row(
-	commands: &mut Commands,
-	font: &UiFont,
-	top: f32,
-	segs: &[(HudSeg, f32, [f32; 3])],
-) {
-	commands
-		.spawn(Node {
-			position_type: PositionType::Absolute,
-			top: Val::Px(top),
-			left: Val::Px(16.0),
-			flex_direction: FlexDirection::Row,
-			align_items: AlignItems::Baseline,
+fn spawn_player_icon(parent: &mut ChildSpawnerCommands, player: Player) {
+	let fill = rgb(icon_fill(player));
+	let rim = rgb(icon_rim(player, false));
+	parent.spawn((
+		PlayerIcon(player),
+		Node {
+			width: Val::Px(ICON_PX),
+			height: Val::Px(ICON_PX),
+			border: UiRect::all(Val::Px(2.0)),
+			border_radius: BorderRadius::MAX,
 			..default()
-		})
-		.with_children(|row| {
-			for &(seg, size, color) in segs {
-				row.spawn((
-					seg,
-					Text::new(""),
-					ui_text_font(font, size),
-					TextColor(rgb(color)),
-					TextLayout::no_wrap(),
-				));
-			}
-		});
+		},
+		BackgroundColor(fill),
+		BorderColor::all(rim),
+		Outline::new(Val::Px(0.0), Val::Px(2.0), Color::NONE),
+	));
+}
+
+fn icon_fill(player: Player) -> [f32; 3] {
+	match player {
+		Player::One => visual::P1_FILL_RGB,
+		Player::Two => visual::P2_FILL_RGB,
+	}
+}
+
+fn icon_rim(player: Player, active: bool) -> [f32; 3] {
+	if active {
+		toast::Tone::Player(player).rgb()
+	} else {
+		match player {
+			Player::One => [0.62, 0.58, 0.46],
+			Player::Two => visual::P2_SPAWN_RGB,
+		}
+	}
 }
 
 fn despawn_match_hud(
 	mut commands: Commands,
-	hud: Query<
-		Entity,
-		Or<(With<HudSeg>, With<HintHud>, With<ToastLayer>, With<HelpHud>, With<DynamicView>)>,
-	>,
+	hud: Query<Entity, Or<(With<MatchHud>, With<ToastLayer>, With<HelpHud>, With<DynamicView>)>>,
 ) {
 	for e in &hud {
 		commands.entity(e).despawn();
 	}
-}
-
-fn spawn_hud_line<M: Component>(
-	commands: &mut Commands,
-	font: &UiFont,
-	marker: M,
-	left: f32,
-	top: f32,
-	size: f32,
-	color: Color,
-) {
-	commands.spawn((
-		marker,
-		Text::new(""),
-		ui_text_font(font, size),
-		TextColor(color),
-		TextLayout::no_wrap(),
-		Node {
-			position_type: PositionType::Absolute,
-			top: Val::Px(top),
-			left: Val::Px(left),
-			right: Val::Px(16.0),
-			height: Val::Px(size + 4.0),
-			..default()
-		},
-	));
 }
 
 fn sync_layout(windows: Query<&Window>, mut layout: ResMut<UiLayout>, mut play: ResMut<PlayState>) {
@@ -3356,78 +3372,38 @@ fn rgb(c: [f32; 3]) -> Color {
 
 fn update_hud(
 	play: Res<PlayState>,
-	cfg: Res<ConfigRes>,
-	mut segs: Query<(&HudSeg, &mut Text, &mut TextColor)>,
-	mut hint: Query<&mut Text, (With<HintHud>, Without<HudSeg>, Without<HelpHud>)>,
-	mut help: Query<&mut Text, (With<HelpHud>, Without<HudSeg>, Without<HintHud>)>,
+	mut segs: Query<(&HudSeg, &mut Text)>,
+	mut icons: Query<(&PlayerIcon, &mut BorderColor, &mut Outline)>,
+	mut help: Query<&mut Text, (With<HelpHud>, Without<HudSeg>)>,
 ) {
 	let viewed = play.history.viewed();
 	let g = viewed.map(|e| &e.game).unwrap_or(&play.game);
-	let a1 = cfg.bot1.name();
-	let a2 = cfg.bot2.name();
-	let setup_prompt = play.setup.as_ref().map(|s| s.prompt());
-	let status = if setup_prompt.is_some() { None } else { visual::status_line(g) };
-	let legacy_turn = match &setup_prompt {
-		Some(prompt) => prompt.clone(),
-		None => visual::format_turn_line(g, cfg.actor(g.current_player()).name()),
-	};
-	let mut extra = String::new();
-	if let Some(ms) = g.remaining_ms(g.current_player()) {
-		extra.push_str("   clock ");
-		extra.push_str(&fmt_clock(ms));
-	}
-	if play.bot_thinking {
-		extra.push_str("   thinking");
-	}
-	if let Some(id) = cfg.match_id.as_ref() {
-		extra.push_str("   game ");
-		extra.push_str(id);
-	}
-	for (seg, mut text, mut color) in &mut segs {
-		let (value, tint): (String, Option<[f32; 3]>) = match (*seg, status.as_ref()) {
-			(HudSeg::Brand, _) => ("Apa Kan".to_string(), None),
-			(HudSeg::Matchup, _) => (format!("   P1 {a1} vs P2 {a2}{extra}"), None),
-			(HudSeg::Turn, Some(st)) => (st.turn.clone(), None),
-			(HudSeg::Turn, None) => (legacy_turn.clone(), Some(HUD_TEXT_RGB)),
-			(HudSeg::Who, Some(st)) => (
-				format!("   {}", st.who),
-				Some(st.who_player.map(|p| toast::Tone::Player(p).rgb()).unwrap_or(HUD_TEXT_RGB)),
-			),
-			(HudSeg::ScoreLabel, Some(st)) if st.score.is_some() => {
-				("     Score".to_string(), None)
+	let status = visual::status_line(g);
+	for (seg, mut text) in &mut segs {
+		let value = match *seg {
+			HudSeg::Mode => {
+				if let Some(session) = play.setup.as_ref() {
+					session.prompt()
+				} else {
+					status.mode.clone()
+				}
 			}
-			(HudSeg::ScoreP1, Some(st)) => {
-				(st.score.as_ref().map(|s| format!("   {}", s[0])).unwrap_or_default(), None)
-			}
-			(HudSeg::ScoreP2, Some(st)) => {
-				(st.score.as_ref().map(|s| format!("   {}", s[1])).unwrap_or_default(), None)
-			}
-			_ => (String::new(), None),
+			HudSeg::ScoreP1 => status.scores[0].clone(),
+			HudSeg::Versus => "v.".to_string(),
+			HudSeg::ScoreP2 => status.scores[1].clone(),
 		};
 		if text.0 != value {
 			*text = Text::new(value);
 		}
-		if let Some(rgb_) = tint {
-			color.0 = rgb(rgb_);
-		} else {
-			color.0 = rgb(match *seg {
-				HudSeg::Brand => HUD_BRAND_RGB,
-				HudSeg::ScoreP1 => toast::P1_TOAST_RGB,
-				HudSeg::ScoreP2 => toast::P2_TOAST_RGB,
-				_ => HUD_DIM_RGB,
-			});
-		}
 	}
-	if let Some(mut t) = hint.iter_mut().next() {
-		*t = Text::new(if let Some(e) = viewed {
-			format!(
-				"History {}: {}   (read-only: use < > or arrow keys, click elsewhere for live)",
-				play.history.bar_label(),
-				e.label
-			)
+	for (icon, mut border, mut outline) in &mut icons {
+		let active = status.active == Some(icon.0);
+		*border = BorderColor::all(rgb(icon_rim(icon.0, active)));
+		*outline = if active {
+			Outline::new(Val::Px(3.0), Val::Px(2.0), rgb(toast::Tone::Player(icon.0).rgb()))
 		} else {
-			play.warning.clone()
-		});
+			Outline::new(Val::Px(0.0), Val::Px(2.0), Color::NONE)
+		};
 	}
 	if let Some(mut t) = help.iter_mut().next() {
 		*t = Text::new(if play.setup.is_some() {
@@ -3442,15 +3418,25 @@ fn update_hud(
 fn update_toasts(
 	mut commands: Commands,
 	time: Res<Time>,
+	font: Res<UiFont>,
+	layout: Res<UiLayout>,
 	mut play: ResMut<PlayState>,
 	mut active: ResMut<ActiveToasts>,
-	layer: Query<Entity, With<ToastLayer>>,
+	mut layer: Query<(Entity, &mut Node), With<ToastLayer>>,
 	mut panels: Query<(&mut BackgroundColor, &mut BorderColor, &mut UiTransform)>,
 	mut texts: Query<&mut TextColor>,
 ) {
-	let Some(layer) = layer.iter().next() else {
+	let Some((layer_id, mut node)) = layer.iter_mut().next() else {
 		return;
 	};
+	let [top, right, bottom, width] = layout.toast_column_ui();
+	node.top = Val::Px(top);
+	node.right = Val::Px(right);
+	node.bottom = Val::Px(bottom);
+	node.width = Val::Px(width);
+	node.flex_direction = FlexDirection::Column;
+	node.align_items = AlignItems::Stretch;
+	node.row_gap = Val::Px(8.0);
 	let dt = time.delta_secs();
 	for t in active.0.iter_mut() {
 		t.age += dt;
@@ -3470,11 +3456,13 @@ fn update_toasts(
 		let panel = commands
 			.spawn((
 				Node {
-					padding: UiRect::axes(Val::Px(22.0), Val::Px(7.0)),
+					width: Val::Percent(100.0),
+					padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
 					border: UiRect::all(Val::Px(2.0)),
-					border_radius: BorderRadius::all(Val::Px(18.0)),
+					border_radius: BorderRadius::all(Val::Px(12.0)),
 					flex_direction: FlexDirection::Column,
-					align_items: AlignItems::Center,
+					align_items: AlignItems::FlexStart,
+					row_gap: Val::Px(2.0),
 					..default()
 				},
 				BackgroundColor(Color::srgba(0.06, 0.07, 0.09, 0.0)),
@@ -3485,9 +3473,8 @@ fn update_toasts(
 				text_entities.push(
 					p.spawn((
 						Text::new(spec.title.clone()),
-						TextFont { font_size: FontSize::Px(30.0), ..default() },
+						ui_text_font(&font, 18.0),
 						TextColor(accent.with_alpha(0.0)),
-						TextLayout::no_wrap(),
 					))
 					.id(),
 				);
@@ -3495,16 +3482,15 @@ fn update_toasts(
 					text_entities.push(
 						p.spawn((
 							Text::new(sub.clone()),
-							TextFont { font_size: FontSize::Px(15.0), ..default() },
+							ui_text_font(&font, 13.0),
 							TextColor(Color::srgba(0.86, 0.88, 0.90, 0.0)),
-							TextLayout::no_wrap(),
 						))
 						.id(),
 					);
 				}
 			})
 			.id();
-		commands.entity(layer).add_child(panel);
+		commands.entity(layer_id).insert_children(0, &[panel]);
 		active.0.push(ActiveToast { spec, age: 0.0, panel, texts: text_entities });
 	}
 	while active.0.len() > toast::TOAST_MAX_VISIBLE {
@@ -3523,7 +3509,7 @@ fn update_toasts(
 		let f = toast::toast_frame(t.age, t.spec.hold);
 		let accent = rgb(t.spec.tone.rgb());
 		if let Ok((mut bg, mut border, mut tf)) = panels.get_mut(t.panel) {
-			bg.0 = Color::srgba(0.06, 0.07, 0.09, 0.86 * f.alpha);
+			bg.0 = Color::srgba(0.06, 0.07, 0.09, 0.90 * f.alpha);
 			*border = BorderColor::all(accent.with_alpha(f.alpha));
 			tf.scale = Vec2::splat(f.scale);
 			tf.translation = Val2::px(0.0, f.dy);
@@ -3575,11 +3561,6 @@ fn screenshot_capture(
 	commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
 	shot.requested = true;
 	shot.requested_at = shot.frames;
-}
-
-fn fmt_clock(ms: u64) -> String {
-	let secs = ms / 1000;
-	format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {

@@ -415,13 +415,16 @@ mod tests {
 	}
 
 	#[test]
-	fn status_line_is_compact() {
+	fn status_line_is_mode_and_scores() {
 		use crate::game::RuleSet;
 		let game = Game::empty(RuleSet::capture_e());
-		let st = crate::visual::status_line(&game).expect("capture rules get the compact line");
-		assert_eq!(st.turn, "Turn 1");
-		assert!(st.who.ends_with("to play"), "{}", st.who);
-		assert_eq!(st.score.unwrap(), ["P1 0 / 5".to_string(), "P2 0 / 5".to_string()]);
-		assert!(crate::visual::status_line(&Game::empty(RuleSet::default())).is_none());
+		let st = crate::visual::status_line(&game);
+		assert_eq!(st.mode, "Capture");
+		assert_eq!(st.scores, ["0/5".to_string(), "0/5".to_string()]);
+		assert_eq!(st.active, Some(Player::One));
+		let ctl = crate::visual::status_line(&Game::empty(RuleSet::default()));
+		assert_eq!(ctl.mode, "Control");
+		assert_eq!(crate::visual::game_mode_name(&RuleSet::capture_e()), "Capture");
+		assert_eq!(crate::visual::game_mode_name(&RuleSet::default()), "Control");
 	}
 }
