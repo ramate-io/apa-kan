@@ -1,14 +1,19 @@
-//! Bevy 0.19 desktop UI: both public decks, ADD/MOVE/SWAP targeting, last-action log.
+//! Bevy 0.19 UI: home / H2H shell plus in-match board.
+
+use std::time::Duration;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::view::window::screenshot::{save_to_disk, Capturing, Screenshot};
 use bevy::window::WindowResolution;
+use bevy::winit::{UpdateMode, WinitSettings};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-use crate::ai::{self, SearchStats};
+mod smoke;
+
+use crate::ai::{self, SearchLimit, SearchStats};
 use crate::bench_log::{self, GameLog};
 use crate::board::NodeId;
 use crate::config::GameConfig;
@@ -16,108 +21,210 @@ use crate::deck::{
 	self, pick_from_pool, pick_plan, respects_type_cap, would_respect_cap, SetupConfig, SetupRecord,
 };
 use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile};
+use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
 use crate::play_log;
+use crate::remote;
+use crate::route::{DeepLink, Route};
+use crate::shell::{self, AppScreen, LeaveMatch, StartMatch};
 use crate::toast::{self, ToastSpec};
 use crate::visual::{self, ArcBody, BraidLane, ViewLayout};
 
+/// SIL OFL Expletus Sans, same face as the wasm host page.
+const EXPLETUS_SANS: &[u8] = include_bytes!("../assets/fonts/ExpletusSans.ttf");
+
+#[derive(Resource, Clone)]
+pub(crate) struct UiFont(pub Handle<Font>);
+
+pub(crate) fn ui_text_font(font: &UiFont, size: f32) -> TextFont {
+	TextFont::from_font_size(FontSize::Px(size))
+		.with_font(font.0.clone())
+		.with_font_weight(FontWeight::MEDIUM)
+}
+
+pub(crate) fn ui_title_font(font: &UiFont, size: f32) -> TextFont {
+	TextFont::from_font_size(FontSize::Px(size))
+		.with_font(font.0.clone())
+		.with_font_weight(FontWeight::SEMIBOLD)
+}
+
+/// Insert [`UiFont`] while building the app. It must exist before the first
+/// `OnEnter(AppScreen::…)`, which Bevy runs ahead of `PreStartup`; loading it in
+/// a `Startup` system made the shell panic on a missing resource.
+fn insert_ui_font(app: &mut App) {
+	let handle = app
+		.world_mut()
+		.resource_mut::<Assets<Font>>()
+		.add(Font::from_bytes(EXPLETUS_SANS.to_vec()));
+	app.insert_resource(UiFont(handle));
+}
+
 pub fn run_app(cfg: GameConfig) {
+	let width = cfg.width;
+	let height = cfg.height;
+	let play = play_state_from_config(&cfg);
+	let deck_slots = play.game.rules().bag_size as usize;
+	let rng = StdRng::seed_from_u64(cfg.seed ^ 0xA5A5_A5A5);
+	let host = shell::HostRes(crate::host::HostConfig::detect(cfg.host.clone()));
+	let screen = if cfg.show_shell && cfg.screenshot.is_none() {
+		AppScreen::Shell
+	} else {
+		AppScreen::Match
+	};
+	let mut resolution = WindowResolution::new(width, height);
+	resolution.set_scale_factor_override(Some(1.0));
+	let mut app = App::new();
+	app.add_plugins(
+		DefaultPlugins.set(WindowPlugin {
+			primary_window: Some(primary_window(&cfg, resolution)),
+			..default()
+		}),
+	)
+	.insert_resource(ClearColor(Color::srgb(
+		visual::BG_RGB[0],
+		visual::BG_RGB[1],
+		visual::BG_RGB[2],
+	)))
+	// Keep ticking when the window/canvas is unfocused. Bevy's default drops to
+	// reactive low-power then; on the web the canvas usually is not focused
+	// (pointer events are prevent-defaulted), and the low-power wakeup could be
+	// lost, freezing bot turns, the clock and hosted-game polling until the
+	// next input event.
+	.insert_resource(WinitSettings {
+		focused_mode: UpdateMode::Continuous,
+		unfocused_mode: UpdateMode::Continuous,
+	})
+	.insert_resource(ConfigRes(cfg))
+	.insert_resource(play)
+	.insert_resource(RngRes(rng))
+	.insert_resource(ActiveToasts::default())
+	.insert_resource(BotClock { wait: 0.4 })
+	.insert_resource(UiLayout(ViewLayout::from_window_with_deck(
+		width as f32,
+		height as f32,
+		deck_slots,
+	)))
+	.insert_resource(ShotState { frames: 0, requested_at: 0, requested: false, finished: false })
+	.insert_state(screen)
+	.insert_resource(host)
+	.add_plugins(PlatformPlugin)
+	.add_plugins(shell::plugin)
+	.add_plugins(smoke::plugin)
+	.add_systems(Startup, setup_camera)
+	.add_systems(OnEnter(AppScreen::Match), spawn_match_hud)
+	.add_systems(OnExit(AppScreen::Match), despawn_match_hud)
+	.add_systems(
+		Update,
+		(
+			sync_layout,
+			handle_click,
+			tick_capture_light,
+			bot_turn,
+			tick_clock,
+			refresh_view,
+			update_hud,
+			update_toasts,
+			screenshot_capture,
+			record_division_result,
+		)
+			.chain()
+			.run_if(in_state(AppScreen::Match)),
+	)
+	.add_systems(
+		Update,
+		(
+			handle_start_match,
+			handle_leave_match,
+			(handle_game_deep_link, attach_remote_session).chain(),
+			clear_division_on_game_link,
+			remote_sync,
+		),
+	);
+	insert_ui_font(&mut app);
+	app.run();
+}
+
+fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
+	Window {
+		title: "Apa Kan".into(),
+		resolution,
+		canvas: Some("#bevy-canvas".into()),
+		fit_canvas_to_parent: true,
+		prevent_default_event_handling: true,
+		visible: cfg.screenshot.is_none() || !cfg!(target_arch = "wasm32"),
+		..default()
+	}
+}
+
+fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	let screenshot = cfg.screenshot.clone();
 	let from_start = cfg.screenshot_from_start;
 	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
-	let (game, setup_session) = if screenshot.is_some() && !from_start {
+	let (mut game, setup_session) = if screenshot.is_some() && !from_start {
 		(visual::demo_midgame(), None)
 	} else if screenshot.is_some() || !interactive_setup {
 		match Game::start_with(cfg.rules, cfg.seed, cfg.scenario.as_ref(), cfg.setup) {
 			Ok(g) => (g, None),
-			Err(err) => {
-				eprintln!("{err}");
-				std::process::exit(1);
-			}
+			Err(err) => fatal(&err),
 		}
 	} else {
-		match SetupSession::begin(&cfg) {
+		match SetupSession::begin(cfg) {
 			Ok(session) => (Game::empty(cfg.rules), Some(session)),
-			Err(err) => {
-				eprintln!("{err}");
-				std::process::exit(1);
-			}
+			Err(err) => fatal(&err),
 		}
 	};
-	let rng = StdRng::seed_from_u64(cfg.seed ^ 0xA5A5_A5A5);
-	let width = cfg.width;
-	let height = cfg.height;
-	let search = cfg.search;
-	let log_meta = play_log_meta(&cfg, screenshot.is_some());
-	let deck_slots = game.rules().bag_size as usize;
-	let mut resolution = WindowResolution::new(width, height);
-	resolution.set_scale_factor_override(Some(1.0));
-	App::new()
-		.add_plugins(DefaultPlugins.set(WindowPlugin {
-			primary_window: Some(Window { title: "Apa Kan".into(), resolution, ..default() }),
-			..default()
-		}))
-		.insert_resource(ClearColor(Color::srgb(
-			visual::BG_RGB[0],
-			visual::BG_RGB[1],
-			visual::BG_RGB[2],
-		)))
-		.insert_resource(ConfigRes(cfg))
-		.insert_resource({
-			let mut play = PlayState {
-				history: visual::History::start(&game),
-				game,
-				setup: setup_session,
-				selection: Selection::None,
-				warning: String::new(),
-				toasts: Vec::new(),
-				flash: visual::CaptureFlash::empty(),
-				light: None,
-				light_t: 0.0,
-				fingerprint: 0,
-				search1: ai::Searcher::with_config(search),
-				search2: ai::Searcher::with_config(search),
-				log_meta,
-				game_log: None,
-			};
-			if play.setup.is_none() {
-				begin_play_log(&mut play);
-			}
-			play
-		})
-		.insert_resource(RngRes(rng))
-		.insert_resource(ActiveToasts::default())
-		.insert_resource(BotClock { wait: 0.4 })
-		.insert_resource(UiLayout(ViewLayout::from_window_with_deck(
-			width as f32,
-			height as f32,
-			deck_slots,
-		)))
-		.insert_resource(ShotState {
-			frames: 0,
-			requested_at: 0,
-			requested: false,
-			finished: false,
-		})
-		.add_systems(Startup, setup)
-		.add_systems(
-			Update,
-			(
-				sync_layout,
-				handle_click,
-				tick_capture_light,
-				bot_turn,
-				refresh_view,
-				update_hud,
-				update_toasts,
-				screenshot_capture,
-			)
-				.chain(),
-		)
-		.run();
+	if let Some(tc) = cfg.time_control {
+		if setup_session.is_none() {
+			game.set_time_control(tc);
+		}
+	}
+	let mut play = PlayState {
+		history: visual::History::start(&game),
+		game,
+		setup: setup_session,
+		selection: Selection::None,
+		toasts: Vec::new(),
+		warning: String::new(),
+		flash: visual::CaptureFlash::empty(),
+		light: None,
+		light_t: 0.0,
+		fingerprint: 0,
+		search1: ai::Searcher::with_config(cfg.search),
+		search2: ai::Searcher::with_config(cfg.search),
+		bot_thinking: false,
+		from_shell: cfg.show_shell,
+		log_meta: play_log_meta(cfg, screenshot.is_some()),
+		game_log: None,
+		remote: None,
+		outbox: None,
+	};
+	if play.setup.is_none() {
+		begin_play_log(&mut play);
+	}
+	play
+}
+
+fn fatal(err: &str) -> ! {
+	#[cfg(target_arch = "wasm32")]
+	{
+		panic!("{err}");
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		eprintln!("{err}");
+		std::process::exit(1);
+	}
+}
+
+fn search_slice() -> Duration {
+	if cfg!(target_arch = "wasm32") {
+		Duration::from_millis(8)
+	} else {
+		Duration::from_secs(60 * 60)
+	}
 }
 
 #[derive(Resource)]
-struct ConfigRes(GameConfig);
+pub(crate) struct ConfigRes(pub GameConfig);
 
 impl std::ops::Deref for ConfigRes {
 	type Target = GameConfig;
@@ -154,8 +261,14 @@ struct PlayState {
 	fingerprint: u64,
 	search1: ai::Searcher,
 	search2: ai::Searcher,
+	bot_thinking: bool,
+	from_shell: bool,
 	log_meta: Option<PlayLogMeta>,
 	game_log: Option<GameLog>,
+	/// Server-hosted `/game/<id>` this match mirrors, if any.
+	remote: Option<remote::RemoteSession>,
+	/// Transaction for the move just played locally, waiting to be sent.
+	outbox: Option<apa_kan_tx::SignedTx>,
 }
 
 struct PlayLogMeta {
@@ -556,15 +669,20 @@ const HUD_TEXT_RGB: [f32; 3] = [0.92, 0.93, 0.90];
 const HUD_BRAND_RGB: [f32; 3] = [0.96, 0.86, 0.55];
 const HUD_HINT_RGB: [f32; 3] = [0.66, 0.78, 0.92];
 
-fn setup(mut commands: Commands) {
+fn setup_camera(mut commands: Commands) {
 	commands.spawn(Camera2d::default());
+}
+
+fn spawn_match_hud(mut commands: Commands, font: Res<UiFont>) {
 	spawn_hud_row(
 		&mut commands,
+		&font,
 		8.0,
 		&[(HudSeg::Brand, 22.0, HUD_BRAND_RGB), (HudSeg::Matchup, 14.0, HUD_DIM_RGB)],
 	);
 	spawn_hud_row(
 		&mut commands,
+		&font,
 		38.0,
 		&[
 			(HudSeg::Turn, 20.0, HUD_DIM_RGB),
@@ -574,11 +692,11 @@ fn setup(mut commands: Commands) {
 			(HudSeg::ScoreP2, 20.0, toast::P2_TOAST_RGB),
 		],
 	);
-	spawn_hud_line(&mut commands, HintHud, 16.0, 72.0, 15.0, rgb(HUD_HINT_RGB));
+	spawn_hud_line(&mut commands, &font, HintHud, 16.0, 72.0, 15.0, rgb(HUD_HINT_RGB));
 	commands.spawn((
 		HelpHud,
 		Text::new(visual::HELP_TEXT),
-		TextFont { font_size: FontSize::Px(15.0), ..default() },
+		ui_text_font(&font, 15.0),
 		TextColor(Color::srgb(0.70, 0.74, 0.68)),
 		TextLayout::no_wrap(),
 		Node {
@@ -604,7 +722,12 @@ fn setup(mut commands: Commands) {
 	));
 }
 
-fn spawn_hud_row(commands: &mut Commands, top: f32, segs: &[(HudSeg, f32, [f32; 3])]) {
+fn spawn_hud_row(
+	commands: &mut Commands,
+	font: &UiFont,
+	top: f32,
+	segs: &[(HudSeg, f32, [f32; 3])],
+) {
 	commands
 		.spawn(Node {
 			position_type: PositionType::Absolute,
@@ -619,7 +742,7 @@ fn spawn_hud_row(commands: &mut Commands, top: f32, segs: &[(HudSeg, f32, [f32; 
 				row.spawn((
 					seg,
 					Text::new(""),
-					TextFont { font_size: FontSize::Px(size), ..default() },
+					ui_text_font(font, size),
 					TextColor(rgb(color)),
 					TextLayout::no_wrap(),
 				));
@@ -627,8 +750,21 @@ fn spawn_hud_row(commands: &mut Commands, top: f32, segs: &[(HudSeg, f32, [f32; 
 		});
 }
 
+fn despawn_match_hud(
+	mut commands: Commands,
+	hud: Query<
+		Entity,
+		Or<(With<HudSeg>, With<HintHud>, With<ToastLayer>, With<HelpHud>, With<DynamicView>)>,
+	>,
+) {
+	for e in &hud {
+		commands.entity(e).despawn();
+	}
+}
+
 fn spawn_hud_line<M: Component>(
 	commands: &mut Commands,
+	font: &UiFont,
 	marker: M,
 	left: f32,
 	top: f32,
@@ -638,7 +774,7 @@ fn spawn_hud_line<M: Component>(
 	commands.spawn((
 		marker,
 		Text::new(""),
-		TextFont { font_size: FontSize::Px(size), ..default() },
+		ui_text_font(font, size),
 		TextColor(color),
 		TextLayout::no_wrap(),
 		Node {
@@ -680,12 +816,22 @@ fn handle_click(
 	cfg: Res<ConfigRes>,
 	keys: Res<ButtonInput<KeyCode>>,
 	layout: Res<UiLayout>,
+	mut leave: MessageWriter<LeaveMatch>,
 ) {
 	if keys.just_pressed(KeyCode::Escape) {
-		if let Some(session) = play.setup.as_mut() {
-			session.selected.clear();
+		let setup_sel = play.setup.as_ref().is_some_and(|s| !s.selected.is_empty());
+		if play.selection != Selection::None || setup_sel {
+			if let Some(session) = play.setup.as_mut() {
+				session.selected.clear();
+			}
+			play.selection = Selection::None;
+			play.warning.clear();
+			return;
 		}
-		play.selection = Selection::None;
+		if play.from_shell {
+			leave.write(LeaveMatch);
+			return;
+		}
 		play.warning.clear();
 		return;
 	}
@@ -727,6 +873,12 @@ fn handle_click(
 	if play.game.status().is_over() {
 		return;
 	}
+	if let Some(r) = play.remote.as_ref() {
+		if let Err(msg) = r.can_act(&play.game) {
+			play.warning = msg.to_string();
+			return;
+		}
+	}
 	let allow_setup = match play.setup.as_ref().map(|s| s.stage) {
 		Some(SetupStage::Reveal | SetupStage::Done) => true,
 		Some(SetupStage::Opening(p) | SetupStage::Extend(p)) => cfg.actor(p).is_human(),
@@ -756,7 +908,7 @@ fn handle_click(
 	};
 	if play.setup.is_some() {
 		try_click_setup(&mut play, &layout.0, world_pos);
-		complete_setup_if_ready(&mut play);
+		complete_setup_if_ready(&mut play, cfg.time_control);
 		return;
 	}
 	try_click(&mut play, &layout.0, world_pos);
@@ -833,7 +985,7 @@ fn hit_setup_grid(len: usize, layout: &ViewLayout, pos: Vec2) -> Option<usize> {
 	best
 }
 
-fn complete_setup_if_ready(play: &mut PlayState) {
+fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clock::TimeControl>) {
 	let Some(session) = play.setup.take() else {
 		return;
 	};
@@ -845,6 +997,9 @@ fn complete_setup_if_ready(play: &mut PlayState) {
 	let seed = session.seed;
 	let rec = session.finish();
 	play.game = Game::from_setup_record(rules, seed, rec);
+	if let Some(tc) = time_control {
+		play.game.set_time_control(tc);
+	}
 	play.history = visual::History::start(&play.game);
 	play.toasts.push(
 		ToastSpec::new("Setup complete", toast::Tone::Draw).with_sub("Both benches are now public"),
@@ -959,6 +1114,7 @@ fn apply_action(play: &mut PlayState, action: Action) {
 fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<SearchStats>) {
 	let piece = bench_log::piece_for_action(&play.game, action);
 	let partner = bench_log::partner_for_action(&play.game, action);
+	let pending_tx = play.remote.as_ref().and_then(|r| r.transaction(action));
 	let mover = play.game.current_player();
 	let score_before = [play.game.capture_score(Player::One), play.game.capture_score(Player::Two)];
 	let half = play.game.half_position(action);
@@ -968,6 +1124,12 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	};
 	match play.game.apply(action) {
 		Ok(outcome) => {
+			if let Some(tx) = pending_tx {
+				play.outbox = Some(tx);
+				if let Some(r) = play.remote.as_mut() {
+					r.inflight = true;
+				}
+			}
 			play.flash = visual::CaptureFlash::from_outcome(&outcome);
 			play.light =
 				visual::CaptureLight::from_action(action, &outcome).map(|l| l.with_route(route));
@@ -980,6 +1142,8 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 			play.toasts.extend(popups);
 			play.selection = Selection::None;
 			play.warning.clear();
+			play.bot_thinking = false;
+			play.game.credit_increment(outcome.player);
 			play.search1.advance(&play.game);
 			play.search2.advance(&play.game);
 			record_play_action(play, action, piece, partner, &outcome, stats);
@@ -1160,11 +1324,10 @@ fn bot_turn(
 		return;
 	}
 	if play.setup.is_some() {
-		complete_setup_if_ready(&mut play);
+		complete_setup_if_ready(&mut play, cfg.time_control);
 		let human_waiting = match play.setup.as_ref().map(|s| s.stage) {
 			Some(SetupStage::Opening(p) | SetupStage::Extend(p)) => cfg.actor(p).is_human(),
-			Some(SetupStage::Reveal | SetupStage::Done) => false,
-			None => false,
+			Some(SetupStage::Reveal | SetupStage::Done) | None => false,
 		};
 		if human_waiting {
 			clock.wait = cfg.delay.as_secs_f32();
@@ -1190,10 +1353,11 @@ fn bot_turn(
 			}
 		}
 		play.warning.clear();
-		complete_setup_if_ready(&mut play);
+		complete_setup_if_ready(&mut play, cfg.time_control);
 		return;
 	}
 	if play.game.status().is_over() {
+		play.bot_thinking = false;
 		return;
 	}
 	// Let a capture light-up finish before the next bot move (desktop only;
@@ -1208,28 +1372,376 @@ fn bot_turn(
 	let actor = cfg.actor(play.game.current_player());
 	if actor.is_human() {
 		clock.wait = cfg.delay.as_secs_f32();
+		play.bot_thinking = false;
 		return;
 	}
-	clock.wait -= time.delta().as_secs_f32();
-	if clock.wait > 0.0 {
-		return;
+	if !play.bot_thinking {
+		clock.wait -= time.delta().as_secs_f32();
+		if clock.wait > 0.0 {
+			return;
+		}
 	}
-	clock.wait = cfg.delay.as_secs_f32();
+	play.bot_thinking = true;
 	let player = play.game.current_player();
 	let think = cfg.think;
+	let slice = search_slice();
 	let (action, stats) = {
 		let PlayState { game, search1, search2, .. } = &mut *play;
-		let action = match player {
-			Player::One => search1.choose(game, actor, &mut rng.0, think),
-			Player::Two => search2.choose(game, actor, &mut rng.0, think),
+		let searcher = match player {
+			Player::One => search1,
+			Player::Two => search2,
 		};
-		let stats = match player {
-			Player::One => search1.stats(),
-			Player::Two => search2.stats(),
-		};
+		let action = searcher.think_slice(game, actor, &mut rng.0, SearchLimit::Time(think), slice);
+		let stats = searcher.stats();
 		(action, stats)
 	};
+	let Some(action) = action else {
+		return;
+	};
+	play.bot_thinking = false;
+	clock.wait = cfg.delay.as_secs_f32();
 	apply_action_with_stats(&mut play, action, Some(stats));
+}
+
+fn tick_clock(time: Res<Time>, mut play: ResMut<PlayState>) {
+	if play.setup.is_some() || play.game.clock().is_none() || play.game.status().is_over() {
+		return;
+	}
+	let ms = (time.delta_secs() * 1000.0).round() as u64;
+	if ms == 0 {
+		return;
+	}
+	let player = play.game.current_player();
+	if play.game.apply_elapsed(player, ms).ok() == Some(crate::clock::ClockTick::Flagged) {
+		play.toasts.push(ToastSpec::new("Flag fall", toast::Tone::Warn));
+		play.bot_thinking = false;
+		play.fingerprint = 0;
+	}
+}
+
+fn handle_start_match(
+	mut starts: MessageReader<StartMatch>,
+	mut cfg: ResMut<ConfigRes>,
+	mut play: ResMut<PlayState>,
+	mut rng: ResMut<RngRes>,
+	mut clock: ResMut<BotClock>,
+	mut layout: ResMut<UiLayout>,
+	mut screen: ResMut<NextState<AppScreen>>,
+) {
+	let Some(next) = starts.read().map(|StartMatch { cfg }| cfg.clone()).last() else {
+		return;
+	};
+	cfg.0 = next.clone();
+	*play = play_state_from_config(&next);
+	play.from_shell = true;
+	rng.0 = StdRng::seed_from_u64(next.seed ^ 0xA5A5_A5A5);
+	clock.wait = next.delay.as_secs_f32();
+	layout.0 = ViewLayout::from_window_with_deck(
+		layout.width,
+		layout.height,
+		play.game.rules().bag_size as usize,
+	);
+	screen.set(AppScreen::Match);
+}
+
+/// After [`handle_game_deep_link`] builds the match, attach it to the
+/// server-hosted game when an API is configured. Without one the seeded local
+/// stub stays (offline).
+fn attach_remote_session(
+	mut links: MessageReader<IncomingUrl>,
+	mut play: ResMut<PlayState>,
+	mut cfg: ResMut<ConfigRes>,
+	host: Res<shell::HostRes>,
+) {
+	let mut last = None;
+	for IncomingUrl { uri } in links.read() {
+		let link = DeepLink::parse(uri);
+		if let Route::Game { id } = &link.route {
+			last = Some((id.clone(), link.query.clone()));
+		}
+	}
+	let Some((id, query)) = last else {
+		return;
+	};
+	if host.0.api_url.is_none() || !remote::HTTP_AVAILABLE {
+		play.toasts.push(
+			ToastSpec::new(format!("Offline game {id}"), toast::Tone::Draw)
+				.with_sub("seeded locally (no API configured)"),
+		);
+		return;
+	}
+	let _ = query;
+	let mut session = remote::RemoteSession::new(id.clone(), remote::identity::account_hex());
+	session.inflight = remote::request_view(&host.0, &id);
+	cfg.0.bot1 = crate::ai::Actor::Human;
+	cfg.0.bot2 = crate::ai::Actor::Human;
+	play.setup = None;
+	play.game_log = None;
+	play.log_meta = None;
+	play.toasts
+		.push(ToastSpec::new(format!("Loading game {id}…"), toast::Tone::Draw));
+	play.remote = Some(session);
+	play.outbox = None;
+	play.fingerprint = 0;
+}
+
+/// Invite link from a just-created hosted game, carried into the session.
+#[derive(Default)]
+struct PendingInvite(Option<(String, String)>);
+
+/// Send queued transactions, join an open seat from an invite link, poll
+/// while the other seat moves, and apply server replies.
+fn remote_sync(
+	time: Res<Time>,
+	host: Res<shell::HostRes>,
+	mut play: ResMut<PlayState>,
+	mut lobby: ResMut<shell::ShellState>,
+	mut invite: Local<PendingInvite>,
+) {
+	for ev in remote::drain_events() {
+		match ev {
+			remote::RemoteEvent::Created { view } => {
+				let link = remote::game_link(&host.0, &view.id);
+				share_invite(&link);
+				invite.0 = Some((view.id.clone(), link));
+				crate::platform::push_incoming_url(format!("/game/{}", view.id));
+			}
+			remote::RemoteEvent::View { id, view }
+			| remote::RemoteEvent::TxAccepted { id, view } => {
+				adopt_remote_view(&mut play, &id, &view);
+			}
+			remote::RemoteEvent::TxRejected { id, message } => {
+				if play.remote.as_ref().is_some_and(|r| r.id == id) {
+					play.warning =
+						format!("Server rejected the transaction: {message}. Reloading.");
+					if let Some(r) = play.remote.as_mut() {
+						// Force a full reload of the authoritative record.
+						r.loaded = false;
+						r.game_seq = None;
+						r.inflight = remote::request_view(&host.0, &id);
+					}
+				}
+			}
+			remote::RemoteEvent::Failed { id, message } => {
+				if id.is_empty() {
+					lobby.set_notice(format!("Could not create a hosted game: {message}"));
+				} else if let Some(r) = play.remote.as_mut().filter(|r| r.id == id) {
+					r.inflight = false;
+					play.warning = format!("Server: {message}");
+				}
+			}
+		}
+	}
+	if let Some((id, link)) = invite.0.as_ref() {
+		if let Some(r) = play.remote.as_mut().filter(|r| &r.id == id) {
+			r.invite = Some(link.clone());
+			invite.0 = None;
+		}
+	}
+	if let Some(r) = play.remote.as_mut().filter(|r| r.wants_join()) {
+		r.join_sent = true;
+		if let Some(tx) = r.sign(apa_kan_tx::TxPayload::GameJoin {
+			label: String::new(),
+			preview_pk: Some(remote::identity::preview_pk(&apa_kan_tx::game_stream(&r.id))),
+		}) {
+			r.inflight = true;
+			play.outbox = Some(tx);
+		}
+	}
+	if let Some(r) = play.remote.as_mut().filter(|r| r.wants_reveal()) {
+		r.reveal_sent = true;
+		if let Some(tx) = r.reveal_tx() {
+			r.inflight = true;
+			play.outbox = Some(tx);
+		}
+	}
+	if let Some(tx) = play.outbox.take() {
+		if !remote::submit(&host.0, &tx) {
+			if let Some(r) = play.remote.as_mut() {
+				r.inflight = false;
+			}
+			play.warning = "No API configured; move kept locally only.".into();
+		}
+	}
+	let Some(r) = play.remote.as_ref() else {
+		return;
+	};
+	if r.wants_poll(&play.game) {
+		let id = r.id.clone();
+		let wait = r.poll_wait - time.delta_secs();
+		let waiting = r.invite.as_ref().map(|l| format!("Waiting for the other seat. Invite: {l}"));
+		if let Some(r) = play.remote.as_mut() {
+			if wait <= 0.0 {
+				r.poll_wait = remote::POLL_SECS;
+				r.inflight = remote::request_view(&host.0, &id);
+			} else {
+				r.poll_wait = wait;
+			}
+		}
+		if let Some(msg) = waiting {
+			if play.warning.is_empty() || play.warning.starts_with("Waiting") {
+				play.warning = msg;
+			}
+		}
+	}
+}
+
+fn adopt_remote_view(play: &mut PlayState, id: &str, view: &apa_kan_view::HostedGameView) {
+	let Some(r) = play.remote.as_mut().filter(|r| r.id == id) else {
+		return;
+	};
+	r.inflight = false;
+	match r.adopt(view) {
+		Ok(Some(game)) => {
+			let seat = match r.seat {
+				Some(s) => format!("you are seat {s}"),
+				None => "spectating".into(),
+			};
+			let labels = format!("{} vs {}", r.labels[0], r.labels[1]);
+			play.game = game;
+			play.setup = None;
+			play.selection = Selection::None;
+			play.bot_thinking = false;
+			play.search1.advance(&play.game);
+			play.search2.advance(&play.game);
+			play.toasts.push(
+				ToastSpec::new(format!("Game {id}"), toast::Tone::Draw)
+					.with_sub(format!("{labels} · tx {} · {seat}", view.ledger.seq)),
+			);
+			if play.warning.starts_with("Waiting") || play.warning.starts_with("Server") {
+				play.warning.clear();
+			}
+			play.fingerprint = 0;
+		}
+		Ok(None) => {
+			let note = match view.phase {
+				apa_kan_view::GamePhase::Open => {
+					Some("Waiting for the other seat to join…".to_string())
+				}
+				apa_kan_view::GamePhase::Revealing => {
+					Some("Waiting for the creator to deal…".to_string())
+				}
+				apa_kan_view::GamePhase::Cancelled => Some("This game was cancelled.".to_string()),
+				apa_kan_view::GamePhase::Finished => {
+					view.game.as_ref().map(|g| format!("Game over: {:?}", g.status))
+				}
+				apa_kan_view::GamePhase::Playing => None,
+			};
+			if let Some(n) = note {
+				if play.warning.is_empty() || play.warning.starts_with("Waiting") {
+					play.warning = n;
+				}
+			}
+		}
+		Err(err) => play.warning = format!("Could not replay game {id}: {err}"),
+	}
+}
+
+/// Put the invite link where the creator can copy it: clipboard + console on
+/// web, stdout on desktop. Bevy text is not selectable.
+fn share_invite(link: &str) {
+	#[cfg(target_arch = "wasm32")]
+	{
+		web_sys::console::log_1(&format!("Apa Kan invite: {link}").into());
+		if let Some(w) = web_sys::window() {
+			let _ = w.navigator().clipboard().write_text(link);
+		}
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		println!("Apa Kan invite: {link}");
+	}
+}
+
+/// A `/game/<id>` link replaces any Divisions match in flight without rating it.
+fn clear_division_on_game_link(
+	mut links: MessageReader<IncomingUrl>,
+	mut division: ResMut<shell::DivisionMatch>,
+) {
+	if links
+		.read()
+		.any(|IncomingUrl { uri }| matches!(DeepLink::parse(uri).route, Route::Game { .. }))
+	{
+		division.pending = None;
+	}
+}
+
+/// Rate a finished offline Divisions match once, then clear it.
+fn record_division_result(
+	mut play: ResMut<PlayState>,
+	mut division: ResMut<shell::DivisionMatch>,
+	mut lobby: ResMut<shell::ShellState>,
+) {
+	if division.pending.is_none() || play.setup.is_some() {
+		return;
+	}
+	let Some(outcome) = shell::division_outcome(play.game.status()) else {
+		return;
+	};
+	division.pending = None;
+	let msg = shell::record_division(&mut lobby, outcome);
+	play.toasts.push(ToastSpec::new(msg.to_string(), toast::Tone::Draw));
+	play.fingerprint = 0;
+}
+
+fn handle_leave_match(
+	mut leaves: MessageReader<LeaveMatch>,
+	mut screen: ResMut<NextState<AppScreen>>,
+	mut play: ResMut<PlayState>,
+	mut division: ResMut<shell::DivisionMatch>,
+	host: Res<shell::HostRes>,
+) {
+	if leaves.read().next().is_none() {
+		return;
+	}
+	// Leaving a started hosted game resigns it: not finishing is a loss.
+	if let Some(tx) = play.remote.as_ref().and_then(|r| r.leave_tx(&play.game)) {
+		remote::submit(&host.0, &tx);
+	}
+	// Leaving an unfinished Divisions match does not rate it.
+	division.pending = None;
+	play.bot_thinking = false;
+	replace_browser_route(&Route::Home);
+	screen.set(AppScreen::Shell);
+}
+
+fn handle_game_deep_link(
+	mut links: MessageReader<IncomingUrl>,
+	mut cfg: ResMut<ConfigRes>,
+	mut play: ResMut<PlayState>,
+	mut rng: ResMut<RngRes>,
+	mut clock: ResMut<BotClock>,
+	mut layout: ResMut<UiLayout>,
+	mut screen: ResMut<NextState<AppScreen>>,
+) {
+	let mut id = None;
+	for IncomingUrl { uri } in links.read() {
+		if let Route::Game { id: game_id } = DeepLink::parse(uri).route {
+			id = Some(game_id);
+		}
+	}
+	let Some(id) = id else {
+		return;
+	};
+	let mut next = cfg.0.clone();
+	next.match_id = Some(id.clone());
+	next.seed = shell::seed_from_match_id(&id);
+	next.setup.deck_seed = Some(next.seed);
+	next.show_shell = false;
+	next.bot1 = crate::ai::Actor::Human;
+	next.bot2 = crate::ai::Actor::Greedy;
+	cfg.0 = next.clone();
+	*play = play_state_from_config(&next);
+	play.from_shell = true;
+	rng.0 = StdRng::seed_from_u64(next.seed ^ 0xA5A5_A5A5);
+	clock.wait = next.delay.as_secs_f32();
+	layout.0 = ViewLayout::from_window_with_deck(
+		layout.width,
+		layout.height,
+		play.game.rules().bag_size as usize,
+	);
+	replace_browser_route(&Route::Game { id });
+	screen.set(AppScreen::Match);
 }
 
 /// Advance the capture light-up; drop it after [`visual::CAPTURE_LIGHT_SECS`].
@@ -1417,6 +1929,7 @@ fn refresh_view(
 	mut commands: Commands,
 	mut play: ResMut<PlayState>,
 	layout: Res<UiLayout>,
+	font: Res<UiFont>,
 	existing: Query<Entity, With<DynamicView>>,
 	mut meshes: ResMut<Assets<Mesh>>,
 	mut materials: ResMut<Assets<ColorMaterial>>,
@@ -1568,6 +2081,7 @@ fn refresh_view(
 			&mut meshes,
 			&mut materials,
 			layout,
+			&font,
 			play.setup.as_ref().unwrap(),
 		);
 		return;
@@ -1589,6 +2103,7 @@ fn refresh_view(
 			if claimable {
 				spawn_label(
 					&mut commands,
+					&font,
 					world_v(layout, board.position(id))
 						+ Vec2::Y * (layout.tile_radius * 0.55 + 12.0),
 					"CLAIM",
@@ -1596,6 +2111,7 @@ fn refresh_view(
 			} else if swap_partners.contains(&id) {
 				spawn_label(
 					&mut commands,
+					&font,
 					world_v(layout, board.position(id))
 						+ Vec2::Y * (layout.tile_radius * 0.55 + 12.0),
 					"SWAP",
@@ -1605,6 +2121,7 @@ fn refresh_view(
 			// Inside the yellow target ring so the ring stays readable.
 			spawn_label(
 				&mut commands,
+				&font,
 				world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius * 0.5),
 				"ADD",
 			);
@@ -1838,6 +2355,7 @@ fn draw_setup_view(
 	meshes: &mut Assets<Mesh>,
 	materials: &mut Assets<ColorMaterial>,
 	layout: &ViewLayout,
+	font: &UiFont,
 	session: &SetupSession,
 ) {
 	let pool = session.pool_tiles();
@@ -1876,7 +2394,7 @@ fn draw_setup_view(
 	if !matches!(session.stage, SetupStage::Done) {
 		let p = layout.setup_confirm_pos();
 		let label = if session.can_confirm() { "CONFIRM" } else { "pick" };
-		spawn_label(commands, Vec2::new(p[0], p[1]), label);
+		spawn_label(commands, font, Vec2::new(p[0], p[1]), label);
 		if session.can_confirm() {
 			spawn_ring(
 				commands,
@@ -2815,11 +3333,11 @@ fn spawn_tile_at(
 	}
 }
 
-fn spawn_label(commands: &mut Commands, pos: Vec2, text: &str) {
+fn spawn_label(commands: &mut Commands, font: &UiFont, pos: Vec2, text: &str) {
 	commands.spawn((
 		DynamicView,
 		Text2d::new(text),
-		TextFont { font_size: FontSize::Px(12.0), ..default() },
+		ui_text_font(font, 12.0),
 		TextColor(Color::srgb(0.95, 0.86, 0.30)),
 		Transform::from_translation(pos.extend(visual::Z_MARKER)),
 	));
@@ -2846,10 +3364,22 @@ fn update_hud(
 		Some(prompt) => prompt.clone(),
 		None => visual::format_turn_line(g, cfg.actor(g.current_player()).name()),
 	};
+	let mut extra = String::new();
+	if let Some(ms) = g.remaining_ms(g.current_player()) {
+		extra.push_str("   clock ");
+		extra.push_str(&fmt_clock(ms));
+	}
+	if play.bot_thinking {
+		extra.push_str("   thinking");
+	}
+	if let Some(id) = cfg.match_id.as_ref() {
+		extra.push_str("   game ");
+		extra.push_str(id);
+	}
 	for (seg, mut text, mut color) in &mut segs {
 		let (value, tint): (String, Option<[f32; 3]>) = match (*seg, status.as_ref()) {
 			(HudSeg::Brand, _) => ("Apa Kan".to_string(), None),
-			(HudSeg::Matchup, _) => (format!("   P1 {a1} vs P2 {a2}"), None),
+			(HudSeg::Matchup, _) => (format!("   P1 {a1} vs P2 {a2}{extra}"), None),
 			(HudSeg::Turn, Some(st)) => (st.turn.clone(), None),
 			(HudSeg::Turn, None) => (legacy_turn.clone(), Some(HUD_TEXT_RGB)),
 			(HudSeg::Who, Some(st)) => (
@@ -3038,6 +3568,11 @@ fn screenshot_capture(
 	commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
 	shot.requested = true;
 	shot.requested_at = shot.frames;
+}
+
+fn fmt_clock(ms: u64) -> String {
+	let secs = ms / 1000;
+	format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
