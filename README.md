@@ -56,6 +56,9 @@ nix develop
 cargo run -p apa-kan
 ```
 
+Android (Gradle wrapper, `io.ramate.apakan`): see [`android/README.md`](android/README.md).
+CI builds a debug APK on every pull request (`.github/workflows/mobile-android.yml`).
+
 iOS (Mac, unsigned Simulator): [`packaging/ios/README.md`](packaging/ios/README.md). Bundle id `io.ramate.apakan`.
 
 Web (Bevy WebGL2 on `wasm32-unknown-unknown`; no Dioxus chrome):

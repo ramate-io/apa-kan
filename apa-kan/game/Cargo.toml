@@ -60,7 +60,7 @@ ehttp = { version = "0.7", optional = true }
 # Native-activity is Android-only. Keeping it off wasm/desktop avoids pulling
 # android-activity into the browser bundle.
 [target.'cfg(target_os = "android")'.dependencies]
-bevy = { workspace = true, optional = true, features = ["android-native-activity"] }
+bevy = { workspace = true, optional = true, features = ["android-game-activity"] }
 jni = "0.22"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -79,29 +79,7 @@ apa-kan-core = { path = "../core", features = ["test-helpers"] }
 [lints]
 workspace = true
 
-[package.metadata.android]
-package = "io.ramate.apa_kan"
-label = "Apa Kan"
-icon = "@mipmap/ic_launcher"
-fullscreen = false
-orientation = "landscape"
-build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
-
-[package.metadata.android.sdk]
-min_sdk_version = 26
-target_sdk_version = 30
-
-[package.metadata.android.application]
-debuggable = false
-theme = "@android:style/Theme.NoTitleBar.Fullscreen"
-
-[package.metadata.android.application.activity]
-config_changes = "orientation|keyboardHidden|screenSize"
-launch_mode = "singleTask"
-orientation = "landscape"
-
-[package.metadata.android.signing.release]
-path = "debug.keystore"
-keystore_password = "android"
-key_alias = "androiddebugkey"
-key_password = "android"
+# Android packaging lives in `android/` (Gradle + GameActivity). cargo-apk
+# metadata is intentionally gone: App Links autoVerify, Play App Bundles, and
+# release signing need a real Android Gradle project. Application id is
+# `io.ramate.apakan` (no underscore) so iOS can match.

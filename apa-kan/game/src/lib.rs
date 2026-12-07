@@ -70,7 +70,7 @@ pub fn default_rules() -> RuleSet {
 #[cfg(all(feature = "desktop", target_os = "android"))]
 use bevy::prelude::bevy_main;
 
-/// Native-activity entry used by `cargo-apk` on Android.
+/// GameActivity / `cargo-ndk` entry used by the Gradle wrapper on Android.
 #[cfg(all(feature = "desktop", target_os = "android"))]
 #[bevy_main]
 pub fn main() {

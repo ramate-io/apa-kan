@@ -15,6 +15,8 @@ packaging/ios/*.xcodeproj
 packaging/ios/*.xcworkspace
 packaging/ios/build/
 .DS_Store
+*.keystore
+*.jks
 .tools
 /smoke-out/
 packaging/web/smoke/node_modules/

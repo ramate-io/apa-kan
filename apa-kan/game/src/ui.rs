@@ -7,6 +7,11 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::view::window::screenshot::{save_to_disk, Capturing, Screenshot};
 use bevy::window::WindowResolution;
+#[cfg(target_os = "android")]
+use bevy::window::{MonitorSelection, WindowMode};
+#[cfg(target_os = "android")]
+use bevy::winit::WinitSettings;
+#[cfg(not(target_os = "android"))]
 use bevy::winit::{UpdateMode, WinitSettings};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -88,10 +93,7 @@ pub fn run_app(cfg: GameConfig) {
 	// (pointer events are prevent-defaulted), and the low-power wakeup could be
 	// lost, freezing bot turns, the clock and hosted-game polling until the
 	// next input event.
-	.insert_resource(WinitSettings {
-		focused_mode: UpdateMode::Continuous,
-		unfocused_mode: UpdateMode::Continuous,
-	})
+	.insert_resource(winit_settings())
 	.insert_resource(ConfigRes(cfg))
 	.insert_resource(play)
 	.insert_resource(RngRes(rng))
@@ -140,6 +142,22 @@ pub fn run_app(cfg: GameConfig) {
 	app.run();
 }
 
+/// Phones sleep between input events; desktop and web keep ticking so bot
+/// turns, the clock and hosted-game polling never stall.
+fn winit_settings() -> WinitSettings {
+	#[cfg(target_os = "android")]
+	{
+		WinitSettings::mobile()
+	}
+	#[cfg(not(target_os = "android"))]
+	{
+		WinitSettings {
+			focused_mode: UpdateMode::Continuous,
+			unfocused_mode: UpdateMode::Continuous,
+		}
+	}
+}
+
 fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
 	// iOS owns the window size (safe areas, rotation); the app fills the screen.
 	#[cfg(target_os = "ios")]
@@ -147,7 +165,17 @@ fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
 		let _ = (cfg, resolution);
 		Window { title: "Apa Kan".into(), resizable: false, ..default() }
 	}
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(target_os = "android")]
+	{
+		let _ = (cfg, resolution);
+		Window {
+			title: "Apa Kan".into(),
+			resizable: false,
+			mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
+			..default()
+		}
+	}
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Window {
 		title: "Apa Kan".into(),
 		resolution,
