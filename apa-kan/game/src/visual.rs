@@ -200,8 +200,13 @@ pub fn help_text(rules: &RuleSet) -> String {
 		return HELP_TEXT.to_string();
 	}
 	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
+	let add = if rules.forced_add_on_free_spawn {
+		"ADD (forced on a free spawn)".to_string()
+	} else {
+		format!("ADD a bench tile {spawn}")
+	};
 	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
+		"First to {} captures wins.{HUD_SEP}{add}{HUD_SEP}MOVE your tile",
 		rules.score_target
 	);
 	if rules.capture_mode.allows_claim() {
@@ -6048,6 +6053,10 @@ mod tests {
 		assert!(!cd.contains("2-2-1-1"), "stale control-game opening text: {cd}");
 		// ~7.5 px per char at 15 px: stays inside a 1280 px window.
 		assert!(cd.len() <= 150, "{} chars: {cd}", cd.len());
+		let fa = help_text(&RuleSet::capture_forced_add());
+		assert!(is_hud_safe(&fa), "{fa}");
+		assert!(fa.contains("forced on a free spawn"), "{fa}");
+		assert!(fa.len() <= 150, "{} chars: {fa}", fa.len());
 		let ctl = help_text(&RuleSet::default());
 		assert_eq!(ctl, HELP_TEXT, "control runs keep the control footer");
 	}

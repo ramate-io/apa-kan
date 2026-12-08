@@ -35,7 +35,7 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **How the game ends.** You win by occupying the current control target, by eliminating the opponent (nothing on the board and nothing left on their bench), or by **lockout**: if the player to move has no legal add, move, swap, claim, or flip, they lose. When both sides are down to at most one piece of material, the lowest remaining pieces decide. Turn 200 is a draw.
 
-**Capture-score experiment** (`--ruleset capture-b`). One switch turns on the capture-score game: you score 1 per opponent piece captured, first to 5 wins, and control, cascade and ratchet wins are off. It also turns on unlimited spawn, the 1-1-1-1 opening, a graveyard with RECOVER, mark routing B, no-immediate-return and repetition-ends. Rules and results are in `apa-kan/game/benchmark_results/capture_score/RULES.md`. The building blocks stay available as separate flags for comparisons: `--objective capture-score`, `--score-target`, `--unlimited-spawn`, `--graveyard`, `--mark-capture-routing off|b`, `--no-immediate-return` and `--repetition-ends`.
+**Capture-score experiment** (`--ruleset capture`). One switch turns on the capture-score game (capture-e routing on the capture-d bundle): you score 1 per opponent piece captured, first to 5 wins, and control, cascade and ratchet wins are off. `--ruleset capture-forced-add` is the same game plus a forced-ADD rule: if you have a legal ADD onto a free spawn, you must ADD (other actions are illegal that turn). The rule does not bind when every ADD would be a banned suicide, the bench is empty, or every dest in your ADD set is occupied. Rules and results: `apa-kan/game/benchmark_results/capture_score/RULES.md`, `apa-kan/game/benchmark_results/capture_routing/RULES.md`, `apa-kan/game/benchmark_results/capture_forced_add/RULES.md`, `apa-kan/game/benchmark_results/capture_forced_add/RESULTS.md`.
 
 ## Locked defaults
 
@@ -85,7 +85,8 @@ Usage: apa-kan [OPTIONS]
   --ratchet-cascade <on|off>                 Cascade drops count as ratchets (default: on)
   --opening-double <on|off> / --opening <2-2-1-1|1-1-1-1>
   --objective <control|capture-score>        Win condition (default: control)
-  --ruleset <control|capture-b>              One-switch preset; later flags override (default: control)
+  --ruleset <control|capture-b|capture-e|capture-forced-add>  One-switch preset; later flags override (default: control)
+  --forced-add-on-free-spawn <on|off>        If a legal ADD exists, other actions are illegal this turn
   --score-target <n> / --unlimited-spawn / --graveyard / --mark-capture-routing <off|b>
   --no-immediate-return / --repetition-ends
   --cascade-turn-gain <on|off>               Extra-turn on cascade drop when the ratchet is off (default: on)
