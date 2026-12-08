@@ -24,11 +24,11 @@ pub mod play_log;
 pub mod remote;
 pub mod render;
 pub mod route;
-pub mod tree_art;
 #[cfg(feature = "desktop")]
 pub mod shell;
 #[cfg(feature = "desktop")]
 pub mod toast;
+pub mod tree_art;
 #[cfg(feature = "desktop")]
 pub mod ui;
 pub mod visual;

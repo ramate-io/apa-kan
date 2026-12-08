@@ -2733,7 +2733,10 @@ fn spawn_empty_node(
 }
 
 fn grove_tree_leaf_world(layout: &ViewLayout, leaf: &crate::grove_tree::Leaf) -> Vec<[f32; 2]> {
-	crate::grove_tree::leaf_polygon(leaf).iter().map(|p| layout.board_to_world(*p)).collect()
+	crate::grove_tree::leaf_polygon(leaf)
+		.iter()
+		.map(|p| layout.board_to_world(*p))
+		.collect()
 }
 
 fn spawn_arc(
@@ -3787,9 +3790,7 @@ fn screenshot_capture(
 		}
 		return;
 	}
-	if time.elapsed_secs() < cfg.screenshot_wait
-		|| shot.frames < 8
-		|| views.iter().next().is_none()
+	if time.elapsed_secs() < cfg.screenshot_wait || shot.frames < 8 || views.iter().next().is_none()
 	{
 		return;
 	}

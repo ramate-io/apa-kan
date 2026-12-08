@@ -67,6 +67,8 @@ fn to_world(layout: &ViewLayout, pts: &[[f64; 2]]) -> Vec<[f32; 2]> {
 
 fn to_world_tris(layout: &ViewLayout, tris: &[[[f64; 2]; 3]]) -> Vec<[[f32; 2]; 3]> {
 	tris.iter()
-		.map(|t| [layout.board_to_world(t[0]), layout.board_to_world(t[1]), layout.board_to_world(t[2])])
+		.map(|t| {
+			[layout.board_to_world(t[0]), layout.board_to_world(t[1]), layout.board_to_world(t[2])]
+		})
 		.collect()
 }

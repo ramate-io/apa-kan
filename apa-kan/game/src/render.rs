@@ -1348,7 +1348,8 @@ mod tests {
 			game.apply(*a).unwrap();
 		}
 		assert!(crate::puzzle::is_crown_win(game.status()));
-		write_png_sized(&game, dir.join("grove-complete.png"), "Crown complete!", 1280, 900).unwrap();
+		write_png_sized(&game, dir.join("grove-complete.png"), "Crown complete!", 1280, 900)
+			.unwrap();
 	}
 
 	#[test]

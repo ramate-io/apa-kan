@@ -186,8 +186,10 @@ impl GameConfig {
 					cfg.screenshot_from_start = true;
 				}
 				"--screenshot-wait" => {
-					cfg.screenshot_wait =
-						parse_f32("--screenshot-wait", &require_value("--screenshot-wait", it.next())?)?;
+					cfg.screenshot_wait = parse_f32(
+						"--screenshot-wait",
+						&require_value("--screenshot-wait", it.next())?,
+					)?;
 				}
 				"--skip-setup" => {
 					cfg.skip_setup = true;
@@ -950,7 +952,10 @@ mod tests {
 		])
 		.unwrap();
 		assert!((cfg.screenshot_wait - 0.4).abs() < f32::EPSILON);
-		assert!((GameConfig::parse(["--screenshot", "out.png"]).unwrap().screenshot_wait - 4.0).abs() < f32::EPSILON);
+		assert!(
+			(GameConfig::parse(["--screenshot", "out.png"]).unwrap().screenshot_wait - 4.0).abs()
+				< f32::EPSILON
+		);
 	}
 
 	#[test]

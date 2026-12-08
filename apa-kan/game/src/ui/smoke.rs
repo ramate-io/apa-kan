@@ -98,11 +98,8 @@ fn match_snapshot(
 ) -> serde_json::Value {
 	let status = play.game.status();
 	let over = status.is_over();
-	let points: Vec<Vec2> = if over || cam.intro_active() {
-		Vec::new()
-	} else {
-		next_clicks(play, cfg, layout, cam)
-	};
+	let points: Vec<Vec2> =
+		if over || cam.intro_active() { Vec::new() } else { next_clicks(play, cfg, layout, cam) };
 	let clicks: Vec<serde_json::Value> = match cameras.iter().next() {
 		Some((camera, cam_tf)) => points
 			.iter()

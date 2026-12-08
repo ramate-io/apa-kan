@@ -57,7 +57,12 @@ pub struct GroveArt {
 pub fn art() -> GroveArt {
 	let s = strands();
 	let mut strokes = vec![
-		Stroke { pts: circle_pts(RING_R, 128), width0: 0.22, width1: 0.22, layer: StrokeLayer::Mid },
+		Stroke {
+			pts: circle_pts(RING_R, 128),
+			width0: 0.22,
+			width1: 0.22,
+			layer: StrokeLayer::Mid,
+		},
 		Stroke { pts: s.root_l.clone(), width0: 0.26, width1: 0.18, layer: StrokeLayer::Over },
 		Stroke { pts: s.root_r.clone(), width0: 0.26, width1: 0.18, layer: StrokeLayer::Over },
 	];
@@ -95,7 +100,12 @@ pub fn art() -> GroveArt {
 		width1: 0.09,
 		layer: StrokeLayer::Mid,
 	});
-	strokes.push(Stroke { pts: s.left_up.clone(), width0: 0.22, width1: 0.12, layer: StrokeLayer::Mid });
+	strokes.push(Stroke {
+		pts: s.left_up.clone(),
+		width0: 0.22,
+		width1: 0.12,
+		layer: StrokeLayer::Mid,
+	});
 	strokes.push(Stroke {
 		pts: s.right_down.clone(),
 		width0: 0.28,
@@ -133,7 +143,12 @@ pub fn art() -> GroveArt {
 		layer: StrokeLayer::Mid,
 	});
 	for tw in &s.twigs {
-		strokes.push(Stroke { pts: tw.clone(), width0: 0.11, width1: 0.07, layer: StrokeLayer::Mid });
+		strokes.push(Stroke {
+			pts: tw.clone(),
+			width0: 0.11,
+			width1: 0.07,
+			layer: StrokeLayer::Mid,
+		});
 	}
 	GroveArt { strokes, leaves: leaves() }
 }
@@ -200,10 +215,7 @@ pub fn graph() -> GroveGraph {
 		let leaf_pt = polar(deg, 4.82);
 		let attach = nearest_of(&b, leaf_pt, &arm_ids);
 		let attach_pt = b.nodes[attach as usize];
-		let mid_pt = [
-			attach_pt[0] * 0.4 + leaf_pt[0] * 0.6,
-			attach_pt[1] * 0.4 + leaf_pt[1] * 0.6,
-		];
+		let mid_pt = [attach_pt[0] * 0.4 + leaf_pt[0] * 0.6, attach_pt[1] * 0.4 + leaf_pt[1] * 0.6];
 		let mid = {
 			b.nodes.push(mid_pt);
 			(b.nodes.len() - 1) as u8
@@ -243,14 +255,7 @@ pub fn graph() -> GroveGraph {
 		.map(|(&node, color)| CrownSlot { node, color })
 		.collect();
 
-	GroveGraph {
-		nodes: b.nodes,
-		edges: b.edges,
-		paths: b.paths,
-		crowns,
-		spawns,
-		center: fork,
-	}
+	GroveGraph { nodes: b.nodes, edges: b.edges, paths: b.paths, crowns, spawns, center: fork }
 }
 
 /// Filled ribbon polygon in board space (left offset + reversed right offset).
@@ -304,24 +309,15 @@ pub fn ribbon_triangles(pts: &[[f64; 2]], width0: f64, width1: f64) -> Vec<[[f64
 /// Almond / leaf polygon in board space.
 pub fn leaf_polygon(leaf: &Leaf) -> Vec<[f64; 2]> {
 	let (ca, sa) = (leaf.angle.cos(), leaf.angle.sin());
-	let tip = [
-		leaf.center[0] + ca * leaf.length,
-		leaf.center[1] + sa * leaf.length,
-	];
-	let base = [
-		leaf.center[0] - ca * leaf.length * 0.18,
-		leaf.center[1] - sa * leaf.length * 0.18,
-	];
+	let tip = [leaf.center[0] + ca * leaf.length, leaf.center[1] + sa * leaf.length];
+	let base = [leaf.center[0] - ca * leaf.length * 0.18, leaf.center[1] - sa * leaf.length * 0.18];
 	let (nx, ny) = (-sa, ca);
 	let mut left = Vec::with_capacity(16);
 	let mut right = Vec::with_capacity(16);
 	for i in 0..16 {
 		let t = i as f64 / 15.0;
 		let env = (t * PI).sin() * leaf.width;
-		let p = [
-			base[0] + (tip[0] - base[0]) * t,
-			base[1] + (tip[1] - base[1]) * t,
-		];
+		let p = [base[0] + (tip[0] - base[0]) * t, base[1] + (tip[1] - base[1]) * t];
 		left.push([p[0] + nx * env, p[1] + ny * env]);
 		right.push([p[0] - nx * env, p[1] - ny * env]);
 	}
@@ -492,16 +488,76 @@ fn strands() -> Strands {
 
 fn leaves() -> Vec<Leaf> {
 	let mut out = vec![
-		Leaf { center: polar(150.0, 3.85), angle: rad(150.0) + 3.2, length: 0.40, width: 0.17, crown: false },
-		Leaf { center: polar(128.0, 3.80), angle: rad(128.0) + 3.0, length: 0.38, width: 0.16, crown: false },
-		Leaf { center: polar(102.0, 4.05), angle: rad(102.0) + 3.3, length: 0.36, width: 0.15, crown: false },
-		Leaf { center: polar(82.0, 3.90), angle: rad(82.0) + 2.8, length: 0.38, width: 0.16, crown: false },
-		Leaf { center: polar(52.0, 3.80), angle: rad(52.0) + 3.1, length: 0.38, width: 0.16, crown: false },
-		Leaf { center: polar(32.0, 3.85), angle: rad(32.0) + 2.9, length: 0.38, width: 0.16, crown: false },
-		Leaf { center: polar(158.0, 3.35), angle: rad(158.0) + 2.4, length: 0.32, width: 0.13, crown: false },
-		Leaf { center: polar(118.0, 3.45), angle: rad(118.0) + 2.7, length: 0.30, width: 0.13, crown: false },
-		Leaf { center: polar(68.0, 3.40), angle: rad(68.0) + 2.5, length: 0.32, width: 0.13, crown: false },
-		Leaf { center: polar(42.0, 3.30), angle: rad(42.0) + 2.6, length: 0.30, width: 0.12, crown: false },
+		Leaf {
+			center: polar(150.0, 3.85),
+			angle: rad(150.0) + 3.2,
+			length: 0.40,
+			width: 0.17,
+			crown: false,
+		},
+		Leaf {
+			center: polar(128.0, 3.80),
+			angle: rad(128.0) + 3.0,
+			length: 0.38,
+			width: 0.16,
+			crown: false,
+		},
+		Leaf {
+			center: polar(102.0, 4.05),
+			angle: rad(102.0) + 3.3,
+			length: 0.36,
+			width: 0.15,
+			crown: false,
+		},
+		Leaf {
+			center: polar(82.0, 3.90),
+			angle: rad(82.0) + 2.8,
+			length: 0.38,
+			width: 0.16,
+			crown: false,
+		},
+		Leaf {
+			center: polar(52.0, 3.80),
+			angle: rad(52.0) + 3.1,
+			length: 0.38,
+			width: 0.16,
+			crown: false,
+		},
+		Leaf {
+			center: polar(32.0, 3.85),
+			angle: rad(32.0) + 2.9,
+			length: 0.38,
+			width: 0.16,
+			crown: false,
+		},
+		Leaf {
+			center: polar(158.0, 3.35),
+			angle: rad(158.0) + 2.4,
+			length: 0.32,
+			width: 0.13,
+			crown: false,
+		},
+		Leaf {
+			center: polar(118.0, 3.45),
+			angle: rad(118.0) + 2.7,
+			length: 0.30,
+			width: 0.13,
+			crown: false,
+		},
+		Leaf {
+			center: polar(68.0, 3.40),
+			angle: rad(68.0) + 2.5,
+			length: 0.32,
+			width: 0.13,
+			crown: false,
+		},
+		Leaf {
+			center: polar(42.0, 3.30),
+			angle: rad(42.0) + 2.6,
+			length: 0.30,
+			width: 0.12,
+			crown: false,
+		},
 		Leaf { center: [-2.55, 0.15], angle: -2.0, length: 0.40, width: 0.17, crown: false },
 		Leaf { center: [-1.85, 0.85], angle: -0.7, length: 0.34, width: 0.14, crown: false },
 		Leaf { center: [-2.95, 1.55], angle: -1.3, length: 0.32, width: 0.13, crown: false },
@@ -580,7 +636,11 @@ impl GraphBuilder {
 		if self.edges.iter().any(|e| (e[0] == a && e[1] == b) || (e[0] == b && e[1] == a)) {
 			return;
 		}
-		let path = if path.len() >= 2 { path } else { vec![self.nodes[a as usize], self.nodes[b as usize]] };
+		let path = if path.len() >= 2 {
+			path
+		} else {
+			vec![self.nodes[a as usize], self.nodes[b as usize]]
+		};
 		self.edges.push([a, b]);
 		self.paths.push(path);
 	}
@@ -649,9 +709,10 @@ impl GraphBuilder {
 	}
 
 	fn split_edge(&mut self, a: u8, b: u8) {
-		let idx = self.edges.iter().position(|e| {
-			(e[0] == a && e[1] == b) || (e[0] == b && e[1] == a)
-		});
+		let idx = self
+			.edges
+			.iter()
+			.position(|e| (e[0] == a && e[1] == b) || (e[0] == b && e[1] == a));
 		let Some(idx) = idx else {
 			return;
 		};
@@ -696,7 +757,15 @@ fn circle_pts(r: f64, n: usize) -> Vec<[f64; 2]> {
 		.collect()
 }
 
-fn arc_wavy(d0: f64, d1: f64, r0: f64, amp: f64, n: usize, phase: f64, waves: f64) -> Vec<[f64; 2]> {
+fn arc_wavy(
+	d0: f64,
+	d1: f64,
+	r0: f64,
+	amp: f64,
+	n: usize,
+	phase: f64,
+	waves: f64,
+) -> Vec<[f64; 2]> {
 	(0..n)
 		.map(|i| {
 			let t = i as f64 / (n - 1) as f64;

@@ -211,9 +211,7 @@ pub(super) fn camera_input(
 	if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
 		fit_now(&mut cam, &play, &layout, vs);
 	}
-	if cam.intro_active()
-		&& skip_intro_requested(&keys, &mouse, &mut wheel, &touches)
-	{
+	if cam.intro_active() && skip_intro_requested(&keys, &mouse, &mut wheel, &touches) {
 		cam.finish_intro(true);
 	}
 	let mut pan_dir = Vec2::ZERO;
