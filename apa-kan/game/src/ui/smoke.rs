@@ -120,6 +120,8 @@ fn match_snapshot(
 		"zoom": cam.view.zoom,
 		"pan": cam.view.pan,
 		"solo": play.game.rules().solo,
+		"crown_filled": play.game.crown_progress().0,
+		"crown_total": play.game.crown_progress().1,
 	})
 }
 

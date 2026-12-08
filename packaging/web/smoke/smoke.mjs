@@ -338,13 +338,18 @@ async function puzzleGrove(browser) {
 		);
 	}
 	let moves = 1;
-	for (; moves < 16; moves++) {
+	for (; moves < 48; moves++) {
 		const s = await snap(page);
 		if (s?.match?.over) break;
 		if (!(await humanAction(page, `puzzle ${moves + 1}`, 60_000))) break;
 	}
 	const after = await snap(page);
-	log(`puzzle moves=${moves} over=${after?.match?.over} status=${after?.match?.status} log=${after?.match?.log}`);
+	log(
+		`puzzle moves=${moves} over=${after?.match?.over} status=${after?.match?.status} crown=${after?.match?.crown_filled}/${after?.match?.crown_total} log=${after?.match?.log}`,
+	);
+	if ((after?.match?.crown_total ?? 0) < 2) {
+		throw new Error("puzzle: crown ring should have several leaf slots");
+	}
 	await shot(page, "24-puzzle-play");
 	if (after?.buttons?.some((b) => b.label.trim() === "Retry")) {
 		await clickButton(page, "Retry");

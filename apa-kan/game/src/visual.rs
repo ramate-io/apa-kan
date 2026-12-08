@@ -222,7 +222,7 @@ pub const HELP_TEXT: &str =
 
 /// Puzzle-mode footer. Camera chords stay on the Recenter button too.
 pub const PUZZLE_HELP_TEXT: &str =
-	"Land a tile on the crown. WASD/arrows pan | edge pan | right-drag pan | wheel/pinch zoom | F fit | R retry";
+	"Fill every crown leaf. WASD/arrows pan | edge pan | right-drag pan | wheel/pinch zoom | F fit | R retry";
 
 pub const SETUP_HELP_TEXT: &str =
 	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
@@ -2047,8 +2047,10 @@ pub fn team_spawn_rgb(player: Player) -> [f32; 3] {
 pub enum NodeMark {
 	Plain,
 	Center,
-	/// Crown node under [`crate::game::Objective::Crown`].
+	/// Crown leaf under [`crate::game::Objective::Crown`].
 	Crown,
+	/// Decorative canopy-rim node (the gold circle around the tree).
+	Rim,
 	/// Open spawn (yellow): an ADD target when team spawn is off.
 	OpenSpawn,
 	/// A team's spawn zone under [`crate::game::RuleSet::team_spawn`]; the
@@ -2067,15 +2069,33 @@ pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark
 	} else if board.is_spawn(id) {
 		return NodeMark::OpenSpawn;
 	}
+	if game.rules().objective.is_crown() && game.is_crown_node(id) {
+		return NodeMark::Crown;
+	}
+	if board.is_rim(id) {
+		return NodeMark::Rim;
+	}
 	if id == board.center() {
-		if game.rules().objective.is_crown() {
-			NodeMark::Crown
-		} else {
-			NodeMark::Center
-		}
+		NodeMark::Center
 	} else {
 		NodeMark::Plain
 	}
+}
+
+/// Fill color for an empty node, preferring the puzzle theme when one is live.
+pub fn node_fill_rgb(mark: NodeMark, palette: Option<crate::game::BoardPalette>) -> [f32; 3] {
+	match mark {
+		NodeMark::OpenSpawn => palette.map(|p| p.spawn).unwrap_or(SPAWN_RGB),
+		NodeMark::TeamSpawn(team) => team_spawn_rgb(team),
+		NodeMark::Center => palette.map(|p| p.node).unwrap_or(CENTER_RGB),
+		NodeMark::Crown => palette.map(|p| p.crown).unwrap_or(CROWN_RGB),
+		NodeMark::Rim => palette.map(|p| p.rim).unwrap_or(CROWN_RGB),
+		NodeMark::Plain => palette.map(|p| p.node).unwrap_or(NODE_RGB),
+	}
+}
+
+pub fn board_arc_rgb(palette: Option<crate::game::BoardPalette>) -> [f32; 3] {
+	palette.map(|p| p.arc).unwrap_or(NEUTRAL_ARC_RGB)
 }
 
 /// One graveyard section in the left panel: a title and its tiles, oldest
@@ -2161,6 +2181,9 @@ pub struct ViewLayout {
 	/// Left graveyard panel, world x range (`gy_left` < `gy_right`).
 	pub gy_left: f32,
 	pub gy_right: f32,
+	/// Board-space point mapped to the layout origin (AABB center on large
+	/// graph boards; `[0, 0]` on the default rosette).
+	pub board_origin: [f32; 2],
 }
 
 impl ViewLayout {
@@ -2169,11 +2192,38 @@ impl ViewLayout {
 	}
 
 	pub fn from_window_with_deck(width: f32, height: f32, deck_slots: usize) -> Self {
+		Self::from_window_with_extent(width, height, deck_slots, BOARD_EXTENT_UNITS, [0.0, 0.0])
+	}
+
+	/// Scale the layout so `board`'s AABB fits in the camera slot, the way
+	/// puzzle-mode F-to-fit does in the live client.
+	pub fn from_window_fitting_board(
+		width: f32,
+		height: f32,
+		deck_slots: usize,
+		board: &Board,
+	) -> Self {
+		let (min, max) = board.aabb();
+		let cx = 0.5 * (min[0] + max[0]) as f32;
+		let cy = 0.5 * (min[1] + max[1]) as f32;
+		let hx = ((max[0] - min[0]) as f32) * 0.5 + TILE_RADIUS_UNITS * 1.6;
+		let hy = ((max[1] - min[1]) as f32) * 0.5 + TILE_RADIUS_UNITS * 1.6;
+		let extent = hx.max(hy).max(BOARD_EXTENT_UNITS);
+		Self::from_window_with_extent(width, height, deck_slots, extent, [cx, cy])
+	}
+
+	fn from_window_with_extent(
+		width: f32,
+		height: f32,
+		deck_slots: usize,
+		extent_u: f32,
+		board_origin: [f32; 2],
+	) -> Self {
 		let width = width.max(320.0);
 		let height = height.max(240.0);
 		let n_deck_slots = deck_slots.max(1);
 		let tile_u = TILE_RADIUS_UNITS;
-		let extent_u = BOARD_EXTENT_UNITS;
+		let extent_u = extent_u.max(BOARD_EXTENT_UNITS * 0.5);
 		let fixed_h = HUD_TOP_PX + HELP_BOTTOM_PX + 2.0 * MARGIN_PX + 2.0 * BOARD_GAP_PX;
 		let h_denom = 4.0 * tile_u + 2.0 * extent_u;
 		let scale_h = (height - fixed_h) / h_denom;
@@ -2263,6 +2313,7 @@ impl ViewLayout {
 			braid_amp_center,
 			gy_left,
 			gy_right,
+			board_origin,
 		}
 	}
 
@@ -2420,7 +2471,10 @@ impl ViewLayout {
 	}
 
 	pub fn board_to_world(&self, p: [f64; 2]) -> [f32; 2] {
-		[self.origin_x + p[0] as f32 * self.scale, self.origin_y + p[1] as f32 * self.scale]
+		[
+			self.origin_x + (p[0] as f32 - self.board_origin[0]) * self.scale,
+			self.origin_y + (p[1] as f32 - self.board_origin[1]) * self.scale,
+		]
 	}
 
 	pub fn world_to_image(&self, w: [f32; 2]) -> [f32; 2] {
@@ -3325,14 +3379,15 @@ pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
 
 pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 	if game.rules().solo {
+		let (filled, total) = game.crown_progress();
 		return match game.status() {
 			GameStatus::InProgress => format!(
-				"Turn {}{HUD_SEP}climb to the crown{HUD_SEP}hand {}",
+				"Turn {}{HUD_SEP}Crown {filled}/{total}{HUD_SEP}hand {}",
 				game.turn_count() + 1,
 				game.bench(Player::One).len(),
 			),
 			GameStatus::Won { reason: crate::game::EndReason::Crown, .. } => {
-				"Crown reached!".into()
+				"Crown complete!".into()
 			}
 			GameStatus::Won { .. } | GameStatus::Draw { .. } => {
 				"No more ways to the crown. Retry.".into()
@@ -5432,11 +5487,33 @@ mod tests {
 	fn puzzle_turn_line_hides_the_vacant_seat() {
 		let game = crate::puzzle::PuzzleSpec::grove().build_game().unwrap();
 		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("climb to the crown"), "{turn}");
-		assert!(turn.contains("hand 6"), "{turn}");
+		assert!(turn.contains("Crown 0/8"), "{turn}");
+		assert!(turn.contains("hand 8"), "{turn}");
 		assert!(!turn.contains("P2"), "{turn}");
 		assert!(is_hud_safe(&turn), "{turn}");
 		assert!(is_hud_safe(PUZZLE_HELP_TEXT), "{PUZZLE_HELP_TEXT}");
+	}
+
+	#[test]
+	fn puzzle_turn_line_tracks_crown_progress() {
+		let mut game = crate::puzzle::PuzzleSpec::grove().build_game().unwrap();
+		let plan = crate::puzzle::solve_crown(&game).expect("solvable");
+		let mut seen_mid = false;
+		for a in plan {
+			game.apply(a).unwrap();
+			let (filled, total) = game.crown_progress();
+			let turn = format_turn_line(&game, "human");
+			assert!(is_hud_safe(&turn), "{turn}");
+			if !game.status().is_over() && filled > 0 {
+				assert!(turn.contains(&format!("Crown {filled}/{total}")), "{turn}");
+				seen_mid = true;
+			}
+		}
+		assert!(seen_mid);
+		let turn = format_turn_line(&game, "human");
+		assert_eq!(turn, "Crown complete!");
+		assert!(crate::puzzle::is_crown_win(game.status()));
+		assert!(!turn.contains("P2"), "{turn}");
 	}
 
 	#[test]

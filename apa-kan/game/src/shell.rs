@@ -476,7 +476,7 @@ fn fill_puzzles(commands: &mut Commands, root: Entity, font: &UiFont) {
 		font,
 		"Puzzles",
 		&format!(
-			"{}\nTheme: {}. Spawn at the grove roots, land a tile on the crown.\nWASD/arrows pan, wheel zooms, F fits the board.",
+			"{}\nTheme: {}. Spawn at the braided roots, fill every leaf on the canopy rim.\nWASD/arrows pan, wheel zooms, F fits the board.",
 			spec.description, spec.theme.name
 		),
 		&[(ShellBtn::PlayPuzzle, "Play Grove Ascent")],

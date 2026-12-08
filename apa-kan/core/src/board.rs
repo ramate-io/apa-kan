@@ -13,6 +13,77 @@ use serde::Deserialize;
 
 pub type NodeId = u8;
 
+/// Bitset for up to 256 node or edge indices. MOVE pathfinding uses this
+/// instead of a `u32`/`u64` mask so graph boards can exceed 32 nodes / 64 edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VisitSet {
+	words: [u64; 4],
+}
+
+impl VisitSet {
+	pub const EMPTY: Self = Self { words: [0; 4] };
+	pub const CAP: usize = 256;
+
+	pub fn bit(i: usize) -> Self {
+		let mut s = Self::EMPTY;
+		s.insert(i);
+		s
+	}
+
+	pub fn insert(&mut self, i: usize) {
+		debug_assert!(i < Self::CAP);
+		if i < Self::CAP {
+			self.words[i / 64] |= 1u64 << (i % 64);
+		}
+	}
+
+	pub fn contains(self, i: usize) -> bool {
+		i < Self::CAP && (self.words[i / 64] & (1u64 << (i % 64))) != 0
+	}
+
+	pub fn intersects(self, other: Self) -> bool {
+		self.words.iter().zip(other.words.iter()).any(|(a, b)| a & b != 0)
+	}
+
+	pub fn iter(self) -> impl Iterator<Item = usize> {
+		(0..Self::CAP).filter(move |i| self.contains(*i))
+	}
+}
+
+impl std::ops::BitOr for VisitSet {
+	type Output = Self;
+	fn bitor(self, rhs: Self) -> Self {
+		Self {
+			words: [
+				self.words[0] | rhs.words[0],
+				self.words[1] | rhs.words[1],
+				self.words[2] | rhs.words[2],
+				self.words[3] | rhs.words[3],
+			],
+		}
+	}
+}
+
+impl std::ops::BitAnd for VisitSet {
+	type Output = Self;
+	fn bitand(self, rhs: Self) -> Self {
+		Self {
+			words: [
+				self.words[0] & rhs.words[0],
+				self.words[1] & rhs.words[1],
+				self.words[2] & rhs.words[2],
+				self.words[3] & rhs.words[3],
+			],
+		}
+	}
+}
+
+impl std::ops::BitOrAssign for VisitSet {
+	fn bitor_assign(&mut self, rhs: Self) {
+		*self = *self | rhs;
+	}
+}
+
 /// The default board file, embedded so every build plays the same board.
 pub const DEFAULT_BOARD_TOML: &str = include_str!("../boards/rosette-8.toml");
 
@@ -25,10 +96,20 @@ pub struct BoardSpec {
 	pub name: String,
 	pub geometry: GeometrySpec,
 	pub spawns: SpawnSpec,
-	/// Optional crown / objective node. Puzzle boards set this; the default
-	/// rosette leaves it unset and uses the geometric origin (node 0).
+	/// Optional geometric center (heart of a tree board, origin of a rosette).
+	/// Graph boards default to node 0 when unset.
+	#[serde(default)]
+	pub center: Option<NodeId>,
+	/// Optional single crown node (legacy). Prefer [`Self::crowns`].
 	#[serde(default)]
 	pub crown: Option<NodeId>,
+	/// Crown ring: leaf slots around the canopy. Empty means "use `crown`"
+	/// or, if that is also unset, no dedicated crown nodes.
+	#[serde(default)]
+	pub crowns: Vec<NodeId>,
+	/// Decorative canopy-rim nodes (the gold circle), distinct from crowns.
+	#[serde(default)]
+	pub rim: Vec<NodeId>,
 }
 
 /// How the node graph is generated.
@@ -168,6 +249,8 @@ pub struct Board {
 	/// Per-team spawn zones (`[P1, P2]`): ADD targets under team spawn.
 	team_spawns: [Vec<NodeId>; 2],
 	center: NodeId,
+	crowns: Vec<NodeId>,
+	rim: Vec<NodeId>,
 	construction_radius: f64,
 }
 
@@ -228,7 +311,8 @@ impl Board {
 				Self::from_circles(&spec.name, &circles, *tolerance)
 			}
 			GeometrySpec::Graph { nodes, edges } => {
-				Self::from_graph(&spec.name, nodes, edges, spec.crown.unwrap_or(0))?
+				let center = spec.center.or(spec.crown).unwrap_or(0);
+				Self::from_graph(&spec.name, nodes, edges, center)?
 			}
 		};
 		let n = board.node_count();
@@ -254,29 +338,47 @@ impl Board {
 		let board = board
 			.with_spawns(spec.spawns.open.clone())
 			.with_team_spawns([spec.spawns.p1.clone(), spec.spawns.p2.clone()]);
-		Ok(match spec.crown {
+		let center = spec.center.or(spec.crown);
+		let board = match center {
 			Some(id) => board.with_center(id)?,
 			None => board,
-		})
+		};
+		let crowns = if spec.crowns.is_empty() {
+			spec.crown.into_iter().collect()
+		} else {
+			spec.crowns.clone()
+		};
+		board.with_crowns(crowns)?.with_rim(spec.rim.clone())
 	}
 
-	/// Explicit node list. Node ids are indices into `positions`. `crown` is
-	/// stored as [`Self::center`]. Caps at 32 nodes (MOVE path bitset).
+	/// Explicit node list. Node ids are indices into `positions`. `center` is
+	/// stored as [`Self::center`]. Caps at [`VisitSet::CAP`] nodes and edges
+	/// (MOVE path bitset).
 	pub fn from_graph(
 		name: &str,
 		positions: &[[f64; 2]],
 		edges: &[[u8; 2]],
-		crown: NodeId,
+		center: NodeId,
 	) -> Result<Self, String> {
 		let n = positions.len();
 		if n == 0 {
 			return Err("board spec: graph has no nodes".into());
 		}
-		if n > 32 {
-			return Err(format!("board spec: graph has {n} nodes; MOVE paths allow at most 32"));
+		if n > VisitSet::CAP {
+			return Err(format!(
+				"board spec: graph has {n} nodes; MOVE paths allow at most {}",
+				VisitSet::CAP
+			));
 		}
-		if usize::from(crown) >= n {
-			return Err(format!("board spec: crown node {crown} out of range ({n} nodes)"));
+		if edges.len() > VisitSet::CAP {
+			return Err(format!(
+				"board spec: graph has {} edges; MOVE paths allow at most {}",
+				edges.len(),
+				VisitSet::CAP
+			));
+		}
+		if usize::from(center) >= n {
+			return Err(format!("board spec: center node {center} out of range ({n} nodes)"));
 		}
 		let mut neighbors = vec![Vec::new(); n];
 		let mut arcs = Vec::new();
@@ -330,7 +432,9 @@ impl Board {
 			circle_cycles: Vec::new(),
 			spawns: Vec::new(),
 			team_spawns: [Vec::new(), Vec::new()],
-			center: crown,
+			center,
+			crowns: Vec::new(),
+			rim: Vec::new(),
 			construction_radius,
 		})
 	}
@@ -444,6 +548,8 @@ impl Board {
 			spawns,
 			team_spawns: [Vec::new(), Vec::new()],
 			center: 0,
+			crowns: Vec::new(),
+			rim: Vec::new(),
 			construction_radius,
 		}
 	}
@@ -461,11 +567,43 @@ impl Board {
 	pub fn with_center(mut self, center: NodeId) -> Result<Self, String> {
 		if usize::from(center) >= self.node_count() {
 			return Err(format!(
-				"board spec: crown node {center} out of range (board has {} nodes)",
+				"board spec: center node {center} out of range (board has {} nodes)",
 				self.node_count()
 			));
 		}
 		self.center = center;
+		Ok(self)
+	}
+
+	pub fn with_crowns(mut self, crowns: Vec<NodeId>) -> Result<Self, String> {
+		let n = self.node_count();
+		let mut seen = vec![false; n];
+		for &id in &crowns {
+			if usize::from(id) >= n {
+				return Err(format!("board spec: crown node {id} out of range ({n} nodes)"));
+			}
+			if seen[id as usize] {
+				return Err(format!("board spec: crown node {id} listed twice"));
+			}
+			seen[id as usize] = true;
+		}
+		self.crowns = crowns;
+		Ok(self)
+	}
+
+	pub fn with_rim(mut self, rim: Vec<NodeId>) -> Result<Self, String> {
+		let n = self.node_count();
+		let mut seen = vec![false; n];
+		for &id in &rim {
+			if usize::from(id) >= n {
+				return Err(format!("board spec: rim node {id} out of range ({n} nodes)"));
+			}
+			if seen[id as usize] {
+				return Err(format!("board spec: rim node {id} listed twice"));
+			}
+			seen[id as usize] = true;
+		}
+		self.rim = rim;
 		Ok(self)
 	}
 
@@ -516,6 +654,12 @@ impl Board {
 			if id == self.center {
 				role.push("center".to_string());
 			}
+			if self.is_crown(id) {
+				role.push("crown".to_string());
+			}
+			if self.is_rim(id) {
+				role.push("rim".to_string());
+			}
 			if self.is_spawn(id) {
 				role.push("open-spawn".to_string());
 			}
@@ -544,6 +688,22 @@ impl Board {
 
 	pub fn center(&self) -> NodeId {
 		self.center
+	}
+
+	pub fn crowns(&self) -> &[NodeId] {
+		&self.crowns
+	}
+
+	pub fn is_crown(&self, id: NodeId) -> bool {
+		self.crowns.contains(&id)
+	}
+
+	pub fn rim(&self) -> &[NodeId] {
+		&self.rim
+	}
+
+	pub fn is_rim(&self, id: NodeId) -> bool {
+		self.rim.contains(&id)
 	}
 
 	/// Unique neighbors of the center — the inner-ring attachments of the
@@ -1064,5 +1224,47 @@ open = [0]
 		let (min, max) = b.aabb();
 		assert!((min[0] - 0.0).abs() < 1e-9);
 		assert!((max[1] - 1.0).abs() < 1e-9);
+		assert_eq!(b.crowns(), &[2]);
+	}
+
+	#[test]
+	fn graph_geometry_accepts_more_than_64_nodes_and_edges() {
+		let mut nodes = String::new();
+		let mut edges: Vec<String> = Vec::new();
+		for i in 0..70 {
+			if i > 0 {
+				nodes.push_str(", ");
+			}
+			nodes.push_str(&format!("[{i}.0, 0.0]"));
+			if i + 1 < 70 {
+				edges.push(format!("[{i}, {}]", i + 1));
+			}
+		}
+		// A second pass of skip-edges pushes the edge count past 64.
+		for i in 0..20 {
+			edges.push(format!("[{i}, {}]", i + 20));
+		}
+		let edges = edges.join(", ");
+		let spec = BoardSpec::from_toml_str(&format!(
+			r#"
+name = "long-line"
+center = 0
+crowns = [69]
+[geometry]
+kind = "graph"
+nodes = [{nodes}]
+edges = [{edges}]
+[spawns]
+open = [0]
+"#
+		))
+		.unwrap();
+		let b = Board::from_spec(&spec).unwrap();
+		assert!(b.node_count() > 64, "{}", b.node_count());
+		assert!(b.arcs().len() > 64, "{}", b.arcs().len());
+		assert_eq!(b.center(), 0);
+		assert_eq!(b.crowns(), &[69]);
+		assert_eq!(b.neighbors(0), &[1, 20]);
+		assert!(b.neighbors(69).contains(&68));
 	}
 }

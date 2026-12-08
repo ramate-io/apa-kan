@@ -840,7 +840,7 @@ fn puzzle_toasts(
 	use crate::puzzle::{is_crown_win, is_puzzle_fail};
 	use crate::toast::ToastKind;
 	if is_crown_win(play.game.status()) {
-		toasts.push("Crown reached!", ToastKind::Win);
+		toasts.push("Crown complete!", ToastKind::Win);
 	} else if is_puzzle_fail(play.game.status()) {
 		toasts.push("No more ways to the crown.", ToastKind::Fail);
 	}
@@ -2203,6 +2203,7 @@ fn refresh_view(
 		})
 		.collect();
 
+	let palette = game.palette();
 	for arc in board.arcs() {
 		spawn_arc(
 			&mut commands,
@@ -2214,6 +2215,7 @@ fn refresh_view(
 			game.tile_at(arc.to),
 			board.center(),
 			game.rules(),
+			palette,
 		);
 	}
 
@@ -2234,7 +2236,16 @@ fn refresh_view(
 			);
 		}
 		if game.tile_at(id).is_none() {
-			spawn_empty_node(&mut commands, &mut meshes, &mut materials, layout, p, mark);
+			spawn_empty_node(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				layout,
+				p,
+				mark,
+				palette,
+				game.crown_required_color(id),
+			);
 		}
 		if add_targets.contains(&id) {
 			spawn_ring(
@@ -2650,16 +2661,17 @@ fn spawn_empty_node(
 	layout: &ViewLayout,
 	pos: Vec2,
 	mark: visual::NodeMark,
+	palette: Option<crate::game::BoardPalette>,
+	crown_color: Option<crate::game::TileColor>,
 ) {
-	let (r, color) = match mark {
-		visual::NodeMark::OpenSpawn => (layout.spawn_radius, rgb(visual::SPAWN_RGB)),
-		visual::NodeMark::TeamSpawn(team) => {
-			(layout.spawn_radius, rgb(visual::team_spawn_rgb(team)))
-		}
-		visual::NodeMark::Center => (layout.node_radius + 1.5, rgb(visual::CENTER_RGB)),
-		visual::NodeMark::Crown => (layout.node_radius + 2.0, rgb(visual::CROWN_RGB)),
-		visual::NodeMark::Plain => (layout.node_radius, rgb(visual::NODE_RGB)),
+	let r = match mark {
+		visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => layout.spawn_radius,
+		visual::NodeMark::Center => layout.node_radius + 1.5,
+		visual::NodeMark::Crown => layout.node_radius + 2.4,
+		visual::NodeMark::Rim => layout.node_radius + 1.2,
+		visual::NodeMark::Plain => layout.node_radius,
 	};
+	let color = rgb(visual::node_fill_rgb(mark, palette));
 	let e = commands
 		.spawn((
 			DynamicView,
@@ -2669,6 +2681,19 @@ fn spawn_empty_node(
 		))
 		.id();
 	camera::attach_view(commands, e);
+	if mark == visual::NodeMark::Crown {
+		if let Some(need) = crown_color {
+			let pip = commands
+				.spawn((
+					DynamicView,
+					Mesh2d(meshes.add(Circle::new(r * 0.38))),
+					MeshMaterial2d(materials.add(ColorMaterial::from(rgb(visual::tile_rgb(need))))),
+					Transform::from_translation(pos.extend(visual::Z_NODE + 0.1)),
+				))
+				.id();
+			camera::attach_view(commands, pip);
+		}
+	}
 }
 
 fn spawn_arc(
@@ -2681,6 +2706,7 @@ fn spawn_arc(
 	to: Option<Tile>,
 	center: NodeId,
 	rules: &crate::game::RuleSet,
+	palette: Option<crate::game::BoardPalette>,
 ) {
 	let samples = arc.sample(visual::ARC_SAMPLES);
 	let pts: Vec<[f64; 2]> = samples
@@ -2722,7 +2748,7 @@ fn spawn_arc(
 				materials,
 				&pts,
 				width,
-				rgb(visual::NEUTRAL_ARC_RGB),
+				rgb(visual::board_arc_rgb(palette)),
 				visual::Z_ARC,
 			);
 		}

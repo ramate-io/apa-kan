@@ -59,12 +59,21 @@ pub fn write_png_view_preview(
 	flash: Option<&CaptureFlash>,
 	characters: &[(NodeId, &RgbaImage)],
 ) -> Result<(), String> {
-	let layout = ViewLayout::from_window_with_deck(
-		width as f32,
-		height as f32,
-		game.rules().bag_size as usize,
-	);
-	let bg = visual::rgb8(visual::BG_RGB);
+	let layout = if game.rules().solo {
+		ViewLayout::from_window_fitting_board(
+			width as f32,
+			height as f32,
+			game.rules().bag_size as usize,
+			game.board(),
+		)
+	} else {
+		ViewLayout::from_window_with_deck(
+			width as f32,
+			height as f32,
+			game.rules().bag_size as usize,
+		)
+	};
+	let bg = visual::rgb8(game.palette().map(|p| p.background).unwrap_or(visual::BG_RGB));
 	let mut img = RgbaImage::from_pixel(width, height, rgba(bg[0], bg[1], bg[2], 255));
 	draw_arcs(&mut img, game, &layout);
 	draw_nodes(&mut img, game, &layout);
@@ -111,7 +120,7 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		let normal_pts = visual::offset_polyline(&pts, lanes[0].unwrap_or(0.0));
 		match paint.body {
 			ArcBody::Neutral => {
-				back.push((pts.clone(), rgb_of(visual::NEUTRAL_ARC_RGB), width));
+				back.push((pts.clone(), rgb_of(visual::board_arc_rgb(game.palette())), width));
 			}
 			ArcBody::Solid { color, thick } => {
 				let w = if thick {
@@ -457,30 +466,30 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		if game.tile_at(id).is_some() {
 			continue;
 		}
+		let fill = visual::node_fill_rgb(mark, game.palette());
 		match mark {
-			visual::NodeMark::OpenSpawn => {
-				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(visual::SPAWN_RGB))
+			visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => {
+				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(fill))
 			}
-			visual::NodeMark::TeamSpawn(team) => fill_circle(
-				img,
-				tup(p),
-				f64::from(layout.spawn_radius),
-				rgb_of(visual::team_spawn_rgb(team)),
-			),
-			visual::NodeMark::Center => fill_circle(
-				img,
-				tup(p),
-				f64::from(layout.node_radius + 1.5),
-				rgb_of(visual::CENTER_RGB),
-			),
-			visual::NodeMark::Crown => fill_circle(
-				img,
-				tup(p),
-				f64::from(layout.node_radius + 2.0),
-				rgb_of(visual::CROWN_RGB),
-			),
+			visual::NodeMark::Center => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius + 1.5), rgb_of(fill))
+			}
+			visual::NodeMark::Crown => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius + 2.4), rgb_of(fill));
+				if let Some(need) = game.crown_required_color(id) {
+					fill_circle(
+						img,
+						tup(p),
+						f64::from(layout.node_radius) * 0.38,
+						rgb_of(visual::tile_rgb(need)),
+					);
+				}
+			}
+			visual::NodeMark::Rim => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius + 1.2), rgb_of(fill))
+			}
 			visual::NodeMark::Plain => {
-				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(visual::NODE_RGB))
+				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(fill))
 			}
 		}
 	}

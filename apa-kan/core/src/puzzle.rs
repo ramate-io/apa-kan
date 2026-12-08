@@ -1,14 +1,17 @@
-//! Data-driven single-player puzzles: a themed board, a fixed hand, a crown.
+//! Data-driven single-player puzzles: a themed board, a fixed hand, a crown ring.
 
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
 use serde::Deserialize;
 
 use crate::board::{Board, BoardSpec, NodeId};
-use crate::game::{Action, EndReason, Game, GameStatus, Player, RuleSet, Tile};
+use crate::game::{
+	Action, BoardPalette, CrownSlot, EndReason, Game, GameStatus, Player, RuleSet, Tile, TileColor,
+};
 use crate::scenario::{tile_spec_from_file, FileTile, TileSpec};
 
-/// Embedded first puzzle (grove / forest theme).
+/// Embedded first puzzle (grove / tree-of-life theme).
 pub const GROVE_TOML: &str = include_str!("../puzzles/grove.toml");
 
 /// Palette + display name for a puzzle board.
@@ -26,44 +29,64 @@ pub struct PuzzleTheme {
 	pub node: [f32; 3],
 	#[serde(default = "forest_arc")]
 	pub arc: [f32; 3],
+	#[serde(default = "forest_rim")]
+	pub rim: [f32; 3],
 }
 
 fn forest_bg() -> [f32; 3] {
-	[0.06, 0.09, 0.06]
+	[0.18, 0.11, 0.04]
 }
 fn forest_spawn() -> [f32; 3] {
-	[0.55, 0.70, 0.30]
+	[0.50, 0.34, 0.14]
 }
 fn forest_crown() -> [f32; 3] {
-	[0.93, 0.78, 0.22]
+	[0.86, 0.52, 0.16]
 }
 fn forest_node() -> [f32; 3] {
-	[0.30, 0.40, 0.24]
+	[0.14, 0.50, 0.28]
 }
 fn forest_arc() -> [f32; 3] {
-	[0.36, 0.46, 0.30]
+	[0.72, 0.54, 0.20]
+}
+fn forest_rim() -> [f32; 3] {
+	[0.78, 0.42, 0.12]
 }
 
 impl Default for PuzzleTheme {
 	fn default() -> Self {
 		Self {
-			name: "forest".into(),
+			name: "tree-of-life".into(),
 			background: forest_bg(),
 			spawn: forest_spawn(),
 			crown: forest_crown(),
 			node: forest_node(),
 			arc: forest_arc(),
+			rim: forest_rim(),
 		}
 	}
 }
 
-/// A named puzzle: theme, graph board, and the dealt hand.
+impl PuzzleTheme {
+	pub fn palette(&self) -> BoardPalette {
+		BoardPalette {
+			background: self.background,
+			spawn: self.spawn,
+			crown: self.crown,
+			node: self.node,
+			arc: self.arc,
+			rim: self.rim,
+		}
+	}
+}
+
+/// A named puzzle: theme, graph board, crown ring, and the dealt hand.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PuzzleSpec {
 	pub name: String,
 	pub description: String,
 	pub theme: PuzzleTheme,
 	pub board: BoardSpec,
+	pub crowns: Vec<CrownSlot>,
 	pub hand: Vec<TileSpec>,
 }
 
@@ -77,7 +100,16 @@ struct PuzzleFile {
 	theme: Option<PuzzleTheme>,
 	board: BoardSpec,
 	#[serde(default)]
+	crowns: Vec<FileCrown>,
+	#[serde(default)]
 	hand: Vec<FileTile>,
+}
+
+#[derive(Deserialize)]
+struct FileCrown {
+	node: NodeId,
+	#[serde(default)]
+	color: Option<String>,
 }
 
 impl PuzzleSpec {
@@ -90,14 +122,16 @@ impl PuzzleSpec {
 		for (i, tile) in file.hand.iter().enumerate() {
 			hand.push(tile_spec_from_file(tile).map_err(|e| format!("puzzle hand[{i}]: {e}"))?);
 		}
-		if file.board.crown.is_none() {
-			return Err("puzzle spec: board.crown is required".into());
+		let crowns = parse_crowns(&file)?;
+		if crowns.is_empty() {
+			return Err("puzzle spec: at least one crown slot is required".into());
 		}
 		Ok(Self {
 			name: file.name.unwrap_or_else(|| file.board.name.clone()),
 			description: file.description.unwrap_or_default(),
 			theme: file.theme.unwrap_or_default(),
 			board: file.board,
+			crowns,
 			hand,
 		})
 	}
@@ -137,13 +171,37 @@ impl PuzzleSpec {
 		Game::from_puzzle(self)
 	}
 
+	pub fn crown_nodes(&self) -> Vec<NodeId> {
+		self.crowns.iter().map(|s| s.node).collect()
+	}
+
 	pub fn crown_node(&self) -> NodeId {
-		self.board.crown.unwrap_or(0)
+		self.crowns.first().map(|s| s.node).unwrap_or(0)
 	}
 }
 
+fn parse_crowns(file: &PuzzleFile) -> Result<Vec<CrownSlot>, String> {
+	if !file.crowns.is_empty() {
+		let mut out = Vec::with_capacity(file.crowns.len());
+		for (i, c) in file.crowns.iter().enumerate() {
+			let color = match c.color.as_deref() {
+				None => None,
+				Some(s) => {
+					Some(TileColor::parse(s).map_err(|e| format!("puzzle crowns[{i}]: {e}"))?)
+				}
+			};
+			out.push(CrownSlot { node: c.node, color });
+		}
+		return Ok(out);
+	}
+	if !file.board.crowns.is_empty() {
+		return Ok(file.board.crowns.iter().copied().map(CrownSlot::any).collect());
+	}
+	Ok(file.board.crown.into_iter().map(CrownSlot::any).collect())
+}
+
 impl Game {
-	/// Empty solo table: P1 holds `spec.hand`, P2 is vacant, crown is the board center.
+	/// Empty solo table: P1 holds `spec.hand`, P2 is vacant, crown is the rim ring.
 	pub fn from_puzzle(spec: &PuzzleSpec) -> Result<Self, String> {
 		let board = Arc::new(spec.build_board()?);
 		let n = spec.hand.len().max(1) as u8;
@@ -167,16 +225,18 @@ impl Game {
 			);
 		}
 		game.set_bench(Player::One, tiles);
+		game.set_crown_slots(spec.crowns.clone());
+		game.set_palette(Some(spec.theme.palette()));
 		Ok(game)
 	}
 }
 
-/// True when P1 occupies the crown node.
+/// True when every crown slot is filled by `player` (constraints included).
 pub fn crown_occupied_by(game: &Game, player: Player) -> bool {
-	game.tile_at(game.board().center()).map(|t| t.owner == player).unwrap_or(false)
+	game.crowns_complete(player)
 }
 
-/// Puzzle is won when the crown is occupied (after captures).
+/// Puzzle is won when the crown ring is complete.
 pub fn is_crown_win(status: GameStatus) -> bool {
 	matches!(status, GameStatus::Won { reason: EndReason::Crown, .. })
 }
@@ -193,106 +253,217 @@ pub fn is_puzzle_fail(status: GameStatus) -> bool {
 	)
 }
 
-/// Can any remaining P1 tile (bench ADD onto a spawn, or on-board exact-step
-/// walks) still land on the crown? Used to fail a stuck puzzle early.
+/// Can remaining P1 tiles still fill every empty crown slot?
 pub fn can_still_reach_crown(game: &Game) -> bool {
-	if crown_occupied_by(game, Player::One) {
+	if game.crowns_complete(Player::One) {
 		return true;
 	}
 	if game.status().is_over() {
 		return false;
 	}
-	let crown = game.board().center();
-	if game.legal_actions().iter().any(|a| action_lands_on_crown(*a, crown)) {
+	let empty = empty_slots(game);
+	if empty.is_empty() {
 		return true;
 	}
-	for id in 0..game.board().node_count() as NodeId {
-		let Some(tile) = game.tile_at(id) else {
-			continue;
-		};
-		if tile.owner != Player::One {
-			continue;
+	let free_tiles = free_tiles(game);
+	if free_tiles.len() < empty.len() {
+		return false;
+	}
+	for slot in &empty {
+		if let Some(need) = slot.color {
+			if !free_tiles.iter().any(|t| t.has_color(need)) {
+				return false;
+			}
 		}
-		if reachable_exact(game, id, tile.dots, crown) {
+	}
+	if game.legal_actions().iter().any(|a| action_fills_empty_crown(*a, &empty)) {
+		return true;
+	}
+	for (node, tile) in on_board_free(game) {
+		if empty.iter().any(|s| s.node == node && s.accepts(tile)) {
+			return true;
+		}
+		if !game.destinations(node).is_empty() {
 			return true;
 		}
 	}
-	for (i, tile) in game.bench(Player::One).iter().enumerate() {
-		for spawn in game.add_target_nodes_for(i) {
-			if spawn == crown || reachable_exact(game, spawn, tile.dots, crown) {
-				return true;
-			}
-		}
+	if !game.legal_adds().is_empty() {
+		return true;
 	}
 	false
 }
 
-fn action_lands_on_crown(action: Action, crown: NodeId) -> bool {
-	match action {
-		Action::Add { node, .. }
-		| Action::Move { to: node, .. }
-		| Action::Swap { to: node, .. } => node == crown,
-		_ => false,
-	}
+fn empty_slots(game: &Game) -> Vec<CrownSlot> {
+	game.crown_slots()
+		.iter()
+		.copied()
+		.filter(|s| !game.tile_at(s.node).is_some_and(|t| t.owner == Player::One && s.accepts(t)))
+		.collect()
 }
 
-/// Any number of exact-`dots` walks on the live board graph can land on `goal`.
-fn reachable_exact(game: &Game, start: NodeId, dots: u8, goal: NodeId) -> bool {
-	if start == goal {
-		return true;
-	}
-	let steps = dots.max(1) as usize;
-	let n = game.board().node_count();
-	let mut seen = vec![false; n];
-	let mut queue = std::collections::VecDeque::from([start]);
-	seen[start as usize] = true;
-	while let Some(node) = queue.pop_front() {
-		if node == goal {
-			return true;
-		}
-		for dest in destinations_exact(game, node, steps) {
-			if !seen[dest as usize] {
-				seen[dest as usize] = true;
-				queue.push_back(dest);
-			}
-		}
-	}
-	false
-}
-
-fn destinations_exact(game: &Game, start: NodeId, steps: usize) -> Vec<NodeId> {
-	let board = game.board();
-	let n = board.node_count();
-	let mut dist = vec![usize::MAX; n];
-	let mut q = std::collections::VecDeque::from([start]);
-	dist[start as usize] = 0;
+fn on_board_free(game: &Game) -> Vec<(NodeId, Tile)> {
+	let filling: HashSet<NodeId> = game
+		.crown_slots()
+		.iter()
+		.filter(|s| game.tile_at(s.node).is_some_and(|t| t.owner == Player::One && s.accepts(t)))
+		.map(|s| s.node)
+		.collect();
 	let mut out = Vec::new();
-	while let Some(node) = q.pop_front() {
-		let d = dist[node as usize];
-		if d == steps {
-			if node != start && game.tile_at(node).is_none() {
-				out.push(node);
-			}
+	for id in 0..game.board().node_count() as NodeId {
+		if filling.contains(&id) {
 			continue;
 		}
-		if d > steps {
-			continue;
-		}
-		for &nb in board.neighbors(node) {
-			if dist[nb as usize] != usize::MAX {
-				continue;
+		if let Some(tile) = game.tile_at(id) {
+			if tile.owner == Player::One {
+				out.push((id, tile));
 			}
-			if d + 1 < steps && game.tile_at(nb).is_some() {
-				continue;
-			}
-			if d + 1 == steps && game.tile_at(nb).is_some() {
-				continue;
-			}
-			dist[nb as usize] = d + 1;
-			q.push_back(nb);
 		}
 	}
 	out
+}
+
+fn free_tiles(game: &Game) -> Vec<Tile> {
+	let mut tiles: Vec<Tile> = game.bench(Player::One).to_vec();
+	tiles.extend(on_board_free(game).into_iter().map(|(_, t)| t));
+	tiles
+}
+
+fn action_fills_empty_crown(action: Action, empty: &[CrownSlot]) -> bool {
+	let node = match action {
+		Action::Add { node, .. }
+		| Action::Move { to: node, .. }
+		| Action::Swap { to: node, .. } => node,
+		_ => return false,
+	};
+	empty.iter().any(|s| s.node == node)
+}
+
+/// Search for a sequence of legal actions that fills every crown slot.
+/// Prefers delivering one tile all the way onto a matching empty leaf before
+/// placing the next, so the shipped Grove hand stays in a small search tree.
+pub fn solve_crown(game: &Game) -> Option<Vec<Action>> {
+	let mut g = game.clone();
+	let mut plan = Vec::new();
+	for _ in 0..24 {
+		if g.crowns_complete(Player::One) || is_crown_win(g.status()) {
+			return Some(plan);
+		}
+		if g.status().is_over() {
+			return None;
+		}
+		if let Some(seq) = deliver_any(&g) {
+			for a in seq {
+				g.apply(a).ok()?;
+				plan.push(a);
+			}
+			continue;
+		}
+		let (add, seq) = place_and_deliver(&g)?;
+		g.apply(add).ok()?;
+		plan.push(add);
+		for a in seq {
+			g.apply(a).ok()?;
+			plan.push(a);
+		}
+	}
+	if g.crowns_complete(Player::One) || is_crown_win(g.status()) {
+		Some(plan)
+	} else {
+		None
+	}
+}
+
+fn deliver_any(game: &Game) -> Option<Vec<Action>> {
+	for (from, _) in on_board_free(game) {
+		if let Some(seq) = deliver_tile(game, from) {
+			return Some(seq);
+		}
+	}
+	None
+}
+
+fn place_and_deliver(game: &Game) -> Option<(Action, Vec<Action>)> {
+	let empty = empty_slots(game);
+	let bench = game.bench(Player::One);
+	let mut order: Vec<usize> = (0..bench.len()).collect();
+	order.sort_by_key(|&i| {
+		let tile = bench[i];
+		let constrained = empty.iter().any(|s| s.color.is_some() && s.accepts(tile));
+		(!constrained, std::cmp::Reverse(tile.dots))
+	});
+	for i in order {
+		for spawn in game.add_target_nodes_for(i) {
+			let add = Action::Add { bench_index: i, node: spawn };
+			let mut g = game.clone();
+			if g.apply(add).is_err() {
+				continue;
+			}
+			if g.crowns_complete(Player::One) || is_crown_win(g.status()) {
+				return Some((add, Vec::new()));
+			}
+			if let Some(seq) = deliver_tile(&g, spawn) {
+				return Some((add, seq));
+			}
+		}
+	}
+	None
+}
+
+fn matching_goals(game: &Game, tile: Tile) -> Vec<NodeId> {
+	let empty = empty_slots(game);
+	let constrained: Vec<NodeId> = empty
+		.iter()
+		.filter(|s| s.color.is_some() && s.accepts(tile))
+		.map(|s| s.node)
+		.collect();
+	if !constrained.is_empty() {
+		return constrained;
+	}
+	empty.into_iter().filter(|s| s.accepts(tile)).map(|s| s.node).collect()
+}
+
+fn deliver_tile(game: &Game, from: NodeId) -> Option<Vec<Action>> {
+	let tile = game.tile_at(from)?;
+	let goals = matching_goals(game, tile);
+	if goals.is_empty() {
+		return None;
+	}
+	if goals.contains(&from) {
+		return None;
+	}
+	let mut q: VecDeque<(NodeId, Vec<Action>)> = VecDeque::from([(from, Vec::new())]);
+	let mut seen = HashSet::from([from]);
+	let mut steps = 0usize;
+	while let Some((pos, path)) = q.pop_front() {
+		if goals.contains(&pos) && !path.is_empty() {
+			return Some(path);
+		}
+		if path.len() > 24 {
+			continue;
+		}
+		let mut g = game.clone();
+		for a in &path {
+			if g.apply(*a).is_err() {
+				continue;
+			}
+		}
+		if g.tile_at(pos).is_none() {
+			continue;
+		}
+		for to in g.legal_destinations(pos) {
+			if !seen.insert(to) {
+				continue;
+			}
+			let mut next = path.clone();
+			next.push(Action::Move { from: pos, to });
+			q.push_back((to, next));
+		}
+		steps += 1;
+		if steps > 400 {
+			break;
+		}
+	}
+	None
 }
 
 #[cfg(test)]
@@ -303,26 +474,26 @@ mod tests {
 	use crate::game::{Action, EndReason, GameStatus, Player};
 
 	#[test]
-	fn grove_loader_builds_a_tree_with_crown_and_hand() {
+	fn grove_loader_builds_a_tree_of_life_with_a_crown_ring() {
 		let spec = PuzzleSpec::grove();
-		assert_eq!(spec.theme.name, "forest");
-		assert_eq!(spec.crown_node(), 0);
-		assert_eq!(spec.hand.len(), 6);
+		assert_eq!(spec.theme.name, "tree-of-life");
+		assert_eq!(spec.crowns.len(), 8);
+		assert!(spec.crowns.iter().any(|s| s.color == Some(TileColor::Green)));
+		assert!(spec.crowns.iter().any(|s| s.color == Some(TileColor::Orange)));
+		assert!(spec.crowns.iter().any(|s| s.color == Some(TileColor::Teal)));
+		assert_eq!(spec.hand.len(), 8);
 		let board = spec.build_board().unwrap();
-		assert_eq!(board.node_count(), 31, "31 nodes stay inside the MOVE bitset");
-		assert_eq!(board.center(), 0);
-		assert_eq!(board.spawns().len(), 7);
-		assert!(board.spawns().contains(&24));
-		assert!(board.neighbors(0).contains(&1));
-		let mut node = 24u8;
-		for expect in [18u8, 11, 5, 2, 1, 0] {
-			assert!(
-				board.neighbors(node).contains(&expect),
-				"{node} should neighbor {expect}, have {:?}",
-				board.neighbors(node)
-			);
-			node = expect;
-		}
+		assert!(board.node_count() > 64, "grove is a tree-of-life, not a 31-node binary tree");
+		assert!(board.arcs().len() > 64, "interlacing branches need >64 edges");
+		assert_eq!(board.center(), 44, "heart of the canopy");
+		assert_eq!(board.crowns().len(), 8);
+		assert_eq!(board.rim().len(), 12);
+		assert_eq!(board.spawns().len(), 6);
+		assert!(board.spawns().contains(&66));
+		// Loops: the inner flower is a cycle through the heart.
+		assert!(board.neighbors(44).len() >= 4);
+		let inner = board.neighbors(44)[0];
+		assert!(board.neighbors(inner).contains(&44));
 	}
 
 	#[test]
@@ -348,35 +519,76 @@ open = [0]
 	#[test]
 	fn load_grove_aliases() {
 		assert_eq!(PuzzleSpec::load("grove").unwrap().name, PuzzleSpec::grove().name);
-		assert_eq!(PuzzleSpec::load("grove-ascent").unwrap().hand.len(), 6);
+		assert_eq!(PuzzleSpec::load("grove-ascent").unwrap().hand.len(), 8);
 	}
 
 	#[test]
-	fn three_dot_tile_reaches_the_crown() {
-		let spec = PuzzleSpec::grove();
+	fn two_slot_crown_wins_when_both_are_filled() {
+		let spec = PuzzleSpec::from_toml_str(
+			r#"
+name = "pair"
+[board]
+name = "pair"
+crowns = [0, 2]
+[board.geometry]
+kind = "graph"
+nodes = [[0.0, 2.0], [0.0, 1.0], [2.0, 2.0], [2.0, 1.0]]
+edges = [[0, 1], [2, 3]]
+[board.spawns]
+open = [1, 3]
+[[hand]]
+colors = ["green"]
+dots = 1
+[[hand]]
+colors = ["orange"]
+dots = 1
+"#,
+		)
+		.unwrap();
 		let mut game = spec.build_game().unwrap();
-		assert!(game.rules().solo);
-		assert!(game.rules().objective.is_crown());
-		assert_eq!(game.current_player(), Player::One);
-		assert_eq!(game.bench(Player::One).len(), 6);
-		assert!(game.bench(Player::Two).is_empty());
-
-		game.apply(Action::Add { bench_index: 0, node: 24 }).unwrap();
+		assert_eq!(game.crown_progress(), (0, 2));
+		game.apply(Action::Add { bench_index: 0, node: 1 }).unwrap();
+		game.apply(Action::Move { from: 1, to: 0 }).unwrap();
+		assert_eq!(game.crown_progress(), (1, 2));
 		assert!(!game.status().is_over());
-		assert_eq!(game.current_player(), Player::One, "solo does not pass the side");
-		assert_eq!(game.tile_at(24).unwrap().dots, 3);
-
-		game.apply(Action::Move { from: 24, to: 5 }).unwrap();
-		assert_eq!(game.tile_at(5).map(|t| t.dots), Some(3));
-		assert!(!game.status().is_over());
-
-		game.apply(Action::Move { from: 5, to: 0 }).unwrap();
-		assert!(crown_occupied_by(&game, Player::One));
+		game.apply(Action::Add { bench_index: 0, node: 3 }).unwrap();
+		game.apply(Action::Move { from: 3, to: 2 }).unwrap();
+		assert_eq!(game.crown_progress(), (2, 2));
 		assert_eq!(
 			game.status(),
 			GameStatus::Won { winner: Player::One, reason: EndReason::Crown }
 		);
 		assert!(is_crown_win(game.status()));
+	}
+
+	#[test]
+	fn constrained_crown_rejects_the_wrong_color() {
+		let spec = PuzzleSpec::from_toml_str(
+			r#"
+name = "want-green"
+[[crowns]]
+node = 0
+color = "green"
+[board]
+name = "want-green"
+[board.geometry]
+kind = "graph"
+nodes = [[0.0, 1.0], [0.0, 0.0]]
+edges = [[0, 1]]
+[board.spawns]
+open = [1]
+[[hand]]
+colors = ["orange"]
+dots = 1
+"#,
+		)
+		.unwrap();
+		let mut game = spec.build_game().unwrap();
+		game.apply(Action::Add { bench_index: 0, node: 1 }).unwrap();
+		let dests = game.destinations(1);
+		assert!(!dests.contains(&0), "orange cannot land on a green crown, got {dests:?}");
+		assert!(game.apply(Action::Move { from: 1, to: 0 }).is_err());
+		assert!(is_puzzle_fail(game.status()) || !can_still_reach_crown(&game));
 	}
 
 	#[test]
@@ -431,12 +643,27 @@ dots = 2
 		)
 		.unwrap();
 		let mut game = spec.build_game().unwrap();
-		// 2 exact steps from the only spawn cannot land on the adjacent crown.
 		game.apply(Action::Add { bench_index: 0, node: 1 }).unwrap();
 		assert!(game.tile_at(1).is_some());
 		assert!(!crown_occupied_by(&game, Player::One));
 		assert!(is_puzzle_fail(game.status()), "{:?}", game.status());
 		game.fail_puzzle();
 		assert!(is_puzzle_fail(game.status()));
+	}
+
+	#[test]
+	fn shipped_grove_puzzle_is_solvable() {
+		let spec = PuzzleSpec::grove();
+		let mut game = spec.build_game().unwrap();
+		assert!(game.board().node_count() > 64);
+		let adds = game.legal_adds();
+		assert!(!adds.is_empty(), "opening ADD should be legal");
+		let plan = solve_crown(&game).expect("grove-ascent must be solvable");
+		assert!(!plan.is_empty(), "solver returned an empty plan on a fresh board");
+		for a in plan {
+			game.apply(a).expect("solver action must stay legal");
+		}
+		assert!(is_crown_win(game.status()), "{:?}", game.status());
+		assert_eq!(game.crown_progress(), (8, 8));
 	}
 }

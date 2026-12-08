@@ -725,7 +725,7 @@ pub fn usage() -> &'static str {
 	   --ratchet-cascade <on|off>                 Count non-winning control-cascade drops as ratchets when --cascade-winner-swap is on (default: on)\n\
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
-	   --objective <control|capture-score|crown>  Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. crown: land a tile on the crown node (puzzle)\n\
+	   --objective <control|capture-score|crown>  Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. crown: fill every crown leaf (puzzle)\n\
 	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|puzzle>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. puzzle = solo crown-race. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
@@ -915,7 +915,7 @@ mod tests {
 				.unwrap()
 				.hand
 				.len(),
-			6
+			8
 		);
 	}
 

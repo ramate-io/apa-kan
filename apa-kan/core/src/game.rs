@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rand::seq::SliceRandom;
 use rand::Rng;
 
-use crate::board::{Board, NodeId};
+use crate::board::{Board, NodeId, VisitSet};
 use crate::characters::CharacterId;
 pub use crate::clock::{Clock, ClockTick, TimeControl};
 
@@ -2735,8 +2735,37 @@ pub enum Objective {
 	#[default]
 	Control,
 	CaptureScore,
-	/// Land a tile on the board's crown node. Solo puzzle mode.
+	/// Fill every crown slot on the board. Solo puzzle mode.
 	Crown,
+}
+
+/// One leaf in the crown ring. `color` is an optional ring-color constraint:
+/// any ring on the occupying tile may satisfy it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CrownSlot {
+	pub node: NodeId,
+	pub color: Option<TileColor>,
+}
+
+impl CrownSlot {
+	pub fn any(node: NodeId) -> Self {
+		Self { node, color: None }
+	}
+
+	pub fn accepts(self, tile: Tile) -> bool {
+		self.color.map(|c| tile.has_color(c)).unwrap_or(true)
+	}
+}
+
+/// Puzzle-board paint palette, copied from the puzzle file's `[theme]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoardPalette {
+	pub background: [f32; 3],
+	pub spawn: [f32; 3],
+	pub crown: [f32; 3],
+	pub node: [f32; 3],
+	pub arc: [f32; 3],
+	pub rim: [f32; 3],
 }
 
 impl Objective {
@@ -3932,6 +3961,10 @@ pub struct Game {
 	/// Match clock. `None` on today's unclocked games and fixtures so
 	/// [`Self::apply`] is unchanged.
 	clock: Option<Clock>,
+	/// Crown ring + optional color constraints. Empty on H2H tables.
+	crown_slots: Vec<CrownSlot>,
+	/// Puzzle theme colors. `None` on H2H tables.
+	palette: Option<BoardPalette>,
 }
 
 impl Game {
@@ -4073,6 +4106,8 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			crown_slots: Vec::new(),
+			palette: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4163,6 +4198,8 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			crown_slots: Vec::new(),
+			palette: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4262,6 +4299,8 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			crown_slots: Vec::new(),
+			palette: None,
 		}
 	}
 
@@ -5360,6 +5399,72 @@ impl Game {
 		self.tiles[node as usize].take()
 	}
 
+	pub fn set_crown_slots(&mut self, slots: Vec<CrownSlot>) {
+		self.crown_slots = slots;
+	}
+
+	pub fn set_palette(&mut self, palette: Option<BoardPalette>) {
+		self.palette = palette;
+	}
+
+	pub fn crown_slots(&self) -> &[CrownSlot] {
+		&self.crown_slots
+	}
+
+	pub fn palette(&self) -> Option<BoardPalette> {
+		self.palette
+	}
+
+	pub fn crown_required_color(&self, node: NodeId) -> Option<TileColor> {
+		self.effective_crown_slots()
+			.into_iter()
+			.find(|s| s.node == node)
+			.and_then(|s| s.color)
+	}
+
+	pub fn is_crown_node(&self, id: NodeId) -> bool {
+		self.effective_crown_slots().into_iter().any(|s| s.node == id)
+	}
+
+	/// `(filled, total)` crown slots occupied by P1 with constraints met.
+	pub fn crown_progress(&self) -> (usize, usize) {
+		let slots = self.effective_crown_slots();
+		let total = slots.len();
+		let filled = slots.iter().filter(|s| self.slot_filled_by(**s, Player::One)).count();
+		(filled, total)
+	}
+
+	fn effective_crown_slots(&self) -> Vec<CrownSlot> {
+		if !self.crown_slots.is_empty() {
+			return self.crown_slots.clone();
+		}
+		if !self.board.crowns().is_empty() {
+			return self.board.crowns().iter().copied().map(CrownSlot::any).collect();
+		}
+		if self.rules.objective.is_crown() {
+			vec![CrownSlot::any(self.board.center())]
+		} else {
+			Vec::new()
+		}
+	}
+
+	fn slot_filled_by(&self, slot: CrownSlot, who: Player) -> bool {
+		self.tile_at(slot.node).is_some_and(|t| t.owner == who && slot.accepts(t))
+	}
+
+	pub fn crowns_complete(&self, who: Player) -> bool {
+		let slots = self.effective_crown_slots();
+		!slots.is_empty() && slots.iter().all(|s| self.slot_filled_by(*s, who))
+	}
+
+	fn tile_fits_node(&self, tile: Tile, node: NodeId) -> bool {
+		self.effective_crown_slots()
+			.into_iter()
+			.find(|s| s.node == node)
+			.map(|s| s.accepts(tile))
+			.unwrap_or(true)
+	}
+
 	pub fn set_bench(&mut self, player: Player, tiles: Vec<Tile>) {
 		for t in &tiles {
 			if t.id >= self.next_tile_id {
@@ -6023,7 +6128,11 @@ impl Game {
 		}
 		let mut acts = Vec::new();
 		for i in 0..bench.len() {
+			let tile = bench[i];
 			for &node in &dests {
+				if !self.tile_fits_node(tile, node) {
+					continue;
+				}
 				if self.add_is_banned_suicide(i, node) {
 					continue;
 				}
@@ -6415,8 +6524,8 @@ impl Game {
 		let mut stack = vec![PathState {
 			node: from,
 			remaining: steps,
-			visited_nodes: 1u32 << from,
-			visited_edges: 0,
+			visited_nodes: VisitSet::bit(from as usize),
+			visited_edges: VisitSet::EMPTY,
 		}];
 		while let Some(state) = stack.pop() {
 			if state.remaining == 0 {
@@ -6429,18 +6538,18 @@ impl Game {
 			}
 			for &next in self.board.neighbors(state.node) {
 				for edge in self.board.connecting_arc_indices(state.node, next) {
-					if forbid_edge && state.visited_edges & (1u64 << edge) != 0 {
+					if forbid_edge && state.visited_edges.contains(edge) {
 						continue;
 					}
 					if occupancy[next as usize].is_none() {
-						if forbid_node && state.visited_nodes & (1u32 << next) != 0 {
+						if forbid_node && state.visited_nodes.contains(next as usize) {
 							continue;
 						}
 						stack.push(PathState {
 							node: next,
 							remaining: state.remaining - 1,
-							visited_nodes: state.visited_nodes | (1u32 << next),
-							visited_edges: state.visited_edges | (1u64 << edge),
+							visited_nodes: state.visited_nodes | VisitSet::bit(next as usize),
+							visited_edges: state.visited_edges | VisitSet::bit(edge),
 						});
 					} else if self.rules.counted_pass_through {
 						let Some(occupant) = occupancy[next as usize] else {
@@ -6452,32 +6561,33 @@ impl Game {
 						if !self.pass_through_ok(occupant, tile) {
 							continue;
 						}
-						if forbid_node && state.visited_nodes & (1u32 << next) != 0 {
+						if forbid_node && state.visited_nodes.contains(next as usize) {
 							continue;
 						}
 						stack.push(PathState {
 							node: next,
 							remaining: state.remaining - 1,
-							visited_nodes: state.visited_nodes | (1u32 << next),
-							visited_edges: state.visited_edges | (1u64 << edge),
+							visited_nodes: state.visited_nodes | VisitSet::bit(next as usize),
+							visited_edges: state.visited_edges | VisitSet::bit(edge),
 						});
 					} else {
 						for (land, hopped_nodes, hopped_edges) in
 							self.hop_from(&occupancy, next, edge, tile, state.visited_edges)
 						{
-							if forbid_edge && state.visited_edges & hopped_edges != 0 {
+							if forbid_edge && state.visited_edges.intersects(hopped_edges) {
 								continue;
 							}
 							if forbid_node
-								&& (state.visited_nodes & hopped_nodes != 0
-									|| state.visited_nodes & (1u32 << land) != 0)
+								&& (state.visited_nodes.intersects(hopped_nodes)
+									|| state.visited_nodes.contains(land as usize))
 							{
 								continue;
 							}
 							stack.push(PathState {
 								node: land,
 								remaining: state.remaining - 1,
-								visited_nodes: state.visited_nodes | hopped_nodes | (1u32 << land),
+								visited_nodes: state.visited_nodes
+									| hopped_nodes | VisitSet::bit(land as usize),
 								visited_edges: state.visited_edges | hopped_edges,
 							});
 						}
@@ -6485,6 +6595,7 @@ impl Game {
 				}
 			}
 		}
+		found.retain(|&n| self.tile_fits_node(tile, n));
 		found.sort();
 		found
 	}
@@ -6504,15 +6615,15 @@ impl Game {
 		struct Route {
 			node: NodeId,
 			remaining: u8,
-			visited_nodes: u32,
-			visited_edges: u64,
+			visited_nodes: VisitSet,
+			visited_edges: VisitSet,
 			arcs: Vec<usize>,
 		}
 		let mut stack = vec![Route {
 			node: from,
 			remaining: steps,
-			visited_nodes: 1u32 << from,
-			visited_edges: 0,
+			visited_nodes: VisitSet::bit(from as usize),
+			visited_edges: VisitSet::EMPTY,
 			arcs: Vec::new(),
 		}];
 		while let Some(state) = stack.pop() {
@@ -6524,10 +6635,10 @@ impl Game {
 			}
 			for &next in self.board.neighbors(state.node) {
 				for edge in self.board.connecting_arc_indices(state.node, next) {
-					if forbid_edge && state.visited_edges & (1u64 << edge) != 0 {
+					if forbid_edge && state.visited_edges.contains(edge) {
 						continue;
 					}
-					let step = |land: NodeId, nodes: u32, edges: u64, extra: &[usize]| {
+					let step = |land: NodeId, nodes: VisitSet, edges: VisitSet, extra: &[usize]| {
 						let mut arcs = state.arcs.clone();
 						arcs.extend_from_slice(extra);
 						Route {
@@ -6544,30 +6655,33 @@ impl Game {
 							&& occupant.is_some_and(|o| {
 								!self.blocks_pass_through(o) && self.pass_through_ok(o, tile)
 							})) {
-						if forbid_node && state.visited_nodes & (1u32 << next) != 0 {
+						if forbid_node && state.visited_nodes.contains(next as usize) {
 							continue;
 						}
-						stack.push(step(next, 1u32 << next, 1u64 << edge, &[edge]));
+						stack.push(step(
+							next,
+							VisitSet::bit(next as usize),
+							VisitSet::bit(edge),
+							&[edge],
+						));
 					} else if !self.rules.counted_pass_through {
 						for (land, hopped_nodes, hopped_edges) in
 							self.hop_from(&occupancy, next, edge, tile, state.visited_edges)
 						{
-							if forbid_edge && state.visited_edges & hopped_edges != 0 {
+							if forbid_edge && state.visited_edges.intersects(hopped_edges) {
 								continue;
 							}
 							if forbid_node
-								&& (state.visited_nodes & hopped_nodes != 0
-									|| state.visited_nodes & (1u32 << land) != 0)
+								&& (state.visited_nodes.intersects(hopped_nodes)
+									|| state.visited_nodes.contains(land as usize))
 							{
 								continue;
 							}
 							let mut extra = vec![edge];
-							extra.extend(
-								(0..64).filter(|&b| b != edge && hopped_edges & (1u64 << b) != 0),
-							);
+							extra.extend(hopped_edges.iter().filter(|&b| b != edge));
 							stack.push(step(
 								land,
-								hopped_nodes | (1u32 << land),
+								hopped_nodes | VisitSet::bit(land as usize),
 								hopped_edges,
 								&extra,
 							));
@@ -6640,19 +6754,19 @@ impl Game {
 		first: NodeId,
 		entry_edge: usize,
 		mover: Tile,
-		already_used: u64,
-	) -> Vec<(NodeId, u32, u64)> {
+		already_used: VisitSet,
+	) -> Vec<(NodeId, VisitSet, VisitSet)> {
 		let Some(occupant) = occupancy[first as usize] else {
 			return Vec::new();
 		};
 		if !self.hop_occupant_ok(occupant, mover) {
 			return Vec::new();
 		}
-		if already_used & (1u64 << entry_edge) != 0 {
+		if already_used.contains(entry_edge) {
 			return Vec::new();
 		}
-		let mut hopped_nodes = 1u32 << first;
-		let mut occ_edges = 1u64 << entry_edge;
+		let mut hopped_nodes = VisitSet::bit(first as usize);
+		let mut occ_edges = VisitSet::bit(entry_edge);
 		let mut queue = VecDeque::from([first]);
 		while let Some(t) = queue.pop_front() {
 			for &u in self.board.neighbors(t) {
@@ -6662,36 +6776,32 @@ impl Game {
 				if !self.hop_occupant_ok(next_occ, mover) {
 					continue;
 				}
-				if hopped_nodes & (1u32 << u) != 0 {
+				if hopped_nodes.contains(u as usize) {
 					continue;
 				}
 				let used = already_used | occ_edges;
 				let Some(edge) =
-					self.board.connecting_arc_indices(t, u).find(|&e| used & (1u64 << e) == 0)
+					self.board.connecting_arc_indices(t, u).find(|&e| !used.contains(e))
 				else {
 					continue;
 				};
-				hopped_nodes |= 1u32 << u;
-				occ_edges |= 1u64 << edge;
+				hopped_nodes |= VisitSet::bit(u as usize);
+				occ_edges |= VisitSet::bit(edge);
 				queue.push_back(u);
 			}
 		}
 		let mut out = Vec::new();
-		let mut t = 0u8;
-		while t < 32 {
-			if hopped_nodes & (1u32 << t) == 0 {
-				t += 1;
-				continue;
-			}
+		for t in hopped_nodes.iter() {
+			let t = t as NodeId;
 			for &u in self.board.neighbors(t) {
 				if occupancy[u as usize].is_some() {
 					continue;
 				}
 				for edge in self.board.connecting_arc_indices(t, u) {
-					if already_used & (1u64 << edge) != 0 || occ_edges & (1u64 << edge) != 0 {
+					if already_used.contains(edge) || occ_edges.contains(edge) {
 						continue;
 					}
-					let edges = occ_edges | (1u64 << edge);
+					let edges = occ_edges | VisitSet::bit(edge);
 					if !out
 						.iter()
 						.any(|&(land, nodes, ed)| land == u && nodes == hopped_nodes && ed == edges)
@@ -6700,7 +6810,6 @@ impl Game {
 					}
 				}
 			}
-			t += 1;
 		}
 		out
 	}
@@ -7495,11 +7604,15 @@ impl Game {
 		if self.add_is_banned_suicide(bench_index, node) {
 			return Err("ADD would only lose the added tile (--no-suicide-add)".into());
 		}
-		let bench = &mut self.benches[self.current.index()];
+		let bench = &self.benches[self.current.index()];
 		if bench_index >= bench.len() {
 			return Err("bench index out of range".into());
 		}
-		let tile = bench.remove(bench_index);
+		let tile = bench[bench_index];
+		if !self.tile_fits_node(tile, node) {
+			return Err("tile does not match the crown slot".into());
+		}
+		let tile = self.benches[self.current.index()].remove(bench_index);
 		self.tiles[node as usize] = Some(tile);
 		self.spend_budget(self.current)?;
 		let i = self.current.index();
@@ -7591,7 +7704,7 @@ impl Game {
 	}
 
 	fn check_crown(&mut self, who: Player) {
-		if self.tile_at(self.board.center()).map(|t| t.owner == who).unwrap_or(false) {
+		if self.crowns_complete(who) {
 			self.status = GameStatus::Won { winner: who, reason: EndReason::Crown };
 		}
 	}
@@ -7623,8 +7736,8 @@ impl Game {
 struct PathState {
 	node: NodeId,
 	remaining: u8,
-	visited_nodes: u32,
-	visited_edges: u64,
+	visited_nodes: VisitSet,
+	visited_edges: VisitSet,
 }
 
 pub fn sample_tile(
@@ -16720,6 +16833,35 @@ mod display_route_tests {
 			}
 		}
 		assert!(checked > 50, "exercised {checked} moves");
+	}
+
+	#[test]
+	fn move_paths_on_a_board_with_more_than_64_nodes() {
+		let mut positions = Vec::with_capacity(70);
+		let mut edges = Vec::with_capacity(89);
+		for i in 0..70u8 {
+			positions.push([f64::from(i), 0.0]);
+			if i > 0 {
+				edges.push([i - 1, i]);
+			}
+		}
+		for i in 0..20u8 {
+			edges.push([i, i + 20]);
+		}
+		let board = Board::from_graph("line70", &positions, &edges, 69)
+			.unwrap()
+			.with_spawns(vec![0])
+			.with_crowns(vec![69])
+			.unwrap();
+		assert!(board.node_count() > 64);
+		assert!(board.arcs().len() > 64);
+		let mut game = Game::empty_on(Arc::new(board), RuleSet::puzzle());
+		game.place_tile(0, Tile::mono(1, Player::One, TileColor::Green, 1, 3));
+		let dests = game.destinations(0);
+		assert!(dests.contains(&3), "3-dot tile walks three steps, got {dests:?}");
+		assert!(dests.contains(&22), "0-20-21-22 is a 3-step skip, got {dests:?}");
+		let path = game.move_path(0, 3).expect("route 0→3");
+		assert_eq!(path.len(), 3);
 	}
 
 	#[test]
