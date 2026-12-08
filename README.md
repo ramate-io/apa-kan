@@ -37,6 +37,8 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **Capture-score experiment** (`--ruleset capture-b`). One switch turns on the capture-score game: you score 1 per opponent piece captured, first to 5 wins, and control, cascade and ratchet wins are off. It also turns on unlimited spawn, the 1-1-1-1 opening, a graveyard with RECOVER, mark routing B, no-immediate-return and repetition-ends. Rules and results are in `apa-kan/game/benchmark_results/capture_score/RULES.md`. The building blocks stay available as separate flags for comparisons: `--objective capture-score`, `--score-target`, `--unlimited-spawn`, `--graveyard`, `--mark-capture-routing off|b`, `--no-immediate-return` and `--repetition-ends`.
 
+**Outer-ring control** (`--ruleset control-ring58`). Capture-e movement (captures, graveyard, suicide-add ban, team spawn, L1/L3, …) with the live control-point win, except the control set is the eight outer-ring tips and you win by occupying 5 of 8. Holding is the same occupancy rule as live control (not a special claim action). `--ruleset control-capture` is the baseline: the same movement package with the original 5-of-9 center+inner set. `--control-set` / `--control-n` stay as flags. Rules and results: `apa-kan/game/benchmark_results/control_ring58/RULES.md`.
+
 ## Locked defaults
 
 Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
@@ -85,7 +87,9 @@ Usage: apa-kan [OPTIONS]
   --ratchet-cascade <on|off>                 Cascade drops count as ratchets (default: on)
   --opening-double <on|off> / --opening <2-2-1-1|1-1-1-1>
   --objective <control|capture-score>        Win condition (default: control)
-  --ruleset <control|capture-b>              One-switch preset; later flags override (default: control)
+  --ruleset <control|control-capture|control-ring58|capture-b>
+                                             One-switch preset; later flags override (default: control)
+  --control-set <center-inner|outer-ring>    Control-point nodes (default: center-inner)
   --score-target <n> / --unlimited-spawn / --graveyard / --mark-capture-routing <off|b>
   --no-immediate-return / --repetition-ends
   --cascade-turn-gain <on|off>               Extra-turn on cascade drop when the ratchet is off (default: on)

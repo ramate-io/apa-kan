@@ -675,6 +675,13 @@ struct SeatStats {
 	root_stability_sum: f64,
 	root_legal_sum: f64,
 	root_spread_n: u32,
+	p1_center_sit: u32,
+	p2_center_sit: u32,
+	p1_inner_sit: u32,
+	p2_inner_sit: u32,
+	sit_samples: u32,
+	max_quiet_sum: u32,
+	max_quiet_max: u32,
 }
 
 fn pairings(bots: &[Actor]) -> Vec<(Actor, Actor)> {
@@ -921,7 +928,7 @@ fn run(cfg: BenchConfig) {
 		));
 	}
 	lines.push(format!(
-		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
+		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_set={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
 		on_off(rules.no_moves_loses),
 		on_off(rules.center_hold_win),
 		rules.center_hold_n,
@@ -933,6 +940,7 @@ fn run(cfg: BenchConfig) {
 		on_off(rules.petal_majority_win),
 		rules.petal_majority_n,
 		on_off(rules.control_win),
+		rules.control_set.name(),
 		rules.control_n,
 		rules.control_hold_turns,
 		rules.endgame_rule.name(),
@@ -1207,6 +1215,13 @@ fn run(cfg: BenchConfig) {
 	let mut root_stability_sum = 0.0f64;
 	let mut root_legal_sum = 0.0f64;
 	let mut root_spread_n = 0u32;
+	let mut p1_center_sit = 0u32;
+	let mut p2_center_sit = 0u32;
+	let mut p1_inner_sit = 0u32;
+	let mut p2_inner_sit = 0u32;
+	let mut sit_samples = 0u32;
+	let mut max_quiet_sum = 0u32;
+	let mut max_quiet_max = 0u32;
 	for (_, stats, line) in &pairing_results {
 		println!("{line}");
 		lines.push(line.clone());
@@ -1289,6 +1304,13 @@ fn run(cfg: BenchConfig) {
 		root_stability_sum += stats.root_stability_sum;
 		root_legal_sum += stats.root_legal_sum;
 		root_spread_n += stats.root_spread_n;
+		p1_center_sit += stats.p1_center_sit;
+		p2_center_sit += stats.p2_center_sit;
+		p1_inner_sit += stats.p1_inner_sit;
+		p2_inner_sit += stats.p2_inner_sit;
+		sit_samples += stats.sit_samples;
+		max_quiet_sum += stats.max_quiet_sum;
+		max_quiet_max = max_quiet_max.max(stats.max_quiet_max);
 		stall_games += cfg.games;
 		stall_rep2 += stats.games_repeat_ge2;
 		stall_rep3 += stats.games_repeat_ge3;
@@ -1603,6 +1625,19 @@ fn run(cfg: BenchConfig) {
 	);
 	lines.push(
 		"# Occupancy hash ignores benches. Repeats are evidence of looping; the rules do not forbid them.".into(),
+	);
+
+	push_center_sitting(
+		&mut lines,
+		&deck_rows,
+		p1_center_sit,
+		p2_center_sit,
+		p1_inner_sit,
+		p2_inner_sit,
+		sit_samples,
+		max_quiet_sum,
+		max_quiet_max,
+		stall_games,
 	);
 
 	push_observed_rings(&mut lines, &deck_rows);
@@ -1924,6 +1959,13 @@ fn summarize_pairing(
 		stats.extra_used_move += result.extra_used_move;
 		stats.extra_used_add += result.extra_used_add;
 		stats.extra_used_claim += result.extra_used_claim;
+		stats.p1_center_sit += result.p1_center_sit;
+		stats.p2_center_sit += result.p2_center_sit;
+		stats.p1_inner_sit += result.p1_inner_sit;
+		stats.p2_inner_sit += result.p2_inner_sit;
+		stats.sit_samples += result.sit_samples;
+		stats.max_quiet_sum += result.max_quiet;
+		stats.max_quiet_max = stats.max_quiet_max.max(result.max_quiet);
 		stats.score_p1 += u32::from(result.p1_score);
 		stats.score_p2 += u32::from(result.p2_score);
 		stats.score_margin_abs += u32::from(result.p1_score.abs_diff(result.p2_score));
@@ -2368,6 +2410,12 @@ struct PlayResult {
 	extra_used_move: u32,
 	extra_used_add: u32,
 	extra_used_claim: u32,
+	p1_center_sit: u32,
+	p2_center_sit: u32,
+	p1_inner_sit: u32,
+	p2_inner_sit: u32,
+	sit_samples: u32,
+	max_quiet: u32,
 	record: Option<GameRecord>,
 	log: Option<GameLog>,
 	deck: DeckRow,
@@ -2396,6 +2444,10 @@ struct DeckRow {
 	braid_satisfied_snaps: u64,
 	outcome: i8,
 	turns: u32,
+	p1_center_share: f64,
+	p2_center_share: f64,
+	p1_inner_share: f64,
+	p2_inner_share: f64,
 }
 
 fn play_game(
@@ -2505,6 +2557,14 @@ fn play_game(
 	let p1_open_dots = game.bench(Player::One).iter().filter(|t| t.capture.is_dot()).count() as u32;
 	let p1_open_n = game.bench(Player::One).len() as u32;
 	let center = game.board().center();
+	let inner: Vec<_> = game.board().inner_ring().to_vec();
+	let mut p1_center_sit = 0u32;
+	let mut p2_center_sit = 0u32;
+	let mut p1_inner_sit = 0u32;
+	let mut p2_inner_sit = 0u32;
+	let mut sit_samples = 0u32;
+	let mut quiet = 0u32;
+	let mut max_quiet = 0u32;
 	let mut guard = 0u32;
 	let mut add_rings = [0u32; 4];
 	let mut move_rings = [0u32; 4];
@@ -2527,6 +2587,24 @@ fn play_game(
 
 		board_positions += 1;
 		snapshots += 1;
+		sit_samples += 1;
+		match game.tile_at(center).map(|t| t.owner) {
+			Some(Player::One) => p1_center_sit += 1,
+			Some(Player::Two) => p2_center_sit += 1,
+			None => {}
+		}
+		if inner
+			.iter()
+			.any(|&n| game.tile_at(n).map(|t| t.owner == Player::One).unwrap_or(false))
+		{
+			p1_inner_sit += 1;
+		}
+		if inner
+			.iter()
+			.any(|&n| game.tile_at(n).map(|t| t.owner == Player::Two).unwrap_or(false))
+		{
+			p2_inner_sit += 1;
+		}
 		token_sum += game.budget_token_count(Player::One) as u64
 			+ game.budget_token_count(Player::Two) as u64;
 		bench_len_sum +=
@@ -2647,6 +2725,13 @@ fn play_game(
 					outcome.removals.iter().filter(|r| r.spawn_two_ring_single_bead).count() as u32;
 				crescent_saves += u32::from(outcome.emblem.crescent_saves);
 				zs_bonuses += u32::from(outcome.emblem.zs_bonuses);
+				let noisy = !outcome.removals.is_empty() || matches!(action, Action::Claim { .. });
+				if noisy {
+					quiet = 0;
+				} else {
+					quiet += 1;
+					max_quiet = max_quiet.max(quiet);
+				}
 				if matches!(action, Action::Claim { .. }) {
 					claims += 1;
 					claim_own +=
@@ -2820,6 +2905,12 @@ fn play_game(
 		extra_used_move,
 		extra_used_add,
 		extra_used_claim,
+		p1_center_sit,
+		p2_center_sit,
+		p1_inner_sit,
+		p2_inner_sit,
+		sit_samples,
+		max_quiet,
 		record,
 		log: game_log,
 		deck: DeckRow {
@@ -2844,6 +2935,26 @@ fn play_game(
 			braid_satisfied_snaps,
 			outcome,
 			turns: game.turn_count(),
+			p1_center_share: if sit_samples == 0 {
+				0.0
+			} else {
+				f64::from(p1_center_sit) / f64::from(sit_samples)
+			},
+			p2_center_share: if sit_samples == 0 {
+				0.0
+			} else {
+				f64::from(p2_center_sit) / f64::from(sit_samples)
+			},
+			p1_inner_share: if sit_samples == 0 {
+				0.0
+			} else {
+				f64::from(p1_inner_sit) / f64::from(sit_samples)
+			},
+			p2_inner_share: if sit_samples == 0 {
+				0.0
+			} else {
+				f64::from(p2_inner_sit) / f64::from(sit_samples)
+			},
 		},
 	}
 }
@@ -3126,6 +3237,101 @@ fn push_play_composition(lines: &mut Vec<String>, rows: &[DeckRow]) {
 		));
 	} else {
 		lines.push("# braid_edges  occupied_with_braid=0 satisfied=0".into());
+	}
+}
+
+fn push_center_sitting(
+	lines: &mut Vec<String>,
+	rows: &[DeckRow],
+	p1_center_sit: u32,
+	p2_center_sit: u32,
+	p1_inner_sit: u32,
+	p2_inner_sit: u32,
+	sit_samples: u32,
+	max_quiet_sum: u32,
+	max_quiet_max: u32,
+	games: u32,
+) {
+	lines.push(String::new());
+	lines.push(
+		"# center_sitting  share of snapshots with a tile on center / any inner-ring node".into(),
+	);
+	let samples = sit_samples.max(1);
+	let n = games.max(1);
+	let p1c = f64::from(p1_center_sit) / f64::from(samples);
+	let p2c = f64::from(p2_center_sit) / f64::from(samples);
+	let p1i = f64::from(p1_inner_sit) / f64::from(samples);
+	let p2i = f64::from(p2_inner_sit) / f64::from(samples);
+	let avg_quiet = f64::from(max_quiet_sum) / f64::from(n);
+	lines.push(format!(
+		"# center_occ  P1={p1c:.3} P2={p2c:.3}  inner_occ  P1={p1i:.3} P2={p2i:.3}  snapshots={sit_samples}"
+	));
+	lines.push(format!(
+		"# quiet_stretch  mean_max={avg_quiet:.1} max={max_quiet_max}  (plies with no capture/claim)"
+	));
+	println!(
+		"# center_occ  P1={p1c:.3} P2={p2c:.3}  inner_occ  P1={p1i:.3} P2={p2i:.3}  snapshots={sit_samples}"
+	);
+	println!(
+		"# quiet_stretch  mean_max={avg_quiet:.1} max={max_quiet_max}  (plies with no capture/claim)"
+	);
+	if rows.is_empty() {
+		return;
+	}
+	let outcome: Vec<f64> = rows.iter().map(|r| f64::from(r.outcome)).collect();
+	let d_center: Vec<f64> = rows.iter().map(|r| r.p1_center_share - r.p2_center_share).collect();
+	let d_inner: Vec<f64> = rows.iter().map(|r| r.p1_inner_share - r.p2_inner_share).collect();
+	let p1_c: Vec<f64> = rows.iter().map(|r| r.p1_center_share).collect();
+	let p1_i: Vec<f64> = rows.iter().map(|r| r.p1_inner_share).collect();
+	lines.push(format!(
+		"# pearson(P1_minus_P2_center_share, outcome)={}  pearson(P1_minus_P2_inner_share, outcome)={}",
+		fmt_r(pearson(&d_center, &outcome)),
+		fmt_r(pearson(&d_inner, &outcome))
+	));
+	lines.push(format!(
+		"# pearson(P1_center_share, outcome)={}  pearson(P1_inner_share, outcome)={}",
+		fmt_r(pearson(&p1_c, &outcome)),
+		fmt_r(pearson(&p1_i, &outcome))
+	));
+	let mut win_c = 0.0;
+	let mut lose_c = 0.0;
+	let mut win_i = 0.0;
+	let mut lose_i = 0.0;
+	let mut decided = 0.0;
+	for r in rows {
+		if r.outcome == 0 {
+			continue;
+		}
+		decided += 1.0;
+		if r.outcome > 0 {
+			win_c += r.p1_center_share;
+			lose_c += r.p2_center_share;
+			win_i += r.p1_inner_share;
+			lose_i += r.p2_inner_share;
+		} else {
+			win_c += r.p2_center_share;
+			lose_c += r.p1_center_share;
+			win_i += r.p2_inner_share;
+			lose_i += r.p1_inner_share;
+		}
+	}
+	if decided > 0.0 {
+		lines.push(format!(
+			"# winner_vs_loser_occ  center={:.3}/{:.3}  inner={:.3}/{:.3}  decided={}",
+			win_c / decided,
+			lose_c / decided,
+			win_i / decided,
+			lose_i / decided,
+			decided as u32
+		));
+		println!(
+			"# winner_vs_loser_occ  center={:.3}/{:.3}  inner={:.3}/{:.3}  decided={}",
+			win_c / decided,
+			lose_c / decided,
+			win_i / decided,
+			lose_i / decided,
+			decided as u32
+		);
 	}
 }
 

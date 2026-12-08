@@ -10,9 +10,9 @@ use crate::ai::{Actor, SearchConfig};
 use crate::clock::TimeControl;
 use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, DECK_SIZE_MAX};
 use crate::game::{
-	color_drift_diagonal, BlockerBlocks, CaptureMode, EmblemWeights, EndgameRule, HopWeightCmp,
-	Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet, SamePieceTwice,
-	SwapMode, ZagMismatchCount, BAG_SIZE,
+	color_drift_diagonal, BlockerBlocks, CaptureMode, ControlSet, EmblemWeights, EndgameRule,
+	HopWeightCmp, Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet,
+	SamePieceTwice, SwapMode, ZagMismatchCount, BAG_SIZE,
 };
 use crate::scenario::Scenario;
 
@@ -381,6 +381,9 @@ where
 		"--control-win" => {
 			rules.control_win = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
+		"--control-set" => {
+			rules.control_set = ControlSet::parse(&require_value(arg, it.next())?)?;
+		}
 		"--control-n" => {
 			let n = parse_u64(arg, &require_value(arg, it.next())?)?;
 			if n == 0 || n > 9 {
@@ -668,7 +671,8 @@ pub fn usage() -> &'static str {
 	   --counted-pass-through <on|off>            Pass through occupied tiles at 1/step (default: on)\n\
 	   --graph-hops <on|off>                      Restore graph hops (alias: counted-pass-through off)\n\
 	   --pass-through-ring-cmp <ge|gt>            Pass-through ring gate (default: ge)\n\
-	   --control-win <on|off>                     Center+inner-ring control win (default: on)\n\
+	   --control-win <on|off>                     Occupancy control win (default: on)\n\
+	   --control-set <center-inner|outer-ring>    Control-point nodes (default: center-inner = center+8 inner; outer-ring = 8 outer tips)\n\
 	   --control-n <1..9>                         Control-set occupancy cap (default: 5)\n\
 	   --endgame-rule <control-cascade|low-value>  One-way ratchet 5→2 with max material, then low-value at ≤1 (default: control-cascade)\n\
 	   --cascade-turn-gain <on|off>               Extra turn for the material leader on a non-winning cascade drop when the ratchet reward is off (default: on)\n\
@@ -677,7 +681,7 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. Later flags override (default: control)\n\
+	   --ruleset <control|control-capture|control-ring58|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. control-capture = capture-e movement + live 5-of-9 center+inner control. control-ring58 = capture-e movement + 5-of-8 outer-ring control. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -1108,6 +1112,23 @@ mod tests {
 		let tweak =
 			GameConfig::parse(["--ruleset", "capture-d", "--mark-capture-routing", "e"]).unwrap();
 		assert_eq!(tweak.rules, crate::game::RuleSet::capture_e(), "later flag overrides routing");
+	}
+
+	#[test]
+	fn ruleset_control_ring58_and_control_capture_parse() {
+		let ring = GameConfig::parse(["--ruleset", "control-ring58"]).unwrap();
+		assert_eq!(ring.rules, crate::game::RuleSet::control_ring58());
+		assert_eq!(ring.rules.control_set, crate::game::ControlSet::OuterRing);
+		assert_eq!(ring.rules.objective, crate::game::Objective::Control);
+		let base = GameConfig::parse(["--ruleset", "control-capture"]).unwrap();
+		assert_eq!(base.rules, crate::game::RuleSet::control_capture());
+		assert_eq!(base.rules.control_set, crate::game::ControlSet::CenterInner);
+		let flag =
+			GameConfig::parse(["--ruleset", "control-capture", "--control-set", "outer-ring"])
+				.unwrap();
+		assert_eq!(flag.rules.control_set, crate::game::ControlSet::OuterRing);
+		assert_eq!(flag.rules, crate::game::RuleSet::control_ring58());
+		assert!(GameConfig::parse(["--control-set", "middle"]).is_err());
 	}
 
 	#[test]

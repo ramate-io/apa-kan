@@ -1807,8 +1807,9 @@ pub enum EndReason {
 	CenterHold,
 	/// Held a majority of inner-ring (petal) nodes for N consecutive own turns.
 	PetalMajority,
-	/// Occupied at least the control target of the 9-node control set
-	/// (center + inner ring). Under [`EndgameRule::LowValue`] that is the
+	/// Occupied at least the control target of the configured control set
+	/// ([`RuleSet::control_set`]: center+inner by default, or the outer ring).
+	/// Under [`EndgameRule::LowValue`] that is the
 	/// fixed `control_n` (default 5) held for `control_hold_turns` own turns.
 	/// Under [`EndgameRule::ControlCascade`] it is the one-way ratcheted
 	/// checkpoint (5→4→3→2): either an immediate unique-holder win when the
@@ -2758,6 +2759,45 @@ impl Objective {
 	}
 }
 
+/// Which nodes count as the control set for [`RuleSet::control_win`].
+/// Occupancy holding is unchanged: occupy at least [`RuleSet::control_n`] of
+/// the set for [`RuleSet::control_hold_turns`] consecutive own turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ControlSet {
+	/// Center + 8 inner-ring nodes (9). The live control-point set.
+	#[default]
+	CenterInner,
+	/// The 8 outer-ring tips. `--ruleset control-ring58` uses this with k=5.
+	OuterRing,
+}
+
+impl ControlSet {
+	pub fn parse(s: &str) -> Result<Self, String> {
+		match s.to_ascii_lowercase().as_str() {
+			"center-inner" | "center_inner" | "inner" | "default" => Ok(Self::CenterInner),
+			"outer-ring" | "outer_ring" | "outer" | "ring" => Ok(Self::OuterRing),
+			other => {
+				Err(format!("unknown --control-set '{other}' (expected center-inner|outer-ring)"))
+			}
+		}
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::CenterInner => "center-inner",
+			Self::OuterRing => "outer-ring",
+		}
+	}
+
+	pub fn includes_center(self) -> bool {
+		matches!(self, Self::CenterInner)
+	}
+
+	pub fn includes_inner(self) -> bool {
+		matches!(self, Self::CenterInner)
+	}
+}
+
 /// Liam's mark-based capture routing (`--mark-capture-routing b`). The mark
 /// of the tile that made the capturing move (the MOVEd / ADDed /
 /// SWAP-initiator / CONVERTed tile; CLAIM has no acting tile and counts as
@@ -3076,12 +3116,16 @@ pub struct RuleSet {
 	pub petal_majority_win: bool,
 	/// Consecutive own turns holding a petal majority required to win. Default 1.
 	pub petal_majority_n: u8,
-	/// Win by occupying at least [`Self::control_n`] nodes of the control set
-	/// (center + 8 inner-ring = 9) for [`Self::control_hold_turns`] consecutive
+	/// Win by occupying at least [`Self::control_n`] nodes of
+	/// [`Self::control_set`] for [`Self::control_hold_turns`] consecutive
 	/// own turns. Default true (k = 5, t = 1). Intended as a center-hold
 	/// replacement so grabbing the center alone is not a rush to victory.
 	pub control_win: bool,
-	/// Control-set occupancy needed to start the hold. Default 5 of 9.
+	/// Which nodes form the control set. Default [`ControlSet::CenterInner`]
+	/// (center + 8 inner-ring = 9). [`ControlSet::OuterRing`] is the 8 outer
+	/// tips (`--ruleset control-ring58`).
+	pub control_set: ControlSet,
+	/// Control-set occupancy needed to start the hold. Default 5.
 	pub control_n: u8,
 	/// Consecutive own turns holding `control_n` control-set nodes. Default 1.
 	pub control_hold_turns: u8,
@@ -3418,6 +3462,12 @@ pub enum RulesetPreset {
 	CaptureF1,
 	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F2`].
 	CaptureF2,
+	/// Original 5-of-9 center+inner control with capture-e movement
+	/// (captures, graveyard, suicide-add ban, team spawn, L1/L3, …).
+	ControlCapture,
+	/// Capture-e movement plus 5-of-8 outer-ring control
+	/// (`--control-set outer-ring --control-n 5`).
+	ControlRing58,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3441,8 +3491,12 @@ impl RulesetPreset {
 			"capture-e" | "capture_e" | "capture" | "capture-score" => Ok(Self::CaptureE),
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
+			"control-capture" | "control_capture" => Ok(Self::ControlCapture),
+			"control-ring58" | "control_ring58" | "control-ring-58" | "ring58" => {
+				Ok(Self::ControlRing58)
+			}
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2)"
+				"unknown --ruleset '{other}' (expected control|control-capture|control-ring58|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2)"
 			)),
 		}
 	}
@@ -3456,25 +3510,54 @@ impl RulesetPreset {
 			Self::CaptureE => "capture-e",
 			Self::CaptureF1 => "capture-f1",
 			Self::CaptureF2 => "capture-f2",
+			Self::ControlCapture => "control-capture",
+			Self::ControlRing58 => "control-ring58",
 		}
 	}
 
-	/// Any capture-score preset (not live control).
+	/// Capture-score presets (not live control, not the control+capture hybrids).
 	pub fn is_capture(self) -> bool {
-		!matches!(self, Self::Control)
+		matches!(
+			self,
+			Self::CaptureB
+				| Self::CaptureC
+				| Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+		)
+	}
+
+	/// Capture-e movement package, including the control-objective hybrids.
+	pub fn has_capture_movement(self) -> bool {
+		self.is_capture() || matches!(self, Self::ControlCapture | Self::ControlRing58)
 	}
 
 	/// Capture-c bundle (team spawn, L1/L3, cap 17, flip, no-suicide-add).
 	pub fn has_capture_c_bundle(self) -> bool {
 		matches!(
 			self,
-			Self::CaptureC | Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2
+			Self::CaptureC
+				| Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::ControlCapture
+				| Self::ControlRing58
 		)
 	}
 
 	/// Capture-d bundle (strict suicide ADD + 2-ply no-return) on top of C.
 	pub fn has_capture_d_bundle(self) -> bool {
-		matches!(self, Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2)
+		matches!(
+			self,
+			Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::ControlCapture
+				| Self::ControlRing58
+		)
 	}
 
 	pub fn mark_capture_routing(self) -> MarkCaptureRouting {
@@ -3482,7 +3565,7 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE => MarkCaptureRouting::E,
+			Self::CaptureE | Self::ControlCapture | Self::ControlRing58 => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3494,16 +3577,21 @@ impl RuleSet {
 	pub fn apply_preset(&mut self, preset: RulesetPreset) {
 		let d = RuleSet::default();
 		let capture = preset.is_capture();
+		let movement = preset.has_capture_movement();
 		let c = preset.has_capture_c_bundle();
 		let dd = preset.has_capture_d_bundle();
 		self.objective = if capture { Objective::CaptureScore } else { d.objective };
 		self.score_target = if capture { CAPTURE_B_SCORE_TARGET } else { d.score_target };
-		self.unlimited_spawn = capture;
-		self.opening_double = if capture { false } else { d.opening_double };
-		self.graveyard = capture;
+		self.unlimited_spawn = movement;
+		self.opening_double = if movement { false } else { d.opening_double };
+		self.graveyard = movement;
 		self.mark_capture_routing = preset.mark_capture_routing();
-		self.no_immediate_return = capture;
-		self.repetition_ends = capture;
+		self.no_immediate_return = movement;
+		self.repetition_ends = movement;
+		self.control_set = match preset {
+			RulesetPreset::ControlRing58 => ControlSet::OuterRing,
+			_ => ControlSet::CenterInner,
+		};
 		self.self_capture_penalty = SelfCapturePenalty::Off;
 		// Capture-C bundle; the other presets reset it so presets compose.
 		self.team_spawn = c;
@@ -3568,6 +3656,20 @@ impl RuleSet {
 		r.apply_preset(RulesetPreset::CaptureB);
 		r
 	}
+
+	/// Original 5-of-9 center+inner control with capture-e movement.
+	pub fn control_capture() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::ControlCapture);
+		r
+	}
+
+	/// Capture-e movement plus 5-of-8 outer-ring control.
+	pub fn control_ring58() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::ControlRing58);
+		r
+	}
 }
 
 impl Default for RuleSet {
@@ -3603,6 +3705,7 @@ impl Default for RuleSet {
 			petal_majority_win: false,
 			petal_majority_n: 1,
 			control_win: true,
+			control_set: ControlSet::CenterInner,
 			control_n: 5,
 			control_hold_turns: 1,
 			endgame_rule: EndgameRule::ControlCascade,
@@ -4403,9 +4506,17 @@ impl Game {
 	}
 
 	/// Consecutive own turns `player` has ended occupying `control_n` of the
-	/// control set (center + inner ring).
+	/// configured control set.
 	pub fn control_hold(&self, player: Player) -> u8 {
 		self.control_hold[player.index()]
+	}
+
+	/// True if `node` is in the configured control set.
+	pub fn is_control_node(&self, node: NodeId) -> bool {
+		match self.rules.control_set {
+			ControlSet::CenterInner => node == self.board.center() || self.board.is_inner(node),
+			ControlSet::OuterRing => self.board.is_outer(node),
+		}
 	}
 
 	/// Opponent pieces `player` has captured under [`Objective::CaptureScore`].
@@ -4493,22 +4604,38 @@ impl Game {
 		};
 	}
 
-	/// How many of the 9 control-set nodes (center + 8 inner-ring) `player`
-	/// occupies.
+	/// How many of the configured control-set nodes `player` occupies.
 	pub fn control_count(&self, player: Player) -> u8 {
-		let mut n = self.petal_count(player);
-		let center = self.board.center();
-		if self.tile_at(center).map(|t| t.owner == player).unwrap_or(false) {
-			n = n.saturating_add(1);
+		match self.rules.control_set {
+			ControlSet::CenterInner => {
+				let mut n = self.petal_count(player);
+				let center = self.board.center();
+				if self.tile_at(center).map(|t| t.owner == player).unwrap_or(false) {
+					n = n.saturating_add(1);
+				}
+				n
+			}
+			ControlSet::OuterRing => self
+				.board
+				.outer_ring()
+				.iter()
+				.filter(|&&id| self.tile_at(id).map(|t| t.owner == player).unwrap_or(false))
+				.count() as u8,
 		}
-		n
 	}
 
-	/// Size of the control set (center + inner ring) and the configured cap
-	/// (`control_n`). Independent of the ratcheted cascade checkpoint.
+	/// Number of nodes in the configured control set.
+	pub fn control_set_len(&self) -> u8 {
+		match self.rules.control_set {
+			ControlSet::CenterInner => 1u8 + self.board.inner_ring().len() as u8,
+			ControlSet::OuterRing => self.board.outer_ring().len() as u8,
+		}
+	}
+
+	/// Size of the control set and the configured cap (`control_n`).
+	/// Independent of the ratcheted cascade checkpoint.
 	pub fn control_cap(&self) -> u8 {
-		let set = 1u8 + self.board.inner_ring().len() as u8;
-		self.rules.control_n.max(1).min(set)
+		self.rules.control_n.max(1).min(self.control_set_len().max(1))
 	}
 
 	/// Occupancy needed to start a control hold. Under
@@ -7758,15 +7885,27 @@ mod tests {
 		occupy_control_n(game, player, 5);
 	}
 
-	/// `n` control-set nodes (center first, then inner ring), same-color so
-	/// the center is not overwhelmed by mismatch neighbors.
+	/// `n` control-set nodes (center first, then inner ring, or the outer
+	/// ring under [`ControlSet::OuterRing`]), same-color so neighbors do not
+	/// overwhelm each other.
 	fn occupy_control_n(game: &mut Game, player: Player, n: usize) {
-		assert!((1..=9).contains(&n), "control occupancy {n} out of 1..=9");
-		let center = game.board().center();
-		let inner = game.board().inner_ring().to_vec();
-		put(game, center, player, TileColor::Green, 3, 1);
-		for &node in inner.iter().take(n.saturating_sub(1)) {
-			put(game, node, player, TileColor::Green, 3, 1);
+		let set = game.control_set_len() as usize;
+		assert!((1..=set).contains(&n), "control occupancy {n} out of 1..={set}");
+		match game.rules().control_set {
+			ControlSet::OuterRing => {
+				let outer = game.board().outer_ring().to_vec();
+				for &node in outer.iter().take(n) {
+					put(game, node, player, TileColor::Green, 3, 1);
+				}
+			}
+			ControlSet::CenterInner => {
+				let center = game.board().center();
+				let inner = game.board().inner_ring().to_vec();
+				put(game, center, player, TileColor::Green, 3, 1);
+				for &node in inner.iter().take(n.saturating_sub(1)) {
+					put(game, node, player, TileColor::Green, 3, 1);
+				}
+			}
 		}
 	}
 
@@ -9016,6 +9155,70 @@ mod tests {
 			game.status(),
 			GameStatus::Won { winner: Player::One, reason: EndReason::Control }
 		);
+	}
+
+	fn outer_ring_control_rules() -> RuleSet {
+		let mut rules = RuleSet::default();
+		rules.center_hold_win = false;
+		rules.control_win = true;
+		rules.control_set = ControlSet::OuterRing;
+		rules.control_n = 5;
+		rules.control_hold_turns = 1;
+		rules.opening_double = false;
+		rules
+	}
+
+	#[test]
+	fn outer_ring_control_wins_at_five_of_eight() {
+		let mut game = Game::empty(outer_ring_control_rules());
+		assert_eq!(game.control_set_len(), 8);
+		assert_eq!(game.control_cap(), 5);
+		occupy_control_n(&mut game, Player::One, 5);
+		{
+			let t = take(&mut game, Player::One, TileColor::Green, 2, 1);
+			game.set_bench(Player::One, vec![t]);
+		}
+		stock_bench(&mut game, Player::Two, 1);
+		game.set_current(Player::One);
+		assert_eq!(game.control_count(Player::One), 5);
+		assert_eq!(game.control_count(Player::Two), 0);
+		assert!(!game.is_control_node(game.board().center()));
+		assert!(!game.is_control_node(game.board().inner_ring()[0]));
+		assert!(game.is_control_node(game.board().outer_ring()[0]));
+		let spawn = game
+			.board()
+			.spawns()
+			.iter()
+			.copied()
+			.find(|&s| game.tile_at(s).is_none())
+			.unwrap();
+		game.apply(Action::Add { bench_index: 0, node: spawn }).unwrap();
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Control }
+		);
+	}
+
+	#[test]
+	fn outer_ring_four_of_eight_is_not_a_win() {
+		let mut game = Game::empty(outer_ring_control_rules());
+		occupy_control_n(&mut game, Player::One, 4);
+		{
+			let t = take(&mut game, Player::One, TileColor::Green, 2, 1);
+			game.set_bench(Player::One, vec![t]);
+		}
+		stock_bench(&mut game, Player::Two, 1);
+		game.set_current(Player::One);
+		assert_eq!(game.control_count(Player::One), 4);
+		let spawn = game
+			.board()
+			.spawns()
+			.iter()
+			.copied()
+			.find(|&s| game.tile_at(s).is_none())
+			.unwrap();
+		game.apply(Action::Add { bench_index: 0, node: spawn }).unwrap();
+		assert_eq!(game.status(), GameStatus::InProgress);
 	}
 
 	#[test]
@@ -16559,6 +16762,45 @@ mod team_spawn_rules_tests {
 		let mut back = c;
 		back.apply_preset(RulesetPreset::CaptureB);
 		assert_eq!(back, RuleSet::capture_b(), "presets compose");
+	}
+
+	#[test]
+	fn control_ring58_is_capture_e_movement_plus_outer_five_of_eight() {
+		let r = RuleSet::control_ring58();
+		assert_eq!(RulesetPreset::parse("control-ring58"), Ok(RulesetPreset::ControlRing58));
+		assert_eq!(r.objective, Objective::Control);
+		assert!(r.control_wins_active());
+		assert_eq!(r.control_set, ControlSet::OuterRing);
+		assert_eq!(r.control_n, 5);
+		assert_eq!(r.mark_capture_routing, MarkCaptureRouting::E);
+		assert!(r.unlimited_spawn && r.graveyard && r.strict_suicide_add);
+		assert!(r.team_spawn && r.surround_flip && r.no_suicide_add);
+		assert_eq!(r.no_return_turns, 2);
+		assert!(!r.opening_double);
+		assert!(!r.is_capture_score());
+		let mut e = RuleSet::capture_e();
+		e.objective = Objective::Control;
+		e.score_target = RuleSet::default().score_target;
+		e.control_set = ControlSet::OuterRing;
+		assert_eq!(r, e, "control-ring58 = capture-e movement + control + outer-ring");
+		let mut back = r;
+		back.apply_preset(RulesetPreset::Control);
+		assert_eq!(back, RuleSet::default(), "control preset resets the hybrid");
+	}
+
+	#[test]
+	fn control_capture_is_capture_e_movement_plus_center_inner_control() {
+		let r = RuleSet::control_capture();
+		assert_eq!(RulesetPreset::parse("control-capture"), Ok(RulesetPreset::ControlCapture));
+		assert_eq!(r.objective, Objective::Control);
+		assert_eq!(r.control_set, ControlSet::CenterInner);
+		assert_eq!(r.control_n, 5);
+		assert_eq!(r.mark_capture_routing, MarkCaptureRouting::E);
+		assert!(r.control_wins_active() && !r.is_capture_score());
+		let mut e = RuleSet::capture_e();
+		e.objective = Objective::Control;
+		e.score_target = RuleSet::default().score_target;
+		assert_eq!(r, e, "control-capture = capture-e movement + live control set");
 	}
 
 	#[test]
