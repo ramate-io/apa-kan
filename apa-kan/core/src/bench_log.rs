@@ -183,6 +183,7 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Repetition => "repetition",
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
+		EndReason::Extraction => "extraction",
 	}
 }
 
@@ -201,6 +202,7 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"repetition" => Ok(EndReason::Repetition),
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
+		"extraction" => Ok(EndReason::Extraction),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -580,6 +582,8 @@ pub struct RulesLog {
 	pub spawn_exit: String,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub spawn_no_return: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extraction_win: bool,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -743,6 +747,7 @@ impl RulesLog {
 				r.spawn_exit.name().into()
 			},
 			spawn_no_return: r.spawn_no_return,
+			extraction_win: r.extraction_win,
 		}
 	}
 
@@ -861,6 +866,7 @@ impl RulesLog {
 				crate::game::SpawnExit::parse(&self.spawn_exit)?
 			},
 			spawn_no_return: self.spawn_no_return,
+			extraction_win: self.extraction_win,
 		})
 	}
 }
@@ -3125,6 +3131,7 @@ mod tests {
 			"no_return_turns",
 			"spawn_exit",
 			"spawn_no_return",
+			"extraction_win",
 		] {
 			assert!(!json.contains(k), "{k} omitted when off: {json}");
 		}
@@ -3145,6 +3152,8 @@ mod tests {
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 		r.spawn_exit = crate::game::SpawnExit::ExitOrGraveyard;
 		r.spawn_no_return = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.extraction_win = true;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 	}
 

@@ -490,6 +490,9 @@ where
 		"--spawn-no-return" => {
 			rules.spawn_no_return = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
+		"--extraction-win" => {
+			rules.extraction_win = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
 		"--self-capture-penalty" => {
 			rules.self_capture_penalty =
 				crate::game::SelfCapturePenalty::parse(&require_value(arg, it.next())?)?;
@@ -683,7 +686,7 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-v3 = capture-e + spawn-exit exit-if-possible. capture-v4 = capture-e + spawn-exit exit-or-graveyard. capture-v5 = capture-v4 + spawn-no-return. Later flags override (default: control)\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-v3 = capture-e + spawn-exit exit-if-possible. capture-v4 = capture-e + spawn-exit exit-or-graveyard. capture-v5 = capture-v4 + spawn-no-return. capture-extract = capture-v3 + extraction-win. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -703,6 +706,7 @@ pub fn usage() -> &'static str {
 	   --no-return-turns <0..255>                 A tile that left a node by MOVE/SWAP (either side, swap partner too) cannot be put back there for N turns (plies); 2 = the opponent's reply and your next turn (default: 0 = off)\n\
 	   --spawn-exit <off|exit-if-possible|exit-or-graveyard>  If you occupy your spawn zone, you must MOVE/SWAP a tile off it when that is legal (exit-if-possible = V3). exit-or-graveyard (V4) also sends the stuck tile (lowest node id) to your graveyard when no such move exists. (default: off)\n\
 	   --spawn-no-return <on|off>                 Tiles may never MOVE or SWAP onto their owner's spawn zone; ADD is still legal (V5 = exit-or-graveyard + this). (default: off)\n\
+	   --extraction-win <on|off>                  Win immediately by occupying the opponent's outer diamond tip (P1→7, P2→19). Both occupying is a draw. Capture-score still applies. (default: off)\n\
 	   --no-immediate-return <on|off>             a tile may not move straight back to the node it left on its own last move (default: off)\n\
 	   --starting-tokens <1..27>                  Opening spawn tokens (default: 7; alias --starting-bench)\n\
 	   --deck-size <1..27>                        Collection size per player (default: 27; alias --bag-size)\n\
@@ -1133,6 +1137,11 @@ mod tests {
 			.unwrap();
 		assert_eq!(flag.rules, crate::game::RuleSet::capture_v3());
 		assert!(GameConfig::parse(["--spawn-exit", "maybe"]).is_err());
+		let ex = GameConfig::parse(["--ruleset", "capture-extract"]).unwrap();
+		assert_eq!(ex.rules, crate::game::RuleSet::capture_extract());
+		assert!(ex.rules.extraction_win);
+		assert!(!ex.rules.spawn_no_return);
+		assert_eq!(ex.rules.spawn_exit, crate::game::SpawnExit::ExitIfPossible);
 	}
 
 	#[test]

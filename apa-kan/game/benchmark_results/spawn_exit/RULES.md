@@ -113,3 +113,28 @@ owner; the new owner is bound on their next turn.
 
 Bots are unchanged: exactplay search/eval, no spawn-exit tactics or
 playstyle hints.
+
+## Extraction (`--ruleset capture-extract`, `--extraction-win on`)
+
+Keeps the capture-e rules **and** spawn-exit V3 (exit-if-possible; the
+phase-1 pick: shortest games, most score finishes, fewer turn-limit
+stalls than V4/V5), and adds an immediate win: get any
+one of your tiles onto the **antipodal outer tip** — the outermost node of
+the opponent's diamond (P1 → 7, P2 → 19 on the default board). Capture-score
+still wins at the target. Both occupying after the same action is a draw.
+
+Occupy is occupy: MOVE, SWAP, or a surround-flip that grants ownership
+all count. You cannot ADD onto the opponent's diamond, so ADD never
+extracts. Sitting on your own outer tip is sitting on the opponent's
+crown-square; they can SWAP onto it and win.
+
+Eval scores this as a win-condition term only: occupying is already
+terminal (`WIN − ply`); a vacant tip with your tile on a graph neighbor
+is a one-move threat (`WIN/8`, opponent `WIN/6`), the same budget as the
+center-rush neighbor check. No pathfinding or "run to the tip" hints.
+
+Play: `cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract`
+
+Light H2H (see `RESULTS.md`): 120/150 mixed games extract (median 28.5
+plies, 0 turn-limits); the color-permuted twin is 61 extract / 63 score
+/ 26 lock (median 44).

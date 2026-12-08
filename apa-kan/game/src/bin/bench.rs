@@ -626,6 +626,7 @@ struct SeatStats {
 	double_pass: u32,
 	score: u32,
 	repetition: u32,
+	extraction: u32,
 	score_p1: u32,
 	score_p2: u32,
 	score_margin_abs: u32,
@@ -681,6 +682,8 @@ struct SeatStats {
 	center_sits: u32,
 	quiet_max: u32,
 	sum_quiet_max: u32,
+	extract_threat_sum: u32,
+	extract_threat_n: u32,
 }
 
 fn pairings(bots: &[Actor]) -> Vec<(Actor, Actor)> {
@@ -928,7 +931,7 @@ fn run(cfg: BenchConfig) {
 		));
 	}
 	lines.push(format!(
-		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
+		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} extraction_win={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
 		on_off(rules.no_moves_loses),
 		on_off(rules.center_hold_win),
 		rules.center_hold_n,
@@ -966,6 +969,7 @@ fn run(cfg: BenchConfig) {
         rules.no_return_turns,
 		rules.spawn_exit.name(),
 		on_off(rules.spawn_no_return),
+		on_off(rules.extraction_win),
 		rules.insufficient_tiles_loss.name(),
 		rules.starting_bench_size,
 		rules.bag_size,
@@ -1175,6 +1179,9 @@ fn run(cfg: BenchConfig) {
 	let mut end_pass = 0u32;
 	let mut end_score = 0u32;
 	let mut end_repetition = 0u32;
+	let mut end_extraction = 0u32;
+	let mut extract_threat_sum = 0u32;
+	let mut extract_threat_n = 0u32;
 	let mut end_turn_limit_wins = 0u32;
 	let mut score_p1_sum = 0u32;
 	let mut score_p2_sum = 0u32;
@@ -1264,6 +1271,9 @@ fn run(cfg: BenchConfig) {
 		end_pass += stats.double_pass;
 		end_score += stats.score;
 		end_repetition += stats.repetition;
+		end_extraction += stats.extraction;
+		extract_threat_sum += stats.extract_threat_sum;
+		extract_threat_n += stats.extract_threat_n;
 		end_turn_limit_wins += stats.turn_limit_wins;
 		score_p1_sum += stats.score_p1;
 		score_p2_sum += stats.score_p2;
@@ -1325,7 +1335,7 @@ fn run(cfg: BenchConfig) {
 		p1_w + p1_d + p1_l
 	));
 	lines.push(format!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition} extraction={end_extraction}"
 	));
 	lines.push(format!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1334,7 +1344,7 @@ fn run(cfg: BenchConfig) {
 		"# low_value_pairs  pair0={end_low_value_pair0} later={end_low_value_later} piece_count={end_low_value_piece_count}"
 	));
 	println!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition} extraction={end_extraction}"
 	);
 	println!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1447,6 +1457,16 @@ fn run(cfg: BenchConfig) {
 	);
 	lines.push(spawn_line.clone());
 	println!("{spawn_line}");
+	let avg_threat = if extract_threat_n == 0 {
+		0.0
+	} else {
+		f64::from(extract_threat_sum) / f64::from(extract_threat_n)
+	};
+	let extract_line = format!(
+		"# extraction  wins={end_extraction}  first_threat_games={extract_threat_n} first_threat_turn_avg={avg_threat:.1}"
+	);
+	lines.push(extract_line.clone());
+	println!("{extract_line}");
 	let mm_avg = if mm_depth_n == 0 { 0.0 } else { mm_depth_sum / f64::from(mm_depth_n) };
 	let mcts_avg = if mcts_depth_n == 0 { 0.0 } else { mcts_depth_sum / f64::from(mcts_depth_n) };
 	lines.push(format!(
@@ -1964,6 +1984,10 @@ fn summarize_pairing(
 		stats.center_sits += result.center_sits;
 		stats.quiet_max = stats.quiet_max.max(result.quiet_max);
 		stats.sum_quiet_max += result.quiet_max;
+		if let Some(t) = result.extract_threat_turn {
+			stats.extract_threat_sum += t;
+			stats.extract_threat_n += 1;
+		}
 		stats.score_p1 += u32::from(result.p1_score);
 		stats.score_p2 += u32::from(result.p2_score);
 		stats.score_margin_abs += u32::from(result.p1_score.abs_diff(result.p2_score));
@@ -2055,6 +2079,7 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::LowValue => stats.low_value += 1,
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
+		EndReason::Extraction => stats.extraction += 1,
 		EndReason::Flag | EndReason::FlagDraw => {}
 	}
 }
@@ -2413,6 +2438,7 @@ struct PlayResult {
 	spawn_evacuates: u32,
 	center_sits: u32,
 	quiet_max: u32,
+	extract_threat_turn: Option<u32>,
 	record: Option<GameRecord>,
 	log: Option<GameLog>,
 	deck: DeckRow,
@@ -2565,6 +2591,7 @@ fn play_game(
 	let mut center_sits = 0u32;
 	let mut quiet = 0u32;
 	let mut quiet_max = 0u32;
+	let mut extract_threat_turn: Option<u32> = None;
 
 	loop {
 		let vh = ai::visible_hash(&game);
@@ -2592,6 +2619,12 @@ fn play_game(
 		braid_satisfied_snaps += u64::from(satisfied);
 		if game.tile_at(center).is_some() {
 			center_sits += 1;
+		}
+		if extract_threat_turn.is_none()
+			&& game.rules().extraction_win
+			&& (game.can_reach_extraction(Player::One) || game.can_reach_extraction(Player::Two))
+		{
+			extract_threat_turn = Some(game.turn_count());
 		}
 		if game.spawn_exit_active() {
 			spawn_occupied += 1;
@@ -2898,6 +2931,7 @@ fn play_game(
 		spawn_evacuates,
 		center_sits,
 		quiet_max,
+		extract_threat_turn,
 		record,
 		log: game_log,
 		deck: DeckRow {

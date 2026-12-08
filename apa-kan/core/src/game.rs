@@ -1838,6 +1838,9 @@ pub enum EndReason {
 	/// Flag-fall draw: opponent cannot win by cheap checks (issue #50 rec).
 	/// OPEN-Q #23.
 	FlagDraw,
+	/// Occupied the antipodal outer spawn tip ([`RuleSet::extraction_win`]).
+	/// Both sides occupying after the same action is a draw.
+	Extraction,
 }
 
 /// Restriction on moving the same tile on two consecutive own turns.
@@ -3274,6 +3277,9 @@ pub struct RuleSet {
 	/// (`--spawn-no-return`). ADD onto your own zone is still legal.
 	/// Default off. V5 is [`SpawnExit::ExitOrGraveyard`] plus this flag.
 	pub spawn_no_return: bool,
+	/// Immediate win by occupying the antipodal outer spawn tip
+	/// (`--extraction-win`). Capture-score still applies. Default off.
+	pub extraction_win: bool,
 }
 
 /// Forced-exit rule for tiles sitting on your own spawn zone (the team
@@ -3483,6 +3489,9 @@ pub enum RulesetPreset {
 	CaptureV4,
 	/// [`Self::CaptureV4`] plus [`RuleSet::spawn_no_return`] (V5).
 	CaptureV5,
+	/// [`Self::CaptureV3`] plus [`RuleSet::extraction_win`]: occupy the
+	/// opponent's outer diamond tip.
+	CaptureExtract,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3513,8 +3522,9 @@ impl RulesetPreset {
 			"capture-v5" | "capture_v5" | "capture-exit-no-return" | "capture_exit_no_return" => {
 				Ok(Self::CaptureV5)
 			}
+			"capture-extract" | "capture_extract" | "extraction" => Ok(Self::CaptureExtract),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract)"
 			)),
 		}
 	}
@@ -3531,6 +3541,7 @@ impl RulesetPreset {
 			Self::CaptureV3 => "capture-v3",
 			Self::CaptureV4 => "capture-v4",
 			Self::CaptureV5 => "capture-v5",
+			Self::CaptureExtract => "capture-extract",
 		}
 	}
 
@@ -3551,6 +3562,7 @@ impl RulesetPreset {
 				| Self::CaptureV3
 				| Self::CaptureV4
 				| Self::CaptureV5
+				| Self::CaptureExtract
 		)
 	}
 
@@ -3565,6 +3577,7 @@ impl RulesetPreset {
 				| Self::CaptureV3
 				| Self::CaptureV4
 				| Self::CaptureV5
+				| Self::CaptureExtract
 		)
 	}
 
@@ -3573,9 +3586,11 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE | Self::CaptureV3 | Self::CaptureV4 | Self::CaptureV5 => {
-				MarkCaptureRouting::E
-			}
+			Self::CaptureE
+			| Self::CaptureV3
+			| Self::CaptureV4
+			| Self::CaptureV5
+			| Self::CaptureExtract => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3617,11 +3632,12 @@ impl RuleSet {
 		self.no_return_turns = if dd { CAPTURE_D_NO_RETURN_TURNS } else { 0 };
 		self.mirror_palette = false;
 		self.spawn_exit = match preset {
-			RulesetPreset::CaptureV3 => SpawnExit::ExitIfPossible,
+			RulesetPreset::CaptureV3 | RulesetPreset::CaptureExtract => SpawnExit::ExitIfPossible,
 			RulesetPreset::CaptureV4 | RulesetPreset::CaptureV5 => SpawnExit::ExitOrGraveyard,
 			_ => SpawnExit::Off,
 		};
 		self.spawn_no_return = matches!(preset, RulesetPreset::CaptureV5);
+		self.extraction_win = matches!(preset, RulesetPreset::CaptureExtract);
 	}
 
 	/// [`RuleSet::default`] with [`RulesetPreset::CaptureC`] applied.
@@ -3686,6 +3702,13 @@ impl RuleSet {
 	pub fn capture_v5() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureV5);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureExtract`] applied.
+	pub fn capture_extract() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureExtract);
 		r
 	}
 }
@@ -3765,6 +3788,7 @@ impl Default for RuleSet {
 			no_return_turns: 0,
 			spawn_exit: SpawnExit::Off,
 			spawn_no_return: false,
+			extraction_win: false,
 		}
 	}
 }
@@ -5689,6 +5713,69 @@ impl Game {
 		}
 	}
 
+	/// Outer tip of the opponent's spawn diamond: max radius, then lowest id.
+	/// P1 extracts at 7, P2 at 19 on the default board.
+	pub fn extraction_target(&self, player: Player) -> Option<NodeId> {
+		self.team_spawn_zone(player.other()).iter().copied().max_by(|&a, &b| {
+			self.board
+				.radius_of(a)
+				.partial_cmp(&self.board.radius_of(b))
+				.unwrap_or(std::cmp::Ordering::Equal)
+				.then(a.cmp(&b))
+		})
+	}
+
+	/// `player` occupies their extraction target with their own tile.
+	pub fn occupies_extraction(&self, player: Player) -> bool {
+		self.extraction_target(player)
+			.and_then(|n| self.tile_at(n))
+			.is_some_and(|t| t.owner == player)
+	}
+
+	/// Cheap one-move threat: own tile on a neighbor of a vacant extract node.
+	/// No path search (same budget as [`crate::ai::eval`] center threats).
+	pub fn can_reach_extraction(&self, player: Player) -> bool {
+		let Some(target) = self.extraction_target(player) else {
+			return false;
+		};
+		if self.tile_at(target).is_some() {
+			return false;
+		}
+		self.board
+			.neighbors(target)
+			.iter()
+			.any(|&n| self.tile_at(n).is_some_and(|t| t.owner == player))
+	}
+
+	fn check_extraction_win(&mut self) {
+		if !self.rules.extraction_win {
+			return;
+		}
+		if matches!(
+			self.status,
+			GameStatus::Won { reason: EndReason::Elimination, .. }
+				| GameStatus::Draw { reason: EndReason::Elimination }
+		) {
+			return;
+		}
+		let p1 = self.occupies_extraction(Player::One);
+		let p2 = self.occupies_extraction(Player::Two);
+		match (p1, p2) {
+			(true, true) => {
+				self.status = GameStatus::Draw { reason: EndReason::Extraction };
+			}
+			(true, false) => {
+				self.status =
+					GameStatus::Won { winner: Player::One, reason: EndReason::Extraction };
+			}
+			(false, true) => {
+				self.status =
+					GameStatus::Won { winner: Player::Two, reason: EndReason::Extraction };
+			}
+			(false, false) => {}
+		}
+	}
+
 	/// Node of the tile sent to the graveyard when V4/V5 binds and no exit
 	/// MOVE/SWAP exists: the mover's spawn-zone tile on the lowest node id.
 	pub fn spawn_evacuate_node(&self) -> Option<NodeId> {
@@ -7104,7 +7191,10 @@ impl Game {
 		}
 		let log_line = format_log(player, action, &removals, draws, self.board.as_ref());
 
-		self.check_elimination();
+		self.check_extraction_win();
+		if !self.status.is_over() {
+			self.check_elimination();
+		}
 		if !self.status.is_over() {
 			self.check_immediate_control_drop();
 		}
@@ -17107,5 +17197,53 @@ mod spawn_exit_tests {
 		let acts = game.legal_actions();
 		assert!(!acts.is_empty());
 		assert!(acts.iter().all(|a| matches!(a, Action::Add { .. })));
+	}
+}
+
+#[cfg(test)]
+mod extraction_tests {
+	use super::*;
+
+	#[test]
+	fn extract_preset_is_v3_plus_extraction_win() {
+		let mut v3 = RuleSet::capture_v3();
+		v3.extraction_win = true;
+		assert_eq!(RuleSet::capture_extract(), v3);
+		assert_eq!(Game::empty(v3).extraction_target(Player::One), Some(7));
+		assert_eq!(Game::empty(v3).extraction_target(Player::Two), Some(19));
+	}
+
+	#[test]
+	fn occupying_the_antipode_wins() {
+		let mut game = Game::empty(RuleSet::capture_extract());
+		game.adds_made = [3, 3];
+		let runner = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.place_tile(5, runner);
+		game.place_tile(1, opp);
+		game.set_current(Player::One);
+		assert!(game.can_reach_extraction(Player::One));
+		assert!(game.legal_destinations(5).contains(&7));
+		game.apply(Action::Move { from: 5, to: 7 }).unwrap();
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Extraction }
+		);
+	}
+
+	#[test]
+	fn both_tips_on_the_same_action_draw() {
+		let mut game = Game::empty(RuleSet::capture_extract());
+		game.adds_made = [3, 3];
+		let p1 = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let p2 = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		let extra = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.place_tile(7, p1);
+		game.place_tile(19, p2);
+		game.place_tile(0, extra);
+		game.set_current(Player::One);
+		let dest = game.legal_destinations(0).into_iter().next().expect("center 1-ring can step");
+		game.apply(Action::Move { from: 0, to: dest }).unwrap();
+		assert_eq!(game.status(), GameStatus::Draw { reason: EndReason::Extraction });
 	}
 }

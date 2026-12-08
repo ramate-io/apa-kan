@@ -32,7 +32,9 @@ def analyze(path: Path):
     turns, self_caps, opp_caps, recovers, evacuates = [], [], [], [], []
     action_kinds = Counter()
     for g in games:
-        st = g.get("status") or {}
+        st = g.get("end") or g.get("status") or {}
+        if isinstance(st, str):
+            st = {"status": st}
         winner = st.get("winner")
         reason = st.get("reason") or g.get("end_reason") or "?"
         if winner == 1:

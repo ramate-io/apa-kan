@@ -336,6 +336,9 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 			- 22 * at_risk;
 
 	score += race_score(game, me, opp, config);
+	if game.rules().extraction_win {
+		score += extraction_race(game, me, opp);
+	}
 	if game.rules().is_capture_score() {
 		let my_s = i32::from(game.capture_score(me));
 		let opp_s = i32::from(game.capture_score(opp));
@@ -493,6 +496,20 @@ fn race_score(game: &Game, me: Player, opp: Player, config: SearchConfig) -> i32
 		if opp_r < need {
 			s += 2_800;
 		}
+	}
+	s
+}
+
+/// Win-condition term for [`crate::game::RuleSet::extraction_win`].
+/// Occupying the tip is already a terminal; this only scores a one-move
+/// neighbor threat, matching [`can_reach_center`] (no path search).
+fn extraction_race(game: &Game, me: Player, opp: Player) -> i32 {
+	let mut s = 0i32;
+	if game.can_reach_extraction(me) {
+		s += WIN / 8;
+	}
+	if game.can_reach_extraction(opp) {
+		s -= WIN / 6;
 	}
 	s
 }
@@ -1236,5 +1253,31 @@ mod tests {
 		ctl.pad_above_low_value();
 		scr.pad_above_low_value();
 		assert!(evaluate(&ctl, Player::One, 0) > evaluate(&scr, Player::One, 0));
+	}
+
+	#[test]
+	fn extraction_win_is_near_mate() {
+		let mut game = Game::empty(RuleSet::capture_extract());
+		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::Extraction });
+		let s = evaluate(&game, Player::One, 0);
+		assert!(s > WIN / 2);
+		assert_eq!(evaluate(&game, Player::Two, 0), -s);
+	}
+
+	#[test]
+	fn extraction_one_move_threat_moves_the_leaf() {
+		use crate::game::TileColor;
+		let mut quiet = Game::empty(RuleSet::capture_extract());
+		let mut threat = Game::empty(RuleSet::capture_extract());
+		let q = quiet.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let t = threat.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		quiet.place_tile(0, q);
+		threat.place_tile(5, t);
+		assert!(!quiet.can_reach_extraction(Player::One));
+		assert!(threat.can_reach_extraction(Player::One));
+		assert!(
+			evaluate(&threat, Player::One, 0) > evaluate(&quiet, Player::One, 0),
+			"a neighbor of the extract tip must score as a win-condition threat"
+		);
 	}
 }

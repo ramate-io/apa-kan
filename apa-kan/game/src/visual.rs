@@ -222,6 +222,9 @@ pub fn help_text(rules: &RuleSet) -> String {
 	if rules.spawn_no_return {
 		s.push_str(&format!("{HUD_SEP}No MOVE/SWAP back onto your spawn"));
 	}
+	if rules.extraction_win {
+		s.push_str(&format!("{HUD_SEP}Win: any piece on the far outer tip"));
+	}
 	s
 }
 
