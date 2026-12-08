@@ -59,13 +59,23 @@ pub fn write_png_view_preview(
 	flash: Option<&CaptureFlash>,
 	characters: &[(NodeId, &RgbaImage)],
 ) -> Result<(), String> {
-	let layout = ViewLayout::from_window_with_deck(
-		width as f32,
-		height as f32,
-		game.rules().bag_size as usize,
-	);
-	let bg = visual::rgb8(visual::BG_RGB);
+	let layout = if game.rules().solo {
+		ViewLayout::from_window_fitting_board(
+			width as f32,
+			height as f32,
+			game.rules().bag_size as usize,
+			game.board(),
+		)
+	} else {
+		ViewLayout::from_window_with_deck(
+			width as f32,
+			height as f32,
+			game.rules().bag_size as usize,
+		)
+	};
+	let bg = visual::rgb8(game.palette().map(|p| p.background).unwrap_or(visual::BG_RGB));
 	let mut img = RgbaImage::from_pixel(width, height, rgba(bg[0], bg[1], bg[2], 255));
+	draw_grove_art(&mut img, game, &layout);
 	draw_arcs(&mut img, game, &layout);
 	draw_nodes(&mut img, game, &layout);
 	draw_tiles_preview(&mut img, game, &layout, characters);
@@ -111,7 +121,7 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		let normal_pts = visual::offset_polyline(&pts, lanes[0].unwrap_or(0.0));
 		match paint.body {
 			ArcBody::Neutral => {
-				back.push((pts.clone(), rgb_of(visual::NEUTRAL_ARC_RGB), width));
+				back.push((pts.clone(), rgb_of(visual::board_arc_rgb(game.palette())), width));
 			}
 			ArcBody::Solid { color, thick } => {
 				let w = if thick {
@@ -457,24 +467,38 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		if game.tile_at(id).is_some() {
 			continue;
 		}
+		let fill = visual::node_fill_rgb(mark, game.palette());
 		match mark {
-			visual::NodeMark::OpenSpawn => {
-				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(visual::SPAWN_RGB))
+			visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => {
+				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(fill))
 			}
-			visual::NodeMark::TeamSpawn(team) => fill_circle(
-				img,
-				tup(p),
-				f64::from(layout.spawn_radius),
-				rgb_of(visual::team_spawn_rgb(team)),
-			),
-			visual::NodeMark::Center => fill_circle(
-				img,
-				tup(p),
-				f64::from(layout.node_radius + 1.5),
-				rgb_of(visual::CENTER_RGB),
-			),
+			visual::NodeMark::Center => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius + 1.5), rgb_of(fill))
+			}
+			visual::NodeMark::Crown => {
+				if let Some(leaf) = crate::tree_art::crown_leaf_near(board.position(id)) {
+					let pts: Vec<[f32; 2]> = crate::grove_tree::leaf_polygon(&leaf)
+						.iter()
+						.map(|q| layout.board_to_image(*q))
+						.collect();
+					fill_polygon(img, &pts, rgb_of(fill));
+				} else {
+					fill_circle(img, tup(p), f64::from(layout.node_radius + 2.4), rgb_of(fill));
+				}
+				if let Some(need) = game.crown_required_color(id) {
+					fill_circle(
+						img,
+						tup(p),
+						f64::from(layout.node_radius) * 0.38,
+						rgb_of(visual::tile_rgb(need)),
+					);
+				}
+			}
+			visual::NodeMark::Rim => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius + 1.2), rgb_of(fill))
+			}
 			visual::NodeMark::Plain => {
-				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(visual::NODE_RGB))
+				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(fill))
 			}
 		}
 	}
@@ -728,11 +752,41 @@ fn draw_hud(img: &mut RgbaImage, game: &Game, layout: &ViewLayout, caption: &str
 	let hi = rgba(230, 230, 220, 255);
 	let mid = rgba(200, 204, 190, 255);
 	let lo = rgba(140, 146, 156, 255);
-	draw_text(img, 16, 12, "APA KAN  |  8-PETAL ROSETTE", hi);
-	draw_text(img, 16, 30, caption, mid);
+	let title = if game.rules().solo {
+		format!("Apa Kan    {}", game.board().name())
+	} else {
+		"Apa Kan    8-petal rosette".into()
+	};
+	draw_text(img, 16, 12, &title, hi);
 	let turn = visual::format_turn_line(game, "human");
-	draw_text(img, 16, 48, &turn, mid);
+	let mut y = 30u32;
+	if !caption.is_empty() && !caption.eq_ignore_ascii_case(&turn) {
+		draw_text(img, 16, y, caption, mid);
+		y += 18;
+	}
+	draw_text(img, 16, y, &turn, mid);
 	draw_text(img, 16, (layout.height - 22.0) as u32, &visual::help_text(game.rules()), lo);
+}
+
+fn draw_grove_art(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
+	if !game.rules().solo || game.board().name() != "Grove Ascent" {
+		return;
+	}
+	for poly in crate::tree_art::world_polygons(layout) {
+		let tris: Vec<[[f32; 2]; 3]> = poly
+			.tris
+			.iter()
+			.map(|t| {
+				[
+					layout.world_to_image(t[0]),
+					layout.world_to_image(t[1]),
+					layout.world_to_image(t[2]),
+				]
+			})
+			.collect();
+		let c = visual::rgb8(poly.color);
+		fill_tris(img, &tris, rgba(c[0], c[1], c[2], 255));
+	}
 }
 
 fn draw_solid_token(img: &mut RgbaImage, c: (f64, f64), r: f64, player: Player) {
@@ -1247,6 +1301,55 @@ mod tests {
 			}
 		}
 		n
+	}
+
+	#[test]
+	fn grove_png_paints_the_tree_of_life_and_the_puzzle_name() {
+		let spec = crate::puzzle::PuzzleSpec::grove();
+		let mut game = spec.build_game().unwrap();
+		let dir = std::env::temp_dir().join("apa-kan-grove-png");
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("grove.png");
+		write_png_sized(&game, &path, "", 1280, 900).unwrap();
+		let img = image::open(&path).unwrap().to_rgba8();
+		let bg = visual::rgb8(spec.theme.background);
+		let ivory = visual::rgb8(crate::tree_art::IVORY);
+		assert_eq!(img.get_pixel(8, 8).0[0..3], bg);
+		let layout = ViewLayout::from_window_fitting_board(
+			1280.0,
+			900.0,
+			game.rules().bag_size as usize,
+			game.board(),
+		);
+		// A point inside the circle but off the strands stays the forest green,
+		// not a filled ivory disk.
+		let void = layout.board_to_image([1.55, 0.55]);
+		let vp = img.get_pixel(void[0] as u32, void[1] as u32);
+		assert!(
+			(0..3).map(|i| (i32::from(vp[i]) - i32::from(bg[i])).abs()).sum::<i32>() < 30,
+			"circle interior should stay green, got {:?}",
+			&vp.0[0..3]
+		);
+		let mut ivory_n = 0usize;
+		for p in img.pixels() {
+			if (0..3).map(|i| (i32::from(p[i]) - i32::from(ivory[i])).abs()).sum::<i32>() < 20 {
+				ivory_n += 1;
+			}
+		}
+		assert!(ivory_n > 2_000, "tree silhouette should cover the board, ivory={ivory_n}");
+		assert_eq!(img.get_pixel(16, 12).0[3], 255);
+		let plan = crate::puzzle::solve_crown(&game).expect("solvable");
+		let mid = plan.len() / 2;
+		for a in &plan[..mid] {
+			game.apply(*a).unwrap();
+		}
+		write_png_sized(&game, dir.join("grove-mid.png"), "", 1280, 900).unwrap();
+		for a in &plan[mid..] {
+			game.apply(*a).unwrap();
+		}
+		assert!(crate::puzzle::is_crown_win(game.status()));
+		write_png_sized(&game, dir.join("grove-complete.png"), "Crown complete!", 1280, 900)
+			.unwrap();
 	}
 
 	#[test]

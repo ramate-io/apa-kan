@@ -183,6 +183,8 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Repetition => "repetition",
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
+		EndReason::Crown => "crown",
+		EndReason::PuzzleFail => "puzzle_fail",
 	}
 }
 
@@ -201,6 +203,8 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"repetition" => Ok(EndReason::Repetition),
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
+		"crown" => Ok(EndReason::Crown),
+		"puzzle_fail" => Ok(EndReason::PuzzleFail),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -575,6 +579,9 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub no_return_turns: u8,
+	/// Solo table. Absent: false.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub solo: bool,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -732,6 +739,7 @@ impl RulesLog {
 			no_suicide_add: r.no_suicide_add,
 			strict_suicide_add: r.strict_suicide_add,
 			no_return_turns: r.no_return_turns,
+			solo: r.solo,
 		}
 	}
 
@@ -844,6 +852,7 @@ impl RulesLog {
 			no_suicide_add: self.no_suicide_add,
 			strict_suicide_add: self.strict_suicide_add,
 			no_return_turns: self.no_return_turns,
+			solo: self.solo,
 		})
 	}
 }
