@@ -42,6 +42,11 @@ struct Cell {
 	add_spawn: u64,
 	add_inner: u64,
 	add_outer: u64,
+	bound_add_spawn: u64,
+	bound_add_inner: u64,
+	bound_add_outer: u64,
+	diamond_free: [u64; 5],
+	bind_run_max: Vec<u32>,
 	max_rep: Vec<u32>,
 	rep_ge3: u64,
 }
@@ -113,6 +118,8 @@ fn analyze(path: &PathBuf) -> Result<Cell, String> {
 		let mut quiet_run = 0u32;
 		let mut quiet_max = 0u32;
 		let mut hashes: HashMap<u64, u32> = HashMap::new();
+		let mut bind_run = 0u32;
+		let mut bind_run_max = 0u32;
 		for act in &log.actions {
 			c.total_plies += 1;
 			let action = act.to_action()?;
@@ -120,9 +127,17 @@ fn analyze(path: &PathBuf) -> Result<Cell, String> {
 			if would {
 				c.would_bind_plies += 1;
 			}
-			if game.forced_add_binds() {
+			let binds = game.forced_add_binds();
+			if binds {
 				c.bind_plies += 1;
+				bind_run += 1;
+				bind_run_max = bind_run_max.max(bind_run);
+			} else {
+				bind_run = 0;
 			}
+			let stm = game.current_player();
+			let free = game.add_spawns(stm).iter().filter(|&&n| game.tile_at(n).is_none()).count();
+			c.diamond_free[free.min(4)] += 1;
 			if game.tile_at(center).is_some() {
 				c.center_occ_plies += 1;
 			}
@@ -146,12 +161,18 @@ fn analyze(path: &PathBuf) -> Result<Cell, String> {
 			match action {
 				Action::Add { node, .. } => {
 					adds += 1;
-					match ring_of(&game, node) {
+					let ring = ring_of(&game, node);
+					match ring {
 						"spawn" => c.add_spawn += 1,
 						"inner" => c.add_inner += 1,
 						_ => c.add_outer += 1,
 					}
 					if would {
+						match ring {
+							"spawn" => c.bound_add_spawn += 1,
+							"inner" => c.bound_add_inner += 1,
+							_ => c.bound_add_outer += 1,
+						}
 						if n_opp > 0 {
 							c.bound_opp_cap += 1;
 						} else if n_self > 0 {
@@ -181,6 +202,7 @@ fn analyze(path: &PathBuf) -> Result<Cell, String> {
 		c.moves.push(moves);
 		c.swaps.push(swaps);
 		c.quiet.push(quiet_max);
+		c.bind_run_max.push(bind_run_max);
 		let max_h = hashes.values().copied().max().unwrap_or(0);
 		c.max_rep.push(max_h);
 		if max_h >= 3 {
@@ -237,6 +259,27 @@ fn fmt(name: &str, path: &PathBuf, c: &mut Cell) {
 		100.0 * c.add_spawn as f64 / add_n as f64,
 		100.0 * c.add_inner as f64 / add_n as f64,
 		100.0 * c.add_outer as f64 / add_n as f64
+	);
+	let badd = (c.bound_add_spawn + c.bound_add_inner + c.bound_add_outer).max(1);
+	println!(
+		"bind-opportunity ADD dest: spawn {:.1}%  inner {:.1}%  outer {:.1}%",
+		100.0 * c.bound_add_spawn as f64 / badd as f64,
+		100.0 * c.bound_add_inner as f64 / badd as f64,
+		100.0 * c.bound_add_outer as f64 / badd as f64
+	);
+	let dsum = c.diamond_free.iter().sum::<u64>().max(1) as f64;
+	println!(
+		"STM diamond empty dests 0/1/2/3/4: {:.1}% / {:.1}% / {:.1}% / {:.1}% / {:.1}%",
+		100.0 * c.diamond_free[0] as f64 / dsum,
+		100.0 * c.diamond_free[1] as f64 / dsum,
+		100.0 * c.diamond_free[2] as f64 / dsum,
+		100.0 * c.diamond_free[3] as f64 / dsum,
+		100.0 * c.diamond_free[4] as f64 / dsum
+	);
+	println!(
+		"longest consecutive bind run mean/med {:.1} / {:.1}",
+		mean_u32(&c.bind_run_max),
+		median(&mut c.bind_run_max)
 	);
 	println!(
 		"center occupied {:.1}% of plies  control-set share of occupied nodes {:.1}%",

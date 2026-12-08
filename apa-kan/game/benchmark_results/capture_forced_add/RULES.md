@@ -70,3 +70,6 @@ playstyle hints.
 
 `forced_add_on_free_spawn` is written when on and omitted when off.
 Older logs replay with the force off.
+
+Light H2H vs capture-e (same binary, seed 300, 150 games, permute twins)
+is in `RESULTS.md`.
