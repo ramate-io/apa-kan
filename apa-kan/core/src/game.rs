@@ -3267,6 +3267,65 @@ pub struct RuleSet {
 	/// from the board does. ADD, CLAIM and RECOVER are never blocked.
 	/// 0 = off. `--no-return-turns`.
 	pub no_return_turns: u8,
+	/// Forced exit from your own spawn zone (`--spawn-exit`). Default off.
+	/// See [`SpawnExit`].
+	pub spawn_exit: SpawnExit,
+	/// Tiles may never MOVE or SWAP onto their owner's spawn zone
+	/// (`--spawn-no-return`). ADD onto your own zone is still legal.
+	/// Default off. V5 is [`SpawnExit::ExitOrGraveyard`] plus this flag.
+	pub spawn_no_return: bool,
+}
+
+/// Forced-exit rule for tiles sitting on your own spawn zone (the team
+/// diamond under [`RuleSet::team_spawn`], else the open spawn ring).
+///
+/// On a turn where you have at least one of your tiles on that zone, after
+/// the team-spawn opening ADDs:
+///
+/// - [`Self::ExitIfPossible`] (V3): if any legal MOVE or SWAP would take
+///   one of your tiles off the zone, you must play such a MOVE/SWAP;
+///   otherwise play normally.
+/// - [`Self::ExitOrGraveyard`] (V4): same, but if no such MOVE/SWAP is
+///   legal, the stuck tile is sent to your graveyard as [`Action::Evacuate`]
+///   (that action *is* the turn). With several stuck tiles, evacuate the
+///   one on the lowest node id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum SpawnExit {
+	#[default]
+	Off,
+	/// V3: exit if a legal MOVE/SWAP off spawn exists; else free choice.
+	ExitIfPossible,
+	/// V4: exit if possible, otherwise evacuate one spawn tile to the graveyard.
+	ExitOrGraveyard,
+}
+
+impl SpawnExit {
+	pub fn parse(s: &str) -> Result<Self, String> {
+		match s.to_ascii_lowercase().as_str() {
+			"off" | "false" | "0" => Ok(Self::Off),
+			"exit-if-possible" | "exit_if_possible" | "v3" | "if-possible" => {
+				Ok(Self::ExitIfPossible)
+			}
+			"exit-or-graveyard" | "exit_or_graveyard" | "v4" | "or-graveyard" => {
+				Ok(Self::ExitOrGraveyard)
+			}
+			other => Err(format!(
+				"invalid --spawn-exit '{other}' (expected off|exit-if-possible|exit-or-graveyard)"
+			)),
+		}
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Off => "off",
+			Self::ExitIfPossible => "exit-if-possible",
+			Self::ExitOrGraveyard => "exit-or-graveyard",
+		}
+	}
+
+	pub fn is_on(self) -> bool {
+		!matches!(self, Self::Off)
+	}
 }
 
 /// Matched-neighborhood move rule (MMM): a piece may MOVE only if
@@ -3418,6 +3477,12 @@ pub enum RulesetPreset {
 	CaptureF1,
 	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F2`].
 	CaptureF2,
+	/// [`Self::CaptureE`] plus [`SpawnExit::ExitIfPossible`] (V3).
+	CaptureV3,
+	/// [`Self::CaptureE`] plus [`SpawnExit::ExitOrGraveyard`] (V4).
+	CaptureV4,
+	/// [`Self::CaptureV4`] plus [`RuleSet::spawn_no_return`] (V5).
+	CaptureV5,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3441,8 +3506,15 @@ impl RulesetPreset {
 			"capture-e" | "capture_e" | "capture" | "capture-score" => Ok(Self::CaptureE),
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
+			"capture-v3" | "capture_v3" | "capture-exit-if-possible"
+			| "capture_exit_if_possible" => Ok(Self::CaptureV3),
+			"capture-v4" | "capture_v4" | "capture-exit-or-graveyard"
+			| "capture_exit_or_graveyard" => Ok(Self::CaptureV4),
+			"capture-v5" | "capture_v5" | "capture-exit-no-return" | "capture_exit_no_return" => {
+				Ok(Self::CaptureV5)
+			}
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5)"
 			)),
 		}
 	}
@@ -3456,6 +3528,9 @@ impl RulesetPreset {
 			Self::CaptureE => "capture-e",
 			Self::CaptureF1 => "capture-f1",
 			Self::CaptureF2 => "capture-f2",
+			Self::CaptureV3 => "capture-v3",
+			Self::CaptureV4 => "capture-v4",
+			Self::CaptureV5 => "capture-v5",
 		}
 	}
 
@@ -3468,13 +3543,29 @@ impl RulesetPreset {
 	pub fn has_capture_c_bundle(self) -> bool {
 		matches!(
 			self,
-			Self::CaptureC | Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2
+			Self::CaptureC
+				| Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::CaptureV3
+				| Self::CaptureV4
+				| Self::CaptureV5
 		)
 	}
 
 	/// Capture-d bundle (strict suicide ADD + 2-ply no-return) on top of C.
 	pub fn has_capture_d_bundle(self) -> bool {
-		matches!(self, Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2)
+		matches!(
+			self,
+			Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::CaptureV3
+				| Self::CaptureV4
+				| Self::CaptureV5
+		)
 	}
 
 	pub fn mark_capture_routing(self) -> MarkCaptureRouting {
@@ -3482,7 +3573,9 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE => MarkCaptureRouting::E,
+			Self::CaptureE | Self::CaptureV3 | Self::CaptureV4 | Self::CaptureV5 => {
+				MarkCaptureRouting::E
+			}
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3523,6 +3616,12 @@ impl RuleSet {
 		self.strict_suicide_add = dd;
 		self.no_return_turns = if dd { CAPTURE_D_NO_RETURN_TURNS } else { 0 };
 		self.mirror_palette = false;
+		self.spawn_exit = match preset {
+			RulesetPreset::CaptureV3 => SpawnExit::ExitIfPossible,
+			RulesetPreset::CaptureV4 | RulesetPreset::CaptureV5 => SpawnExit::ExitOrGraveyard,
+			_ => SpawnExit::Off,
+		};
+		self.spawn_no_return = matches!(preset, RulesetPreset::CaptureV5);
 	}
 
 	/// [`RuleSet::default`] with [`RulesetPreset::CaptureC`] applied.
@@ -3566,6 +3665,27 @@ impl RuleSet {
 	pub fn capture_b() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureB);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureV3`] applied.
+	pub fn capture_v3() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureV3);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureV4`] applied.
+	pub fn capture_v4() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureV4);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureV5`] applied.
+	pub fn capture_v5() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureV5);
 		r
 	}
 }
@@ -3643,6 +3763,8 @@ impl Default for RuleSet {
 			no_suicide_add: false,
 			strict_suicide_add: false,
 			no_return_turns: 0,
+			spawn_exit: SpawnExit::Off,
+			spawn_no_return: false,
 		}
 	}
 }
@@ -3726,6 +3848,12 @@ pub enum Action {
 	/// your bench. Costs the whole action; places nothing and captures
 	/// nothing. Legal whenever your graveyard is non-empty.
 	Recover,
+	/// [`SpawnExit::ExitOrGraveyard`]: send the stuck spawn-zone tile at
+	/// `node` to the mover's graveyard (the shared pile under capture-e).
+	/// Not a capture: no points, no overwhelm sweep. Costs the whole turn.
+	Evacuate {
+		node: NodeId,
+	},
 	Pass,
 }
 
@@ -5506,6 +5634,128 @@ impl Game {
 			.find(|&p| self.team_spawn_zone(p).contains(&node))
 	}
 
+	/// Nodes `player` must leave under [`RuleSet::spawn_exit`]: the same
+	/// set they may ADD onto.
+	pub fn own_spawn_zone(&self, player: Player) -> &[NodeId] {
+		self.add_spawns(player)
+	}
+
+	/// True when `node` is in `player`'s spawn zone.
+	pub fn on_own_spawn(&self, player: Player, node: NodeId) -> bool {
+		self.own_spawn_zone(player).contains(&node)
+	}
+
+	/// `player` currently occupies at least one node of their spawn zone.
+	pub fn has_tile_on_own_spawn(&self, player: Player) -> bool {
+		self.own_spawn_zone(player)
+			.iter()
+			.any(|&n| self.tile_at(n).is_some_and(|t| t.owner == player))
+	}
+
+	/// [`RuleSet::spawn_no_return`]: this tile may not be placed on `dest`
+	/// by MOVE or SWAP.
+	pub fn spawn_no_return_blocks(&self, tile: Tile, dest: NodeId) -> bool {
+		self.rules.spawn_no_return && self.on_own_spawn(tile.owner, dest)
+	}
+
+	/// Whether [`RuleSet::spawn_exit`] currently restricts the side to move.
+	/// False during the team-spawn opening ADDs.
+	pub fn spawn_exit_active(&self) -> bool {
+		self.rules.spawn_exit.is_on()
+			&& !self.team_opening_forces_add()
+			&& self.has_tile_on_own_spawn(self.current)
+	}
+
+	/// A MOVE or SWAP that takes at least one of the mover's tiles off
+	/// their spawn zone. Intra-zone shuffles do not count. ADD/CLAIM/
+	/// RECOVER/CONVERT/Pass never count.
+	pub fn action_exits_own_spawn(&self, action: Action) -> bool {
+		let me = self.current;
+		match action {
+			Action::Move { from, to } => {
+				self.on_own_spawn(me, from)
+					&& !self.on_own_spawn(me, to)
+					&& self.tile_at(from).is_some_and(|t| t.owner == me)
+			}
+			Action::Swap { from, to } => {
+				let from_mine_on = self.on_own_spawn(me, from)
+					&& self.tile_at(from).is_some_and(|t| t.owner == me);
+				let to_mine_on =
+					self.on_own_spawn(me, to) && self.tile_at(to).is_some_and(|t| t.owner == me);
+				(from_mine_on && !self.on_own_spawn(me, to))
+					|| (to_mine_on && !self.on_own_spawn(me, from))
+			}
+			_ => false,
+		}
+	}
+
+	/// Node of the tile sent to the graveyard when V4/V5 binds and no exit
+	/// MOVE/SWAP exists: the mover's spawn-zone tile on the lowest node id.
+	pub fn spawn_evacuate_node(&self) -> Option<NodeId> {
+		let me = self.current;
+		self.own_spawn_zone(me)
+			.iter()
+			.copied()
+			.filter(|&n| self.tile_at(n).is_some_and(|t| t.owner == me))
+			.min()
+	}
+
+	fn gate_spawn_exit(&self, acts: Vec<Action>) -> Vec<Action> {
+		if !self.spawn_exit_active() {
+			return acts;
+		}
+		let exits: Vec<Action> =
+			acts.iter().copied().filter(|a| self.action_exits_own_spawn(*a)).collect();
+		if !exits.is_empty() {
+			return exits;
+		}
+		if self.rules.spawn_exit == SpawnExit::ExitOrGraveyard {
+			if let Some(node) = self.spawn_evacuate_node() {
+				return vec![Action::Evacuate { node }];
+			}
+		}
+		acts
+	}
+
+	fn spawn_exit_rejects(&self, action: Action) -> Option<&'static str> {
+		if !self.spawn_exit_active() {
+			return None;
+		}
+		if self.action_exits_own_spawn(action) {
+			return None;
+		}
+		if self.ungated_spawn_exit_exists() {
+			return Some("spawn-exit: you must MOVE or SWAP a tile off your spawn zone");
+		}
+		if self.rules.spawn_exit == SpawnExit::ExitOrGraveyard {
+			match action {
+				Action::Evacuate { node } if Some(node) == self.spawn_evacuate_node() => {
+					return None;
+				}
+				_ => {
+					return Some(
+						"spawn-exit: no legal exit; that spawn tile must go to the graveyard",
+					);
+				}
+			}
+		}
+		None
+	}
+
+	/// Ungated MOVE/SWAP that would take one of the mover's tiles off spawn.
+	fn ungated_spawn_exit_exists(&self) -> bool {
+		self.legal_moves()
+			.iter()
+			.chain(self.legal_swaps().iter())
+			.any(|a| self.action_exits_own_spawn(*a))
+	}
+
+	fn spawn_exit_allows_non_exit(&self) -> bool {
+		!self.spawn_exit_active()
+			|| (!self.ungated_spawn_exit_exists()
+				&& self.rules.spawn_exit != SpawnExit::ExitOrGraveyard)
+	}
+
 	/// Nodes the side to move may legally ADD onto right now (any bench
 	/// tile), in board order. The UI's ADD markers follow this.
 	pub fn add_target_nodes(&self) -> Vec<NodeId> {
@@ -5843,7 +6093,7 @@ impl Game {
 	/// neighbors. SWAP checks both landing nodes. Claim never cascades.
 	pub fn collect_captures_for(&self, action: Action) -> Vec<Removal> {
 		match action {
-			Action::Pass | Action::Recover => Vec::new(),
+			Action::Pass | Action::Recover | Action::Evacuate { .. } => Vec::new(),
 			Action::Claim { node } => self.claim_removal(node).into_iter().collect(),
 			Action::Add { node, .. } | Action::Move { to: node, .. } => {
 				match self.rules.capture_mode {
@@ -5913,6 +6163,7 @@ impl Game {
 		acts.extend(self.legal_converts());
 		acts.extend(self.legal_claims());
 		acts.extend(self.legal_recovers());
+		acts = self.gate_spawn_exit(acts);
 		if acts.is_empty() && !self.rules.no_moves_loses {
 			acts.push(Action::Pass);
 		}
@@ -6056,7 +6307,10 @@ impl Game {
 				if restricted && !self.move_removes_opponent(node, dest) {
 					continue;
 				}
-				if back == Some(dest) || self.no_return_blocks(tile.id, dest) {
+				if back == Some(dest)
+					|| self.no_return_blocks(tile.id, dest)
+					|| self.spawn_no_return_blocks(tile, dest)
+				{
 					continue;
 				}
 				acts.push(Action::Move { from: node, to: dest });
@@ -6115,6 +6369,8 @@ impl Game {
 				|| back == Some(to)
 				|| self.no_return_blocks(init.id, to)
 				|| self.no_return_blocks(partner.id, from)
+				|| self.spawn_no_return_blocks(init, to)
+				|| self.spawn_no_return_blocks(partner, from)
 			{
 				continue;
 			}
@@ -6313,6 +6569,12 @@ impl Game {
 	}
 
 	pub fn has_add_or_move(&self) -> bool {
+		if self.spawn_exit_active()
+			&& self.rules.spawn_exit == SpawnExit::ExitOrGraveyard
+			&& self.spawn_evacuate_node().is_some()
+		{
+			return true;
+		}
 		!self.legal_adds().is_empty()
 			|| !self.legal_moves().is_empty()
 			|| !self.legal_swaps().is_empty()
@@ -6340,6 +6602,11 @@ impl Game {
 			.filter(|&to| !restricted || self.move_removes_opponent(from, to))
 			.filter(|&to| back != Some(to))
 			.filter(|&to| !self.no_return_blocks(tile.id, to))
+			.filter(|&to| !self.spawn_no_return_blocks(tile, to))
+			.filter(|&to| {
+				self.action_exits_own_spawn(Action::Move { from, to })
+					|| self.spawn_exit_allows_non_exit()
+			})
 			.collect()
 	}
 
@@ -6540,6 +6807,7 @@ impl Game {
 			Action::Swap { from, to } => g.apply_swap(from, to),
 			Action::Convert { node } => g.apply_convert(node),
 			Action::Recover => g.apply_recover(),
+			Action::Evacuate { node } => g.apply_evacuate(node),
 			Action::Claim { .. } | Action::Pass => Ok(()),
 		};
 		placed.ok().map(|_| g)
@@ -6672,6 +6940,9 @@ impl Game {
 		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
 			return Err("team-spawn opening: the first ADDs are forced".into());
 		}
+		if let Some(msg) = self.spawn_exit_rejects(action) {
+			return Err(msg.into());
+		}
 		match action {
 			Action::Add { bench_index, node } => self.apply_add(bench_index, node)?,
 			Action::Move { from, to } => self.apply_move(from, to)?,
@@ -6679,6 +6950,7 @@ impl Game {
 			Action::Swap { from, to } => self.apply_swap(from, to)?,
 			Action::Convert { node } => self.apply_convert(node)?,
 			Action::Recover => self.apply_recover()?,
+			Action::Evacuate { node } => self.apply_evacuate(node)?,
 			Action::Pass => {
 				if self.has_add_or_move() {
 					return Err(
@@ -6816,7 +7088,9 @@ impl Game {
 				}
 			}
 		}
-		if self.rules.surround_flip && !matches!(action, Action::Pass | Action::Recover) {
+		if self.rules.surround_flip
+			&& !matches!(action, Action::Pass | Action::Recover | Action::Evacuate { .. })
+		{
 			for node in self.surrounded_nodes() {
 				if let Some(t) = self.tiles[node as usize].as_mut() {
 					t.owner = t.owner.other();
@@ -7383,7 +7657,9 @@ impl Game {
 			| Action::Swap { to: node, .. }
 			| Action::Convert { node } => node,
 			Action::Claim { .. } => return CaptureMark::Triangle,
-			Action::Pass | Action::Recover => return CaptureMark::Triangle,
+			Action::Pass | Action::Recover | Action::Evacuate { .. } => {
+				return CaptureMark::Triangle
+			}
 		};
 		self.tile_at(node).map(|t| t.capture).unwrap_or(CaptureMark::Triangle)
 	}
@@ -7451,6 +7727,11 @@ impl Game {
 		if self.no_return_blocks(tile.id, to) {
 			return Err("that tile left this node too recently (--no-return-turns)".into());
 		}
+		if self.spawn_no_return_blocks(tile, to) {
+			return Err(
+				"tiles may not MOVE back onto their owner's spawn zone (--spawn-no-return)".into(),
+			);
+		}
 		self.tiles[from as usize] = None;
 		self.tiles[to as usize] = Some(tile);
 		self.moved_this_turn = Some(tile.id);
@@ -7486,6 +7767,11 @@ impl Game {
 		if self.no_return_blocks(init.id, to) || self.no_return_blocks(partner.id, from) {
 			return Err("a swapped tile left its new node too recently (--no-return-turns)".into());
 		}
+		if self.spawn_no_return_blocks(init, to) || self.spawn_no_return_blocks(partner, from) {
+			return Err(
+				"tiles may not SWAP onto their owner's spawn zone (--spawn-no-return)".into()
+			);
+		}
 		self.tiles[from as usize] = Some(partner);
 		self.tiles[to as usize] = Some(init);
 		self.moved_this_turn = Some(init.id);
@@ -7495,6 +7781,29 @@ impl Game {
 		self.record_left_node(init.id, from);
 		self.record_left_node(partner.id, to);
 		self.swapped_this_turn = Some(swap_pair_key(init.id, partner.id));
+		Ok(())
+	}
+
+	fn apply_evacuate(&mut self, node: NodeId) -> Result<(), String> {
+		if self.rules.spawn_exit != SpawnExit::ExitOrGraveyard {
+			return Err("EVACUATE needs --spawn-exit exit-or-graveyard".into());
+		}
+		if Some(node) != self.spawn_evacuate_node() {
+			return Err("EVACUATE is only the stuck spawn tile on the lowest node id".into());
+		}
+		let tile = self.tile_at(node).ok_or_else(|| "no tile to evacuate".to_string())?;
+		if tile.owner != self.current {
+			return Err("can only evacuate your own spawn tile".into());
+		}
+		self.tiles[node as usize] = None;
+		if self.rules.no_immediate_return {
+			self.forget_return_block(tile.id);
+		}
+		self.left_nodes.retain(|&(id, _, _)| id != tile.id);
+		let mut sent = tile;
+		sent.owner = self.current;
+		let slot = self.graveyard_slot(self.current);
+		self.graveyards[slot].push(sent);
 		Ok(())
 	}
 
@@ -7672,6 +7981,7 @@ fn format_log(
 		Action::Swap { from, to } => format!("SWAP {} <-> {}", from, to),
 		Action::Convert { node } => format!("CONVERT {}{}", node_tag(board, node), node),
 		Action::Recover => "RECOVER".to_string(),
+		Action::Evacuate { node } => format!("EVACUATE {}{}", node_tag(board, node), node),
 		Action::Pass => "PASS".to_string(),
 	};
 	let mut line = format!("{} ({}) {}", player.label(), player.shade(), act);
@@ -16649,5 +16959,153 @@ mod display_route_tests {
 		}
 		assert_eq!(half.current_player(), game.current_player(), "turn not handed over yet");
 		assert!(game.half_position(Action::Move { from: 0, to: 0 }).is_none());
+	}
+}
+
+#[cfg(test)]
+mod spawn_exit_tests {
+	#![allow(clippy::unwrap_used, clippy::expect_used)]
+	use super::*;
+
+	#[test]
+	fn v3_v4_v5_presets_stack_on_capture_e() {
+		assert_eq!(RulesetPreset::parse("capture-v3"), Ok(RulesetPreset::CaptureV3));
+		assert_eq!(RulesetPreset::parse("capture-exit-if-possible"), Ok(RulesetPreset::CaptureV3));
+		assert_eq!(RulesetPreset::parse("capture-v4"), Ok(RulesetPreset::CaptureV4));
+		assert_eq!(RulesetPreset::parse("capture-exit-or-graveyard"), Ok(RulesetPreset::CaptureV4));
+		assert_eq!(RulesetPreset::parse("capture-v5"), Ok(RulesetPreset::CaptureV5));
+		assert_eq!(RulesetPreset::parse("capture-exit-no-return"), Ok(RulesetPreset::CaptureV5));
+		let mut e = RuleSet::capture_e();
+		e.spawn_exit = SpawnExit::ExitIfPossible;
+		assert_eq!(RuleSet::capture_v3(), e);
+		e.spawn_exit = SpawnExit::ExitOrGraveyard;
+		assert_eq!(RuleSet::capture_v4(), e);
+		e.spawn_no_return = true;
+		assert_eq!(RuleSet::capture_v5(), e);
+		assert_eq!(e.mark_capture_routing, MarkCaptureRouting::E);
+		let mut back = RuleSet::capture_v5();
+		back.apply_preset(RulesetPreset::CaptureE);
+		assert_eq!(back, RuleSet::capture_e(), "presets compose");
+	}
+
+	#[test]
+	fn v3_forces_a_move_off_spawn_when_one_exists() {
+		let mut game = Game::empty(RuleSet::capture_v3());
+		let t = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.place_tile(18, t);
+		game.set_current(Player::One);
+		assert!(game.has_tile_on_own_spawn(Player::One));
+		let acts = game.legal_actions();
+		assert!(!acts.is_empty(), "a 1-ring on the inner spawn can step off");
+		assert!(
+			acts.iter().all(|a| game.action_exits_own_spawn(*a)),
+			"only exits are legal: {acts:?}"
+		);
+		assert!(acts.iter().all(|a| matches!(a, Action::Move { from: 18, .. })));
+		game.apply(acts[0]).unwrap();
+		assert!(!game.on_own_spawn(Player::One, {
+			let Action::Move { to, .. } = acts[0] else { unreachable!() };
+			to
+		}));
+	}
+
+	#[test]
+	fn v3_plays_normally_when_no_exit_exists() {
+		let mut game = Game::empty(RuleSet::capture_v3());
+		let stuck = game.alloc_rings(
+			Player::One,
+			&[TileColor::Green, TileColor::Blue, TileColor::Orange],
+			3,
+			3,
+		);
+		game.place_tile(19, stuck);
+		game.set_current(Player::One);
+		game.adds_made = [3, 3];
+		assert!(!game.legal_moves().iter().any(|a| game.action_exits_own_spawn(*a)));
+		let extra = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, vec![extra]);
+		let acts = game.legal_actions();
+		assert!(acts.iter().any(|a| matches!(a, Action::Add { .. })), "V3 falls back to ADD");
+		assert!(!acts.iter().any(|a| matches!(a, Action::Evacuate { .. })));
+	}
+
+	#[test]
+	fn v4_evacuates_the_lowest_node_when_no_exit_exists() {
+		let mut game = Game::empty(RuleSet::capture_v4());
+		let a = game.alloc_rings(
+			Player::One,
+			&[TileColor::Green, TileColor::Blue, TileColor::Orange],
+			3,
+			3,
+		);
+		let b = game.alloc_rings(
+			Player::One,
+			&[TileColor::Green, TileColor::Blue, TileColor::Orange],
+			3,
+			3,
+		);
+		game.place_tile(20, a);
+		game.place_tile(17, b);
+		game.set_current(Player::One);
+		game.adds_made = [3, 3];
+		assert_eq!(game.spawn_evacuate_node(), Some(17), "lowest node id among stuck tiles");
+		assert_eq!(game.legal_actions(), vec![Action::Evacuate { node: 17 }]);
+		game.apply(Action::Evacuate { node: 17 }).unwrap();
+		assert!(game.tile_at(17).is_none());
+		assert_eq!(game.tile_at(20).unwrap().id, a.id, "the other stuck tile stays");
+		assert_eq!(game.graveyard(Player::One)[0].id, b.id);
+		assert_eq!(game.capture_score(Player::One), 0, "evacuate is not a capture");
+		assert_eq!(game.current_player(), Player::Two, "evacuate consumes the turn");
+	}
+
+	#[test]
+	fn swap_off_spawn_counts_as_an_exit() {
+		let mut game = Game::empty(RuleSet::capture_v3());
+		let on = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let off = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+		game.place_tile(18, on);
+		game.place_tile(0, off);
+		game.set_current(Player::One);
+		assert!(game.board().neighbors(18).contains(&0));
+		let acts = game.legal_actions();
+		assert!(
+			acts.iter().any(|a| matches!(
+				a,
+				Action::Swap { from: 18, to: 0 } | Action::Swap { from: 0, to: 18 }
+			)),
+			"SWAP off spawn is an exit: {acts:?}"
+		);
+		assert!(acts.iter().all(|a| game.action_exits_own_spawn(*a)));
+	}
+
+	#[test]
+	fn v5_forbids_moving_back_onto_own_spawn() {
+		let mut game = Game::empty(RuleSet::capture_v5());
+		let t = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.place_tile(0, t);
+		game.set_current(Player::One);
+		assert!(!game.has_tile_on_own_spawn(Player::One), "not sitting on spawn, so no exit gate");
+		for &to in &game.legal_destinations(0) {
+			assert!(!game.on_own_spawn(Player::One, to), "dest {to} is own spawn");
+		}
+		assert!(game.apply(Action::Move { from: 0, to: 18 }).is_err());
+	}
+
+	#[test]
+	fn add_onto_own_spawn_stays_legal_under_v5() {
+		let mut game = Game::empty(RuleSet::capture_v5());
+		let extra = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, vec![extra]);
+		game.adds_made = [3, 3];
+		game.set_current(Player::One);
+		assert!(game.legal_adds().iter().any(|a| matches!(a, Action::Add { node: 18, .. })));
+	}
+
+	#[test]
+	fn opening_adds_still_override_spawn_exit() {
+		let game = Game::new(RuleSet::capture_v3(), 7);
+		let acts = game.legal_actions();
+		assert!(!acts.is_empty());
+		assert!(acts.iter().all(|a| matches!(a, Action::Add { .. })));
 	}
 }

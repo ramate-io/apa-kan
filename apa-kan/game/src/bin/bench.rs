@@ -675,6 +675,12 @@ struct SeatStats {
 	root_stability_sum: f64,
 	root_legal_sum: f64,
 	root_spread_n: u32,
+	spawn_occupied: u32,
+	spawn_forced: u32,
+	spawn_evacuates: u32,
+	center_sits: u32,
+	quiet_max: u32,
+	sum_quiet_max: u32,
 }
 
 fn pairings(bots: &[Actor]) -> Vec<(Actor, Actor)> {
@@ -729,6 +735,7 @@ fn action_tag(action: Action) -> serde_json::Value {
 		}),
 		Action::Pass => serde_json::json!({"kind": "PASS"}),
 		Action::Recover => serde_json::json!({"kind": "RECOVER"}),
+		Action::Evacuate { node } => serde_json::json!({"kind": "EVACUATE", "to": node}),
 	}
 }
 
@@ -921,7 +928,7 @@ fn run(cfg: BenchConfig) {
 		));
 	}
 	lines.push(format!(
-		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
+		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
 		on_off(rules.no_moves_loses),
 		on_off(rules.center_hold_win),
 		rules.center_hold_n,
@@ -957,6 +964,8 @@ fn run(cfg: BenchConfig) {
         rules.no_suicide_add,
         rules.strict_suicide_add,
         rules.no_return_turns,
+		rules.spawn_exit.name(),
+		on_off(rules.spawn_no_return),
 		rules.insufficient_tiles_loss.name(),
 		rules.starting_bench_size,
 		rules.bag_size,
@@ -1207,6 +1216,12 @@ fn run(cfg: BenchConfig) {
 	let mut root_stability_sum = 0.0f64;
 	let mut root_legal_sum = 0.0f64;
 	let mut root_spread_n = 0u32;
+	let mut spawn_occupied = 0u32;
+	let mut spawn_forced = 0u32;
+	let mut spawn_evacuates = 0u32;
+	let mut center_sits = 0u32;
+	let mut quiet_max = 0u32;
+	let mut sum_quiet_max = 0u32;
 	for (_, stats, line) in &pairing_results {
 		println!("{line}");
 		lines.push(line.clone());
@@ -1275,6 +1290,12 @@ fn run(cfg: BenchConfig) {
 		healed += stats.healed;
 		crescent_saves += stats.crescent_saves;
 		zs_bonuses += stats.zs_bonuses;
+		spawn_occupied += stats.spawn_occupied;
+		spawn_forced += stats.spawn_forced;
+		spawn_evacuates += stats.spawn_evacuates;
+		center_sits += stats.center_sits;
+		quiet_max = quiet_max.max(stats.quiet_max);
+		sum_quiet_max += stats.sum_quiet_max;
 		mm_depth_sum += stats.depth_sum;
 		mm_depth_n += stats.depth_n;
 		mm_depth_max = mm_depth_max.max(stats.depth_max);
@@ -1413,6 +1434,19 @@ fn run(cfg: BenchConfig) {
 	lines.push(format!(
 		"# emblems  crescent_saves={crescent_saves} avg_per_game={avg_moon:.2}  zs_bonuses={zs_bonuses} avg_per_game={avg_zs:.2}"
 	));
+	let avg_spawn_occ =
+		if games_n == 0 { 0.0 } else { f64::from(spawn_occupied) / f64::from(games_n) };
+	let avg_spawn_forced =
+		if games_n == 0 { 0.0 } else { f64::from(spawn_forced) / f64::from(games_n) };
+	let avg_evac = if games_n == 0 { 0.0 } else { f64::from(spawn_evacuates) / f64::from(games_n) };
+	let center_sit_share =
+		if snapshots == 0 { 0.0 } else { f64::from(center_sits) / f64::from(snapshots) };
+	let avg_quiet = if games_n == 0 { 0.0 } else { f64::from(sum_quiet_max) / f64::from(games_n) };
+	let spawn_line = format!(
+		"# spawn_exit  occupied_turns={spawn_occupied} avg_per_game={avg_spawn_occ:.2}  forced={spawn_forced} forced_avg={avg_spawn_forced:.2}  evacuates={spawn_evacuates} evac_avg={avg_evac:.2}  center_sit_share={center_sit_share:.3}  quiet_max={quiet_max} quiet_max_avg={avg_quiet:.1}"
+	);
+	lines.push(spawn_line.clone());
+	println!("{spawn_line}");
 	let mm_avg = if mm_depth_n == 0 { 0.0 } else { mm_depth_sum / f64::from(mm_depth_n) };
 	let mcts_avg = if mcts_depth_n == 0 { 0.0 } else { mcts_depth_sum / f64::from(mcts_depth_n) };
 	lines.push(format!(
@@ -1924,6 +1958,12 @@ fn summarize_pairing(
 		stats.extra_used_move += result.extra_used_move;
 		stats.extra_used_add += result.extra_used_add;
 		stats.extra_used_claim += result.extra_used_claim;
+		stats.spawn_occupied += result.spawn_occupied;
+		stats.spawn_forced += result.spawn_forced;
+		stats.spawn_evacuates += result.spawn_evacuates;
+		stats.center_sits += result.center_sits;
+		stats.quiet_max = stats.quiet_max.max(result.quiet_max);
+		stats.sum_quiet_max += result.quiet_max;
 		stats.score_p1 += u32::from(result.p1_score);
 		stats.score_p2 += u32::from(result.p2_score);
 		stats.score_margin_abs += u32::from(result.p1_score.abs_diff(result.p2_score));
@@ -2368,6 +2408,11 @@ struct PlayResult {
 	extra_used_move: u32,
 	extra_used_add: u32,
 	extra_used_claim: u32,
+	spawn_occupied: u32,
+	spawn_forced: u32,
+	spawn_evacuates: u32,
+	center_sits: u32,
+	quiet_max: u32,
 	record: Option<GameRecord>,
 	log: Option<GameLog>,
 	deck: DeckRow,
@@ -2514,6 +2559,12 @@ fn play_game(
 	let mut board_weight = 0u64;
 	let mut braid_edge_snaps = 0u64;
 	let mut braid_satisfied_snaps = 0u64;
+	let mut spawn_occupied = 0u32;
+	let mut spawn_forced = 0u32;
+	let mut spawn_evacuates = 0u32;
+	let mut center_sits = 0u32;
+	let mut quiet = 0u32;
+	let mut quiet_max = 0u32;
 
 	loop {
 		let vh = ai::visible_hash(&game);
@@ -2539,6 +2590,19 @@ fn play_game(
 		let (with_braid, satisfied) = game.braid_edge_counts();
 		braid_edge_snaps += u64::from(with_braid);
 		braid_satisfied_snaps += u64::from(satisfied);
+		if game.tile_at(center).is_some() {
+			center_sits += 1;
+		}
+		if game.spawn_exit_active() {
+			spawn_occupied += 1;
+			let acts = game.legal_actions();
+			if !acts.is_empty()
+				&& acts.iter().all(|a| {
+					game.action_exits_own_spawn(*a) || matches!(a, Action::Evacuate { .. })
+				}) {
+				spawn_forced += 1;
+			}
+		}
 
 		if game.status().is_over() {
 			break;
@@ -2560,6 +2624,9 @@ fn play_game(
 			Player::Two => p2_limit,
 		};
 		let action = searcher.choose_with(&game, actor, &mut rng, seat_limit);
+		if matches!(action, Action::Evacuate { .. }) {
+			spawn_evacuates += 1;
+		}
 		let piece = bench_log::piece_for_action(&game, action);
 		let partner = bench_log::partner_for_action(&game, action);
 		let st = searcher.stats();
@@ -2606,7 +2673,7 @@ fn play_game(
 					center_converts += 1;
 				}
 			}
-			Action::Claim { .. } | Action::Recover | Action::Pass => {}
+			Action::Claim { .. } | Action::Recover | Action::Evacuate { .. } | Action::Pass => {}
 		}
 		let before_overwhelmed: Vec<(u8, u32)> = game
 			.tiles()
@@ -2663,7 +2730,7 @@ fn play_game(
 						Action::Move { .. } => extra_used_move += 1,
 						Action::Add { .. } => extra_used_add += 1,
 						Action::Claim { .. } => extra_used_claim += 1,
-						Action::Recover | Action::Pass => {}
+						Action::Recover | Action::Evacuate { .. } | Action::Pass => {}
 					}
 				}
 				let healed_now = before_overwhelmed
@@ -2673,6 +2740,12 @@ fn play_game(
 					})
 					.count() as u32;
 				healed += healed_now;
+				if outcome.removals.is_empty() {
+					quiet += 1;
+					quiet_max = quiet_max.max(quiet);
+				} else {
+					quiet = 0;
+				}
 				if keep_record {
 					record_lines.push(format!(
 						"{:>3}. {}   [mm_depth={} iters={} mcts_depth={:.2}/{}]",
@@ -2820,6 +2893,11 @@ fn play_game(
 		extra_used_move,
 		extra_used_add,
 		extra_used_claim,
+		spawn_occupied,
+		spawn_forced,
+		spawn_evacuates,
+		center_sits,
+		quiet_max,
 		record,
 		log: game_log,
 		deck: DeckRow {

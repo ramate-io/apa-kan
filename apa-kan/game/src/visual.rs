@@ -210,6 +210,18 @@ pub fn help_text(rules: &RuleSet) -> String {
 	if rules.graveyard {
 		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
 	}
+	match rules.spawn_exit {
+		crate::game::SpawnExit::ExitIfPossible => {
+			s.push_str(&format!("{HUD_SEP}If a tile sits on your spawn, MOVE it off if you can"));
+		}
+		crate::game::SpawnExit::ExitOrGraveyard => {
+			s.push_str(&format!("{HUD_SEP}Spawn tiles must leave; stuck ones go to the graveyard"));
+		}
+		crate::game::SpawnExit::Off => {}
+	}
+	if rules.spawn_no_return {
+		s.push_str(&format!("{HUD_SEP}No MOVE/SWAP back onto your spawn"));
+	}
 	s
 }
 
@@ -311,6 +323,7 @@ impl CaptureLight {
 			Action::Swap { from, to } => (vec![from, to], None, "SWAP"),
 			Action::Convert { node } => (vec![node], None, "CONVERT"),
 			Action::Claim { node } => (vec![node], None, "CLAIM"),
+			Action::Evacuate { node } => (vec![node], None, "EVACUATE"),
 			_ => (Vec::new(), None, ""),
 		};
 		Some(Self {
@@ -476,6 +489,7 @@ pub fn action_desc(player: Player, action: Action) -> String {
 		Action::Convert { node } => format!("{p} CONVERT {node}"),
 		Action::Claim { node } => format!("{p} CLAIM {node}"),
 		Action::Recover => format!("{p} RECOVER"),
+		Action::Evacuate { node } => format!("{p} EVACUATE {node}"),
 		Action::Pass => format!("{p} PASS"),
 	}
 }

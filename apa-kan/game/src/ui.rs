@@ -1017,11 +1017,11 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				return;
 			}
 			Selection::Piece(from) => {
-				if play.game.legal_destinations(from).contains(&node) {
+				if play.game.legal_actions().contains(&Action::Move { from, to: node }) {
 					apply_action(play, Action::Move { from, to: node });
 					return;
 				}
-				if play.game.legal_swap_partners(from).contains(&node) {
+				if play.game.legal_actions().contains(&Action::Swap { from, to: node }) {
 					apply_action(play, Action::Swap { from, to: node });
 					return;
 				}
@@ -1035,6 +1035,10 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 			}
 			if play.game.rules().capture_mode.allows_claim() && play.game.is_overwhelmed(node) {
 				apply_action(play, Action::Claim { node });
+				return;
+			}
+			if play.game.legal_actions().contains(&Action::Evacuate { node }) {
+				apply_action(play, Action::Evacuate { node });
 				return;
 			}
 			if tile.owner == current {
@@ -1973,7 +1977,11 @@ fn refresh_view(
 	// Pink rings on legal SWAP partners only. Under NormalOnly that is
 	// empty unless the selected tile is a 1-ring normal.
 	let swap_partners: Vec<NodeId> = match play.selection {
-		Selection::Piece(n) => game.legal_swap_partners(n),
+		Selection::Piece(n) => game
+			.legal_swap_partners(n)
+			.into_iter()
+			.filter(|&to| game.legal_actions().contains(&Action::Swap { from: n, to }))
+			.collect(),
 		_ => Vec::new(),
 	};
 	// ADD markers follow the engine's legal ADDs for the selected bench

@@ -617,6 +617,7 @@ fn fmt_action(action: Action) -> String {
 		Action::Convert { node } => format!("CONVERT {node}"),
 		Action::Pass => "PASS".into(),
 		Action::Recover => "RECOVER".into(),
+		Action::Evacuate { node } => format!("EVACUATE {node}"),
 	}
 }
 

@@ -575,6 +575,11 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub no_return_turns: u8,
+	/// `off` is omitted.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub spawn_exit: String,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub spawn_no_return: bool,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -732,6 +737,12 @@ impl RulesLog {
 			no_suicide_add: r.no_suicide_add,
 			strict_suicide_add: r.strict_suicide_add,
 			no_return_turns: r.no_return_turns,
+			spawn_exit: if r.spawn_exit == crate::game::SpawnExit::Off {
+				String::new()
+			} else {
+				r.spawn_exit.name().into()
+			},
+			spawn_no_return: r.spawn_no_return,
 		}
 	}
 
@@ -844,6 +855,12 @@ impl RulesLog {
 			no_suicide_add: self.no_suicide_add,
 			strict_suicide_add: self.strict_suicide_add,
 			no_return_turns: self.no_return_turns,
+			spawn_exit: if self.spawn_exit.is_empty() {
+				crate::game::SpawnExit::Off
+			} else {
+				crate::game::SpawnExit::parse(&self.spawn_exit)?
+			},
+			spawn_no_return: self.spawn_no_return,
 		})
 	}
 }
@@ -1088,6 +1105,7 @@ impl ActionLog {
 			Action::Swap { from, to } => ("SWAP".to_string(), Some(from), Some(to), None),
 			Action::Convert { node } => ("CONVERT".to_string(), None, Some(node), None),
 			Action::Recover => ("RECOVER".to_string(), None, None, None),
+			Action::Evacuate { node } => ("EVACUATE".to_string(), None, Some(node), None),
 			Action::Pass => ("PASS".to_string(), None, None, None),
 		};
 		let capture = outcome.removals.iter().filter(|r| r.tile.owner != player).count() as u8;
@@ -1212,6 +1230,10 @@ impl ActionLog {
 				Ok(Action::Convert { node })
 			}
 			"RECOVER" => Ok(Action::Recover),
+			"EVACUATE" => {
+				let node = self.to.ok_or("EVACUATE missing to")?;
+				Ok(Action::Evacuate { node })
+			}
 			"PASS" => Ok(Action::Pass),
 			other => Err(format!("unknown action kind '{other}'")),
 		}
@@ -1226,6 +1248,7 @@ impl ActionLog {
 			"SWAP" => tags.push("SWAP"),
 			"CONVERT" => tags.push("CONVERT"),
 			"RECOVER" => tags.push("RECOVER"),
+			"EVACUATE" => tags.push("EVACUATE"),
 			"PASS" => tags.push("PASS"),
 			_ => {}
 		}
@@ -1984,6 +2007,7 @@ pub fn piece_for_action(game: &Game, action: Action) -> Option<Tile> {
 		Action::Swap { from, .. } => game.tile_at(from),
 		Action::Convert { node } => game.tile_at(node),
 		Action::Recover => game.graveyard(game.current_player()).first().copied(),
+		Action::Evacuate { node } => game.tile_at(node),
 		Action::Pass => None,
 	}
 }
@@ -3099,6 +3123,8 @@ mod tests {
 			"no_suicide_add",
 			"strict_suicide_add",
 			"no_return_turns",
+			"spawn_exit",
+			"spawn_no_return",
 		] {
 			assert!(!json.contains(k), "{k} omitted when off: {json}");
 		}
@@ -3116,6 +3142,9 @@ mod tests {
 		r.team_opening_adds = 2;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 		r.team_spawn_far = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.spawn_exit = crate::game::SpawnExit::ExitOrGraveyard;
+		r.spawn_no_return = true;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 	}
 
