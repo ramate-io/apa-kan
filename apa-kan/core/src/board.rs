@@ -131,6 +131,11 @@ pub enum GeometrySpec {
 		nodes: Vec<[f64; 2]>,
 		#[serde(default)]
 		edges: Vec<[u8; 2]>,
+		/// Optional polylines along each edge (same length as `edges`).
+		/// Empty means straight chords. Used so playable edges follow
+		/// illustrated branch/root strands.
+		#[serde(default)]
+		paths: Vec<Vec<[f64; 2]>>,
 	},
 }
 
@@ -198,6 +203,10 @@ pub struct ArcEdge {
 	pub radius: f64,
 	pub angle_from: f64,
 	pub angle_to: f64,
+	/// When `len >= 2`, [`Self::sample`] follows this polyline (graph boards
+	/// that sit on illustrated strands). Empty falls back to the circle /
+	/// straight-segment encoding.
+	pub path: Vec<[f64; 2]>,
 }
 
 impl ArcEdge {
@@ -207,6 +216,9 @@ impl ArcEdge {
 	/// the midpoint and `angle_from` is the heading from `from` to `to`.
 	pub fn sample(&self, n: usize) -> Vec<[f64; 2]> {
 		let n = n.max(2);
+		if self.path.len() >= 2 {
+			return resample_path(&self.path, n);
+		}
 		if self.radius <= 0.0 {
 			let half = self.radius.abs();
 			let (c, s) = (self.angle_from.cos(), self.angle_from.sin());
@@ -231,6 +243,42 @@ impl ArcEdge {
 			})
 			.collect()
 	}
+}
+
+fn resample_path(path: &[[f64; 2]], n: usize) -> Vec<[f64; 2]> {
+	let n = n.max(2);
+	if path.len() < 2 {
+		return path.to_vec();
+	}
+	let mut lens = Vec::with_capacity(path.len());
+	lens.push(0.0);
+	for w in path.windows(2) {
+		let dx = w[1][0] - w[0][0];
+		let dy = w[1][1] - w[0][1];
+		lens.push(lens[lens.len() - 1] + (dx * dx + dy * dy).sqrt());
+	}
+	let total = *lens.last().unwrap_or(&0.0);
+	if total < 1e-12 {
+		return vec![path[0]; n];
+	}
+	(0..n)
+		.map(|i| {
+			let want = total * i as f64 / (n - 1) as f64;
+			let mut k = 0;
+			while k + 1 < lens.len() && lens[k + 1] < want {
+				k += 1;
+			}
+			if k + 1 >= path.len() {
+				return path[path.len() - 1];
+			}
+			let span = (lens[k + 1] - lens[k]).max(1e-12);
+			let u = ((want - lens[k]) / span).clamp(0.0, 1.0);
+			[
+				path[k][0] + (path[k + 1][0] - path[k][0]) * u,
+				path[k][1] + (path[k + 1][1] - path[k][1]) * u,
+			]
+		})
+		.collect()
 }
 
 /// A concrete board: nodes, positions, unique adjacency, circle-arc edges, and
@@ -310,9 +358,13 @@ impl Board {
 					.collect();
 				Self::from_circles(&spec.name, &circles, *tolerance)
 			}
-			GeometrySpec::Graph { nodes, edges } => {
+			GeometrySpec::Graph { nodes, edges, paths } => {
 				let center = spec.center.or(spec.crown).unwrap_or(0);
-				Self::from_graph(&spec.name, nodes, edges, center)?
+				if paths.is_empty() {
+					Self::from_graph(&spec.name, nodes, edges, center)?
+				} else {
+					Self::from_graph_with_paths(&spec.name, nodes, edges, paths, center)?
+				}
 			}
 		};
 		let n = board.node_count();
@@ -413,6 +465,7 @@ impl Board {
 				radius: -len * 0.5,
 				angle_from: heading,
 				angle_to: heading,
+				path: Vec::new(),
 			});
 			incident_arcs[a as usize].push(ei);
 			incident_arcs[b as usize].push(ei);
@@ -437,6 +490,34 @@ impl Board {
 			rim: Vec::new(),
 			construction_radius,
 		})
+	}
+
+	/// Like [`Self::from_graph`], but each edge may carry a polyline so MOVE
+	/// highlights and painting follow a branch instead of a chord.
+	pub fn from_graph_with_paths(
+		name: &str,
+		positions: &[[f64; 2]],
+		edges: &[[u8; 2]],
+		paths: &[Vec<[f64; 2]>],
+		center: NodeId,
+	) -> Result<Self, String> {
+		if !paths.is_empty() && paths.len() != edges.len() {
+			return Err(format!(
+				"board spec: graph has {} edges but {} paths",
+				edges.len(),
+				paths.len()
+			));
+		}
+		let mut board = Self::from_graph(name, positions, edges, center)?;
+		if paths.is_empty() {
+			return Ok(board);
+		}
+		for (arc, path) in board.arcs.iter_mut().zip(paths.iter()) {
+			if path.len() >= 2 {
+				arc.path = path.clone();
+			}
+		}
+		Ok(board)
 	}
 
 	pub fn from_toml_str(text: &str) -> Result<Self, String> {
@@ -515,6 +596,7 @@ impl Board {
 						radius: circle.radius,
 						angle_from,
 						angle_to,
+						path: Vec::new(),
 					});
 				}
 			}

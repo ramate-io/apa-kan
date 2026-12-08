@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use apa_kan_core::camera::{
-	clamp_pan, clamp_zoom, fit_view, world_to_board, Aabb, CameraConfig, CameraView,
+	clamp_pan, clamp_zoom, fit_view, lerp_view, world_to_board, Aabb, CameraConfig, CameraView,
 };
 
 use super::{PlayState, UiLayout};
@@ -35,6 +35,13 @@ pub(super) fn attach_view(commands: &mut Commands, entity: Entity) {
 #[derive(Component)]
 pub struct BoardRoot;
 
+#[derive(Clone, Copy, Debug)]
+pub enum Intro {
+	Off,
+	Hold { elapsed: f32, full: CameraView, spawn: CameraView },
+	Zoom { elapsed: f32, full: CameraView, spawn: CameraView },
+}
+
 #[derive(Resource, Clone, Debug)]
 pub struct BoardCamera {
 	pub view: CameraView,
@@ -44,6 +51,7 @@ pub struct BoardCamera {
 	pinch: Option<f32>,
 	pub follow: Option<[f32; 2]>,
 	pub fit_pending: bool,
+	pub intro: Intro,
 }
 
 impl BoardCamera {
@@ -56,7 +64,24 @@ impl BoardCamera {
 			pinch: None,
 			follow: None,
 			fit_pending: cfg.puzzle.is_some(),
+			intro: Intro::Off,
 		}
+	}
+
+	pub fn intro_active(&self) -> bool {
+		!matches!(self.intro, Intro::Off)
+	}
+
+	pub fn finish_intro(&mut self, to_spawn: bool) {
+		match self.intro {
+			Intro::Hold { full, spawn, .. } | Intro::Zoom { full, spawn, .. } => {
+				self.view = if to_spawn { spawn } else { full };
+			}
+			Intro::Off => {}
+		}
+		self.intro = Intro::Off;
+		self.fit_pending = false;
+		self.follow = None;
 	}
 
 	pub fn to_board(&self, world: Vec2) -> Vec2 {
@@ -102,6 +127,7 @@ fn slot_size(play: &PlayState, layout: &UiLayout) -> [f32; 2] {
 }
 
 pub fn fit_now(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout, _window: [f32; 2]) {
+	cam.intro = Intro::Off;
 	let bounds = board_aabb(play, layout);
 	cam.view = fit_view(
 		bounds,
@@ -112,6 +138,45 @@ pub fn fit_now(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout, _wind
 	);
 	cam.follow = None;
 	cam.fit_pending = false;
+}
+
+fn spawn_aabb(play: &PlayState, layout: &UiLayout) -> Aabb {
+	let board = play.game.board();
+	let mut pts: Vec<[f32; 2]> = Vec::new();
+	for &id in board.spawns() {
+		pts.push(layout.board_to_world(board.position(id)));
+		for &n in board.neighbors(id) {
+			pts.push(layout.board_to_world(board.position(n)));
+		}
+	}
+	Aabb::from_points(&pts).unwrap_or_else(|| board_aabb(play, layout))
+}
+
+fn begin_intro(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout) {
+	let slot = slot_size(play, layout);
+	let full = fit_view(
+		board_aabb(play, layout),
+		slot,
+		cam.cfg.fit_margin,
+		cam.cfg.zoom_min,
+		cam.cfg.zoom_max,
+	);
+	let spawn = fit_view(
+		spawn_aabb(play, layout),
+		slot,
+		cam.cfg.fit_margin * 0.65,
+		cam.cfg.zoom_min,
+		cam.cfg.zoom_max,
+	);
+	cam.view = full;
+	cam.follow = None;
+	cam.fit_pending = false;
+	if cam.cfg.intro_hold_secs <= 0.0 && cam.cfg.intro_zoom_secs <= 0.0 {
+		cam.view = spawn;
+		cam.intro = Intro::Off;
+		return;
+	}
+	cam.intro = Intro::Hold { elapsed: 0.0, full, spawn };
 }
 
 fn clamp_now(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout) {
@@ -134,13 +199,23 @@ pub(super) fn camera_input(
 	touches: Res<Touches>,
 ) {
 	let vs = window_size(&windows);
+	let puzzle = play.game.rules().solo;
 	if cam.fit_pending {
-		fit_now(&mut cam, &play, &layout, vs);
+		if puzzle {
+			begin_intro(&mut cam, &play, &layout);
+		} else {
+			fit_now(&mut cam, &play, &layout, vs);
+		}
 	}
+	tick_intro(&mut cam, time.delta_secs());
 	if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
 		fit_now(&mut cam, &play, &layout, vs);
 	}
-	let puzzle = play.game.rules().solo;
+	if cam.intro_active()
+		&& skip_intro_requested(&keys, &mouse, &mut wheel, &touches)
+	{
+		cam.finish_intro(true);
+	}
 	let mut pan_dir = Vec2::ZERO;
 	if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::KeyH) {
 		pan_dir.x -= 1.0;
@@ -252,9 +327,64 @@ pub(super) fn camera_input(
 	let identity = cam.view.pan[0].abs() < 0.01
 		&& cam.view.pan[1].abs() < 0.01
 		&& (cam.view.zoom - 1.0).abs() < 0.01;
-	if puzzle || !identity {
+	if !cam.intro_active() && (puzzle || !identity) {
 		clamp_now(&mut cam, &play, &layout);
 	}
+}
+
+fn tick_intro(cam: &mut BoardCamera, dt: f32) {
+	match cam.intro {
+		Intro::Off => {}
+		Intro::Hold { elapsed, full, spawn } => {
+			let elapsed = elapsed + dt;
+			if elapsed >= cam.cfg.intro_hold_secs.max(0.0) {
+				cam.intro = Intro::Zoom { elapsed: 0.0, full, spawn };
+				if cam.cfg.intro_zoom_secs <= 0.0 {
+					cam.view = spawn;
+					cam.intro = Intro::Off;
+				}
+			} else {
+				cam.view = full;
+				cam.intro = Intro::Hold { elapsed, full, spawn };
+			}
+		}
+		Intro::Zoom { elapsed, full, spawn } => {
+			let elapsed = elapsed + dt;
+			let dur = cam.cfg.intro_zoom_secs.max(0.001);
+			let t = cam.cfg.intro_ease.apply(elapsed / dur);
+			cam.view = lerp_view(full, spawn, t);
+			if elapsed >= dur {
+				cam.view = spawn;
+				cam.intro = Intro::Off;
+			} else {
+				cam.intro = Intro::Zoom { elapsed, full, spawn };
+			}
+		}
+	}
+}
+
+fn skip_intro_requested(
+	keys: &ButtonInput<KeyCode>,
+	mouse: &ButtonInput<MouseButton>,
+	wheel: &mut MessageReader<MouseWheel>,
+	touches: &Touches,
+) -> bool {
+	if keys.get_just_pressed().next().is_some() {
+		return true;
+	}
+	if mouse.just_pressed(MouseButton::Left)
+		|| mouse.just_pressed(MouseButton::Right)
+		|| mouse.just_pressed(MouseButton::Middle)
+	{
+		return true;
+	}
+	if wheel.read().next().is_some() {
+		return true;
+	}
+	if touches.iter_just_pressed().next().is_some() {
+		return true;
+	}
+	false
 }
 
 fn zoom_at_cursor(cam: &mut BoardCamera, factor: f32, cursor: Option<Vec2>, view_size: [f32; 2]) {
@@ -287,7 +417,7 @@ pub(super) fn follow_placed(
 	play: Res<PlayState>,
 	layout: Res<UiLayout>,
 ) {
-	if !cam.cfg.follow_placed {
+	if !cam.cfg.follow_placed || cam.intro_active() {
 		return;
 	}
 	let Some(target) = cam.follow else {

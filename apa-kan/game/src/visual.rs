@@ -129,6 +129,10 @@ pub const BRAID_TURN_UNITS: f64 = 0.42;
 pub const BRAID_TURNS_MIN: f64 = 1.2;
 pub const BRAID_TURNS_MAX: f64 = 3.6;
 
+pub const Z_ART_UNDER: f32 = -2.4;
+pub const Z_ART: f32 = -2.0;
+pub const Z_ART_OVER: f32 = -1.6;
+pub const Z_ART_BARK: f32 = -1.7;
 pub const Z_ARC: f32 = 0.0;
 pub const Z_ARC_OVER: f32 = 0.08;
 pub const Z_NODE: f32 = 1.0;
@@ -5099,6 +5103,7 @@ mod tests {
 			radius: 1.0,
 			angle_from: 0.0,
 			angle_to: 1.2,
+			path: Vec::new(),
 		};
 		let expected = (arc_length(&arc) / 0.42).clamp(1.2, 3.6);
 		assert!((braid_turns(&arc) - expected).abs() < 1e-12);

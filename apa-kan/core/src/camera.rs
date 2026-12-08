@@ -34,6 +34,12 @@ pub struct CameraConfig {
 	pub follow_lerp: f32,
 	/// When true, the camera eases toward the last placed/moved tile.
 	pub follow_placed: bool,
+	/// Seconds the puzzle intro holds on the full tree before zooming in.
+	pub intro_hold_secs: f32,
+	/// Seconds for the eased zoom/pan from the full tree to the spawn fit.
+	pub intro_zoom_secs: f32,
+	/// Easing for the intro zoom/pan.
+	pub intro_ease: CameraEase,
 }
 
 impl Default for CameraConfig {
@@ -52,7 +58,45 @@ impl Default for CameraConfig {
 			fit_margin: 56.0,
 			follow_lerp: 6.0,
 			follow_placed: true,
+			intro_hold_secs: 1.15,
+			intro_zoom_secs: 1.85,
+			intro_ease: CameraEase::Smoothstep,
 		}
+	}
+}
+
+/// Easing used by the puzzle intro camera (and available to other lerps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraEase {
+	#[default]
+	Smoothstep,
+	Cubic,
+}
+
+impl CameraEase {
+	pub fn apply(self, t: f32) -> f32 {
+		let t = t.clamp(0.0, 1.0);
+		match self {
+			Self::Smoothstep => t * t * (3.0 - 2.0 * t),
+			Self::Cubic => {
+				if t < 0.5 {
+					4.0 * t * t * t
+				} else {
+					let u = -2.0 * t + 2.0;
+					1.0 - u * u * u / 2.0
+				}
+			}
+		}
+	}
+}
+
+/// Interpolate pan and zoom. `t` is un-eased 0..1.
+pub fn lerp_view(a: CameraView, b: CameraView, t: f32) -> CameraView {
+	let t = t.clamp(0.0, 1.0);
+	CameraView {
+		pan: [a.pan[0] + (b.pan[0] - a.pan[0]) * t, a.pan[1] + (b.pan[1] - a.pan[1]) * t],
+		zoom: a.zoom + (b.zoom - a.zoom) * t,
 	}
 }
 
@@ -252,5 +296,20 @@ mod tests {
 		let back = world_to_board(world, view);
 		assert!((back[0] - local[0]).abs() < 1e-5);
 		assert!((back[1] - local[1]).abs() < 1e-5);
+	}
+
+	#[test]
+	fn intro_ease_is_smooth_and_pinned_at_the_ends() {
+		assert!((CameraEase::Smoothstep.apply(0.0) - 0.0).abs() < 1e-6);
+		assert!((CameraEase::Smoothstep.apply(1.0) - 1.0).abs() < 1e-6);
+		let mid = CameraEase::Smoothstep.apply(0.5);
+		assert!((mid - 0.5).abs() < 1e-6);
+		assert!(CameraEase::Cubic.apply(0.25) < 0.25);
+		assert!(CameraEase::Cubic.apply(0.75) > 0.75);
+		let a = CameraView { pan: [0.0, 0.0], zoom: 0.4 };
+		let b = CameraView { pan: [10.0, -4.0], zoom: 1.2 };
+		let m = lerp_view(a, b, 0.5);
+		assert!((m.pan[0] - 5.0).abs() < 1e-5);
+		assert!((m.zoom - 0.8).abs() < 1e-5);
 	}
 }

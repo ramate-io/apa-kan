@@ -309,7 +309,13 @@ async function puzzleGrove(browser) {
 		"puzzle match",
 		90_000,
 	);
-	log(`puzzle open zoom=${opened.match.zoom} status=${opened.match.status}`);
+	log(`puzzle open zoom=${opened.match.zoom} status=${opened.match.status} intro=${opened.match.intro}`);
+	await waitSnap(
+		page,
+		(s) => s.match && s.match.intro === false,
+		"puzzle intro settled",
+		12_000,
+	);
 	await shot(page, "21-puzzle-start");
 	const z0 = opened.match.zoom;
 	await page.mouse.move(640, 400);

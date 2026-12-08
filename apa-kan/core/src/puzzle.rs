@@ -12,6 +12,7 @@ use crate::game::{
 use crate::scenario::{tile_spec_from_file, FileTile, TileSpec};
 
 /// Embedded first puzzle (grove / tree-of-life theme).
+#[allow(dead_code)]
 pub const GROVE_TOML: &str = include_str!("../puzzles/grove.toml");
 
 /// Palette + display name for a puzzle board.
@@ -34,7 +35,7 @@ pub struct PuzzleTheme {
 }
 
 fn forest_bg() -> [f32; 3] {
-	[0.18, 0.11, 0.04]
+	[0.22, 0.42, 0.28]
 }
 fn forest_spawn() -> [f32; 3] {
 	[0.50, 0.34, 0.14]
@@ -157,10 +158,7 @@ impl PuzzleSpec {
 
 	pub fn grove() -> &'static PuzzleSpec {
 		static SPEC: OnceLock<PuzzleSpec> = OnceLock::new();
-		SPEC.get_or_init(|| {
-			#[allow(clippy::expect_used)]
-			PuzzleSpec::from_toml_str(GROVE_TOML).expect("embedded grove puzzle parses")
-		})
+		SPEC.get_or_init(grove_from_tree)
 	}
 
 	pub fn build_board(&self) -> Result<Board, String> {
@@ -177,6 +175,63 @@ impl PuzzleSpec {
 
 	pub fn crown_node(&self) -> NodeId {
 		self.crowns.first().map(|s| s.node).unwrap_or(0)
+	}
+}
+
+fn grove_from_tree() -> PuzzleSpec {
+	use crate::board::{BoardSpec, GeometrySpec, SpawnSpec};
+	use crate::game::{CaptureMark, Emblem, RingType, TileColor};
+	use crate::grove_tree;
+	use crate::scenario::TileSpec;
+	let g = grove_tree::graph();
+	let hand = [
+		(TileColor::Green, 1),
+		(TileColor::Green, 2),
+		(TileColor::Orange, 2),
+		(TileColor::Teal, 2),
+		(TileColor::Blue, 1),
+		(TileColor::Blue, 1),
+		(TileColor::Orange, 1),
+		(TileColor::Teal, 1),
+	]
+	.into_iter()
+	.map(|(color, dots)| TileSpec {
+		rings: [color; 3],
+		n_rings: 1,
+		ring_type: [RingType::Normal; 3],
+		weight: 1,
+		dots,
+		capture: CaptureMark::Triangle,
+		emblem: Emblem::None,
+	})
+	.collect();
+	PuzzleSpec {
+		name: "Grove Ascent".into(),
+		description: "Fill every leaf on the canopy rim. Some leaves want a color.".into(),
+		theme: PuzzleTheme {
+			name: "tree-of-life".into(),
+			background: [0.22, 0.42, 0.28],
+			spawn: [0.55, 0.38, 0.16],
+			crown: [0.96, 0.94, 0.88],
+			node: [0.16, 0.38, 0.24],
+			arc: [0.72, 0.54, 0.22],
+			rim: [0.94, 0.91, 0.84],
+		},
+		board: BoardSpec {
+			name: "Grove Ascent".into(),
+			geometry: GeometrySpec::Graph {
+				nodes: g.nodes.clone(),
+				edges: g.edges.clone(),
+				paths: g.paths.clone(),
+			},
+			spawns: SpawnSpec { open: g.spawns.clone(), p1: Vec::new(), p2: Vec::new() },
+			center: Some(g.center),
+			crown: None,
+			crowns: g.crowns.iter().map(|s| s.node).collect(),
+			rim: Vec::new(),
+		},
+		crowns: g.crowns,
+		hand,
 	}
 }
 
@@ -358,7 +413,10 @@ pub fn solve_crown(game: &Game) -> Option<Vec<Action>> {
 			}
 			continue;
 		}
-		let (add, seq) = place_and_deliver(&g)?;
+		let (add, seq) = match place_and_deliver(&g) {
+			Some(v) => v,
+			None => return None,
+		};
 		g.apply(add).ok()?;
 		plan.push(add);
 		for a in seq {
@@ -438,7 +496,7 @@ fn deliver_tile(game: &Game, from: NodeId) -> Option<Vec<Action>> {
 		if goals.contains(&pos) && !path.is_empty() {
 			return Some(path);
 		}
-		if path.len() > 24 {
+		if path.len() > 32 {
 			continue;
 		}
 		let mut g = game.clone();
@@ -459,7 +517,7 @@ fn deliver_tile(game: &Game, from: NodeId) -> Option<Vec<Action>> {
 			q.push_back((to, next));
 		}
 		steps += 1;
-		if steps > 400 {
+		if steps > 4000 {
 			break;
 		}
 	}
@@ -476,6 +534,7 @@ mod tests {
 	#[test]
 	fn grove_loader_builds_a_tree_of_life_with_a_crown_ring() {
 		let spec = PuzzleSpec::grove();
+		assert_eq!(spec.name, "Grove Ascent");
 		assert_eq!(spec.theme.name, "tree-of-life");
 		assert_eq!(spec.crowns.len(), 8);
 		assert!(spec.crowns.iter().any(|s| s.color == Some(TileColor::Green)));
@@ -483,17 +542,21 @@ mod tests {
 		assert!(spec.crowns.iter().any(|s| s.color == Some(TileColor::Teal)));
 		assert_eq!(spec.hand.len(), 8);
 		let board = spec.build_board().unwrap();
-		assert!(board.node_count() > 64, "grove is a tree-of-life, not a 31-node binary tree");
-		assert!(board.arcs().len() > 64, "interlacing branches need >64 edges");
-		assert_eq!(board.center(), 44, "heart of the canopy");
+		assert!(
+			(40..=80).contains(&board.node_count()),
+			"grove graph should sit on the illustrated strands, got {}",
+			board.node_count()
+		);
+		assert!(board.arcs().len() >= 40, "got {}", board.arcs().len());
 		assert_eq!(board.crowns().len(), 8);
-		assert_eq!(board.rim().len(), 12);
 		assert_eq!(board.spawns().len(), 6);
-		assert!(board.spawns().contains(&66));
-		// Loops: the inner flower is a cycle through the heart.
-		assert!(board.neighbors(44).len() >= 4);
-		let inner = board.neighbors(44)[0];
-		assert!(board.neighbors(inner).contains(&44));
+		for &id in board.crowns() {
+			assert!(board.position(id)[1] > 0.8, "crown {id} must sit on the upper rim");
+		}
+		for &id in board.spawns() {
+			assert!(board.position(id)[1] < 0.0, "spawn {id} must live in the roots");
+		}
+		assert!(board.neighbors(board.center()).len() >= 3);
 	}
 
 	#[test]
@@ -655,10 +718,40 @@ dots = 2
 	fn shipped_grove_puzzle_is_solvable() {
 		let spec = PuzzleSpec::grove();
 		let mut game = spec.build_game().unwrap();
-		assert!(game.board().node_count() > 64);
+		assert!((40..=80).contains(&game.board().node_count()));
 		let adds = game.legal_adds();
 		assert!(!adds.is_empty(), "opening ADD should be legal");
-		let plan = solve_crown(&game).expect("grove-ascent must be solvable");
+		let mut probe = game.clone();
+		let first = adds[0];
+		probe.apply(first).unwrap();
+		let from = match first {
+			Action::Add { node, .. } => node,
+			_ => panic!("expected ADD"),
+		};
+		let dests = probe.legal_destinations(from);
+		assert!(
+			!dests.is_empty(),
+			"tile on spawn {from} has no MOVE dests, neighbors={:?}",
+			probe.board().neighbors(from)
+		);
+		let seq = deliver_tile(&probe, from);
+		assert!(
+			seq.is_some(),
+			"deliver_tile failed for green 3-dot on spawn {from}; dests={dests:?} goals={:?}",
+			matching_goals(&probe, probe.tile_at(from).unwrap())
+		);
+		let plan = match solve_crown(&game) {
+			Some(p) => p,
+			None => {
+				panic!(
+					"grove-ascent unsolvable: nodes={} edges={} spawn={from} dests={} neighbors={:?}",
+					game.board().node_count(),
+					game.board().arcs().len(),
+					dests.len(),
+					probe.board().neighbors(from),
+				);
+			}
+		};
 		assert!(!plan.is_empty(), "solver returned an empty plan on a fresh board");
 		for a in plan {
 			game.apply(a).expect("solver action must stay legal");

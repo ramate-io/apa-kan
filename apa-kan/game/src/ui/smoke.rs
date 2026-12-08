@@ -98,7 +98,11 @@ fn match_snapshot(
 ) -> serde_json::Value {
 	let status = play.game.status();
 	let over = status.is_over();
-	let points: Vec<Vec2> = if over { Vec::new() } else { next_clicks(play, cfg, layout, cam) };
+	let points: Vec<Vec2> = if over || cam.intro_active() {
+		Vec::new()
+	} else {
+		next_clicks(play, cfg, layout, cam)
+	};
 	let clicks: Vec<serde_json::Value> = match cameras.iter().next() {
 		Some((camera, cam_tf)) => points
 			.iter()
@@ -122,6 +126,7 @@ fn match_snapshot(
 		"solo": play.game.rules().solo,
 		"crown_filled": play.game.crown_progress().0,
 		"crown_total": play.game.crown_progress().1,
+		"intro": cam.intro_active(),
 	})
 }
 

@@ -15,3 +15,6 @@ pan_margin = 80.0
 fit_margin = 56.0
 follow_lerp = 6.0
 follow_placed = true
+intro_hold_secs = 1.15
+intro_zoom_secs = 1.85
+intro_ease = "smoothstep"

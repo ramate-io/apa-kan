@@ -19,6 +19,8 @@ use rand::SeedableRng;
 mod camera;
 mod smoke;
 
+use crate::tree_art;
+
 use crate::ai::{self, SearchLimit, SearchStats};
 use crate::bench_log::{self, GameLog};
 use crate::board::NodeId;
@@ -935,7 +937,7 @@ fn handle_click(
 	cfg: Res<ConfigRes>,
 	keys: Res<ButtonInput<KeyCode>>,
 	layout: Res<UiLayout>,
-	cam: Res<camera::BoardCamera>,
+	mut cam: ResMut<camera::BoardCamera>,
 	ui_hover: Query<&Interaction, With<Button>>,
 	mut leave: MessageWriter<LeaveMatch>,
 ) {
@@ -970,6 +972,10 @@ fn handle_click(
 		}
 	}
 	if !buttons.just_pressed(MouseButton::Left) {
+		return;
+	}
+	if cam.intro_active() {
+		cam.finish_intro(true);
 		return;
 	}
 	if ui_hover.iter().any(|i| *i != Interaction::None) {
@@ -2096,6 +2102,7 @@ fn draw_history_bar(
 	materials: &mut Assets<ColorMaterial>,
 	layout: &ViewLayout,
 	history: &visual::History,
+	font: &UiFont,
 ) {
 	let bar = layout.history_bar_rect();
 	let live = history.is_live();
@@ -2133,7 +2140,7 @@ fn draw_history_bar(
 	commands.spawn((
 		DynamicView,
 		Text2d::new(history.bar_label()),
-		TextFont { font_size: FontSize::Px(15.0), ..default() },
+		ui_text_font(font, 15.0),
 		TextColor(rgb(if live {
 			visual::GRAVEYARD_EMPTY_RGB
 		} else {
@@ -2204,6 +2211,18 @@ fn refresh_view(
 		.collect();
 
 	let palette = game.palette();
+	if game.rules().solo && board.name() == "Grove Ascent" {
+		for poly in tree_art::world_polygons(layout) {
+			spawn_filled_tris(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				&poly.tris,
+				rgb(poly.color),
+				poly.z,
+			);
+		}
+	}
 	for arc in board.arcs() {
 		spawn_arc(
 			&mut commands,
@@ -2242,6 +2261,7 @@ fn refresh_view(
 				&mut materials,
 				layout,
 				p,
+				board.position(id),
 				mark,
 				palette,
 				game.crown_required_color(id),
@@ -2373,7 +2393,7 @@ fn refresh_view(
 	}
 	camera::set_board_parent(None);
 	if !play.game.rules().solo {
-		draw_history_bar(&mut commands, &mut meshes, &mut materials, layout, &play.history);
+		draw_history_bar(&mut commands, &mut meshes, &mut materials, layout, &play.history, &font);
 		draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, game, live);
 	}
 
@@ -2660,6 +2680,7 @@ fn spawn_empty_node(
 	materials: &mut Assets<ColorMaterial>,
 	layout: &ViewLayout,
 	pos: Vec2,
+	board_pos: [f64; 2],
 	mark: visual::NodeMark,
 	palette: Option<crate::game::BoardPalette>,
 	crown_color: Option<crate::game::TileColor>,
@@ -2672,16 +2693,21 @@ fn spawn_empty_node(
 		visual::NodeMark::Plain => layout.node_radius,
 	};
 	let color = rgb(visual::node_fill_rgb(mark, palette));
-	let e = commands
-		.spawn((
-			DynamicView,
-			Mesh2d(meshes.add(Circle::new(r))),
-			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-			Transform::from_translation(pos.extend(visual::Z_NODE)),
-		))
-		.id();
-	camera::attach_view(commands, e);
 	if mark == visual::NodeMark::Crown {
+		if let Some(leaf) = tree_art::crown_leaf_near(board_pos) {
+			let poly = grove_tree_leaf_world(layout, &leaf);
+			spawn_filled_poly(commands, meshes, materials, &poly, color, visual::Z_NODE);
+		} else {
+			let e = commands
+				.spawn((
+					DynamicView,
+					Mesh2d(meshes.add(Circle::new(r))),
+					MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+					Transform::from_translation(pos.extend(visual::Z_NODE)),
+				))
+				.id();
+			camera::attach_view(commands, e);
+		}
 		if let Some(need) = crown_color {
 			let pip = commands
 				.spawn((
@@ -2693,7 +2719,21 @@ fn spawn_empty_node(
 				.id();
 			camera::attach_view(commands, pip);
 		}
+		return;
 	}
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(r))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_translation(pos.extend(visual::Z_NODE)),
+		))
+		.id();
+	camera::attach_view(commands, e);
+}
+
+fn grove_tree_leaf_world(layout: &ViewLayout, leaf: &crate::grove_tree::Leaf) -> Vec<[f32; 2]> {
+	crate::grove_tree::leaf_polygon(leaf).iter().map(|p| layout.board_to_world(*p)).collect()
 }
 
 fn spawn_arc(
@@ -3747,7 +3787,10 @@ fn screenshot_capture(
 		}
 		return;
 	}
-	if time.elapsed_secs() < 4.0 || shot.frames < 30 || views.iter().next().is_none() {
+	if time.elapsed_secs() < cfg.screenshot_wait
+		|| shot.frames < 8
+		|| views.iter().next().is_none()
+	{
 		return;
 	}
 	commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));

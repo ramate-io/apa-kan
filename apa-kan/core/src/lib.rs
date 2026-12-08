@@ -32,12 +32,13 @@ pub mod clock;
 pub mod core_pass;
 pub mod deck;
 pub mod game;
+pub mod grove_tree;
 pub mod puzzle;
 pub mod scenario;
 pub mod vocabulary;
 
 pub use board::{Board, NodeId};
-pub use camera::{CameraConfig, CameraView};
+pub use camera::{CameraConfig, CameraEase, CameraView};
 pub use clock::{Clock, ClockTick, TimeControl};
 pub use game::{Action, ActionOutcome, EndReason, Game, GameStatus, Player, RuleSet};
 pub use puzzle::PuzzleSpec;

@@ -29,6 +29,8 @@ pub struct GameConfig {
 	/// When set with `--screenshot`, capture `Game::start` (opening deal)
 	/// instead of the mid-game fixture.
 	pub screenshot_from_start: bool,
+	/// Seconds to wait before capturing `--screenshot` (puzzle intro frames).
+	pub screenshot_wait: f32,
 	/// Skip the interactive 7+4 bench draft even with a human seat: both
 	/// benches are picked like a bot game (`--pick`). `--skip-setup`.
 	pub skip_setup: bool,
@@ -66,6 +68,7 @@ impl Default for GameConfig {
 			delay: Duration::from_millis(350),
 			screenshot: None,
 			screenshot_from_start: false,
+			screenshot_wait: 4.0,
 			skip_setup: false,
 			width: 1280,
 			height: 900,
@@ -181,6 +184,10 @@ impl GameConfig {
 				}
 				"--from-start" => {
 					cfg.screenshot_from_start = true;
+				}
+				"--screenshot-wait" => {
+					cfg.screenshot_wait =
+						parse_f32("--screenshot-wait", &require_value("--screenshot-wait", it.next())?)?;
 				}
 				"--skip-setup" => {
 					cfg.skip_setup = true;
@@ -345,6 +352,10 @@ fn require_value(flag: &str, value: Option<impl AsRef<str>>) -> Result<String, S
 
 fn parse_u64(flag: &str, value: &str) -> Result<u64, String> {
 	value.parse::<u64>().map_err(|_| format!("invalid {flag} '{value}'"))
+}
+
+fn parse_f32(flag: &str, value: &str) -> Result<f32, String> {
+	value.parse::<f32>().map_err(|_| format!("invalid {flag} '{value}'"))
 }
 
 fn parse_i64(flag: &str, value: &str) -> Result<i64, String> {
@@ -705,6 +716,7 @@ pub fn usage() -> &'static str {
 	   --camera-config <path>                     Pan/zoom TOML (default: apa-kan/game/assets/camera.toml)\n\
 	   --time-control <5+0|2+1|off>               Fischer clock; off is unclocked (default: off)\n\
 	   --screenshot <path>                        Capture a mid-game board PNG and exit\n\
+	   --screenshot-wait <secs>                   Delay before --screenshot (default: 4; use for intro frames)\n\
 	   --from-start                               With --screenshot, capture the opening deal\n\
 	   --skip-setup                               Skip the human bench draft; pick both benches like a bot game\n\
 	   --scenario <name|path>                     Opening deck (default|same|complementary|...)\n\
@@ -904,7 +916,7 @@ mod tests {
 		assert!(cfg.rules.objective.is_crown());
 		assert!(cfg.skip_setup);
 		assert!(cfg.bot2.is_human());
-		assert_eq!(cfg.puzzle.as_ref().map(|p| p.name.as_str()), Some("grove-ascent"));
+		assert_eq!(cfg.puzzle.as_ref().map(|p| p.name.as_str()), Some("Grove Ascent"));
 		let named = GameConfig::parse(["--puzzle", "grove"]).unwrap();
 		assert!(named.rules.solo);
 		assert_eq!(
@@ -925,6 +937,20 @@ mod tests {
 		assert_eq!(cfg.screenshot.as_deref(), Some(std::path::Path::new("out.png")));
 		assert!(cfg.screenshot_from_start);
 		assert!(!GameConfig::parse(["--screenshot", "out.png"]).unwrap().screenshot_from_start);
+	}
+
+	#[test]
+	fn parses_screenshot_wait() {
+		let cfg = GameConfig::parse([
+			"--screenshot",
+			"out.png",
+			"--screenshot-wait",
+			"0.4",
+			"--from-start",
+		])
+		.unwrap();
+		assert!((cfg.screenshot_wait - 0.4).abs() < f32::EPSILON);
+		assert!((GameConfig::parse(["--screenshot", "out.png"]).unwrap().screenshot_wait - 4.0).abs() < f32::EPSILON);
 	}
 
 	#[test]
