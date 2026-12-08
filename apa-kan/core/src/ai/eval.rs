@@ -247,20 +247,24 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 		let geo = if node == center {
 			if game.rules().center_hold_win {
 				420
-			} else if game.rules().control_wins_active() {
+			} else if game.rules().control_wins_active()
+				&& game.rules().control_set.includes_center()
+			{
 				config.eval_center_occ
 			} else {
 				22
 			}
-		} else if board.inner_ring().contains(&node) {
+		} else if board.is_inner(node) {
 			if game.rules().center_hold_win
 				|| game.rules().petal_majority_win
-				|| game.rules().control_wins_active()
+				|| (game.rules().control_wins_active() && game.rules().control_set.includes_inner())
 			{
 				config.eval_inner_ring
 			} else {
 				16
 			}
+		} else if game.rules().control_wins_active() && game.is_control_node(node) {
+			config.eval_inner_ring
 		} else if board.is_spawn(node) {
 			if turn > 20 {
 				-12
@@ -412,7 +416,10 @@ fn race_score(game: &Game, me: Player, opp: Player, config: SearchConfig) -> i32
 
 	let my_petals = i32::from(game.petal_count(me));
 	let opp_petals = i32::from(game.petal_count(opp));
-	if !game.rules().is_capture_score() {
+	if !game.rules().is_capture_score()
+		&& (game.rules().petal_majority_win
+			|| (game.rules().control_wins_active() && game.rules().control_set.includes_inner()))
+	{
 		s += 90 * my_petals - 110 * opp_petals;
 	}
 	if game.rules().petal_majority_win {
@@ -442,7 +449,10 @@ fn race_score(game: &Game, me: Player, opp: Player, config: SearchConfig) -> i32
 		if opp_ctl >= need {
 			s -= 1_100;
 		}
-		if config.eval_center_pressure > 0 && !game.rules().center_hold_win {
+		if config.eval_center_pressure > 0
+			&& !game.rules().center_hold_win
+			&& game.rules().control_set.includes_center()
+		{
 			let scale = config.eval_center_pressure;
 			match occupant {
 				Some(t) if t.owner == me => {
@@ -880,6 +890,36 @@ mod tests {
 		assert_eq!(under.control_count(Player::One), 3);
 		assert_eq!(at.control_count(Player::One), 4);
 		assert!(evaluate(&at, Player::One, 0) > evaluate(&under, Player::One, 0) + 400);
+	}
+
+	#[test]
+	fn outer_ring_control_eval_scores_outer_occupancy_not_center() {
+		use crate::game::{ControlSet, Player, TileColor};
+
+		let mut rules = RuleSet::default();
+		rules.control_set = ControlSet::OuterRing;
+		rules.center_hold_win = false;
+		let mut center_sit = Game::empty(rules);
+		let mut outer_sit = Game::empty(rules);
+		let center = center_sit.board().center();
+		let inner = center_sit.board().inner_ring().to_vec();
+		let outer = center_sit.board().outer_ring().to_vec();
+		let c = center_sit.alloc_tile(Player::One, TileColor::Green, 3, 1);
+		center_sit.place_tile(center, c);
+		for &node in inner.iter().take(2) {
+			let t = center_sit.alloc_tile(Player::One, TileColor::Green, 3, 1);
+			center_sit.place_tile(node, t);
+		}
+		for &node in outer.iter().take(3) {
+			let t = outer_sit.alloc_tile(Player::One, TileColor::Green, 3, 1);
+			outer_sit.place_tile(node, t);
+		}
+		assert_eq!(outer_sit.control_count(Player::One), 3);
+		assert_eq!(center_sit.control_count(Player::One), 0);
+		assert!(
+			evaluate(&outer_sit, Player::One, 0) > evaluate(&center_sit, Player::One, 0) + 400,
+			"outer occupancy is the win-condition term; center sitting is not"
+		);
 	}
 
 	#[test]

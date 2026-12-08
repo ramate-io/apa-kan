@@ -143,6 +143,9 @@ pub struct Board {
 	team_spawns: [Vec<NodeId>; 2],
 	center: NodeId,
 	construction_radius: f64,
+	/// Outer-ring tips (largest positive-radius cluster). Eight nodes on the
+	/// default rosette; `--control-set outer-ring` reads this set.
+	outer: Vec<NodeId>,
 }
 
 impl Board {
@@ -324,6 +327,7 @@ impl Board {
 
 		let construction_radius = circles.first().map(|c| c.radius).unwrap_or(1.0);
 		let spawns = identify_spawn_ring(&positions, construction_radius, tolerance);
+		let outer = identify_outer_ring(&positions, construction_radius, tolerance);
 
 		Self {
 			name: name.to_string(),
@@ -337,6 +341,7 @@ impl Board {
 			team_spawns: [Vec::new(), Vec::new()],
 			center: 0,
 			construction_radius,
+			outer,
 		}
 	}
 
@@ -380,6 +385,12 @@ impl Board {
 			if id == self.center {
 				role.push("center".to_string());
 			}
+			if self.is_inner(id) {
+				role.push("inner".to_string());
+			}
+			if self.is_outer(id) {
+				role.push("outer".to_string());
+			}
 			if self.is_spawn(id) {
 				role.push("open-spawn".to_string());
 			}
@@ -415,6 +426,20 @@ impl Board {
 	/// rosette).
 	pub fn inner_ring(&self) -> &[NodeId] {
 		self.neighbors(self.center)
+	}
+
+	/// Outer-ring tips (largest positive-radius cluster). Eight nodes on the
+	/// default rosette (`4 7 10 13 15 19 22 24`).
+	pub fn outer_ring(&self) -> &[NodeId] {
+		&self.outer
+	}
+
+	pub fn is_inner(&self, id: NodeId) -> bool {
+		self.inner_ring().contains(&id)
+	}
+
+	pub fn is_outer(&self, id: NodeId) -> bool {
+		self.outer.contains(&id)
 	}
 
 	pub fn construction_radius(&self) -> f64 {
@@ -549,8 +574,7 @@ impl Board {
 	}
 }
 
-fn identify_spawn_ring(positions: &[[f64; 2]], radius: f64, tolerance: f64) -> Vec<NodeId> {
-	// Positive radii clustered; the middle cluster is the yellow spawn ring.
+fn radius_clusters(positions: &[[f64; 2]], radius: f64, tolerance: f64) -> Vec<f64> {
 	let mut radii: Vec<f64> =
 		positions.iter().map(|p| norm(*p)).filter(|r| *r > tolerance * 10.0).collect();
 	radii.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -560,16 +584,35 @@ fn identify_spawn_ring(positions: &[[f64; 2]], radius: f64, tolerance: f64) -> V
 			clusters.push(r);
 		}
 	}
+	clusters
+}
+
+fn nodes_near_radius(positions: &[[f64; 2]], target: f64, radius: f64) -> Vec<NodeId> {
+	positions
+		.iter()
+		.enumerate()
+		.filter(|(_, p)| (norm(**p) - target).abs() <= radius * 0.05)
+		.map(|(i, _)| i as NodeId)
+		.collect()
+}
+
+fn identify_spawn_ring(positions: &[[f64; 2]], radius: f64, tolerance: f64) -> Vec<NodeId> {
+	// Positive radii clustered; the middle cluster is the yellow spawn ring.
+	let clusters = radius_clusters(positions, radius, tolerance);
 	if clusters.len() < 2 {
 		return Vec::new();
 	}
 	let mid = clusters[clusters.len() / 2];
-	positions
-		.iter()
-		.enumerate()
-		.filter(|(_, p)| (norm(**p) - mid).abs() <= radius * 0.05)
-		.map(|(i, _)| i as NodeId)
-		.collect()
+	nodes_near_radius(positions, mid, radius)
+}
+
+fn identify_outer_ring(positions: &[[f64; 2]], radius: f64, tolerance: f64) -> Vec<NodeId> {
+	// Largest positive-radius cluster: the eight outer tips on the rosette.
+	let clusters = radius_clusters(positions, radius, tolerance);
+	let Some(&outer) = clusters.last() else {
+		return Vec::new();
+	};
+	nodes_near_radius(positions, outer, radius)
 }
 
 fn circle_circle_intersections(a: &CircleSpec, b: &CircleSpec, tolerance: f64) -> Vec<[f64; 2]> {
@@ -766,6 +809,14 @@ mod tests {
 		assert_eq!(b.node_count(), 25, "center + 8 inner + 8 spawn + 8 outer");
 		assert_eq!(b.circle_count(), 8);
 		assert_eq!(b.center(), 0);
+		assert_eq!(b.inner_ring().len(), 8);
+		assert_eq!(b.outer_ring().len(), 8);
+		assert_eq!(b.outer_ring(), &[4, 7, 10, 13, 15, 19, 22, 24]);
+		for &id in b.outer_ring() {
+			assert!(b.is_outer(id));
+			assert!(!b.is_inner(id));
+			assert_ne!(id, b.center());
+		}
 		assert!(b.radius_of(0) < 1e-9);
 		for cycle in 0..8 {
 			assert_eq!(b.circle_cycle(cycle as u8).len(), 7, "each circle has 7 nodes");

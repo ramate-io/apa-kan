@@ -3336,8 +3336,12 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				{
 					extra.push_str(&format!("{HUD_SEP}ctl lv"));
 				} else {
+					let set = match game.rules().control_set {
+						crate::game::ControlSet::OuterRing => "ring ",
+						crate::game::ControlSet::CenterInner => "",
+					};
 					extra.push_str(&format!(
-						"{HUD_SEP}ctl P1 {}/{} {}/{} P2 {}/{} {}/{}",
+						"{HUD_SEP}ctl {set}P1 {}/{} {}/{} P2 {}/{} {}/{}",
 						game.control_count(Player::One),
 						game.control_need(),
 						game.control_hold(Player::One),
@@ -5279,6 +5283,7 @@ mod tests {
 		assert_eq!(game.bag_len(Player::One), 16);
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("ctl P1 0/5 0/1 P2 0/5 0/1"), "{turn}");
+		assert!(!turn.contains("ctl ring"), "{turn}");
 		assert_eq!(game.control_need(), 5);
 		assert_eq!(game.cascade_control_target(), Some(5));
 		assert!(turn.contains("P1 light 11/11 bud 7"), "{turn}");
@@ -5295,6 +5300,15 @@ mod tests {
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
 		assert!(!turn.contains("ctl "), "{turn}");
+	}
+
+	#[test]
+	fn outer_ring_control_hud_tags_the_set() {
+		let game = Game::new(crate::game::RuleSet::control_ring58(), 1);
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("ctl ring P1 0/5 0/1 P2 0/5 0/1"), "{turn}");
+		assert_eq!(game.control_need(), 5);
+		assert_eq!(game.control_set_len(), 8);
 	}
 
 	#[test]

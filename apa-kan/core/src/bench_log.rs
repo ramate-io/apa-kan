@@ -7,11 +7,11 @@ use crate::deck::{DeckArchetype, PickStrategy};
 use crate::game::{
 	color_drift_diagonal, color_drift_diagonal_value, color_drift_zero, Action, ActionOutcome,
 	BeadScoring, BlockerBlocks, BraidFailMismatch, BraidScoring, BudgetToken, CaptureMark,
-	CaptureMode, ChannelMode, ColorDrift, Emblem, EmblemWeights, EndReason, EndgameRule, Game,
-	GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution, Objective,
-	PassThroughRingCmp, PathConstraint, Player, RatchetKind, RatchetTier, RingCountWeights,
-	RingType, RuleSet, SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind, ZagMismatchCount,
-	DOT_PERCENT_DEFAULT, SCORE_TARGET_DEFAULT,
+	CaptureMode, ChannelMode, ColorDrift, ControlSet, Emblem, EmblemWeights, EndReason,
+	EndgameRule, Game, GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution,
+	Objective, PassThroughRingCmp, PathConstraint, Player, RatchetKind, RatchetTier,
+	RingCountWeights, RingType, RuleSet, SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind,
+	ZagMismatchCount, DOT_PERCENT_DEFAULT, SCORE_TARGET_DEFAULT,
 };
 
 /// XOR mixed into the game seed for the searcher's `StdRng` in `apa-kan-bench`.
@@ -397,6 +397,9 @@ pub struct RulesLog {
 	pub petal_majority_win: bool,
 	pub petal_majority_n: u8,
 	pub control_win: bool,
+	/// Absent: [`ControlSet::CenterInner`].
+	#[serde(default = "default_control_set", skip_serializing_if = "skip_center_inner_set")]
+	pub control_set: String,
 	pub control_n: u8,
 	pub control_hold_turns: u8,
 	/// `control-cascade` (live default) or `low-value` (baseline fixed-5).
@@ -589,6 +592,14 @@ fn skip_control_objective(v: &String) -> bool {
 	v == Objective::Control.name()
 }
 
+fn default_control_set() -> String {
+	ControlSet::CenterInner.name().to_string()
+}
+
+fn skip_center_inner_set(v: &String) -> bool {
+	v.is_empty() || v == ControlSet::CenterInner.name()
+}
+
 fn default_score_target() -> u8 {
 	SCORE_TARGET_DEFAULT
 }
@@ -661,6 +672,7 @@ impl RulesLog {
 			petal_majority_win: r.petal_majority_win,
 			petal_majority_n: r.petal_majority_n,
 			control_win: r.control_win,
+			control_set: r.control_set.name().into(),
 			control_n: r.control_n,
 			control_hold_turns: r.control_hold_turns,
 			endgame_rule: r.endgame_rule.name().into(),
@@ -777,6 +789,11 @@ impl RulesLog {
 			petal_majority_win: self.petal_majority_win,
 			petal_majority_n: self.petal_majority_n,
 			control_win: self.control_win,
+			control_set: if self.control_set.is_empty() {
+				ControlSet::CenterInner
+			} else {
+				ControlSet::parse(&self.control_set)?
+			},
 			control_n: self.control_n,
 			control_hold_turns: self.control_hold_turns,
 			endgame_rule: EndgameRule::parse(&self.endgame_rule)?,
@@ -2985,6 +3002,24 @@ mod tests {
 	}
 
 	#[test]
+	fn committed_control_ring58_replays() {
+		assert_committed_jsonl_gz_replays_n(
+			"benchmark_results/control_ring58/smoke_ring58.jsonl.gz",
+			2,
+		);
+		assert_committed_jsonl_gz_replays_n(
+			"benchmark_results/control_ring58/smoke_capture.jsonl.gz",
+			2,
+		);
+		for cell in ["ring58", "ring58_perm", "capture", "capture_perm"] {
+			assert_committed_jsonl_gz_replays_n(
+				&format!("benchmark_results/control_ring58/h2h_{cell}_mm.jsonl.gz"),
+				150,
+			);
+		}
+	}
+
+	#[test]
 	fn committed_team_spawn_replays() {
 		assert_committed_jsonl_gz_replays_n("benchmark_results/team_spawn/smoke_ts.jsonl.gz", 4);
 		// `--ruleset capture-c` reproduces the committed combo_flip_nosuicide
@@ -3170,6 +3205,20 @@ mod tests {
 		let r = RuleSet::capture_b();
 		let back = RulesLog::from_rules(r).to_rules().unwrap();
 		assert_eq!(back, r);
+	}
+
+	#[test]
+	fn control_ring58_round_trips_through_the_log() {
+		let r = RuleSet::control_ring58();
+		let log = RulesLog::from_rules(r);
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(json.contains("outer-ring"), "{json}");
+		assert_eq!(log.to_rules().unwrap(), r);
+		let live = RulesLog::from_rules(RuleSet::default());
+		assert!(!serde_json::to_string(&live).unwrap().contains("control_set"));
+		let capture = RulesLog::from_rules(RuleSet::control_capture());
+		assert!(!serde_json::to_string(&capture).unwrap().contains("control_set"));
+		assert_eq!(capture.to_rules().unwrap(), RuleSet::control_capture());
 	}
 
 	#[test]
