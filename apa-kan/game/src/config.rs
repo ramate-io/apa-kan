@@ -479,6 +479,9 @@ where
 		"--strict-suicide-add" => {
 			rules.strict_suicide_add = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
+		"--forced-add-on-free-spawn" => {
+			rules.forced_add_on_free_spawn = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
 		"--no-return-turns" => {
 			rules.no_return_turns = require_value(arg, it.next())?
 				.parse()
@@ -677,7 +680,7 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. Later flags override (default: control)\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-forced-add>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-forced-add = capture-e plus forced ADD when a legal ADD exists on a free spawn. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -694,6 +697,7 @@ pub fn usage() -> &'static str {
 	   --surround-flip <on|off>                   A tile with every neighbor enemy-held flips owner (default: off)\n\
 	   --no-suicide-add <on|off>                  ADD that only loses the added tile is illegal (default: off)\n\
 	   --strict-suicide-add <on|off>              ADD whose added tile dies is illegal unless it also removes an enemy tile (default: off)\n\
+	   --forced-add-on-free-spawn <on|off>        If a legal ADD exists, other actions are illegal this turn. Does not bind when every ADD is a banned suicide (default: off)\n\
 	   --no-return-turns <0..255>                 A tile that left a node by MOVE/SWAP (either side, swap partner too) cannot be put back there for N turns (plies); 2 = the opponent's reply and your next turn (default: 0 = off)\n\
 	   --no-immediate-return <on|off>             a tile may not move straight back to the node it left on its own last move (default: off)\n\
 	   --starting-tokens <1..27>                  Opening spawn tokens (default: 7; alias --starting-bench)\n\
@@ -1108,6 +1112,21 @@ mod tests {
 		let tweak =
 			GameConfig::parse(["--ruleset", "capture-d", "--mark-capture-routing", "e"]).unwrap();
 		assert_eq!(tweak.rules, crate::game::RuleSet::capture_e(), "later flag overrides routing");
+		let fa = GameConfig::parse(["--ruleset", "capture-forced-add"]).unwrap();
+		assert_eq!(fa.rules, crate::game::RuleSet::capture_forced_add());
+		assert!(fa.rules.forced_add_on_free_spawn);
+		assert_eq!(fa.rules.mark_capture_routing, crate::game::MarkCaptureRouting::E);
+		let flag = GameConfig::parse(["--ruleset", "capture", "--forced-add-on-free-spawn", "on"])
+			.unwrap();
+		assert_eq!(flag.rules, crate::game::RuleSet::capture_forced_add());
+		let off = GameConfig::parse([
+			"--ruleset",
+			"capture-forced-add",
+			"--forced-add-on-free-spawn",
+			"off",
+		])
+		.unwrap();
+		assert_eq!(off.rules, crate::game::RuleSet::capture_e(), "later flag overrides");
 	}
 
 	#[test]

@@ -575,6 +575,9 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub no_return_turns: u8,
+	/// [`RuleSet::forced_add_on_free_spawn`]. Absent/false on older logs.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub forced_add_on_free_spawn: bool,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -732,6 +735,7 @@ impl RulesLog {
 			no_suicide_add: r.no_suicide_add,
 			strict_suicide_add: r.strict_suicide_add,
 			no_return_turns: r.no_return_turns,
+			forced_add_on_free_spawn: r.forced_add_on_free_spawn,
 		}
 	}
 
@@ -844,6 +848,7 @@ impl RulesLog {
 			no_suicide_add: self.no_suicide_add,
 			strict_suicide_add: self.strict_suicide_add,
 			no_return_turns: self.no_return_turns,
+			forced_add_on_free_spawn: self.forced_add_on_free_spawn,
 		})
 	}
 }
@@ -3099,6 +3104,7 @@ mod tests {
 			"no_suicide_add",
 			"strict_suicide_add",
 			"no_return_turns",
+			"forced_add_on_free_spawn",
 		] {
 			assert!(!json.contains(k), "{k} omitted when off: {json}");
 		}
@@ -3111,6 +3117,7 @@ mod tests {
 		r.no_suicide_add = true;
 		r.strict_suicide_add = true;
 		r.no_return_turns = 2;
+		r.forced_add_on_free_spawn = true;
 		r.mark_capture_routing = crate::game::MarkCaptureRouting::Shared;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 		r.team_opening_adds = 2;

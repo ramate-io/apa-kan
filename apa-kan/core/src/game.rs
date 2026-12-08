@@ -3267,6 +3267,16 @@ pub struct RuleSet {
 	/// from the board does. ADD, CLAIM and RECOVER are never blocked.
 	/// 0 = off. `--no-return-turns`.
 	pub no_return_turns: u8,
+	/// On your turn, if a legal ADD exists, every other action type is
+	/// illegal. A legal ADD already requires an empty dest in the side-to-move
+	/// ADD set ([`Game::add_spawns`]: the team diamond under team spawn,
+	/// otherwise every spawn), a bench tile, usable budget, and that the ADD
+	/// is not a banned suicide. Occupied nodes (own or enemy, even
+	/// overwhelmed) are not free. If every candidate ADD is a banned suicide
+	/// (or there is no empty dest / no bench / no budget), the rule does not
+	/// bind and MOVE / SWAP / FLIP / CLAIM / RECOVER stay legal. Default off.
+	/// `--forced-add-on-free-spawn`. Missing JSONL replays as off.
+	pub forced_add_on_free_spawn: bool,
 }
 
 /// Matched-neighborhood move rule (MMM): a piece may MOVE only if
@@ -3418,6 +3428,9 @@ pub enum RulesetPreset {
 	CaptureF1,
 	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F2`].
 	CaptureF2,
+	/// [`Self::CaptureE`] plus [`RuleSet::forced_add_on_free_spawn`].
+	/// `--ruleset capture-forced-add`.
+	CaptureForcedAdd,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3441,8 +3454,11 @@ impl RulesetPreset {
 			"capture-e" | "capture_e" | "capture" | "capture-score" => Ok(Self::CaptureE),
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
+			"capture-forced-add" | "capture_forced_add" | "forced-add" | "forced_add" => {
+				Ok(Self::CaptureForcedAdd)
+			}
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-forced-add)"
 			)),
 		}
 	}
@@ -3456,6 +3472,7 @@ impl RulesetPreset {
 			Self::CaptureE => "capture-e",
 			Self::CaptureF1 => "capture-f1",
 			Self::CaptureF2 => "capture-f2",
+			Self::CaptureForcedAdd => "capture-forced-add",
 		}
 	}
 
@@ -3468,13 +3485,25 @@ impl RulesetPreset {
 	pub fn has_capture_c_bundle(self) -> bool {
 		matches!(
 			self,
-			Self::CaptureC | Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2
+			Self::CaptureC
+				| Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::CaptureForcedAdd
 		)
 	}
 
 	/// Capture-d bundle (strict suicide ADD + 2-ply no-return) on top of C.
 	pub fn has_capture_d_bundle(self) -> bool {
-		matches!(self, Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2)
+		matches!(
+			self,
+			Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::CaptureForcedAdd
+		)
 	}
 
 	pub fn mark_capture_routing(self) -> MarkCaptureRouting {
@@ -3482,7 +3511,7 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE => MarkCaptureRouting::E,
+			Self::CaptureE | Self::CaptureForcedAdd => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3523,6 +3552,7 @@ impl RuleSet {
 		self.strict_suicide_add = dd;
 		self.no_return_turns = if dd { CAPTURE_D_NO_RETURN_TURNS } else { 0 };
 		self.mirror_palette = false;
+		self.forced_add_on_free_spawn = matches!(preset, RulesetPreset::CaptureForcedAdd);
 	}
 
 	/// [`RuleSet::default`] with [`RulesetPreset::CaptureC`] applied.
@@ -3559,6 +3589,14 @@ impl RuleSet {
 	pub fn capture_f2() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureF2);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureForcedAdd`] applied:
+	/// capture-e plus forced ADD on a free spawn.
+	pub fn capture_forced_add() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureForcedAdd);
 		r
 	}
 
@@ -3643,6 +3681,7 @@ impl Default for RuleSet {
 			no_suicide_add: false,
 			strict_suicide_add: false,
 			no_return_turns: 0,
+			forced_add_on_free_spawn: false,
 		}
 	}
 }
@@ -4441,7 +4480,7 @@ impl Game {
 		if self.status.is_over()
 			|| !self.graveyard_rules_on()
 			|| self.graveyards[self.graveyard_slot(self.current)].is_empty()
-			|| self.team_opening_forces_add()
+			|| self.add_is_forced()
 		{
 			return Vec::new();
 		}
@@ -5561,6 +5600,26 @@ impl Game {
 			&& !self.legal_adds().is_empty()
 	}
 
+	/// [`RuleSet::forced_add_on_free_spawn`]: a legal ADD exists, so MOVE /
+	/// SWAP / FLIP / CLAIM / RECOVER are illegal this turn.
+	///
+	/// "Free spawn" means an empty node in the side-to-move ADD dest set
+	/// ([`Self::add_spawns`]). Occupied nodes (own or enemy, even
+	/// overwhelmed) are not free. [`Self::legal_adds`] already requires that
+	/// dest, a bench tile, usable budget, and a non-suicide ADD, so this is
+	/// "free spawn and a legal ADD is available". If every candidate ADD is
+	/// a banned suicide (or there is no empty dest / no bench / no budget),
+	/// the rule does not bind.
+	pub fn forced_add_binds(&self) -> bool {
+		self.rules.forced_add_on_free_spawn && !self.legal_adds().is_empty()
+	}
+
+	/// Non-ADD actions are illegal this turn: team-spawn opening ADDs still
+	/// owed, or [`Self::forced_add_binds`].
+	pub fn add_is_forced(&self) -> bool {
+		self.team_opening_forces_add() || self.forced_add_binds()
+	}
+
 	/// Unique graph neighbors of `node` holding a tile that `tile` matches
 	/// (edge match weight > 0), restricted to `tile.owner` under
 	/// [`MoveSupport::Matched`].
@@ -5906,8 +5965,11 @@ impl Game {
 		if self.status.is_over() {
 			return Vec::new();
 		}
-		let mut acts = Vec::new();
-		acts.extend(self.legal_adds());
+		let adds = self.legal_adds();
+		if self.rules.forced_add_on_free_spawn && !adds.is_empty() {
+			return adds;
+		}
+		let mut acts = adds;
 		acts.extend(self.legal_moves());
 		acts.extend(self.legal_swaps());
 		acts.extend(self.legal_converts());
@@ -5922,9 +5984,7 @@ impl Game {
 	/// Claim any one currently overwhelmed tile. Own and opponent tiles are
 	/// both legal. Empty under [`CaptureMode::Cascade`].
 	pub fn legal_claims(&self) -> Vec<Action> {
-		if self.status.is_over()
-			|| !self.rules.capture_mode.allows_claim()
-			|| self.team_opening_forces_add()
+		if self.status.is_over() || !self.rules.capture_mode.allows_claim() || self.add_is_forced()
 		{
 			return Vec::new();
 		}
@@ -6042,7 +6102,7 @@ impl Game {
 	}
 
 	pub fn legal_moves(&self) -> Vec<Action> {
-		if self.status.is_over() || self.team_opening_forces_add() {
+		if self.status.is_over() || self.add_is_forced() {
 			return Vec::new();
 		}
 		let mut acts = Vec::new();
@@ -6068,7 +6128,7 @@ impl Game {
 	/// Post-ratchet CONVERT of opponent tiles. Empty unless
 	/// [`Self::extra_convert_active`].
 	pub fn legal_converts(&self) -> Vec<Action> {
-		if self.status.is_over() || !self.extra_convert_active() || self.team_opening_forces_add() {
+		if self.status.is_over() || !self.extra_convert_active() || self.add_is_forced() {
 			return Vec::new();
 		}
 		let mut acts = Vec::new();
@@ -6083,7 +6143,7 @@ impl Game {
 	/// Legal SWAP actions for the side to move. Empty when SWAP is off
 	/// unless a post-ratchet permissive SWAP is active.
 	pub fn legal_swaps(&self) -> Vec<Action> {
-		if self.status.is_over() || !self.swap_is_available() || self.team_opening_forces_add() {
+		if self.status.is_over() || !self.swap_is_available() || self.add_is_forced() {
 			return Vec::new();
 		}
 		let mut acts = Vec::new();
@@ -6327,9 +6387,7 @@ impl Game {
 		let Some(tile) = self.tile_at(from) else {
 			return Vec::new();
 		};
-		if tile.owner != self.current
-			|| !self.move_is_supported(from, tile)
-			|| self.team_opening_forces_add()
+		if tile.owner != self.current || !self.move_is_supported(from, tile) || self.add_is_forced()
 		{
 			return Vec::new();
 		}
@@ -6530,7 +6588,7 @@ impl Game {
 		if self.status.is_over() {
 			return None;
 		}
-		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
+		if !matches!(action, Action::Add { .. }) && self.add_is_forced() {
 			return None;
 		}
 		let mut g = self.clone();
@@ -6669,8 +6727,12 @@ impl Game {
 		let pre_p2_tok = self.budget_token_count(Player::Two);
 		let pre_center_id = self.tile_at(self.board.center()).map(|t| t.id);
 		let player = self.current;
-		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
-			return Err("team-spawn opening: the first ADDs are forced".into());
+		if !matches!(action, Action::Add { .. }) && self.add_is_forced() {
+			return Err(if self.team_opening_forces_add() {
+				"team-spawn opening: the first ADDs are forced".into()
+			} else {
+				"forced-add: a legal ADD is available on a free spawn".into()
+			});
 		}
 		match action {
 			Action::Add { bench_index, node } => self.apply_add(bench_index, node)?,
@@ -16559,6 +16621,148 @@ mod team_spawn_rules_tests {
 		let mut back = c;
 		back.apply_preset(RulesetPreset::CaptureB);
 		assert_eq!(back, RuleSet::capture_b(), "presets compose");
+	}
+
+	#[test]
+	fn capture_forced_add_preset_is_capture_e_plus_the_flag() {
+		let fa = RuleSet::capture_forced_add();
+		assert_eq!(RulesetPreset::parse("capture-forced-add"), Ok(RulesetPreset::CaptureForcedAdd));
+		assert_eq!(RulesetPreset::parse("forced-add"), Ok(RulesetPreset::CaptureForcedAdd));
+		assert_eq!(RulesetPreset::CaptureForcedAdd.name(), "capture-forced-add");
+		assert!(fa.forced_add_on_free_spawn);
+		assert_eq!(fa.mark_capture_routing, MarkCaptureRouting::E);
+		let mut e = RuleSet::capture_e();
+		e.forced_add_on_free_spawn = true;
+		assert_eq!(fa, e, "capture-forced-add = capture-e + forced_add_on_free_spawn");
+		let mut back = fa;
+		back.apply_preset(RulesetPreset::CaptureE);
+		assert_eq!(back, RuleSet::capture_e(), "presets compose: capture-e clears the flag");
+		back.apply_preset(RulesetPreset::CaptureForcedAdd);
+		assert_eq!(back, fa);
+	}
+
+	fn forced_add_fixture() -> (Game, NodeId) {
+		let mut r = RuleSet::capture_b();
+		r.forced_add_on_free_spawn = true;
+		let mut game = Game::empty(r);
+		let inner = game.board().inner_ring()[0];
+		let add_tile = game.alloc_ring_kinds(Player::One, &[(TileColor::Green, false)], 1, 1);
+		game.set_bench(Player::One, vec![add_tile]);
+		game.set_budget_tokens(Player::One, vec![BudgetToken::Blank; 3]);
+		let mover = game.alloc_ring_kinds(Player::One, &[(TileColor::Orange, false)], 1, 1);
+		game.place_tile(inner, mover);
+		game.set_current(Player::One);
+		(game, inner)
+	}
+
+	#[test]
+	fn forced_add_blocks_other_actions_when_a_spawn_is_free() {
+		let (mut game, inner) = forced_add_fixture();
+		assert!(game.forced_add_binds());
+		assert!(game.add_is_forced());
+		let acts = game.legal_actions();
+		assert!(!acts.is_empty());
+		assert!(acts.iter().all(|a| matches!(a, Action::Add { .. })), "{acts:?}");
+		assert!(game.legal_moves().is_empty());
+		assert!(game.legal_swaps().is_empty());
+		assert!(game.legal_claims().is_empty());
+		assert!(game.legal_recovers().is_empty());
+		assert!(game.legal_destinations(inner).is_empty());
+		let to = game.destinations(inner).into_iter().next().expect("1-ring can step");
+		let err = game.apply(Action::Move { from: inner, to }).unwrap_err();
+		assert!(err.contains("forced-add"), "{err}");
+		assert!(game.half_position(Action::Move { from: inner, to }).is_none());
+		game.apply(acts[0]).unwrap();
+		assert!(
+			!game.forced_add_binds()
+				|| game.legal_actions().iter().all(|a| matches!(a, Action::Add { .. }))
+		);
+	}
+
+	#[test]
+	fn forced_add_does_not_bind_when_every_spawn_is_occupied() {
+		let (mut game, inner) = forced_add_fixture();
+		let spawns: Vec<NodeId> = game.board().spawns().to_vec();
+		for s in spawns {
+			if game.tile_at(s).is_none() {
+				let t = game.alloc_ring_kinds(Player::Two, &[(TileColor::Blue, false); 3], 3, 1);
+				game.place_tile(s, t);
+			}
+		}
+		assert!(game.legal_adds().is_empty());
+		assert!(!game.forced_add_binds());
+		assert!(game
+			.legal_actions()
+			.iter()
+			.any(|a| matches!(a, Action::Move { from, .. } if *from == inner)));
+	}
+
+	#[test]
+	fn forced_add_does_not_bind_when_the_bench_is_empty() {
+		let (mut game, inner) = forced_add_fixture();
+		game.set_bench(Player::One, vec![]);
+		assert!(game.legal_adds().is_empty());
+		assert!(!game.forced_add_binds());
+		assert!(game
+			.legal_actions()
+			.iter()
+			.any(|a| matches!(a, Action::Move { from, .. } if *from == inner)));
+	}
+
+	#[test]
+	fn forced_add_does_not_bind_when_every_add_is_a_banned_suicide() {
+		let (mut game, s) = suicide_add_setup(true, None);
+		game.rules.forced_add_on_free_spawn = true;
+		let spawns: Vec<NodeId> = game.board().spawns().to_vec();
+		for n in spawns {
+			if n != s && game.tile_at(n).is_none() {
+				let t = game.alloc_ring_kinds(Player::Two, &[(TileColor::Blue, false); 3], 3, 1);
+				game.place_tile(n, t);
+			}
+		}
+		let inner_ring: Vec<NodeId> = game.board().inner_ring().to_vec();
+		let inner = inner_ring
+			.into_iter()
+			.find(|&n| game.tile_at(n).is_none())
+			.expect("an empty inner node for the mover");
+		let mover = game.alloc_ring_kinds(Player::One, &[(TileColor::Green, false)], 1, 1);
+		game.place_tile(inner, mover);
+		assert!(game.add_is_banned_suicide(0, s));
+		assert!(game.legal_adds().is_empty(), "the only empty spawn is a banned suicide");
+		assert!(!game.forced_add_binds());
+		assert!(
+			game.legal_actions().iter().any(|a| matches!(a, Action::Move { .. })),
+			"other actions stay legal when the rule does not bind"
+		);
+	}
+
+	#[test]
+	fn forced_add_does_not_bind_on_an_opponent_empty_diamond() {
+		let mut r = RuleSet::capture_e();
+		r.forced_add_on_free_spawn = true;
+		let mut game = Game::empty(r);
+		// Fill P1's diamond so P1 has no free ADD dest; leave P2's empty.
+		let zone: Vec<NodeId> = game.board().team_spawns(0).to_vec();
+		for n in zone {
+			let t = game.alloc_ring_kinds(Player::One, &[(TileColor::Orange, false); 3], 3, 1);
+			game.place_tile(n, t);
+		}
+		game.adds_made = [3, 3];
+		let add_tile = game.alloc_ring_kinds(Player::One, &[(TileColor::Green, false)], 1, 1);
+		game.set_bench(Player::One, vec![add_tile]);
+		game.set_budget_tokens(Player::One, vec![BudgetToken::Blank; 3]);
+		game.set_current(Player::One);
+		assert!(game.add_spawns(Player::One).iter().all(|&n| game.tile_at(n).is_some()));
+		assert!(game.legal_adds().is_empty());
+		assert!(!game.forced_add_binds(), "P2's empty diamond is not a free spawn for P1");
+	}
+
+	#[test]
+	fn forced_add_forbids_claim_while_a_spawn_is_free() {
+		let (mut game, inner) = forced_add_fixture();
+		assert!(game.forced_add_binds());
+		assert!(!game.legal_actions().iter().any(|a| matches!(a, Action::Claim { .. })));
+		assert!(game.apply(Action::Claim { node: inner }).unwrap_err().contains("forced-add"));
 	}
 
 	#[test]
