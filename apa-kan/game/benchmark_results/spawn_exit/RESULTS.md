@@ -127,7 +127,10 @@ Equivalent flags on capture-e: `--spawn-exit exit-if-possible`,
 
 Replay a cell: `APA_KAN_BENCH=target/release/apa-kan-bench
 apa-kan/game/benchmark_results/spawn_exit/run_h2h.sh v3` (or
-`extract`, `*_perm`).
+`extract`, `n2`, `streak`, `*_perm`).
+
+Count/streak/step-on follow-up (n2/n3/n4/streak): see `EXTRACT_COUNTS.md`.
+**Pick from that set: `capture-extract-n2`.**
 
 ## Design decisions
 
