@@ -1838,8 +1838,10 @@ pub enum EndReason {
 	/// Flag-fall draw: opponent cannot win by cheap checks (issue #50 rec).
 	/// OPEN-Q #23.
 	FlagDraw,
-	/// Occupied the antipodal outer spawn tip ([`RuleSet::extraction_win`]).
-	/// Both sides occupying after the same action is a draw.
+	/// Occupied the antipodal outer spawn tip ([`RuleSet::extraction_win`]),
+	/// or reached [`RuleSet::extract_target`] / a two-extract streak.
+	/// Both sides occupying after the same action is a draw on first-occupy;
+	/// on count/streak, simultaneous target-reaches also draw.
 	Extraction,
 }
 
@@ -3279,7 +3281,24 @@ pub struct RuleSet {
 	pub spawn_no_return: bool,
 	/// Immediate win by occupying the antipodal outer spawn tip
 	/// (`--extraction-win`). Capture-score still applies. Default off.
+	/// Combined with [`Self::extract_target`] ≥ 2 or [`Self::extract_streak`],
+	/// occupy instead scores an extraction (and may remove the piece).
 	pub extraction_win: bool,
+	/// First player to this many extractions wins (`--extract-target`).
+	/// 0 = unused. 1 is the same as first-occupy ([`Self::extraction_win`]).
+	/// ≥ 2 enables count mode: the extracted piece is removed from play
+	/// (not the graveyard, not recoverable). Default 0.
+	pub extract_target: u8,
+	/// Win by two extractions in a row with no opponent extraction in
+	/// between (`--extract-streak`). An opponent extract resets your streak
+	/// to 0 and starts theirs at 1. Implies removal of extracted pieces.
+	/// Default off.
+	pub extract_streak: bool,
+	/// An extraction counts only when the extracting tile arrives at the
+	/// antipodal tip by a MOVE from a **graph neighbor** (`--extract-step-on`).
+	/// Hops, SWAP landings, ADD, CONVERT, and surround-flips do not score.
+	/// Default off.
+	pub extract_step_on: bool,
 }
 
 /// Forced-exit rule for tiles sitting on your own spawn zone (the team
@@ -3492,6 +3511,16 @@ pub enum RulesetPreset {
 	/// [`Self::CaptureV3`] plus [`RuleSet::extraction_win`]: occupy the
 	/// opponent's outer diamond tip.
 	CaptureExtract,
+	/// [`Self::CaptureExtract`] count mode: first to 2 step-on extractions.
+	CaptureExtractN2,
+	/// First to 3 step-on extractions.
+	CaptureExtractN3,
+	/// First to 4 step-on extractions.
+	CaptureExtractN4,
+	/// Two extractions in a row win; hops and SWAP landings count.
+	CaptureExtractStreak,
+	/// Two extractions in a row, step-on arrivals only.
+	CaptureExtractStreakStepon,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3523,8 +3552,15 @@ impl RulesetPreset {
 				Ok(Self::CaptureV5)
 			}
 			"capture-extract" | "capture_extract" | "extraction" => Ok(Self::CaptureExtract),
+			"capture-extract-n2" | "capture_extract_n2" => Ok(Self::CaptureExtractN2),
+			"capture-extract-n3" | "capture_extract_n3" => Ok(Self::CaptureExtractN3),
+			"capture-extract-n4" | "capture_extract_n4" => Ok(Self::CaptureExtractN4),
+			"capture-extract-streak" | "capture_extract_streak" => Ok(Self::CaptureExtractStreak),
+			"capture-extract-streak-stepon" | "capture_extract_streak_stepon" => {
+				Ok(Self::CaptureExtractStreakStepon)
+			}
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract|capture-extract-n2|capture-extract-n3|capture-extract-n4|capture-extract-streak|capture-extract-streak-stepon)"
 			)),
 		}
 	}
@@ -3542,7 +3578,23 @@ impl RulesetPreset {
 			Self::CaptureV4 => "capture-v4",
 			Self::CaptureV5 => "capture-v5",
 			Self::CaptureExtract => "capture-extract",
+			Self::CaptureExtractN2 => "capture-extract-n2",
+			Self::CaptureExtractN3 => "capture-extract-n3",
+			Self::CaptureExtractN4 => "capture-extract-n4",
+			Self::CaptureExtractStreak => "capture-extract-streak",
+			Self::CaptureExtractStreakStepon => "capture-extract-streak-stepon",
 		}
+	}
+
+	/// Extraction family: first-occupy, first-to-N, or streak.
+	pub fn is_extract(self) -> bool {
+		matches!(
+			self,
+			Self::CaptureExtract
+				| Self::CaptureExtractN2 | Self::CaptureExtractN3
+				| Self::CaptureExtractN4 | Self::CaptureExtractStreak
+				| Self::CaptureExtractStreakStepon
+		)
 	}
 
 	/// Any capture-score preset (not live control).
@@ -3563,6 +3615,11 @@ impl RulesetPreset {
 				| Self::CaptureV4
 				| Self::CaptureV5
 				| Self::CaptureExtract
+				| Self::CaptureExtractN2
+				| Self::CaptureExtractN3
+				| Self::CaptureExtractN4
+				| Self::CaptureExtractStreak
+				| Self::CaptureExtractStreakStepon
 		)
 	}
 
@@ -3578,6 +3635,11 @@ impl RulesetPreset {
 				| Self::CaptureV4
 				| Self::CaptureV5
 				| Self::CaptureExtract
+				| Self::CaptureExtractN2
+				| Self::CaptureExtractN3
+				| Self::CaptureExtractN4
+				| Self::CaptureExtractStreak
+				| Self::CaptureExtractStreakStepon
 		)
 	}
 
@@ -3590,7 +3652,12 @@ impl RulesetPreset {
 			| Self::CaptureV3
 			| Self::CaptureV4
 			| Self::CaptureV5
-			| Self::CaptureExtract => MarkCaptureRouting::E,
+			| Self::CaptureExtract
+			| Self::CaptureExtractN2
+			| Self::CaptureExtractN3
+			| Self::CaptureExtractN4
+			| Self::CaptureExtractStreak
+			| Self::CaptureExtractStreakStepon => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3632,12 +3699,30 @@ impl RuleSet {
 		self.no_return_turns = if dd { CAPTURE_D_NO_RETURN_TURNS } else { 0 };
 		self.mirror_palette = false;
 		self.spawn_exit = match preset {
-			RulesetPreset::CaptureV3 | RulesetPreset::CaptureExtract => SpawnExit::ExitIfPossible,
+			RulesetPreset::CaptureV3 => SpawnExit::ExitIfPossible,
 			RulesetPreset::CaptureV4 | RulesetPreset::CaptureV5 => SpawnExit::ExitOrGraveyard,
+			_ if preset.is_extract() => SpawnExit::ExitIfPossible,
 			_ => SpawnExit::Off,
 		};
 		self.spawn_no_return = matches!(preset, RulesetPreset::CaptureV5);
-		self.extraction_win = matches!(preset, RulesetPreset::CaptureExtract);
+		self.extraction_win = preset.is_extract();
+		self.extract_target = match preset {
+			RulesetPreset::CaptureExtractN2 => 2,
+			RulesetPreset::CaptureExtractN3 => 3,
+			RulesetPreset::CaptureExtractN4 => 4,
+			_ => 0,
+		};
+		self.extract_streak = matches!(
+			preset,
+			RulesetPreset::CaptureExtractStreak | RulesetPreset::CaptureExtractStreakStepon
+		);
+		self.extract_step_on = matches!(
+			preset,
+			RulesetPreset::CaptureExtractN2
+				| RulesetPreset::CaptureExtractN3
+				| RulesetPreset::CaptureExtractN4
+				| RulesetPreset::CaptureExtractStreakStepon
+		);
 	}
 
 	/// [`RuleSet::default`] with [`RulesetPreset::CaptureC`] applied.
@@ -3710,6 +3795,46 @@ impl RuleSet {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureExtract);
 		r
+	}
+
+	pub fn capture_extract_n2() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureExtractN2);
+		r
+	}
+
+	pub fn capture_extract_n3() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureExtractN3);
+		r
+	}
+
+	pub fn capture_extract_n4() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureExtractN4);
+		r
+	}
+
+	pub fn capture_extract_streak() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureExtractStreak);
+		r
+	}
+
+	pub fn capture_extract_streak_stepon() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureExtractStreakStepon);
+		r
+	}
+
+	/// Extraction scoring is live (first-occupy, first-to-N, or streak).
+	pub fn extraction_live(self) -> bool {
+		self.extraction_win || self.extract_target > 0 || self.extract_streak
+	}
+
+	/// Count or streak mode: extracted pieces leave play permanently.
+	pub fn extract_counts(self) -> bool {
+		self.extract_target >= 2 || self.extract_streak
 	}
 }
 
@@ -3789,6 +3914,9 @@ impl Default for RuleSet {
 			spawn_exit: SpawnExit::Off,
 			spawn_no_return: false,
 			extraction_win: false,
+			extract_target: 0,
+			extract_streak: false,
+			extract_step_on: false,
 		}
 	}
 }
@@ -4019,6 +4147,15 @@ pub struct Game {
 	/// Opponent pieces captured this game (`[p1, p2]`). Used under
 	/// [`Objective::CaptureScore`].
 	capture_score: [u8; 2],
+	/// Completed extractions this game (`[p1, p2]`).
+	extract_score: [u8; 2],
+	/// Last player to extract, for [`RuleSet::extract_streak`].
+	extract_streak_holder: Option<Player>,
+	extract_streak_len: u8,
+	/// Players who extracted on the action just applied.
+	last_extracted: [bool; 2],
+	/// Opponent extracted while this side held a streak (reset count).
+	extract_streak_resets: u32,
 	/// [`RuleSet::graveyard`] piles, oldest first (`[p1, p2]`).
 	graveyards: [Vec<Tile>; 2],
 	/// [`RuleSet::repetition_ends`] position history (turn boundaries only).
@@ -4168,6 +4305,11 @@ impl Game {
 			opening_deck: [Vec::new(), Vec::new()],
 			setup: Some(record),
 			capture_score: [0, 0],
+			extract_score: [0, 0],
+			extract_streak_holder: None,
+			extract_streak_len: 0,
+			last_extracted: [false, false],
+			extract_streak_resets: 0,
 			graveyards: [Vec::new(), Vec::new()],
 			left_nodes: Vec::new(),
 			position_history: Vec::new(),
@@ -4258,6 +4400,11 @@ impl Game {
 			opening_deck: [Vec::new(), Vec::new()],
 			setup: Some(record),
 			capture_score: [0, 0],
+			extract_score: [0, 0],
+			extract_streak_holder: None,
+			extract_streak_len: 0,
+			last_extracted: [false, false],
+			extract_streak_resets: 0,
 			graveyards: [Vec::new(), Vec::new()],
 			left_nodes: Vec::new(),
 			position_history: Vec::new(),
@@ -4350,6 +4497,11 @@ impl Game {
 			opening_deck: [Vec::new(), Vec::new()],
 			setup: None,
 			capture_score: [0, 0],
+			extract_score: [0, 0],
+			extract_streak_holder: None,
+			extract_streak_len: 0,
+			last_extracted: [false, false],
+			extract_streak_resets: 0,
 			graveyards: [Vec::new(), Vec::new()],
 			left_nodes: Vec::new(),
 			position_history: Vec::new(),
@@ -4563,6 +4715,32 @@ impl Game {
 	/// Opponent pieces `player` has captured under [`Objective::CaptureScore`].
 	pub fn capture_score(&self, player: Player) -> u8 {
 		self.capture_score[player.index()]
+	}
+
+	/// Completed extractions for `player`.
+	pub fn extract_score(&self, player: Player) -> u8 {
+		self.extract_score[player.index()]
+	}
+
+	pub fn extract_streak_holder(&self) -> Option<Player> {
+		self.extract_streak_holder
+	}
+
+	pub fn extract_streak_len(&self) -> u8 {
+		self.extract_streak_len
+	}
+
+	pub fn last_extracted(&self, player: Player) -> bool {
+		self.last_extracted[player.index()]
+	}
+
+	pub fn extract_streak_resets(&self) -> u32 {
+		self.extract_streak_resets
+	}
+
+	/// Outer tip of `player`'s own spawn diamond (the opponent's extract square).
+	pub fn own_outer_tip(&self, player: Player) -> Option<NodeId> {
+		self.extraction_target(player.other())
 	}
 
 	/// [`RuleSet::graveyard`] pile for `player`, oldest first.
@@ -5747,8 +5925,51 @@ impl Game {
 			.any(|&n| self.tile_at(n).is_some_and(|t| t.owner == player))
 	}
 
-	fn check_extraction_win(&mut self) {
-		if !self.rules.extraction_win {
+	/// True when `action` is a MOVE onto `player`'s extract tip from a graph
+	/// neighbor of that tip. Hops (MOVE from a non-neighbor), SWAP, ADD,
+	/// CONVERT, CLAIM, and flips are never step-on.
+	pub fn is_step_on_extract(&self, action: Action, player: Player) -> bool {
+		let Some(target) = self.extraction_target(player) else {
+			return false;
+		};
+		match action {
+			Action::Move { from, to } if to == target => {
+				self.board.neighbors(target).iter().any(|&n| n == from)
+			}
+			_ => false,
+		}
+	}
+
+	/// Whether this action scores an extraction for `player` if they occupy
+	/// the tip afterwards. Under `--extract-step-on`, only a neighbor MOVE.
+	pub fn action_scores_extraction(&self, action: Action, player: Player) -> bool {
+		if !self.occupies_extraction(player) {
+			return false;
+		}
+		if self.rules.extract_step_on {
+			self.is_step_on_extract(action, player)
+		} else {
+			true
+		}
+	}
+
+	/// One more extraction by `player` would win (first-occupy, one-away from
+	/// `extract_target`, or holding a streak of 1).
+	pub fn extraction_one_away(&self, player: Player) -> bool {
+		if !self.rules.extraction_live() {
+			return false;
+		}
+		if self.rules.extract_streak {
+			return self.extract_streak_holder == Some(player) && self.extract_streak_len >= 1;
+		}
+		if self.rules.extract_target >= 2 {
+			return self.extract_score[player.index()].saturating_add(1) >= self.rules.extract_target;
+		}
+		true
+	}
+
+	fn check_extraction_win(&mut self, action: Action) {
+		if !self.rules.extraction_live() {
 			return;
 		}
 		if matches!(
@@ -5758,9 +5979,54 @@ impl Game {
 		) {
 			return;
 		}
-		let p1 = self.occupies_extraction(Player::One);
-		let p2 = self.occupies_extraction(Player::Two);
-		match (p1, p2) {
+		self.last_extracted = [false, false];
+		let p1 = self.action_scores_extraction(action, Player::One);
+		let p2 = self.action_scores_extraction(action, Player::Two);
+		if !self.rules.extract_counts() {
+			match (p1, p2) {
+				(true, true) => {
+					self.status = GameStatus::Draw { reason: EndReason::Extraction };
+				}
+				(true, false) => {
+					self.extract_score[0] = self.extract_score[0].saturating_add(1);
+					self.last_extracted[0] = true;
+					self.status =
+						GameStatus::Won { winner: Player::One, reason: EndReason::Extraction };
+				}
+				(false, true) => {
+					self.extract_score[1] = self.extract_score[1].saturating_add(1);
+					self.last_extracted[1] = true;
+					self.status =
+						GameStatus::Won { winner: Player::Two, reason: EndReason::Extraction };
+				}
+				(false, false) => {}
+			}
+			return;
+		}
+		if p1 {
+			self.apply_one_extraction(Player::One);
+		}
+		if p2 {
+			self.apply_one_extraction(Player::Two);
+		}
+		if self.rules.extract_streak {
+			match (p1, p2) {
+				(true, true) => {
+					if self.extract_streak_holder.is_some() {
+						self.extract_streak_resets =
+							self.extract_streak_resets.saturating_add(1);
+					}
+					self.extract_streak_holder = None;
+					self.extract_streak_len = 0;
+				}
+				(true, false) => self.note_extract_streak(Player::One),
+				(false, true) => self.note_extract_streak(Player::Two),
+				(false, false) => {}
+			}
+		}
+		let p1_win = self.extraction_goal_met(Player::One);
+		let p2_win = self.extraction_goal_met(Player::Two);
+		match (p1_win, p2_win) {
 			(true, true) => {
 				self.status = GameStatus::Draw { reason: EndReason::Extraction };
 			}
@@ -5774,6 +6040,48 @@ impl Game {
 			}
 			(false, false) => {}
 		}
+	}
+
+	fn apply_one_extraction(&mut self, player: Player) {
+		self.extract_score[player.index()] =
+			self.extract_score[player.index()].saturating_add(1);
+		self.last_extracted[player.index()] = true;
+		if !self.rules.extract_counts() {
+			return;
+		}
+		let Some(node) = self.extraction_target(player) else {
+			return;
+		};
+		let Some(tile) = self.tiles[node as usize].take() else {
+			return;
+		};
+		if self.rules.no_immediate_return {
+			self.forget_return_block(tile.id);
+		}
+		self.left_nodes.retain(|&(id, _, _)| id != tile.id);
+		self.moved_from_this_turn.retain(|(id, _)| *id != tile.id);
+	}
+
+	fn note_extract_streak(&mut self, player: Player) {
+		if self.extract_streak_holder == Some(player) {
+			self.extract_streak_len = self.extract_streak_len.saturating_add(1);
+		} else {
+			if self.extract_streak_holder.is_some() {
+				self.extract_streak_resets = self.extract_streak_resets.saturating_add(1);
+			}
+			self.extract_streak_holder = Some(player);
+			self.extract_streak_len = 1;
+		}
+	}
+
+	fn extraction_goal_met(&self, player: Player) -> bool {
+		if self.rules.extract_streak {
+			return self.extract_streak_holder == Some(player) && self.extract_streak_len >= 2;
+		}
+		if self.rules.extract_target >= 2 {
+			return self.extract_score[player.index()] >= self.rules.extract_target;
+		}
+		false
 	}
 
 	/// Node of the tile sent to the graveyard when V4/V5 binds and no exit
@@ -7191,7 +7499,7 @@ impl Game {
 		}
 		let log_line = format_log(player, action, &removals, draws, self.board.as_ref());
 
-		self.check_extraction_win();
+		self.check_extraction_win(action);
 		if !self.status.is_over() {
 			self.check_elimination();
 		}
@@ -17245,5 +17553,162 @@ mod extraction_tests {
 		let dest = game.legal_destinations(0).into_iter().next().expect("center 1-ring can step");
 		game.apply(Action::Move { from: 0, to: dest }).unwrap();
 		assert_eq!(game.status(), GameStatus::Draw { reason: EndReason::Extraction });
+	}
+
+	fn neighbor_of_p1_tip(game: &Game) -> NodeId {
+		*game.board().neighbors(7).first().expect("tip 7 has a graph neighbor")
+	}
+
+	#[test]
+	fn n2_step_on_extracts_and_removes() {
+		let mut game = Game::empty(RuleSet::capture_extract_n2());
+		game.adds_made = [3, 3];
+		assert!(game.rules().extract_step_on);
+		assert!(game.rules().extract_counts());
+		let from = neighbor_of_p1_tip(&game);
+		let runner = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let keep = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.place_tile(from, runner);
+		game.place_tile(0, keep);
+		game.place_tile(1, opp);
+		game.set_current(Player::One);
+		assert!(game.is_step_on_extract(Action::Move { from, to: 7 }, Player::One));
+		game.apply(Action::Move { from, to: 7 }).unwrap();
+		assert!(game.last_extracted(Player::One));
+		assert_eq!(game.extract_score(Player::One), 1);
+		assert!(game.tile_at(7).is_none(), "extracted piece is removed");
+		assert!(game.graveyard(Player::One).is_empty());
+		assert!(game.graveyard(Player::Two).is_empty());
+		assert_eq!(game.status(), GameStatus::InProgress);
+	}
+
+	#[test]
+	fn n2_swap_onto_tip_does_not_extract() {
+		let mut game = Game::empty(RuleSet::capture_extract_n2());
+		game.adds_made = [3, 3];
+		let from = neighbor_of_p1_tip(&game);
+		let runner = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let parked = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.place_tile(from, runner);
+		game.place_tile(7, parked);
+		game.place_tile(1, opp);
+		game.set_current(Player::One);
+		game.apply(Action::Swap { from, to: 7 }).unwrap();
+		assert!(!game.last_extracted(Player::One), "SWAP landing is not a step-on extract");
+		assert_eq!(game.extract_score(Player::One), 0);
+		assert!(game.tile_at(7).is_some_and(|t| t.owner == Player::One));
+		assert_eq!(game.status(), GameStatus::InProgress);
+	}
+
+	#[test]
+	fn streak_without_stepon_swap_extracts() {
+		let mut game = Game::empty(RuleSet::capture_extract_streak());
+		game.adds_made = [3, 3];
+		assert!(!game.rules().extract_step_on);
+		let from = neighbor_of_p1_tip(&game);
+		let runner = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let parked = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let keep = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.place_tile(from, runner);
+		game.place_tile(7, parked);
+		game.place_tile(0, keep);
+		game.place_tile(1, opp);
+		game.set_current(Player::One);
+		game.apply(Action::Swap { from, to: 7 }).unwrap();
+		assert!(game.last_extracted(Player::One), "without step-on, SWAP onto the tip extracts");
+		assert_eq!(game.extract_score(Player::One), 1);
+		assert!(game.tile_at(7).is_none());
+		assert_eq!(game.extract_streak_holder(), Some(Player::One));
+		assert_eq!(game.extract_streak_len(), 1);
+		assert_eq!(game.status(), GameStatus::InProgress);
+	}
+
+	#[test]
+	fn streak_resets_on_opponent_extract_then_two_in_a_row_wins() {
+		let mut game = Game::empty(RuleSet::capture_extract_streak_stepon());
+		game.adds_made = [3, 3];
+		let p1_from = neighbor_of_p1_tip(&game);
+		let p2_from = *game.board().neighbors(19).first().expect("tip 19 has a neighbor");
+		let a = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let keep1 = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let p2_run = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		let keep2 = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		let c = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let d = game.alloc_tile(Player::One, TileColor::Orange, 1, 1);
+		game.place_tile(p1_from, a);
+		game.place_tile(0, keep1);
+		game.place_tile(1, keep2);
+		game.set_current(Player::One);
+		game.apply(Action::Move { from: p1_from, to: 7 }).unwrap();
+		assert_eq!(game.extract_streak_len(), 1);
+		assert_eq!(game.status(), GameStatus::InProgress);
+
+		game.place_tile(p2_from, p2_run);
+		game.set_current(Player::Two);
+		game.apply(Action::Move { from: p2_from, to: 19 }).unwrap();
+		assert_eq!(game.extract_streak_holder(), Some(Player::Two));
+		assert_eq!(game.extract_streak_len(), 1);
+		assert!(game.extract_streak_resets() >= 1);
+		assert_eq!(game.status(), GameStatus::InProgress);
+
+		game.place_tile(p1_from, c);
+		game.set_current(Player::One);
+		game.apply(Action::Move { from: p1_from, to: 7 }).unwrap();
+		assert_eq!(game.extract_streak_holder(), Some(Player::One));
+		assert_eq!(game.extract_streak_len(), 1);
+
+		game.place_tile(p1_from, d);
+		game.set_current(Player::One);
+		game.apply(Action::Move { from: p1_from, to: 7 }).unwrap();
+		assert_eq!(game.extract_score(Player::One), 3);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Extraction }
+		);
+	}
+
+	#[test]
+	fn n2_second_step_on_wins() {
+		let mut game = Game::empty(RuleSet::capture_extract_n2());
+		game.adds_made = [3, 3];
+		let from = neighbor_of_p1_tip(&game);
+		let a = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let b = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+		let keep = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 1, 1);
+		game.place_tile(from, a);
+		game.place_tile(0, keep);
+		game.place_tile(1, opp);
+		game.set_current(Player::One);
+		game.apply(Action::Move { from, to: 7 }).unwrap();
+		game.place_tile(from, b);
+		game.set_current(Player::One);
+		game.apply(Action::Move { from, to: 7 }).unwrap();
+		assert_eq!(game.extract_score(Player::One), 2);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Extraction }
+		);
+	}
+
+	#[test]
+	fn extract_count_presets_stack_on_v3() {
+		for (got, n, stepon, streak) in [
+			(RuleSet::capture_extract_n2(), 2, true, false),
+			(RuleSet::capture_extract_n3(), 3, true, false),
+			(RuleSet::capture_extract_n4(), 4, true, false),
+			(RuleSet::capture_extract_streak(), 0, false, true),
+			(RuleSet::capture_extract_streak_stepon(), 0, true, true),
+		] {
+			assert_eq!(got.spawn_exit, SpawnExit::ExitIfPossible);
+			assert!(got.extraction_win);
+			assert_eq!(got.extract_target, n);
+			assert_eq!(got.extract_step_on, stepon);
+			assert_eq!(got.extract_streak, streak);
+			assert_eq!(got.extract_counts(), n >= 2 || streak);
+		}
 	}
 }

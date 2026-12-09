@@ -336,8 +336,8 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 			- 22 * at_risk;
 
 	score += race_score(game, me, opp, config);
-	if game.rules().extraction_win {
-		score += extraction_race(game, me, opp);
+	if game.rules().extraction_live() {
+		score += extraction_race(game, me, opp, &config);
 	}
 	if game.rules().is_capture_score() {
 		let my_s = i32::from(game.capture_score(me));
@@ -500,15 +500,21 @@ fn race_score(game: &Game, me: Player, opp: Player, config: SearchConfig) -> i32
 	s
 }
 
-/// Win-condition term for [`crate::game::RuleSet::extraction_win`].
-/// Occupying the tip is already a terminal; this only scores a one-move
-/// neighbor threat, matching [`can_reach_center`] (no path search).
-fn extraction_race(game: &Game, me: Player, opp: Player) -> i32 {
+/// Win-condition term for extraction. Occupying the tip is already a
+/// terminal on first-occupy; count/streak add extract-score progress
+/// (same units as capture-score) and a neighbor threat only when one
+/// more extract would win. No path search.
+fn extraction_race(game: &Game, me: Player, opp: Player, config: &SearchConfig) -> i32 {
 	let mut s = 0i32;
-	if game.can_reach_extraction(me) {
+	if game.rules().extract_counts() {
+		let my_n = i32::from(game.extract_score(me));
+		let opp_n = i32::from(game.extract_score(opp));
+		s += config.eval_capture_score * (my_n - opp_n);
+	}
+	if game.extraction_one_away(me) && game.can_reach_extraction(me) {
 		s += WIN / 8;
 	}
-	if game.can_reach_extraction(opp) {
+	if game.extraction_one_away(opp) && game.can_reach_extraction(opp) {
 		s -= WIN / 6;
 	}
 	s

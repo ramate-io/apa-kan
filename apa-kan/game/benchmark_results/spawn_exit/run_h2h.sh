@@ -8,7 +8,8 @@
 #   run_h2h.sh smoke              # 1-game mm-mm per ruleset
 #   run_h2h.sh capture|capture_perm
 #   run_h2h.sh v3|v3_perm|v4|v4_perm|v5|v5_perm
-#   run_h2h.sh extract|extract_perm   # phase 2, after capture-extract exists
+#   run_h2h.sh extract|extract_perm   # phase 2 first-occupy
+#   run_h2h.sh n2|n3|n4|streak|streak_stepon  (+ _perm)
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../../../.." && pwd)"
 cd "$repo"
@@ -76,8 +77,18 @@ case "$cfg" in
   v5_perm) run_one h2h_v5_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-v5 "${PERM[@]}" ;;
   extract) run_one h2h_extract_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract ;;
   extract_perm) run_one h2h_extract_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract "${PERM[@]}" ;;
+  n2) run_one h2h_extract_n2_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-n2 ;;
+  n2_perm) run_one h2h_extract_n2_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-n2 "${PERM[@]}" ;;
+  n3) run_one h2h_extract_n3_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-n3 ;;
+  n3_perm) run_one h2h_extract_n3_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-n3 "${PERM[@]}" ;;
+  n4) run_one h2h_extract_n4_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-n4 ;;
+  n4_perm) run_one h2h_extract_n4_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-n4 "${PERM[@]}" ;;
+  streak) run_one h2h_extract_streak_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak ;;
+  streak_perm) run_one h2h_extract_streak_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak "${PERM[@]}" ;;
+  streak_stepon) run_one h2h_extract_streak_stepon_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak-stepon ;;
+  streak_stepon_perm) run_one h2h_extract_streak_stepon_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak-stepon "${PERM[@]}" ;;
   *)
-    echo "usage: $0 [smoke|capture[_perm]|v3[_perm]|v4[_perm]|v5[_perm]|extract[_perm]]" >&2
+    echo "usage: $0 [smoke|capture[_perm]|v3[_perm]|v4[_perm]|v5[_perm]|extract[_perm]|n2[_perm]|n3[_perm]|n4[_perm]|streak[_perm]|streak_stepon[_perm]]" >&2
     exit 2
     ;;
 esac

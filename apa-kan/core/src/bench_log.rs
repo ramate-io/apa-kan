@@ -584,6 +584,12 @@ pub struct RulesLog {
 	pub spawn_no_return: bool,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub extraction_win: bool,
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub extract_target: u8,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extract_streak: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extract_step_on: bool,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -748,6 +754,9 @@ impl RulesLog {
 			},
 			spawn_no_return: r.spawn_no_return,
 			extraction_win: r.extraction_win,
+			extract_target: r.extract_target,
+			extract_streak: r.extract_streak,
+			extract_step_on: r.extract_step_on,
 		}
 	}
 
@@ -867,6 +876,9 @@ impl RulesLog {
 			},
 			spawn_no_return: self.spawn_no_return,
 			extraction_win: self.extraction_win,
+			extract_target: self.extract_target,
+			extract_streak: self.extract_streak,
+			extract_step_on: self.extract_step_on,
 		})
 	}
 }
@@ -1075,6 +1087,14 @@ pub struct ActionLog {
 	pub p1_graveyard: u8,
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub p2_graveyard: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p1_extracts: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p2_extracts: u8,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extracted: bool,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub extract_streak: u8,
 }
 
 /// One captured tile: original owner and where it went.
@@ -1182,6 +1202,11 @@ impl ActionLog {
 			p2_score: game_after.capture_score(Player::Two),
 			p1_graveyard: game_after.graveyard(Player::One).len().min(255) as u8,
 			p2_graveyard: game_after.graveyard(Player::Two).len().min(255) as u8,
+			p1_extracts: game_after.extract_score(Player::One),
+			p2_extracts: game_after.extract_score(Player::Two),
+			extracted: game_after.last_extracted(Player::One)
+				|| game_after.last_extracted(Player::Two),
+			extract_streak: game_after.extract_streak_len(),
 		}
 	}
 
@@ -3132,6 +3157,9 @@ mod tests {
 			"spawn_exit",
 			"spawn_no_return",
 			"extraction_win",
+			"extract_target",
+			"extract_streak",
+			"extract_step_on",
 		] {
 			assert!(!json.contains(k), "{k} omitted when off: {json}");
 		}
@@ -3154,6 +3182,10 @@ mod tests {
 		r.spawn_no_return = true;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 		r.extraction_win = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.extract_target = 3;
+		r.extract_streak = true;
+		r.extract_step_on = true;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 	}
 

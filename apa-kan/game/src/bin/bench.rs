@@ -684,6 +684,12 @@ struct SeatStats {
 	sum_quiet_max: u32,
 	extract_threat_sum: u32,
 	extract_threat_n: u32,
+	extracts: u32,
+	extract_p1: u32,
+	extract_p2: u32,
+	streak_resets: u32,
+	lead_flips: u32,
+	tip_swap_off: u32,
 }
 
 fn pairings(bots: &[Actor]) -> Vec<(Actor, Actor)> {
@@ -931,7 +937,7 @@ fn run(cfg: BenchConfig) {
 		));
 	}
 	lines.push(format!(
-		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} extraction_win={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
+		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} extraction_win={} extract_target={} extract_streak={} extract_step_on={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
 		on_off(rules.no_moves_loses),
 		on_off(rules.center_hold_win),
 		rules.center_hold_n,
@@ -970,6 +976,9 @@ fn run(cfg: BenchConfig) {
 		rules.spawn_exit.name(),
 		on_off(rules.spawn_no_return),
 		on_off(rules.extraction_win),
+		rules.extract_target,
+		on_off(rules.extract_streak),
+		on_off(rules.extract_step_on),
 		rules.insufficient_tiles_loss.name(),
 		rules.starting_bench_size,
 		rules.bag_size,
@@ -1182,6 +1191,12 @@ fn run(cfg: BenchConfig) {
 	let mut end_extraction = 0u32;
 	let mut extract_threat_sum = 0u32;
 	let mut extract_threat_n = 0u32;
+	let mut extracts_total = 0u32;
+	let mut extract_p1_sum = 0u32;
+	let mut extract_p2_sum = 0u32;
+	let mut streak_resets = 0u32;
+	let mut lead_flips = 0u32;
+	let mut tip_swap_off = 0u32;
 	let mut end_turn_limit_wins = 0u32;
 	let mut score_p1_sum = 0u32;
 	let mut score_p2_sum = 0u32;
@@ -1274,6 +1289,12 @@ fn run(cfg: BenchConfig) {
 		end_extraction += stats.extraction;
 		extract_threat_sum += stats.extract_threat_sum;
 		extract_threat_n += stats.extract_threat_n;
+		extracts_total += stats.extracts;
+		extract_p1_sum += stats.extract_p1;
+		extract_p2_sum += stats.extract_p2;
+		streak_resets += stats.streak_resets;
+		lead_flips += stats.lead_flips;
+		tip_swap_off += stats.tip_swap_off;
 		end_turn_limit_wins += stats.turn_limit_wins;
 		score_p1_sum += stats.score_p1;
 		score_p2_sum += stats.score_p2;
@@ -1467,6 +1488,13 @@ fn run(cfg: BenchConfig) {
 	);
 	lines.push(extract_line.clone());
 	println!("{extract_line}");
+	let avg_ex = if games_n == 0 { 0.0 } else { f64::from(extracts_total) / f64::from(games_n) };
+	let avg_tip = if games_n == 0 { 0.0 } else { f64::from(tip_swap_off) / f64::from(games_n) };
+	let count_line = format!(
+		"# extract_count  total={extracts_total} avg_per_game={avg_ex:.2}  p1={extract_p1_sum} p2={extract_p2_sum}  streak_resets={streak_resets} lead_flips={lead_flips}  tip_swap_off={tip_swap_off} tip_swap_avg={avg_tip:.2}"
+	);
+	lines.push(count_line.clone());
+	println!("{count_line}");
 	let mm_avg = if mm_depth_n == 0 { 0.0 } else { mm_depth_sum / f64::from(mm_depth_n) };
 	let mcts_avg = if mcts_depth_n == 0 { 0.0 } else { mcts_depth_sum / f64::from(mcts_depth_n) };
 	lines.push(format!(
@@ -1988,6 +2016,12 @@ fn summarize_pairing(
 			stats.extract_threat_sum += t;
 			stats.extract_threat_n += 1;
 		}
+		stats.extracts += result.extracts;
+		stats.extract_p1 += u32::from(result.extract_p1);
+		stats.extract_p2 += u32::from(result.extract_p2);
+		stats.streak_resets += result.streak_resets;
+		stats.lead_flips += result.lead_flips;
+		stats.tip_swap_off += result.tip_swap_off;
 		stats.score_p1 += u32::from(result.p1_score);
 		stats.score_p2 += u32::from(result.p2_score);
 		stats.score_margin_abs += u32::from(result.p1_score.abs_diff(result.p2_score));
@@ -2439,6 +2473,12 @@ struct PlayResult {
 	center_sits: u32,
 	quiet_max: u32,
 	extract_threat_turn: Option<u32>,
+	extracts: u32,
+	extract_p1: u8,
+	extract_p2: u8,
+	streak_resets: u32,
+	lead_flips: u32,
+	tip_swap_off: u32,
 	record: Option<GameRecord>,
 	log: Option<GameLog>,
 	deck: DeckRow,
@@ -2592,6 +2632,9 @@ fn play_game(
 	let mut quiet = 0u32;
 	let mut quiet_max = 0u32;
 	let mut extract_threat_turn: Option<u32> = None;
+	let mut lead_flips = 0u32;
+	let mut tip_swap_off = 0u32;
+	let mut prev_extract_lead: i8 = 0;
 
 	loop {
 		let vh = ai::visible_hash(&game);
@@ -2621,7 +2664,7 @@ fn play_game(
 			center_sits += 1;
 		}
 		if extract_threat_turn.is_none()
-			&& game.rules().extraction_win
+			&& game.rules().extraction_live()
 			&& (game.can_reach_extraction(Player::One) || game.can_reach_extraction(Player::Two))
 		{
 			extract_threat_turn = Some(game.turn_count());
@@ -2699,6 +2742,15 @@ fn play_game(
 				if from == center || to == center {
 					center_swaps += 1;
 				}
+				for player in [Player::One, Player::Two] {
+					if let Some(tip) = game.own_outer_tip(player) {
+						if (from == tip || to == tip)
+							&& game.tile_at(tip).is_some_and(|t| t.owner == player)
+						{
+							tip_swap_off += 1;
+						}
+					}
+				}
 			}
 			Action::Convert { node } => {
 				converts += 1;
@@ -2773,6 +2825,17 @@ fn play_game(
 					})
 					.count() as u32;
 				healed += healed_now;
+				let lead = {
+					let a = i16::from(game.extract_score(Player::One));
+					let b = i16::from(game.extract_score(Player::Two));
+					(a - b).signum() as i8
+				};
+				if prev_extract_lead != 0 && lead != 0 && lead != prev_extract_lead {
+					lead_flips += 1;
+				}
+				if lead != 0 {
+					prev_extract_lead = lead;
+				}
 				if outcome.removals.is_empty() {
 					quiet += 1;
 					quiet_max = quiet_max.max(quiet);
@@ -2932,6 +2995,13 @@ fn play_game(
 		center_sits,
 		quiet_max,
 		extract_threat_turn,
+		extracts: u32::from(game.extract_score(Player::One))
+			+ u32::from(game.extract_score(Player::Two)),
+		extract_p1: game.extract_score(Player::One),
+		extract_p2: game.extract_score(Player::Two),
+		streak_resets: game.extract_streak_resets(),
+		lead_flips,
+		tip_swap_off,
 		record,
 		log: game_log,
 		deck: DeckRow {

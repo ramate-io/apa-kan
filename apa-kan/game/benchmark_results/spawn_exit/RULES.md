@@ -138,3 +138,53 @@ Play: `cargo run --release --no-default-features -p apa-kan -- --ruleset capture
 Light H2H (see `RESULTS.md`): 120/150 mixed games extract (median 28.5
 plies, 0 turn-limits); the color-permuted twin is 61 extract / 63 score
 / 26 lock (median 44).
+
+## Extraction counts (`--extract-target`, `--extract-streak`, `--extract-step-on`)
+
+Same V3 spawn-exit and diamond as capture-extract. Score and turn-limit
+still end the game when extraction does not.
+
+**Removal.** In count and streak modes, a scored extraction takes that
+tile off the board permanently: not the graveyard, not the bench, not
+recoverable, not a capture (no points). First-occupy capture-extract
+does not remove (the game is already over).
+
+**Step-on.** `--extract-step-on`: an extraction counts only when the
+action is `MOVE { from, to }` with `to` = the actor's antipodal tip and
+`from` a **graph neighbor** of `to` (`Board::neighbors`, occupancy
+adjacency — unique nodes sharing a generating-circle arc). After
+captures and surround-flips the actor's own tile must still occupy the
+tip.
+
+These do **not** score a step-on extraction:
+
+- a MOVE that hops onto the tip from a non-neighbor (legal hop
+  destinations via empty intermediates)
+- SWAP landing on the tip, even from a neighbor
+- ADD (illegal onto the opponent diamond anyway)
+- CONVERT or a surround-flip that grants ownership of a tile already
+  on the tip
+- sitting on the tip from a previous non-scoring arrival; leave and
+  step back from a neighbor
+
+Without step-on, any occupy after the action counts (MOVE hop, SWAP,
+flip, CONVERT), matching capture-extract.
+
+**Count.** `--extract-target N` (N≥2): first to N scored extractions
+wins. Named: `capture-extract-n2`, `-n3`, `-n4` (all step-on).
+
+**Streak.** `--extract-streak`: two scored extractions in a row, with
+no opponent extraction in between. An opponent extract resets your
+streak to 0 and starts theirs at 1. Simultaneous both-extract (rare)
+clears both streaks. Named: `capture-extract-streak` (any occupy) and
+`capture-extract-streak-stepon`.
+
+Play:
+
+```
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-n2
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-n3
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-n4
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak-stepon
+```

@@ -293,6 +293,17 @@ pub fn hash(game: &Game) -> u64 {
 			h ^= z.capture_score[player.index()][n];
 		}
 	}
+	// Extract counts / streak: XOR nothing at 0 so first-occupy hashes match.
+	for player in [Player::One, Player::Two] {
+		let n = game.extract_score(player);
+		if n > 0 {
+			h ^= mix_id(0xE7A0_0000 | (u32::from(n) << 2) | player.index() as u32);
+		}
+	}
+	if let Some(holder) = game.extract_streak_holder() {
+		h ^= mix_id(0xE7A0_1000 | holder.index() as u32)
+			^ mix_id(0xE7A0_2000 | u32::from(game.extract_streak_len()));
+	}
 	// Graveyard piles are ordered (RECOVER pops the oldest). Empty piles add
 	// nothing, so hashes with `--graveyard off` are unchanged.
 	for player in [Player::One, Player::Two] {

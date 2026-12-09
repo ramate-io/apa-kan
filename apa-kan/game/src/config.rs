@@ -493,6 +493,24 @@ where
 		"--extraction-win" => {
 			rules.extraction_win = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
+		"--extract-target" => {
+			let n: u8 = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --extract-target: {e}"))?;
+			rules.extract_target = n;
+			if n > 0 {
+				rules.extraction_win = true;
+			}
+		}
+		"--extract-streak" => {
+			rules.extract_streak = parse_bool(arg, &require_value(arg, it.next())?)?;
+			if rules.extract_streak {
+				rules.extraction_win = true;
+			}
+		}
+		"--extract-step-on" => {
+			rules.extract_step_on = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
 		"--self-capture-penalty" => {
 			rules.self_capture_penalty =
 				crate::game::SelfCapturePenalty::parse(&require_value(arg, it.next())?)?;
@@ -686,7 +704,7 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-v3 = capture-e + spawn-exit exit-if-possible. capture-v4 = capture-e + spawn-exit exit-or-graveyard. capture-v5 = capture-v4 + spawn-no-return. capture-extract = capture-v3 + extraction-win. Later flags override (default: control)\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract|capture-extract-n2|capture-extract-n3|capture-extract-n4|capture-extract-streak|capture-extract-streak-stepon>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-v3 = capture-e + spawn-exit exit-if-possible. capture-v4 = capture-e + spawn-exit exit-or-graveyard. capture-v5 = capture-v4 + spawn-no-return. capture-extract = capture-v3 + extraction-win. capture-extract-n2/n3/n4 = first to N step-on extractions (piece removed). capture-extract-streak = two extractions in a row; -stepon requires a neighbor MOVE. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -707,6 +725,9 @@ pub fn usage() -> &'static str {
 	   --spawn-exit <off|exit-if-possible|exit-or-graveyard>  If you occupy your spawn zone, you must MOVE/SWAP a tile off it when that is legal (exit-if-possible = V3). exit-or-graveyard (V4) also sends the stuck tile (lowest node id) to your graveyard when no such move exists. (default: off)\n\
 	   --spawn-no-return <on|off>                 Tiles may never MOVE or SWAP onto their owner's spawn zone; ADD is still legal (V5 = exit-or-graveyard + this). (default: off)\n\
 	   --extraction-win <on|off>                  Win immediately by occupying the opponent's outer diamond tip (P1→7, P2→19). Both occupying is a draw. Capture-score still applies. (default: off)\n\
+	   --extract-target <0..8>                    First to N extractions wins; N>=2 removes the piece from play (not the graveyard). 0 off, 1 = first occupy. (default: 0)\n\
+	   --extract-streak <on|off>                  Win by two extractions in a row (opponent extract resets your streak). Extracted pieces leave play. (default: off)\n\
+	   --extract-step-on <on|off>                 An extraction counts only as a MOVE onto the tip from a graph neighbor (no hop, SWAP, ADD, or flip). (default: off)\n\
 	   --no-immediate-return <on|off>             a tile may not move straight back to the node it left on its own last move (default: off)\n\
 	   --starting-tokens <1..27>                  Opening spawn tokens (default: 7; alias --starting-bench)\n\
 	   --deck-size <1..27>                        Collection size per player (default: 27; alias --bag-size)\n\
@@ -1142,6 +1163,30 @@ mod tests {
 		assert!(ex.rules.extraction_win);
 		assert!(!ex.rules.spawn_no_return);
 		assert_eq!(ex.rules.spawn_exit, crate::game::SpawnExit::ExitIfPossible);
+		let n2 = GameConfig::parse(["--ruleset", "capture-extract-n2"]).unwrap();
+		assert_eq!(n2.rules, crate::game::RuleSet::capture_extract_n2());
+		assert_eq!(n2.rules.extract_target, 2);
+		assert!(n2.rules.extract_step_on);
+		let n3 = GameConfig::parse(["--ruleset", "capture-extract-n3"]).unwrap();
+		assert_eq!(n3.rules.extract_target, 3);
+		let n4 = GameConfig::parse(["--ruleset", "capture-extract-n4"]).unwrap();
+		assert_eq!(n4.rules.extract_target, 4);
+		let st = GameConfig::parse(["--ruleset", "capture-extract-streak"]).unwrap();
+		assert!(st.rules.extract_streak);
+		assert!(!st.rules.extract_step_on);
+		let sts = GameConfig::parse(["--ruleset", "capture-extract-streak-stepon"]).unwrap();
+		assert!(sts.rules.extract_streak && sts.rules.extract_step_on);
+		let flag = GameConfig::parse([
+			"--ruleset",
+			"capture-v3",
+			"--extract-target",
+			"2",
+			"--extract-step-on",
+			"on",
+		])
+		.unwrap();
+		assert_eq!(flag.rules.extract_target, 2);
+		assert!(flag.rules.extract_step_on && flag.rules.extraction_win);
 	}
 
 	#[test]

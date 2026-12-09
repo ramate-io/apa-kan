@@ -222,8 +222,18 @@ pub fn help_text(rules: &RuleSet) -> String {
 	if rules.spawn_no_return {
 		s.push_str(&format!("{HUD_SEP}No MOVE/SWAP back onto your spawn"));
 	}
-	if rules.extraction_win {
+	if rules.extract_streak {
+		s.push_str(&format!("{HUD_SEP}Win: two extractions in a row"));
+	} else if rules.extract_target >= 2 {
+		s.push_str(&format!(
+			"{HUD_SEP}Win: {n} extractions at the far outer tip",
+			n = rules.extract_target
+		));
+	} else if rules.extraction_win {
 		s.push_str(&format!("{HUD_SEP}Win: any piece on the far outer tip"));
+	}
+	if rules.extract_step_on {
+		s.push_str(&format!("{HUD_SEP}Extract only by stepping on from a neighbor"));
 	}
 	s
 }

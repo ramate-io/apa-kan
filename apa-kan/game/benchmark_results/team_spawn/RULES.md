@@ -114,7 +114,8 @@ Each team ADDs only onto its own **spawn diamond**, all game long. The two diamo
 `--ruleset capture-v3`, `capture-v4` and `capture-v5` are capture-e plus a
 forced exit from your own spawn diamond (and, for V5, a ban on MOVE/SWAP
 back onto it). `--ruleset capture-extract` is V3 plus a win by occupying
-the opponent's outer tip. Flags: `--spawn-exit exit-if-possible|exit-or-graveyard`,
-`--spawn-no-return`, `--extraction-win`. Full rules, edge cases and benches
-are in `../spawn_exit/`.
+the opponent's outer tip. Count/streak variants (`capture-extract-n2` …
+`capture-extract-streak-stepon`) remove extracted pieces. Flags:
+`--spawn-exit`, `--spawn-no-return`, `--extraction-win`, `--extract-target`,
+`--extract-streak`, `--extract-step-on`. Full rules in `../spawn_exit/`.
 
