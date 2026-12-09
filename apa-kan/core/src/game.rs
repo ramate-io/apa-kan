@@ -3591,8 +3591,10 @@ impl RulesetPreset {
 		matches!(
 			self,
 			Self::CaptureExtract
-				| Self::CaptureExtractN2 | Self::CaptureExtractN3
-				| Self::CaptureExtractN4 | Self::CaptureExtractStreak
+				| Self::CaptureExtractN2
+				| Self::CaptureExtractN3
+				| Self::CaptureExtractN4
+				| Self::CaptureExtractStreak
 				| Self::CaptureExtractStreakStepon
 		)
 	}
@@ -5963,7 +5965,8 @@ impl Game {
 			return self.extract_streak_holder == Some(player) && self.extract_streak_len >= 1;
 		}
 		if self.rules.extract_target >= 2 {
-			return self.extract_score[player.index()].saturating_add(1) >= self.rules.extract_target;
+			return self.extract_score[player.index()].saturating_add(1)
+				>= self.rules.extract_target;
 		}
 		true
 	}
@@ -6013,8 +6016,7 @@ impl Game {
 			match (p1, p2) {
 				(true, true) => {
 					if self.extract_streak_holder.is_some() {
-						self.extract_streak_resets =
-							self.extract_streak_resets.saturating_add(1);
+						self.extract_streak_resets = self.extract_streak_resets.saturating_add(1);
 					}
 					self.extract_streak_holder = None;
 					self.extract_streak_len = 0;
@@ -6043,8 +6045,7 @@ impl Game {
 	}
 
 	fn apply_one_extraction(&mut self, player: Player) {
-		self.extract_score[player.index()] =
-			self.extract_score[player.index()].saturating_add(1);
+		self.extract_score[player.index()] = self.extract_score[player.index()].saturating_add(1);
 		self.last_extracted[player.index()] = true;
 		if !self.rules.extract_counts() {
 			return;
