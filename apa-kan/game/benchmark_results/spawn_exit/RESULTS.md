@@ -132,6 +132,9 @@ apa-kan/game/benchmark_results/spawn_exit/run_h2h.sh v3` (or
 Count/streak/step-on follow-up (n2/n3/n4/streak): see `EXTRACT_COUNTS.md`.
 **Pick from that set: `capture-extract-n2`.**
 
+Color-diversity bench on streak: see `COLOR_CAP_BENCH.md`.
+**Pick: streak with `--bench-color-ring-cap 5` (cost cap 22 is slack).**
+
 ## Design decisions
 
 - Spawn zone = `add_spawns` (team diamond under team spawn).

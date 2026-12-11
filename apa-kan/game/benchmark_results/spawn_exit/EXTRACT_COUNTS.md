@@ -25,6 +25,8 @@ still decides 43/150 mixed games instead of becoming a sideshow. n3/n4
 almost never extract-win. Streak without step-on ends more games by
 extraction (81) but keeps SWAP extracts (63/341).
 
+Color-diversity bench on streak: see `COLOR_CAP_BENCH.md`.
+
 ## Results
 
 `ex/g` = scored extractions per game (removed pieces in count/streak).
