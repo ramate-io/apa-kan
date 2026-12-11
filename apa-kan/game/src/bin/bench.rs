@@ -626,6 +626,7 @@ struct SeatStats {
 	double_pass: u32,
 	score: u32,
 	repetition: u32,
+	extraction: u32,
 	score_p1: u32,
 	score_p2: u32,
 	score_margin_abs: u32,
@@ -675,6 +676,32 @@ struct SeatStats {
 	root_stability_sum: f64,
 	root_legal_sum: f64,
 	root_spread_n: u32,
+	spawn_occupied: u32,
+	spawn_forced: u32,
+	spawn_evacuates: u32,
+	center_sits: u32,
+	quiet_max: u32,
+	sum_quiet_max: u32,
+	extract_threat_sum: u32,
+	extract_threat_n: u32,
+	extracts: u32,
+	extract_p1: u32,
+	extract_p2: u32,
+	streak_resets: u32,
+	lead_flips: u32,
+	tip_swap_off: u32,
+	bench_rings: u32,
+	bench_cost: u32,
+	bench_emblems: u32,
+	bench_max_color: u32,
+	bench_colors_used: u32,
+	bench_entropy: f64,
+	bench_color_hist: [u32; 6],
+	color_cap_tight: u32,
+	cost_cap_tight: u32,
+	color_skips: u32,
+	cost_skips: u32,
+	bench_n: u32,
 }
 
 fn pairings(bots: &[Actor]) -> Vec<(Actor, Actor)> {
@@ -729,6 +756,7 @@ fn action_tag(action: Action) -> serde_json::Value {
 		}),
 		Action::Pass => serde_json::json!({"kind": "PASS"}),
 		Action::Recover => serde_json::json!({"kind": "RECOVER"}),
+		Action::Evacuate { node } => serde_json::json!({"kind": "EVACUATE", "to": node}),
 	}
 }
 
@@ -921,7 +949,7 @@ fn run(cfg: BenchConfig) {
 		));
 	}
 	lines.push(format!(
-		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
+		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} bench_color_ring_cap={} bench_cost_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} extraction_win={} extract_target={} extract_streak={} extract_step_on={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
 		on_off(rules.no_moves_loses),
 		on_off(rules.center_hold_win),
 		rules.center_hold_n,
@@ -952,11 +980,19 @@ fn run(cfg: BenchConfig) {
         rules.move_support.name(),
         rules.match_gain.name(),
         rules.bench_ring_cap,
+        rules.bench_color_ring_cap,
+        rules.bench_cost_cap,
         rules.mirror_palette,
         rules.surround_flip,
         rules.no_suicide_add,
         rules.strict_suicide_add,
         rules.no_return_turns,
+		rules.spawn_exit.name(),
+		on_off(rules.spawn_no_return),
+		on_off(rules.extraction_win),
+		rules.extract_target,
+		on_off(rules.extract_streak),
+		on_off(rules.extract_step_on),
 		rules.insufficient_tiles_loss.name(),
 		rules.starting_bench_size,
 		rules.bag_size,
@@ -1166,6 +1202,27 @@ fn run(cfg: BenchConfig) {
 	let mut end_pass = 0u32;
 	let mut end_score = 0u32;
 	let mut end_repetition = 0u32;
+	let mut end_extraction = 0u32;
+	let mut extract_threat_sum = 0u32;
+	let mut extract_threat_n = 0u32;
+	let mut extracts_total = 0u32;
+	let mut extract_p1_sum = 0u32;
+	let mut extract_p2_sum = 0u32;
+	let mut streak_resets = 0u32;
+	let mut lead_flips = 0u32;
+	let mut tip_swap_off = 0u32;
+	let mut bench_rings = 0u32;
+	let mut bench_cost = 0u32;
+	let mut bench_emblems = 0u32;
+	let mut bench_max_color = 0u32;
+	let mut bench_colors_used = 0u32;
+	let mut bench_entropy = 0.0f64;
+	let mut bench_color_hist = [0u32; 6];
+	let mut color_cap_tight = 0u32;
+	let mut cost_cap_tight = 0u32;
+	let mut color_skips = 0u32;
+	let mut cost_skips = 0u32;
+	let mut bench_n = 0u32;
 	let mut end_turn_limit_wins = 0u32;
 	let mut score_p1_sum = 0u32;
 	let mut score_p2_sum = 0u32;
@@ -1207,6 +1264,12 @@ fn run(cfg: BenchConfig) {
 	let mut root_stability_sum = 0.0f64;
 	let mut root_legal_sum = 0.0f64;
 	let mut root_spread_n = 0u32;
+	let mut spawn_occupied = 0u32;
+	let mut spawn_forced = 0u32;
+	let mut spawn_evacuates = 0u32;
+	let mut center_sits = 0u32;
+	let mut quiet_max = 0u32;
+	let mut sum_quiet_max = 0u32;
 	for (_, stats, line) in &pairing_results {
 		println!("{line}");
 		lines.push(line.clone());
@@ -1249,6 +1312,29 @@ fn run(cfg: BenchConfig) {
 		end_pass += stats.double_pass;
 		end_score += stats.score;
 		end_repetition += stats.repetition;
+		end_extraction += stats.extraction;
+		extract_threat_sum += stats.extract_threat_sum;
+		extract_threat_n += stats.extract_threat_n;
+		extracts_total += stats.extracts;
+		extract_p1_sum += stats.extract_p1;
+		extract_p2_sum += stats.extract_p2;
+		streak_resets += stats.streak_resets;
+		lead_flips += stats.lead_flips;
+		tip_swap_off += stats.tip_swap_off;
+		bench_rings += stats.bench_rings;
+		bench_cost += stats.bench_cost;
+		bench_emblems += stats.bench_emblems;
+		bench_max_color += stats.bench_max_color;
+		bench_colors_used += stats.bench_colors_used;
+		bench_entropy += stats.bench_entropy;
+		for i in 0..6 {
+			bench_color_hist[i] += stats.bench_color_hist[i];
+		}
+		color_cap_tight += stats.color_cap_tight;
+		cost_cap_tight += stats.cost_cap_tight;
+		color_skips += stats.color_skips;
+		cost_skips += stats.cost_skips;
+		bench_n += stats.bench_n;
 		end_turn_limit_wins += stats.turn_limit_wins;
 		score_p1_sum += stats.score_p1;
 		score_p2_sum += stats.score_p2;
@@ -1275,6 +1361,12 @@ fn run(cfg: BenchConfig) {
 		healed += stats.healed;
 		crescent_saves += stats.crescent_saves;
 		zs_bonuses += stats.zs_bonuses;
+		spawn_occupied += stats.spawn_occupied;
+		spawn_forced += stats.spawn_forced;
+		spawn_evacuates += stats.spawn_evacuates;
+		center_sits += stats.center_sits;
+		quiet_max = quiet_max.max(stats.quiet_max);
+		sum_quiet_max += stats.sum_quiet_max;
 		mm_depth_sum += stats.depth_sum;
 		mm_depth_n += stats.depth_n;
 		mm_depth_max = mm_depth_max.max(stats.depth_max);
@@ -1304,7 +1396,7 @@ fn run(cfg: BenchConfig) {
 		p1_w + p1_d + p1_l
 	));
 	lines.push(format!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition} extraction={end_extraction}"
 	));
 	lines.push(format!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1313,7 +1405,7 @@ fn run(cfg: BenchConfig) {
 		"# low_value_pairs  pair0={end_low_value_pair0} later={end_low_value_later} piece_count={end_low_value_piece_count}"
 	));
 	println!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition} extraction={end_extraction}"
 	);
 	println!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1413,6 +1505,55 @@ fn run(cfg: BenchConfig) {
 	lines.push(format!(
 		"# emblems  crescent_saves={crescent_saves} avg_per_game={avg_moon:.2}  zs_bonuses={zs_bonuses} avg_per_game={avg_zs:.2}"
 	));
+	let avg_spawn_occ =
+		if games_n == 0 { 0.0 } else { f64::from(spawn_occupied) / f64::from(games_n) };
+	let avg_spawn_forced =
+		if games_n == 0 { 0.0 } else { f64::from(spawn_forced) / f64::from(games_n) };
+	let avg_evac = if games_n == 0 { 0.0 } else { f64::from(spawn_evacuates) / f64::from(games_n) };
+	let center_sit_share =
+		if snapshots == 0 { 0.0 } else { f64::from(center_sits) / f64::from(snapshots) };
+	let avg_quiet = if games_n == 0 { 0.0 } else { f64::from(sum_quiet_max) / f64::from(games_n) };
+	let spawn_line = format!(
+		"# spawn_exit  occupied_turns={spawn_occupied} avg_per_game={avg_spawn_occ:.2}  forced={spawn_forced} forced_avg={avg_spawn_forced:.2}  evacuates={spawn_evacuates} evac_avg={avg_evac:.2}  center_sit_share={center_sit_share:.3}  quiet_max={quiet_max} quiet_max_avg={avg_quiet:.1}"
+	);
+	lines.push(spawn_line.clone());
+	println!("{spawn_line}");
+	let avg_threat = if extract_threat_n == 0 {
+		0.0
+	} else {
+		f64::from(extract_threat_sum) / f64::from(extract_threat_n)
+	};
+	let extract_line = format!(
+		"# extraction  wins={end_extraction}  first_threat_games={extract_threat_n} first_threat_turn_avg={avg_threat:.1}"
+	);
+	lines.push(extract_line.clone());
+	println!("{extract_line}");
+	let avg_ex = if games_n == 0 { 0.0 } else { f64::from(extracts_total) / f64::from(games_n) };
+	let avg_tip = if games_n == 0 { 0.0 } else { f64::from(tip_swap_off) / f64::from(games_n) };
+	let count_line = format!(
+		"# extract_count  total={extracts_total} avg_per_game={avg_ex:.2}  p1={extract_p1_sum} p2={extract_p2_sum}  streak_resets={streak_resets} lead_flips={lead_flips}  tip_swap_off={tip_swap_off} tip_swap_avg={avg_tip:.2}"
+	);
+	lines.push(count_line.clone());
+	println!("{count_line}");
+	let bn = f64::from(bench_n.max(1));
+	let hist = bench_color_hist.map(|n| f64::from(n) / bn);
+	let bench_line = format!(
+		"# bench_caps  n={bench_n} rings_avg={:.2} cost_avg={:.2} emblems_avg={:.2} max_color_avg={:.2} colors_used_avg={:.2} entropy_avg={:.3}  color_hist g={:.2} b={:.2} o={:.2} p={:.2} t={:.2} m={:.2}  color_cap_tight={color_cap_tight} cost_cap_tight={cost_cap_tight}  color_skips={color_skips} cost_skips={cost_skips}",
+		f64::from(bench_rings) / bn,
+		f64::from(bench_cost) / bn,
+		f64::from(bench_emblems) / bn,
+		f64::from(bench_max_color) / bn,
+		f64::from(bench_colors_used) / bn,
+		bench_entropy / bn,
+		hist[0],
+		hist[1],
+		hist[2],
+		hist[3],
+		hist[4],
+		hist[5],
+	);
+	lines.push(bench_line.clone());
+	println!("{bench_line}");
 	let mm_avg = if mm_depth_n == 0 { 0.0 } else { mm_depth_sum / f64::from(mm_depth_n) };
 	let mcts_avg = if mcts_depth_n == 0 { 0.0 } else { mcts_depth_sum / f64::from(mcts_depth_n) };
 	lines.push(format!(
@@ -1924,6 +2065,36 @@ fn summarize_pairing(
 		stats.extra_used_move += result.extra_used_move;
 		stats.extra_used_add += result.extra_used_add;
 		stats.extra_used_claim += result.extra_used_claim;
+		stats.spawn_occupied += result.spawn_occupied;
+		stats.spawn_forced += result.spawn_forced;
+		stats.spawn_evacuates += result.spawn_evacuates;
+		stats.center_sits += result.center_sits;
+		stats.quiet_max = stats.quiet_max.max(result.quiet_max);
+		stats.sum_quiet_max += result.quiet_max;
+		if let Some(t) = result.extract_threat_turn {
+			stats.extract_threat_sum += t;
+			stats.extract_threat_n += 1;
+		}
+		stats.extracts += result.extracts;
+		stats.extract_p1 += u32::from(result.extract_p1);
+		stats.extract_p2 += u32::from(result.extract_p2);
+		stats.streak_resets += result.streak_resets;
+		stats.lead_flips += result.lead_flips;
+		stats.tip_swap_off += result.tip_swap_off;
+		stats.bench_rings += result.bench_rings;
+		stats.bench_cost += result.bench_cost;
+		stats.bench_emblems += result.bench_emblems;
+		stats.bench_max_color += result.bench_max_color;
+		stats.bench_colors_used += result.bench_colors_used;
+		stats.bench_entropy += result.bench_entropy;
+		for i in 0..6 {
+			stats.bench_color_hist[i] += result.bench_color_hist[i];
+		}
+		stats.color_cap_tight += result.color_cap_tight;
+		stats.cost_cap_tight += result.cost_cap_tight;
+		stats.color_skips += result.color_skips;
+		stats.cost_skips += result.cost_skips;
+		stats.bench_n += result.bench_n;
 		stats.score_p1 += u32::from(result.p1_score);
 		stats.score_p2 += u32::from(result.p2_score);
 		stats.score_margin_abs += u32::from(result.p1_score.abs_diff(result.p2_score));
@@ -2015,6 +2186,7 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::LowValue => stats.low_value += 1,
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
+		EndReason::Extraction => stats.extraction += 1,
 		EndReason::Flag | EndReason::FlagDraw => {}
 	}
 }
@@ -2368,6 +2540,30 @@ struct PlayResult {
 	extra_used_move: u32,
 	extra_used_add: u32,
 	extra_used_claim: u32,
+	spawn_occupied: u32,
+	spawn_forced: u32,
+	spawn_evacuates: u32,
+	center_sits: u32,
+	quiet_max: u32,
+	extract_threat_turn: Option<u32>,
+	extracts: u32,
+	extract_p1: u8,
+	extract_p2: u8,
+	streak_resets: u32,
+	lead_flips: u32,
+	tip_swap_off: u32,
+	bench_rings: u32,
+	bench_cost: u32,
+	bench_emblems: u32,
+	bench_max_color: u32,
+	bench_colors_used: u32,
+	bench_entropy: f64,
+	bench_color_hist: [u32; 6],
+	color_cap_tight: u32,
+	cost_cap_tight: u32,
+	color_skips: u32,
+	cost_skips: u32,
+	bench_n: u32,
 	record: Option<GameRecord>,
 	log: Option<GameLog>,
 	deck: DeckRow,
@@ -2416,6 +2612,40 @@ fn play_game(
 		eprintln!("{e}");
 		std::process::exit(1);
 	});
+	let (color_skips, cost_skips) = apa_kan::deck::take_bench_cap_skips();
+	let mut bench_rings = 0u32;
+	let mut bench_cost = 0u32;
+	let mut bench_emblems = 0u32;
+	let mut bench_max_color = 0u32;
+	let mut bench_colors_used = 0u32;
+	let mut bench_entropy = 0.0f64;
+	let mut bench_color_hist = [0u32; 6];
+	let mut color_cap_tight = 0u32;
+	let mut cost_cap_tight = 0u32;
+	let mut bench_n = 0u32;
+	for p in [Player::One, Player::Two] {
+		let b = game.bench(p);
+		bench_n += 1;
+		bench_rings += apa_kan::deck::ring_sum(b);
+		bench_cost += apa_kan::deck::bench_cost_sum(b);
+		bench_emblems += apa_kan::deck::emblem_count(b);
+		let max_c = apa_kan::deck::max_color_rings(b);
+		bench_max_color += max_c;
+		bench_colors_used += apa_kan::deck::colors_used(b);
+		bench_entropy += apa_kan::deck::color_entropy(b);
+		let hist = apa_kan::deck::color_ring_counts(b);
+		for i in 0..6 {
+			bench_color_hist[i] += hist[i];
+		}
+		if rules.bench_color_ring_cap > 0 && max_c >= u32::from(rules.bench_color_ring_cap) {
+			color_cap_tight += 1;
+		}
+		if rules.bench_cost_cap > 0
+			&& apa_kan::deck::bench_cost_sum(b) >= u32::from(rules.bench_cost_cap)
+		{
+			cost_cap_tight += 1;
+		}
+	}
 	let p1_open = DeckStrength::of(game.bench(Player::One));
 	let p2_open = DeckStrength::of(game.bench(Player::Two));
 	let p1_bench = scenario::format_kind_list(game.bench(Player::One));
@@ -2514,6 +2744,16 @@ fn play_game(
 	let mut board_weight = 0u64;
 	let mut braid_edge_snaps = 0u64;
 	let mut braid_satisfied_snaps = 0u64;
+	let mut spawn_occupied = 0u32;
+	let mut spawn_forced = 0u32;
+	let mut spawn_evacuates = 0u32;
+	let mut center_sits = 0u32;
+	let mut quiet = 0u32;
+	let mut quiet_max = 0u32;
+	let mut extract_threat_turn: Option<u32> = None;
+	let mut lead_flips = 0u32;
+	let mut tip_swap_off = 0u32;
+	let mut prev_extract_lead: i8 = 0;
 
 	loop {
 		let vh = ai::visible_hash(&game);
@@ -2539,6 +2779,25 @@ fn play_game(
 		let (with_braid, satisfied) = game.braid_edge_counts();
 		braid_edge_snaps += u64::from(with_braid);
 		braid_satisfied_snaps += u64::from(satisfied);
+		if game.tile_at(center).is_some() {
+			center_sits += 1;
+		}
+		if extract_threat_turn.is_none()
+			&& game.rules().extraction_live()
+			&& (game.can_reach_extraction(Player::One) || game.can_reach_extraction(Player::Two))
+		{
+			extract_threat_turn = Some(game.turn_count());
+		}
+		if game.spawn_exit_active() {
+			spawn_occupied += 1;
+			let acts = game.legal_actions();
+			if !acts.is_empty()
+				&& acts.iter().all(|a| {
+					game.action_exits_own_spawn(*a) || matches!(a, Action::Evacuate { .. })
+				}) {
+				spawn_forced += 1;
+			}
+		}
 
 		if game.status().is_over() {
 			break;
@@ -2560,6 +2819,9 @@ fn play_game(
 			Player::Two => p2_limit,
 		};
 		let action = searcher.choose_with(&game, actor, &mut rng, seat_limit);
+		if matches!(action, Action::Evacuate { .. }) {
+			spawn_evacuates += 1;
+		}
 		let piece = bench_log::piece_for_action(&game, action);
 		let partner = bench_log::partner_for_action(&game, action);
 		let st = searcher.stats();
@@ -2599,6 +2861,15 @@ fn play_game(
 				if from == center || to == center {
 					center_swaps += 1;
 				}
+				for player in [Player::One, Player::Two] {
+					if let Some(tip) = game.own_outer_tip(player) {
+						if (from == tip || to == tip)
+							&& game.tile_at(tip).is_some_and(|t| t.owner == player)
+						{
+							tip_swap_off += 1;
+						}
+					}
+				}
 			}
 			Action::Convert { node } => {
 				converts += 1;
@@ -2606,7 +2877,7 @@ fn play_game(
 					center_converts += 1;
 				}
 			}
-			Action::Claim { .. } | Action::Recover | Action::Pass => {}
+			Action::Claim { .. } | Action::Recover | Action::Evacuate { .. } | Action::Pass => {}
 		}
 		let before_overwhelmed: Vec<(u8, u32)> = game
 			.tiles()
@@ -2663,7 +2934,7 @@ fn play_game(
 						Action::Move { .. } => extra_used_move += 1,
 						Action::Add { .. } => extra_used_add += 1,
 						Action::Claim { .. } => extra_used_claim += 1,
-						Action::Recover | Action::Pass => {}
+						Action::Recover | Action::Evacuate { .. } | Action::Pass => {}
 					}
 				}
 				let healed_now = before_overwhelmed
@@ -2673,6 +2944,23 @@ fn play_game(
 					})
 					.count() as u32;
 				healed += healed_now;
+				let lead = {
+					let a = i16::from(game.extract_score(Player::One));
+					let b = i16::from(game.extract_score(Player::Two));
+					(a - b).signum() as i8
+				};
+				if prev_extract_lead != 0 && lead != 0 && lead != prev_extract_lead {
+					lead_flips += 1;
+				}
+				if lead != 0 {
+					prev_extract_lead = lead;
+				}
+				if outcome.removals.is_empty() {
+					quiet += 1;
+					quiet_max = quiet_max.max(quiet);
+				} else {
+					quiet = 0;
+				}
 				if keep_record {
 					record_lines.push(format!(
 						"{:>3}. {}   [mm_depth={} iters={} mcts_depth={:.2}/{}]",
@@ -2820,6 +3108,31 @@ fn play_game(
 		extra_used_move,
 		extra_used_add,
 		extra_used_claim,
+		spawn_occupied,
+		spawn_forced,
+		spawn_evacuates,
+		center_sits,
+		quiet_max,
+		extract_threat_turn,
+		extracts: u32::from(game.extract_score(Player::One))
+			+ u32::from(game.extract_score(Player::Two)),
+		extract_p1: game.extract_score(Player::One),
+		extract_p2: game.extract_score(Player::Two),
+		streak_resets: game.extract_streak_resets(),
+		lead_flips,
+		tip_swap_off,
+		bench_rings,
+		bench_cost,
+		bench_emblems,
+		bench_max_color,
+		bench_colors_used,
+		bench_entropy,
+		bench_color_hist,
+		color_cap_tight,
+		cost_cap_tight,
+		color_skips,
+		cost_skips,
+		bench_n,
 		record,
 		log: game_log,
 		deck: DeckRow {

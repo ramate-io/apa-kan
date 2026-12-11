@@ -200,15 +200,44 @@ pub fn help_text(rules: &RuleSet) -> String {
 		return HELP_TEXT.to_string();
 	}
 	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
-	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
-		rules.score_target
-	);
+	let mut s = if rules.score_wins_active() {
+		format!(
+			"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
+			rules.score_target
+		)
+	} else {
+		format!("Captures do not win.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile")
+	};
 	if rules.capture_mode.allows_claim() {
 		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
 	}
 	if rules.graveyard {
 		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
+	}
+	match rules.spawn_exit {
+		crate::game::SpawnExit::ExitIfPossible => {
+			s.push_str(&format!("{HUD_SEP}If a tile sits on your spawn, MOVE it off if you can"));
+		}
+		crate::game::SpawnExit::ExitOrGraveyard => {
+			s.push_str(&format!("{HUD_SEP}Spawn tiles must leave; stuck ones go to the graveyard"));
+		}
+		crate::game::SpawnExit::Off => {}
+	}
+	if rules.spawn_no_return {
+		s.push_str(&format!("{HUD_SEP}No MOVE/SWAP back onto your spawn"));
+	}
+	if rules.extract_streak {
+		s.push_str(&format!("{HUD_SEP}Win: two extractions in a row"));
+	} else if rules.extract_target >= 2 {
+		s.push_str(&format!(
+			"{HUD_SEP}Win: {n} extractions at the far outer tip",
+			n = rules.extract_target
+		));
+	} else if rules.extraction_win {
+		s.push_str(&format!("{HUD_SEP}Win: any piece on the far outer tip"));
+	}
+	if rules.extract_step_on {
+		s.push_str(&format!("{HUD_SEP}Extract only by stepping on from a neighbor"));
 	}
 	s
 }
@@ -218,7 +247,7 @@ pub const HELP_TEXT: &str =
 	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
 
 pub const SETUP_HELP_TEXT: &str =
-	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
+	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped. Optional per-color ring cap (emblems ignored) and total cost cap (rings + emblem cost; Rosette -1).";
 
 pub const NEUTRAL_ARC_RGB: [f32; 3] = [0.38, 0.40, 0.45];
 pub const BG_RGB: [f32; 3] = [0.07, 0.08, 0.10];
@@ -311,6 +340,7 @@ impl CaptureLight {
 			Action::Swap { from, to } => (vec![from, to], None, "SWAP"),
 			Action::Convert { node } => (vec![node], None, "CONVERT"),
 			Action::Claim { node } => (vec![node], None, "CLAIM"),
+			Action::Evacuate { node } => (vec![node], None, "EVACUATE"),
 			_ => (Vec::new(), None, ""),
 		};
 		Some(Self {
@@ -476,6 +506,7 @@ pub fn action_desc(player: Player, action: Action) -> String {
 		Action::Convert { node } => format!("{p} CONVERT {node}"),
 		Action::Claim { node } => format!("{p} CLAIM {node}"),
 		Action::Recover => format!("{p} RECOVER"),
+		Action::Evacuate { node } => format!("{p} EVACUATE {node}"),
 		Action::Pass => format!("{p} PASS"),
 	}
 }
@@ -3296,6 +3327,29 @@ pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
 	)
 }
 
+/// Type caps plus any live ring / color / cost caps from `rules`.
+pub fn format_setup_budget(tiles: &[crate::game::Tile], rules: &crate::game::RuleSet) -> String {
+	let mut s = format_setup_cap(tiles);
+	if rules.bench_ring_cap > 0 {
+		s.push_str(&format!(" rings {}/{}", crate::deck::ring_sum(tiles), rules.bench_ring_cap));
+	}
+	if rules.bench_color_ring_cap > 0 {
+		s.push_str(&format!(
+			" max-color {}/{}",
+			crate::deck::max_color_rings(tiles),
+			rules.bench_color_ring_cap
+		));
+	}
+	if rules.bench_cost_cap > 0 {
+		s.push_str(&format!(
+			" cost {}/{}",
+			crate::deck::bench_cost_sum(tiles),
+			rules.bench_cost_cap
+		));
+	}
+	s
+}
+
 pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 	match game.status() {
 		GameStatus::InProgress => {
@@ -3323,13 +3377,21 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				));
 			}
 			if game.rules().is_capture_score() {
-				extra.push_str(&format!(
-					"{HUD_SEP}score P1 {}/{} P2 {}/{}",
-					game.capture_score(Player::One),
-					game.rules().score_target,
-					game.capture_score(Player::Two),
-					game.rules().score_target
-				));
+				if game.rules().score_wins_active() {
+					extra.push_str(&format!(
+						"{HUD_SEP}score P1 {}/{} P2 {}/{}",
+						game.capture_score(Player::One),
+						game.rules().score_target,
+						game.capture_score(Player::Two),
+						game.rules().score_target
+					));
+				} else {
+					extra.push_str(&format!(
+						"{HUD_SEP}score P1 {} P2 {}",
+						game.capture_score(Player::One),
+						game.capture_score(Player::Two)
+					));
+				}
 			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
@@ -5294,6 +5356,18 @@ mod tests {
 		let game = Game::empty(rules);
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
+		assert!(!turn.contains("ctl "), "{turn}");
+	}
+
+	#[test]
+	fn capture_score_hud_omits_target_when_score_win_is_off() {
+		let mut rules = RuleSet::default();
+		rules.objective = crate::game::Objective::CaptureScore;
+		rules.score_target = 0;
+		let game = Game::empty(rules);
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("score P1 0 P2 0"), "{turn}");
+		assert!(!turn.contains("0/0"), "{turn}");
 		assert!(!turn.contains("ctl "), "{turn}");
 	}
 

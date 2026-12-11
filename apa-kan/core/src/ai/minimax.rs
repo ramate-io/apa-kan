@@ -803,7 +803,7 @@ fn center_relevant(game: &Game, mv: SearchMove) -> bool {
 		SearchMove::Add { node, .. }
 		| SearchMove::Claim { node }
 		| SearchMove::Convert { node } => node == center || inner.contains(&node),
-		SearchMove::Recover | SearchMove::Pass => false,
+		SearchMove::Recover | SearchMove::Evacuate { .. } | SearchMove::Pass => false,
 	}
 }
 
@@ -910,7 +910,7 @@ fn capture_hint(game: &Game, mv: SearchMove) -> i32 {
 				180_000
 			}
 		}
-		SearchMove::Recover | SearchMove::Pass => 0,
+		SearchMove::Recover | SearchMove::Evacuate { .. } | SearchMove::Pass => 0,
 	}
 }
 

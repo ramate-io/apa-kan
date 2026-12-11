@@ -74,6 +74,10 @@ pub enum ActionWire {
 	Pass,
 	/// Take the oldest tile from the shared graveyard (capture rules).
 	Recover,
+	/// Spawn-exit V4/V5: send a stuck spawn-zone tile to the graveyard.
+	Evacuate {
+		node: NodeId,
+	},
 }
 
 impl From<Action> for ActionWire {
@@ -86,6 +90,7 @@ impl From<Action> for ActionWire {
 			Action::Convert { node } => Self::Convert { node },
 			Action::Pass => Self::Pass,
 			Action::Recover => Self::Recover,
+			Action::Evacuate { node } => Self::Evacuate { node },
 		}
 	}
 }
@@ -100,6 +105,7 @@ impl From<ActionWire> for Action {
 			ActionWire::Convert { node } => Self::Convert { node },
 			ActionWire::Pass => Self::Pass,
 			ActionWire::Recover => Self::Recover,
+			ActionWire::Evacuate { node } => Self::Evacuate { node },
 		}
 	}
 }
@@ -493,6 +499,8 @@ mod tests {
 			Action::Swap { from: 3, to: 5 },
 			Action::Convert { node: 0 },
 			Action::Pass,
+			Action::Recover,
+			Action::Evacuate { node: 17 },
 		];
 		for a in all {
 			let w = ActionWire::from(a);

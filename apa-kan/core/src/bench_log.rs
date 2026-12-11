@@ -183,6 +183,7 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Repetition => "repetition",
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
+		EndReason::Extraction => "extraction",
 	}
 }
 
@@ -201,6 +202,7 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"repetition" => Ok(EndReason::Repetition),
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
+		"extraction" => Ok(EndReason::Extraction),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -516,6 +518,7 @@ pub struct RulesLog {
 	#[serde(default = "default_control_objective", skip_serializing_if = "skip_control_objective")]
 	pub objective: String,
 	/// First-to-N under capture-score. Absent: [`SCORE_TARGET_DEFAULT`].
+	/// Explicit `0` disables the Score win (not treated as missing).
 	#[serde(default = "default_score_target", skip_serializing_if = "skip_score_target")]
 	pub score_target: u8,
 	/// Removed rule (majority-spawn bonus, #94 sweep). Read only so a log
@@ -564,6 +567,12 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub bench_ring_cap: u8,
+	/// 0 (off) is omitted.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub bench_color_ring_cap: u8,
+	/// 0 (off) is omitted.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub bench_cost_cap: u8,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub mirror_palette: bool,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -575,6 +584,19 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub no_return_turns: u8,
+	/// `off` is omitted.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub spawn_exit: String,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub spawn_no_return: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extraction_win: bool,
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub extract_target: u8,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extract_streak: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extract_step_on: bool,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -727,11 +749,23 @@ impl RulesLog {
 				r.match_gain.name().into()
 			},
 			bench_ring_cap: r.bench_ring_cap,
+			bench_color_ring_cap: r.bench_color_ring_cap,
+			bench_cost_cap: r.bench_cost_cap,
 			mirror_palette: r.mirror_palette,
 			surround_flip: r.surround_flip,
 			no_suicide_add: r.no_suicide_add,
 			strict_suicide_add: r.strict_suicide_add,
 			no_return_turns: r.no_return_turns,
+			spawn_exit: if r.spawn_exit == crate::game::SpawnExit::Off {
+				String::new()
+			} else {
+				r.spawn_exit.name().into()
+			},
+			spawn_no_return: r.spawn_no_return,
+			extraction_win: r.extraction_win,
+			extract_target: r.extract_target,
+			extract_streak: r.extract_streak,
+			extract_step_on: r.extract_step_on,
 		}
 	}
 
@@ -806,11 +840,7 @@ impl RulesLog {
 			blocker_blocks: BlockerBlocks::parse(&self.blocker_blocks).unwrap_or_default(),
 			swap_mode: SwapMode::parse_log(&self.swap_mode).unwrap_or(SwapMode::Off),
 			objective: Objective::parse(&self.objective).unwrap_or(Objective::Control),
-			score_target: if self.score_target == 0 {
-				SCORE_TARGET_DEFAULT
-			} else {
-				self.score_target
-			},
+			score_target: self.score_target,
 			unlimited_spawn: self.unlimited_spawn,
 			graveyard: self.graveyard,
 			mark_capture_routing: if self.mark_capture_routing.is_empty() {
@@ -839,11 +869,23 @@ impl RulesLog {
 				crate::game::MatchGain::parse(&self.match_gain)?
 			},
 			bench_ring_cap: self.bench_ring_cap,
+			bench_color_ring_cap: self.bench_color_ring_cap,
+			bench_cost_cap: self.bench_cost_cap,
 			mirror_palette: self.mirror_palette,
 			surround_flip: self.surround_flip,
 			no_suicide_add: self.no_suicide_add,
 			strict_suicide_add: self.strict_suicide_add,
 			no_return_turns: self.no_return_turns,
+			spawn_exit: if self.spawn_exit.is_empty() {
+				crate::game::SpawnExit::Off
+			} else {
+				crate::game::SpawnExit::parse(&self.spawn_exit)?
+			},
+			spawn_no_return: self.spawn_no_return,
+			extraction_win: self.extraction_win,
+			extract_target: self.extract_target,
+			extract_streak: self.extract_streak,
+			extract_step_on: self.extract_step_on,
 		})
 	}
 }
@@ -1052,6 +1094,14 @@ pub struct ActionLog {
 	pub p1_graveyard: u8,
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub p2_graveyard: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p1_extracts: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub p2_extracts: u8,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub extracted: bool,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub extract_streak: u8,
 }
 
 /// One captured tile: original owner and where it went.
@@ -1088,6 +1138,7 @@ impl ActionLog {
 			Action::Swap { from, to } => ("SWAP".to_string(), Some(from), Some(to), None),
 			Action::Convert { node } => ("CONVERT".to_string(), None, Some(node), None),
 			Action::Recover => ("RECOVER".to_string(), None, None, None),
+			Action::Evacuate { node } => ("EVACUATE".to_string(), None, Some(node), None),
 			Action::Pass => ("PASS".to_string(), None, None, None),
 		};
 		let capture = outcome.removals.iter().filter(|r| r.tile.owner != player).count() as u8;
@@ -1158,6 +1209,11 @@ impl ActionLog {
 			p2_score: game_after.capture_score(Player::Two),
 			p1_graveyard: game_after.graveyard(Player::One).len().min(255) as u8,
 			p2_graveyard: game_after.graveyard(Player::Two).len().min(255) as u8,
+			p1_extracts: game_after.extract_score(Player::One),
+			p2_extracts: game_after.extract_score(Player::Two),
+			extracted: game_after.last_extracted(Player::One)
+				|| game_after.last_extracted(Player::Two),
+			extract_streak: game_after.extract_streak_len(),
 		}
 	}
 
@@ -1212,6 +1268,10 @@ impl ActionLog {
 				Ok(Action::Convert { node })
 			}
 			"RECOVER" => Ok(Action::Recover),
+			"EVACUATE" => {
+				let node = self.to.ok_or("EVACUATE missing to")?;
+				Ok(Action::Evacuate { node })
+			}
 			"PASS" => Ok(Action::Pass),
 			other => Err(format!("unknown action kind '{other}'")),
 		}
@@ -1226,6 +1286,7 @@ impl ActionLog {
 			"SWAP" => tags.push("SWAP"),
 			"CONVERT" => tags.push("CONVERT"),
 			"RECOVER" => tags.push("RECOVER"),
+			"EVACUATE" => tags.push("EVACUATE"),
 			"PASS" => tags.push("PASS"),
 			_ => {}
 		}
@@ -1984,6 +2045,7 @@ pub fn piece_for_action(game: &Game, action: Action) -> Option<Tile> {
 		Action::Swap { from, .. } => game.tile_at(from),
 		Action::Convert { node } => game.tile_at(node),
 		Action::Recover => game.graveyard(game.current_player()).first().copied(),
+		Action::Evacuate { node } => game.tile_at(node),
 		Action::Pass => None,
 	}
 }
@@ -2356,6 +2418,12 @@ mod tests {
 		assert!(!json.contains("majority_spawn_bonus"), "{json}");
 		assert!(json.contains("unlimited_spawn"), "{json}");
 		assert_eq!(on.to_rules().unwrap().score_target, 8);
+		r.score_target = 0;
+		let off = RulesLog::from_rules(r);
+		let json = serde_json::to_string(&off).unwrap();
+		assert!(json.contains("\"score_target\":0"), "{json}");
+		assert_eq!(off.to_rules().unwrap().score_target, 0);
+		assert!(!off.to_rules().unwrap().score_wins_active());
 	}
 
 	#[test]
@@ -3094,11 +3162,19 @@ mod tests {
 			"move_support",
 			"match_gain",
 			"bench_ring_cap",
+			"bench_color_ring_cap",
+			"bench_cost_cap",
 			"mirror_palette",
 			"surround_flip",
 			"no_suicide_add",
 			"strict_suicide_add",
 			"no_return_turns",
+			"spawn_exit",
+			"spawn_no_return",
+			"extraction_win",
+			"extract_target",
+			"extract_streak",
+			"extract_step_on",
 		] {
 			assert!(!json.contains(k), "{k} omitted when off: {json}");
 		}
@@ -3116,6 +3192,18 @@ mod tests {
 		r.team_opening_adds = 2;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 		r.team_spawn_far = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.spawn_exit = crate::game::SpawnExit::ExitOrGraveyard;
+		r.spawn_no_return = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.extraction_win = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.extract_target = 3;
+		r.extract_streak = true;
+		r.extract_step_on = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.bench_color_ring_cap = 5;
+		r.bench_cost_cap = 22;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 	}
 

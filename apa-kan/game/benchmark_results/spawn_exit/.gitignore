@@ -1,0 +1,4 @@
+*_record.txt
+smoke_*.txt
+smoke_*.jsonl.gz
+smoke_*_record.txt

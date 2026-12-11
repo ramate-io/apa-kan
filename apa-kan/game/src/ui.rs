@@ -442,11 +442,17 @@ impl SetupSession {
 		cur
 	}
 
+	fn with_caps<T>(&self, f: impl FnOnce() -> T) -> T {
+		let _g = deck::BenchCapGuard::install(&self.rules);
+		f()
+	}
+
 	fn can_confirm(&self) -> bool {
 		match self.stage {
 			SetupStage::Reveal | SetupStage::Done => true,
 			SetupStage::Opening(p) | SetupStage::Extend(p) => {
-				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
+				let tiles = self.candidate_tiles(p);
+				self.selected.len() == self.need() && self.with_caps(|| respects_type_cap(&tiles))
 			}
 		}
 	}
@@ -472,11 +478,12 @@ impl SetupSession {
 				cur.push(*t);
 			}
 		}
-		if !would_respect_cap(&cur, tile) {
+		if !self.with_caps(|| would_respect_cap(&cur, tile)) {
 			cur.push(tile);
+			let reason = self.with_caps(|| deck::bench_cap_reason(&cur));
 			return Err(format!(
-				"illegal: exceeds the 6-ring-per-type cap ({})",
-				visual::format_setup_cap(&cur)
+				"illegal: exceeds a bench cap ({reason}; {})",
+				visual::format_setup_budget(&cur, &self.rules)
 			));
 		}
 		self.selected.push(index);
@@ -555,7 +562,8 @@ impl SetupSession {
 		};
 		if !self.can_confirm() {
 			return Err(
-				"pick a legal set under the 6-ring-per-type cap (braids count by slots)".into()
+				"pick a legal set under the bench caps (6 rings/type; optional color and cost caps)"
+					.into(),
 			);
 		}
 		match self.stage {
@@ -606,7 +614,7 @@ impl SetupSession {
 				"{}: pick {} tiles for your bench ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				visual::format_setup_budget(&self.candidate_tiles(p), &self.rules)
 			),
 			SetupStage::Reveal => {
 				"Both 7-tile benches are public. Click confirm to pick 4 from reserves.".into()
@@ -616,7 +624,7 @@ impl SetupSession {
 				"{}: pick {} from reserves ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				visual::format_setup_budget(&self.candidate_tiles(p), &self.rules)
 			),
 		}
 	}
@@ -1017,11 +1025,11 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				return;
 			}
 			Selection::Piece(from) => {
-				if play.game.legal_destinations(from).contains(&node) {
+				if play.game.legal_actions().contains(&Action::Move { from, to: node }) {
 					apply_action(play, Action::Move { from, to: node });
 					return;
 				}
-				if play.game.legal_swap_partners(from).contains(&node) {
+				if play.game.legal_actions().contains(&Action::Swap { from, to: node }) {
 					apply_action(play, Action::Swap { from, to: node });
 					return;
 				}
@@ -1035,6 +1043,10 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 			}
 			if play.game.rules().capture_mode.allows_claim() && play.game.is_overwhelmed(node) {
 				apply_action(play, Action::Claim { node });
+				return;
+			}
+			if play.game.legal_actions().contains(&Action::Evacuate { node }) {
+				apply_action(play, Action::Evacuate { node });
 				return;
 			}
 			if tile.owner == current {
@@ -1973,7 +1985,11 @@ fn refresh_view(
 	// Pink rings on legal SWAP partners only. Under NormalOnly that is
 	// empty unless the selected tile is a 1-ring normal.
 	let swap_partners: Vec<NodeId> = match play.selection {
-		Selection::Piece(n) => game.legal_swap_partners(n),
+		Selection::Piece(n) => game
+			.legal_swap_partners(n)
+			.into_iter()
+			.filter(|&to| game.legal_actions().contains(&Action::Swap { from: n, to }))
+			.collect(),
 		_ => Vec::new(),
 	};
 	// ADD markers follow the engine's legal ADDs for the selected bench

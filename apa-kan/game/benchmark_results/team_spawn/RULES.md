@@ -109,3 +109,13 @@ Each team ADDs only onto its own **spawn diamond**, all game long. The two diamo
 - **Scope.** It applies to every tile, yours or the opponent's, the SWAP initiator and the displaced partner alike. A flip does not clear the record, and leaving the board does. ADD, CLAIM and RECOVER are never blocked.
 - **Relation to older rules.** It stacks with `--no-immediate-return` (the mover only, own next turn) and the existing same-pair SWAP ban (the same two tiles can't swap again right away).
 
+## Spawn-exit V3 / V4 / V5
+
+`--ruleset capture-v3`, `capture-v4` and `capture-v5` are capture-e plus a
+forced exit from your own spawn diamond (and, for V5, a ban on MOVE/SWAP
+back onto it). `--ruleset capture-extract` is V3 plus a win by occupying
+the opponent's outer tip. Count/streak variants (`capture-extract-n2` …
+`capture-extract-streak-stepon`) remove extracted pieces. Flags:
+`--spawn-exit`, `--spawn-no-return`, `--extraction-win`, `--extract-target`,
+`--extract-streak`, `--extract-step-on`. Full rules in `../spawn_exit/`.
+

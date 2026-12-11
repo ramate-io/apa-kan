@@ -411,10 +411,22 @@ where
 		}
 		"--score-target" => {
 			let n = parse_u64(arg, &require_value(arg, it.next())?)?;
-			if n == 0 || n > 64 {
-				return Err("invalid --score-target (expected 1..64)".into());
+			if n > 64 {
+				return Err(
+					"invalid --score-target (expected 0..64; 0 disables the Score win)".into()
+				);
 			}
 			rules.score_target = n as u8;
+		}
+		"--score-win" => {
+			let on = parse_bool(arg, &require_value(arg, it.next())?)?;
+			if on {
+				if rules.score_target == 0 {
+					rules.score_target = crate::game::CAPTURE_B_SCORE_TARGET;
+				}
+			} else {
+				rules.score_target = 0;
+			}
 		}
 		"--ruleset" => {
 			rules.apply_preset(crate::game::RulesetPreset::parse(&require_value(arg, it.next())?)?);
@@ -462,6 +474,16 @@ where
 				.parse()
 				.map_err(|e| format!("invalid --bench-ring-cap: {e}"))?;
 		}
+		"--bench-color-ring-cap" => {
+			rules.bench_color_ring_cap = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --bench-color-ring-cap: {e}"))?;
+		}
+		"--bench-cost-cap" => {
+			rules.bench_cost_cap = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --bench-cost-cap: {e}"))?;
+		}
 		"--mirror-palette" => {
 			let v = require_value(arg, it.next())?;
 			rules.mirror_palette = match v.as_str() {
@@ -483,6 +505,33 @@ where
 			rules.no_return_turns = require_value(arg, it.next())?
 				.parse()
 				.map_err(|e| format!("invalid --no-return-turns: {e}"))?;
+		}
+		"--spawn-exit" => {
+			rules.spawn_exit = crate::game::SpawnExit::parse(&require_value(arg, it.next())?)?;
+		}
+		"--spawn-no-return" => {
+			rules.spawn_no_return = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--extraction-win" => {
+			rules.extraction_win = parse_bool(arg, &require_value(arg, it.next())?)?;
+		}
+		"--extract-target" => {
+			let n: u8 = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --extract-target: {e}"))?;
+			rules.extract_target = n;
+			if n > 0 {
+				rules.extraction_win = true;
+			}
+		}
+		"--extract-streak" => {
+			rules.extract_streak = parse_bool(arg, &require_value(arg, it.next())?)?;
+			if rules.extract_streak {
+				rules.extraction_win = true;
+			}
+		}
+		"--extract-step-on" => {
+			rules.extract_step_on = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
 		"--self-capture-penalty" => {
 			rules.self_capture_penalty =
@@ -677,8 +726,9 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. Later flags override (default: control)\n\
-	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract|capture-extract-n2|capture-extract-n3|capture-extract-n4|capture-extract-streak|capture-extract-streak-stepon>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-v3 = capture-e + spawn-exit exit-if-possible. capture-v4 = capture-e + spawn-exit exit-or-graveyard. capture-v5 = capture-v4 + spawn-no-return. capture-extract = capture-v3 + extraction-win. capture-extract-n2/n3/n4 = first to N step-on extractions (piece removed). capture-extract-streak = two extractions in a row; -stepon requires a neighbor MOVE. Later flags override (default: control)\n\
+	   --score-target <0..64>                     First-to-N captures under capture-score, 0 = no Score win (captures still count; turn-limit still compares scores) (default: 6; capture-b: 5)\n\
+	   --score-win <on|off>                       Alias: off sets --score-target 0; on restores 5 if the target is 0\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
 	   --mark-capture-routing <off|b|shared|e|f1|f2>      Acting tile's mark routes captures. b: dots soak to your graveyard; triangle self-capture -> their graveyard, opponent capture -> your hand. shared: one graveyard for both; triangle opponent capture -> shared, self-capture -> your hand; dot self-capture -> shared, opponent capture -> your hand. e: triangle opponent discard / self -> shared; dot opponent -> shared / self discard. f1: all self-captures discarded; triangle opponent -> shared, dot opponent discarded. f2: all self-captures discarded; triangle opponent discarded, dot opponent -> shared. CLAIM has no acting tile and routes as triangle (Pass and RECOVER never capture). RECOVER takes the oldest shared tile. Discarded opponent captures still score. (default: off)\n\
@@ -690,11 +740,19 @@ pub fn usage() -> &'static str {
 	   --move-support <off|matched|matched-any>   MOVE needs 1 + matched neighbors >= rings (default: off)\n\
 	   --match-gain <flat|minus-rings>            Matches defend only beyond ring count under minus-rings (default: flat)\n\
 	   --bench-ring-cap <n>                       Max total rings on the picked 11-tile bench, 0 = off (default: 0)\n\
+	   --bench-color-ring-cap <n>                 Max rings of any one color on the 11-tile bench (emblems ignored), 0 = off (default: 0)\n\
+	   --bench-cost-cap <n>                       Max sum of tile cost (rings + emblem cost; Rosette −1) on the 11-tile bench, 0 = off (default: 0)\n\
 	   --mirror-palette <off|permute>             P2's mirrored collection gets permuted colors (default: off)\n\
 	   --surround-flip <on|off>                   A tile with every neighbor enemy-held flips owner (default: off)\n\
 	   --no-suicide-add <on|off>                  ADD that only loses the added tile is illegal (default: off)\n\
 	   --strict-suicide-add <on|off>              ADD whose added tile dies is illegal unless it also removes an enemy tile (default: off)\n\
 	   --no-return-turns <0..255>                 A tile that left a node by MOVE/SWAP (either side, swap partner too) cannot be put back there for N turns (plies); 2 = the opponent's reply and your next turn (default: 0 = off)\n\
+	   --spawn-exit <off|exit-if-possible|exit-or-graveyard>  If you occupy your spawn zone, you must MOVE/SWAP a tile off it when that is legal (exit-if-possible = V3). exit-or-graveyard (V4) also sends the stuck tile (lowest node id) to your graveyard when no such move exists. (default: off)\n\
+	   --spawn-no-return <on|off>                 Tiles may never MOVE or SWAP onto their owner's spawn zone; ADD is still legal (V5 = exit-or-graveyard + this). (default: off)\n\
+	   --extraction-win <on|off>                  Win immediately by occupying the opponent's outer diamond tip (P1→7, P2→19). Both occupying is a draw. Capture-score still applies. (default: off)\n\
+	   --extract-target <0..8>                    First to N extractions wins; N>=2 removes the piece from play (not the graveyard). 0 off, 1 = first occupy. (default: 0)\n\
+	   --extract-streak <on|off>                  Win by two extractions in a row (opponent extract resets your streak). Extracted pieces leave play. (default: off)\n\
+	   --extract-step-on <on|off>                 An extraction counts only as a MOVE onto the tip from a graph neighbor (no hop, SWAP, ADD, or flip). (default: off)\n\
 	   --no-immediate-return <on|off>             a tile may not move straight back to the node it left on its own last move (default: off)\n\
 	   --starting-tokens <1..27>                  Opening spawn tokens (default: 7; alias --starting-bench)\n\
 	   --deck-size <1..27>                        Collection size per player (default: 27; alias --bag-size)\n\
@@ -1050,7 +1108,22 @@ mod tests {
 		let alias = GameConfig::parse(["--objective", "score"]).unwrap();
 		assert_eq!(alias.rules.objective, crate::game::Objective::CaptureScore);
 		assert!(GameConfig::parse(["--objective", "points"]).is_err());
-		assert!(GameConfig::parse(["--score-target", "0"]).is_err());
+		assert_eq!(GameConfig::parse(["--score-target", "0"]).unwrap().rules.score_target, 0);
+		assert!(!GameConfig::parse(["--score-target", "0"]).unwrap().rules.score_wins_active());
+		assert_eq!(
+			GameConfig::parse(["--ruleset", "capture", "--score-win", "off"])
+				.unwrap()
+				.rules
+				.score_target,
+			0
+		);
+		assert_eq!(
+			GameConfig::parse(["--score-target", "0", "--score-win", "on"])
+				.unwrap()
+				.rules
+				.score_target,
+			crate::game::CAPTURE_B_SCORE_TARGET
+		);
 	}
 
 	#[test]
@@ -1108,6 +1181,84 @@ mod tests {
 		let tweak =
 			GameConfig::parse(["--ruleset", "capture-d", "--mark-capture-routing", "e"]).unwrap();
 		assert_eq!(tweak.rules, crate::game::RuleSet::capture_e(), "later flag overrides routing");
+	}
+
+	#[test]
+	fn ruleset_spawn_exit_v3_v4_v5_parse() {
+		let v3 = GameConfig::parse(["--ruleset", "capture-v3"]).unwrap();
+		assert_eq!(v3.rules, crate::game::RuleSet::capture_v3());
+		assert_eq!(v3.rules.spawn_exit, crate::game::SpawnExit::ExitIfPossible);
+		assert!(!v3.rules.spawn_no_return);
+		let v4 = GameConfig::parse(["--ruleset", "capture-exit-or-graveyard"]).unwrap();
+		assert_eq!(v4.rules, crate::game::RuleSet::capture_v4());
+		let v5 = GameConfig::parse(["--ruleset", "capture-v5"]).unwrap();
+		assert_eq!(v5.rules, crate::game::RuleSet::capture_v5());
+		assert!(v5.rules.spawn_no_return);
+		let flag = GameConfig::parse(["--ruleset", "capture", "--spawn-exit", "exit-if-possible"])
+			.unwrap();
+		assert_eq!(flag.rules, crate::game::RuleSet::capture_v3());
+		assert!(GameConfig::parse(["--spawn-exit", "maybe"]).is_err());
+		let ex = GameConfig::parse(["--ruleset", "capture-extract"]).unwrap();
+		assert_eq!(ex.rules, crate::game::RuleSet::capture_extract());
+		assert!(ex.rules.extraction_win);
+		assert!(!ex.rules.spawn_no_return);
+		assert_eq!(ex.rules.spawn_exit, crate::game::SpawnExit::ExitIfPossible);
+		let n2 = GameConfig::parse(["--ruleset", "capture-extract-n2"]).unwrap();
+		assert_eq!(n2.rules, crate::game::RuleSet::capture_extract_n2());
+		assert_eq!(n2.rules.extract_target, 2);
+		assert!(n2.rules.extract_step_on);
+		let n3 = GameConfig::parse(["--ruleset", "capture-extract-n3"]).unwrap();
+		assert_eq!(n3.rules.extract_target, 3);
+		let n4 = GameConfig::parse(["--ruleset", "capture-extract-n4"]).unwrap();
+		assert_eq!(n4.rules.extract_target, 4);
+		let st = GameConfig::parse(["--ruleset", "capture-extract-streak"]).unwrap();
+		assert!(st.rules.extract_streak);
+		assert!(!st.rules.extract_step_on);
+		let sts = GameConfig::parse(["--ruleset", "capture-extract-streak-stepon"]).unwrap();
+		assert!(sts.rules.extract_streak && sts.rules.extract_step_on);
+		let flag = GameConfig::parse([
+			"--ruleset",
+			"capture-v3",
+			"--extract-target",
+			"2",
+			"--extract-step-on",
+			"on",
+		])
+		.unwrap();
+		assert_eq!(flag.rules.extract_target, 2);
+		assert!(flag.rules.extract_step_on && flag.rules.extraction_win);
+		let color = GameConfig::parse([
+			"--ruleset",
+			"capture-extract-streak",
+			"--bench-ring-cap",
+			"0",
+			"--bench-color-ring-cap",
+			"5",
+			"--bench-cost-cap",
+			"22",
+		])
+		.unwrap();
+		assert_eq!(color.rules.bench_ring_cap, 0);
+		assert_eq!(color.rules.bench_color_ring_cap, 5);
+		assert_eq!(color.rules.bench_cost_cap, 22);
+		assert!(color.rules.extract_streak);
+		let no_score = GameConfig::parse([
+			"--ruleset",
+			"capture-extract-streak",
+			"--bench-ring-cap",
+			"0",
+			"--bench-color-ring-cap",
+			"5",
+			"--bench-cost-cap",
+			"22",
+			"--score-target",
+			"0",
+		])
+		.unwrap();
+		assert_eq!(no_score.rules.score_target, 0);
+		assert!(!no_score.rules.score_wins_active());
+		assert!(no_score.rules.extract_streak);
+		assert_eq!(no_score.rules.bench_color_ring_cap, 5);
 	}
 
 	#[test]

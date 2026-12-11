@@ -31,6 +31,10 @@ pub enum SearchMove {
 	},
 	/// [`Action::Recover`] (graveyard → bench).
 	Recover,
+	/// [`Action::Evacuate`] (stuck spawn tile → graveyard).
+	Evacuate {
+		node: NodeId,
+	},
 	Pass,
 }
 
@@ -50,6 +54,7 @@ impl SearchMove {
 			Action::Swap { from, to } => SearchMove::Swap { from, to },
 			Action::Convert { node } => SearchMove::Convert { node },
 			Action::Recover => SearchMove::Recover,
+			Action::Evacuate { node } => SearchMove::Evacuate { node },
 			Action::Pass => SearchMove::Pass,
 		}
 	}
@@ -68,6 +73,7 @@ impl SearchMove {
 			SearchMove::Swap { from, to } => Some(Action::Swap { from, to }),
 			SearchMove::Convert { node } => Some(Action::Convert { node }),
 			SearchMove::Recover => Some(Action::Recover),
+			SearchMove::Evacuate { node } => Some(Action::Evacuate { node }),
 			SearchMove::Pass => Some(Action::Pass),
 		}
 	}
@@ -92,6 +98,7 @@ impl SearchMove {
 			SearchMove::Swap { from, to } => (u16::MAX - 3, from, to),
 			SearchMove::Convert { node } => (u16::MAX - 4, node, 0),
 			SearchMove::Recover => (u16::MAX - 5, 0, 0),
+			SearchMove::Evacuate { node } => (u16::MAX - 6, node, 0),
 			SearchMove::Pass => (u16::MAX, 0, 0),
 		}
 	}
@@ -103,6 +110,7 @@ impl SearchMove {
 			k if k == u16::MAX - 3 => Some(SearchMove::Swap { from: a, to: b }),
 			k if k == u16::MAX - 4 => Some(SearchMove::Convert { node: a }),
 			k if k == u16::MAX - 5 => Some(SearchMove::Recover),
+			k if k == u16::MAX - 6 => Some(SearchMove::Evacuate { node: a }),
 			0 => Some(SearchMove::Move { from: a, to: b }),
 			state
 				if (1..=crate::game::COLOR_STATES as u16).contains(&state)
@@ -188,6 +196,15 @@ pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
 	}
 	for rec in game.legal_recovers() {
 		out.push(SearchMove::from_action(game, rec));
+	}
+	if game.rules().spawn_exit.is_on() {
+		let legal = game.legal_actions();
+		out.retain(|mv| mv.to_action(game).is_some_and(|a| legal.contains(&a)));
+		if out.is_empty() {
+			for a in legal {
+				out.push(SearchMove::from_action(game, a));
+			}
+		}
 	}
 	if out.is_empty() && !game.rules().no_moves_loses {
 		out.push(SearchMove::Pass);
@@ -411,8 +428,8 @@ pub fn cheap_order(game: &Game, mv: SearchMove, config: SearchConfig) -> i32 {
 			}
 			s
 		}
-		// Neutral: no ordering bias for graveyard returns.
-		SearchMove::Recover => 0,
+		// Neutral: no ordering bias for graveyard returns or forced evacuates.
+		SearchMove::Recover | SearchMove::Evacuate { .. } => 0,
 		SearchMove::Pass => -1_000,
 	}
 }
@@ -477,7 +494,7 @@ pub fn order_fit_features(game: &Game, mv: SearchMove) -> OrderFitFeatures {
 			}
 			Some(node)
 		}
-		SearchMove::Pass | SearchMove::Recover => None,
+		SearchMove::Pass | SearchMove::Recover | SearchMove::Evacuate { .. } => None,
 	};
 	let mut probe = SearchConfig::enhanced();
 	probe.order_center_threat = 1;
@@ -601,6 +618,13 @@ mod tests {
 		let packed = conv.pack();
 		assert_eq!(SearchMove::unpack(packed.0, packed.1, packed.2), Some(conv));
 		assert_ne!(packed.0, sw.pack().0);
+		let rec = SearchMove::Recover;
+		let packed = rec.pack();
+		assert_eq!(SearchMove::unpack(packed.0, packed.1, packed.2), Some(rec));
+		let evac = SearchMove::Evacuate { node: 17 };
+		let packed = evac.pack();
+		assert_eq!(SearchMove::unpack(packed.0, packed.1, packed.2), Some(evac));
+		assert_ne!(packed.0, rec.pack().0);
 	}
 
 	#[test]
