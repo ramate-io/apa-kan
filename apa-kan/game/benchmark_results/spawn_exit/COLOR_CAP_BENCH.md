@@ -26,7 +26,9 @@ Collection sampling **zeros color-drift** when the color cap is on.
 Default drift 160 otherwise collapses a 27-tile collection onto one
 color, so a legal 11-subset cannot exist.
 
-**Recommendation: keep the color cap on streak; the cost cap is slack.**
+**Recommendation: keep the color cap on streak; the cost cap is slack.
+Keep first-to-5 capture-score as the closer — `--score-target 0` is a
+lockout mill, not an extraction duel.**
 Max-5-per-color is tight (298/300 benches sit at 5) and is what actually
 spreads the bench (2.76 → 4.55 colors, entropy 1.04 → 2.00). Cost 22
 never binds (mean cost 16.8, 0 cost skips). Extraction wins drop 76 → 28
@@ -45,6 +47,8 @@ Reference streak numbers are this re-run (paired with the new SUM
 | streak-color | 72-2-76 | 60 | 66.8 | **28** | **89** | 29 | 4 | 2 | 1.35 | 6.35 | 8.69 | 0.184 | 21.4 | 20 | 0.39 | 78 | 8 |
 | streak perm | 70-1-79 | 58 | 63.8 | 18 | 88 | 42 | 1 | 3 | 0.96 | 6.98 | 9.26 | 0.154 | 17.7 | 27 | 0.33 | 42 | 4 |
 | streak-color perm | 70-0-80 | 62 | 62.9 | 21 | 98 | 30 | 0 | 4 | 0.95 | 6.85 | 9.58 | 0.166 | 19.1 | 33 | 0.31 | 33 | 3 |
+| streak-color `--score-target 0` | 69-1-80 | **81** | 84.8 | 34 | **0** | **109** | 3 | 3 | 1.80 | 8.84 | 8.87 | 0.331 | 22.9 | 33 | 0.48 | 117 | 13 |
+| streak-color noscore perm | 77-1-72 | 76.5 | 78.6 | 32 | **0** | **115** | 1 | 3 | 1.35 | 8.79 | 8.97 | 0.296 | 20.8 | 26 | 0.47 | 64 | 12 |
 
 ## Bench composition (per 11-tile bench, n=300)
 
@@ -89,11 +93,38 @@ matching and mismatching, as intended. No degenerate mill (4 TL, occ≥3
 Perm twins: extraction stays rare either way (18 vs 21). Color cap does
 not collapse streak on permuted decks; it also does not rescue it.
 
+## Score win off (`--score-target 0`)
+
+Same color-cap streak, first-to-5 **disabled**. Captures still remove
+tiles; turn-limit still compares scores; lockout still ends games.
+Eval drops the capture-score progress term (`eval_capture_score *
+(my − opp)`), so the bot is not hunting a dead “about to hit 5”.
+
+**Do not ship this.** Extraction does not become the game. Lockout does
+(109/150 mixed, 115/150 perm). Extract wins only rise 28 → 34 mixed and
+21 → 32 perm. Median length 60 → 81. Mean capture scores 4.40 / 4.44
+mixed — they *were* finishing at 5; without that closer they grind until
+someone has no legal action. 92/150 mixed games reach 5+ captures anyway;
+64 of those still lock out.
+
+**Logs (mixed).** 241 MOVE + 29 SWAP extracts (vs 182 + 20 with score-on).
+Dist: 31 games with 0 extracts, then 41 / 37 / 20 / 12 / 7 / 2 at 1–6.
+Seed 300: 98-ply **lockout** P2, scores 4–2, six tip occupations that
+reset each other (P1 SWAP 10→7, P2 MOVE 13→19, …). Seed 301 is the
+extract-win example: P1 two-in-a-row at ply 48 after a reset. 91 of 109
+lockouts had at least one extract on the way — sorties happen, they do
+not close.
+
+**Perm.** Same mill (115 lock, 32 extract, 1 TL). Seed 300 *does* extract-win
+at 62 (P1, scores 2–3) — the perm twin is not worse for extraction here,
+it is still a lockout game. Center sit 0.166 → 0.296.
+
 ## Play
 
 ```
 cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak
 cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak --bench-ring-cap 0 --bench-color-ring-cap 5 --bench-cost-cap 22
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak --bench-ring-cap 0 --bench-color-ring-cap 5 --bench-cost-cap 22 --score-target 0
 ```
 
 ## Open questions
@@ -106,3 +137,5 @@ cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extrac
   different deal, not only a different 7+4 from the same 27.
 - SWAP-extract is reduced (60 → 20) but not gone. Streak still allows
   any occupy, including SWAP onto a parked tip.
+- `--score-target 0` does not make streak the main finish. It replaces
+  score-at-5 with lockout. Keep first-to-5.

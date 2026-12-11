@@ -133,7 +133,8 @@ Count/streak/step-on follow-up (n2/n3/n4/streak): see `EXTRACT_COUNTS.md`.
 **Pick from that set: `capture-extract-n2`.**
 
 Color-diversity bench on streak: see `COLOR_CAP_BENCH.md`.
-**Pick: streak with `--bench-color-ring-cap 5` (cost cap 22 is slack).**
+**Pick: streak with `--bench-color-ring-cap 5` (cost cap 22 is slack).
+Keep first-to-5; `--score-target 0` is a lockout mill (109/150 mixed).**
 
 ## Design decisions
 
