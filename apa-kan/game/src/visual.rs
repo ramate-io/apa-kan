@@ -243,7 +243,7 @@ pub const HELP_TEXT: &str =
 	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
 
 pub const SETUP_HELP_TEXT: &str =
-	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
+	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped. Optional per-color ring cap (emblems ignored) and total cost cap (rings + emblem cost; Rosette -1).";
 
 pub const NEUTRAL_ARC_RGB: [f32; 3] = [0.38, 0.40, 0.45];
 pub const BG_RGB: [f32; 3] = [0.07, 0.08, 0.10];
@@ -3321,6 +3321,29 @@ pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
 		crate::deck::bead_ring_count(tiles),
 		crate::deck::RING_TYPE_CAP
 	)
+}
+
+/// Type caps plus any live ring / color / cost caps from `rules`.
+pub fn format_setup_budget(tiles: &[crate::game::Tile], rules: &crate::game::RuleSet) -> String {
+	let mut s = format_setup_cap(tiles);
+	if rules.bench_ring_cap > 0 {
+		s.push_str(&format!(" rings {}/{}", crate::deck::ring_sum(tiles), rules.bench_ring_cap));
+	}
+	if rules.bench_color_ring_cap > 0 {
+		s.push_str(&format!(
+			" max-color {}/{}",
+			crate::deck::max_color_rings(tiles),
+			rules.bench_color_ring_cap
+		));
+	}
+	if rules.bench_cost_cap > 0 {
+		s.push_str(&format!(
+			" cost {}/{}",
+			crate::deck::bench_cost_sum(tiles),
+			rules.bench_cost_cap
+		));
+	}
+	s
 }
 
 pub fn format_turn_line(game: &Game, actor_name: &str) -> String {

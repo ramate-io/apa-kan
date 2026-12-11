@@ -462,6 +462,16 @@ where
 				.parse()
 				.map_err(|e| format!("invalid --bench-ring-cap: {e}"))?;
 		}
+		"--bench-color-ring-cap" => {
+			rules.bench_color_ring_cap = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --bench-color-ring-cap: {e}"))?;
+		}
+		"--bench-cost-cap" => {
+			rules.bench_cost_cap = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --bench-cost-cap: {e}"))?;
+		}
 		"--mirror-palette" => {
 			let v = require_value(arg, it.next())?;
 			rules.mirror_palette = match v.as_str() {
@@ -717,6 +727,8 @@ pub fn usage() -> &'static str {
 	   --move-support <off|matched|matched-any>   MOVE needs 1 + matched neighbors >= rings (default: off)\n\
 	   --match-gain <flat|minus-rings>            Matches defend only beyond ring count under minus-rings (default: flat)\n\
 	   --bench-ring-cap <n>                       Max total rings on the picked 11-tile bench, 0 = off (default: 0)\n\
+	   --bench-color-ring-cap <n>                 Max rings of any one color on the 11-tile bench (emblems ignored), 0 = off (default: 0)\n\
+	   --bench-cost-cap <n>                       Max sum of tile cost (rings + emblem cost; Rosette −1) on the 11-tile bench, 0 = off (default: 0)\n\
 	   --mirror-palette <off|permute>             P2's mirrored collection gets permuted colors (default: off)\n\
 	   --surround-flip <on|off>                   A tile with every neighbor enemy-held flips owner (default: off)\n\
 	   --no-suicide-add <on|off>                  ADD that only loses the added tile is illegal (default: off)\n\
@@ -1187,6 +1199,21 @@ mod tests {
 		.unwrap();
 		assert_eq!(flag.rules.extract_target, 2);
 		assert!(flag.rules.extract_step_on && flag.rules.extraction_win);
+		let color = GameConfig::parse([
+			"--ruleset",
+			"capture-extract-streak",
+			"--bench-ring-cap",
+			"0",
+			"--bench-color-ring-cap",
+			"5",
+			"--bench-cost-cap",
+			"22",
+		])
+		.unwrap();
+		assert_eq!(color.rules.bench_ring_cap, 0);
+		assert_eq!(color.rules.bench_color_ring_cap, 5);
+		assert_eq!(color.rules.bench_cost_cap, 22);
+		assert!(color.rules.extract_streak);
 	}
 
 	#[test]

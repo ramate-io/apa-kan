@@ -442,11 +442,17 @@ impl SetupSession {
 		cur
 	}
 
+	fn with_caps<T>(&self, f: impl FnOnce() -> T) -> T {
+		let _g = deck::BenchCapGuard::install(&self.rules);
+		f()
+	}
+
 	fn can_confirm(&self) -> bool {
 		match self.stage {
 			SetupStage::Reveal | SetupStage::Done => true,
 			SetupStage::Opening(p) | SetupStage::Extend(p) => {
-				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
+				let tiles = self.candidate_tiles(p);
+				self.selected.len() == self.need() && self.with_caps(|| respects_type_cap(&tiles))
 			}
 		}
 	}
@@ -472,11 +478,12 @@ impl SetupSession {
 				cur.push(*t);
 			}
 		}
-		if !would_respect_cap(&cur, tile) {
+		if !self.with_caps(|| would_respect_cap(&cur, tile)) {
 			cur.push(tile);
+			let reason = self.with_caps(|| deck::bench_cap_reason(&cur));
 			return Err(format!(
-				"illegal: exceeds the 6-ring-per-type cap ({})",
-				visual::format_setup_cap(&cur)
+				"illegal: exceeds a bench cap ({reason}; {})",
+				visual::format_setup_budget(&cur, &self.rules)
 			));
 		}
 		self.selected.push(index);
@@ -555,7 +562,8 @@ impl SetupSession {
 		};
 		if !self.can_confirm() {
 			return Err(
-				"pick a legal set under the 6-ring-per-type cap (braids count by slots)".into()
+				"pick a legal set under the bench caps (6 rings/type; optional color and cost caps)"
+					.into(),
 			);
 		}
 		match self.stage {
@@ -606,7 +614,7 @@ impl SetupSession {
 				"{}: pick {} tiles for your bench ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				visual::format_setup_budget(&self.candidate_tiles(p), &self.rules)
 			),
 			SetupStage::Reveal => {
 				"Both 7-tile benches are public. Click confirm to pick 4 from reserves.".into()
@@ -616,7 +624,7 @@ impl SetupSession {
 				"{}: pick {} from reserves ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				visual::format_setup_budget(&self.candidate_tiles(p), &self.rules)
 			),
 		}
 	}

@@ -566,6 +566,12 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub bench_ring_cap: u8,
+	/// 0 (off) is omitted.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub bench_color_ring_cap: u8,
+	/// 0 (off) is omitted.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub bench_cost_cap: u8,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub mirror_palette: bool,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -742,6 +748,8 @@ impl RulesLog {
 				r.match_gain.name().into()
 			},
 			bench_ring_cap: r.bench_ring_cap,
+			bench_color_ring_cap: r.bench_color_ring_cap,
+			bench_cost_cap: r.bench_cost_cap,
 			mirror_palette: r.mirror_palette,
 			surround_flip: r.surround_flip,
 			no_suicide_add: r.no_suicide_add,
@@ -864,6 +872,8 @@ impl RulesLog {
 				crate::game::MatchGain::parse(&self.match_gain)?
 			},
 			bench_ring_cap: self.bench_ring_cap,
+			bench_color_ring_cap: self.bench_color_ring_cap,
+			bench_cost_cap: self.bench_cost_cap,
 			mirror_palette: self.mirror_palette,
 			surround_flip: self.surround_flip,
 			no_suicide_add: self.no_suicide_add,
@@ -3149,6 +3159,8 @@ mod tests {
 			"move_support",
 			"match_gain",
 			"bench_ring_cap",
+			"bench_color_ring_cap",
+			"bench_cost_cap",
 			"mirror_palette",
 			"surround_flip",
 			"no_suicide_add",
@@ -3186,6 +3198,9 @@ mod tests {
 		r.extract_target = 3;
 		r.extract_streak = true;
 		r.extract_step_on = true;
+		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
+		r.bench_color_ring_cap = 5;
+		r.bench_cost_cap = 22;
 		assert_eq!(RulesLog::from_rules(r).to_rules().unwrap(), r);
 	}
 

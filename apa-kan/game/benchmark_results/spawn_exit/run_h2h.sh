@@ -10,6 +10,7 @@
 #   run_h2h.sh v3|v3_perm|v4|v4_perm|v5|v5_perm
 #   run_h2h.sh extract|extract_perm   # phase 2 first-occupy
 #   run_h2h.sh n2|n3|n4|streak|streak_stepon  (+ _perm)
+#   run_h2h.sh streak_color|streak_color_perm  # color-cap 5 + cost-cap 22, ring-cap off
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../../../.." && pwd)"
 cd "$repo"
@@ -87,8 +88,10 @@ case "$cfg" in
   streak_perm) run_one h2h_extract_streak_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak "${PERM[@]}" ;;
   streak_stepon) run_one h2h_extract_streak_stepon_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak-stepon ;;
   streak_stepon_perm) run_one h2h_extract_streak_stepon_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak-stepon "${PERM[@]}" ;;
+  streak_color) run_one h2h_extract_streak_color_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak --bench-ring-cap 0 --bench-color-ring-cap 5 --bench-cost-cap 22 ;;
+  streak_color_perm) run_one h2h_extract_streak_color_perm_mm "${mm_pair[@]}" --games 75 --seed 300 --ruleset capture-extract-streak --bench-ring-cap 0 --bench-color-ring-cap 5 --bench-cost-cap 22 "${PERM[@]}" ;;
   *)
-    echo "usage: $0 [smoke|capture[_perm]|v3[_perm]|v4[_perm]|v5[_perm]|extract[_perm]|n2[_perm]|n3[_perm]|n4[_perm]|streak[_perm]|streak_stepon[_perm]]" >&2
+    echo "usage: $0 [smoke|capture[_perm]|v3[_perm]|v4[_perm]|v5[_perm]|extract[_perm]|n2[_perm]|n3[_perm]|n4[_perm]|streak[_perm]|streak_stepon[_perm]|streak_color[_perm]]" >&2
     exit 2
     ;;
 esac

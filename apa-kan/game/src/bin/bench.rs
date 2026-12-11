@@ -690,6 +690,18 @@ struct SeatStats {
 	streak_resets: u32,
 	lead_flips: u32,
 	tip_swap_off: u32,
+	bench_rings: u32,
+	bench_cost: u32,
+	bench_emblems: u32,
+	bench_max_color: u32,
+	bench_colors_used: u32,
+	bench_entropy: f64,
+	bench_color_hist: [u32; 6],
+	color_cap_tight: u32,
+	cost_cap_tight: u32,
+	color_skips: u32,
+	cost_skips: u32,
+	bench_n: u32,
 }
 
 fn pairings(bots: &[Actor]) -> Vec<(Actor, Actor)> {
@@ -937,7 +949,7 @@ fn run(cfg: BenchConfig) {
 		));
 	}
 	lines.push(format!(
-		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} extraction_win={} extract_target={} extract_streak={} extract_step_on={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
+		"# rules: no_moves_loses={} center_hold_win={} center_hold_n={} no_same_piece_twice={} color_restricted_hops={} hop_weight_cmp={} counted_pass_through={} pass_through_ring_cmp={} petal_majority_win={} petal_majority_n={} control_win={} control_n={} control_hold_turns={} endgame_rule={} cascade_turn_gain={} cascade_winner_swap={} ratchet_cascade={} opening_double={} objective={} score_target={} unlimited_spawn={} graveyard={} mark_capture_routing={} repetition_ends={} no_immediate_return={} self_capture_penalty={} team_spawn={} move_support={} match_gain={} bench_ring_cap={} bench_color_ring_cap={} bench_cost_cap={} mirror_palette={} surround_flip={} no_suicide_add={} strict_suicide_add={} no_return_turns={} spawn_exit={} spawn_no_return={} extraction_win={} extract_target={} extract_streak={} extract_step_on={} insufficient_tiles_loss={} starting_bench={} bag_size={} deck_size={} pick={} deck_noise={} self_capture_budget={} max_rings={} ring_count_weights={} color_drift={} zag_numer={} braid_numer={} bead_numer={} bead_scoring={} braid_scoring={} score_unique_neighbors={} channel_mode={} capture_mode={} singles_swap={} single_braids={} dot_percent={} emblem_weights={} blocker_blocks={} zag_mismatch={} path_constraint={} scenario={}",
 		on_off(rules.no_moves_loses),
 		on_off(rules.center_hold_win),
 		rules.center_hold_n,
@@ -968,6 +980,8 @@ fn run(cfg: BenchConfig) {
         rules.move_support.name(),
         rules.match_gain.name(),
         rules.bench_ring_cap,
+        rules.bench_color_ring_cap,
+        rules.bench_cost_cap,
         rules.mirror_palette,
         rules.surround_flip,
         rules.no_suicide_add,
@@ -1197,6 +1211,18 @@ fn run(cfg: BenchConfig) {
 	let mut streak_resets = 0u32;
 	let mut lead_flips = 0u32;
 	let mut tip_swap_off = 0u32;
+	let mut bench_rings = 0u32;
+	let mut bench_cost = 0u32;
+	let mut bench_emblems = 0u32;
+	let mut bench_max_color = 0u32;
+	let mut bench_colors_used = 0u32;
+	let mut bench_entropy = 0.0f64;
+	let mut bench_color_hist = [0u32; 6];
+	let mut color_cap_tight = 0u32;
+	let mut cost_cap_tight = 0u32;
+	let mut color_skips = 0u32;
+	let mut cost_skips = 0u32;
+	let mut bench_n = 0u32;
 	let mut end_turn_limit_wins = 0u32;
 	let mut score_p1_sum = 0u32;
 	let mut score_p2_sum = 0u32;
@@ -1295,6 +1321,20 @@ fn run(cfg: BenchConfig) {
 		streak_resets += stats.streak_resets;
 		lead_flips += stats.lead_flips;
 		tip_swap_off += stats.tip_swap_off;
+		bench_rings += stats.bench_rings;
+		bench_cost += stats.bench_cost;
+		bench_emblems += stats.bench_emblems;
+		bench_max_color += stats.bench_max_color;
+		bench_colors_used += stats.bench_colors_used;
+		bench_entropy += stats.bench_entropy;
+		for i in 0..6 {
+			bench_color_hist[i] += stats.bench_color_hist[i];
+		}
+		color_cap_tight += stats.color_cap_tight;
+		cost_cap_tight += stats.cost_cap_tight;
+		color_skips += stats.color_skips;
+		cost_skips += stats.cost_skips;
+		bench_n += stats.bench_n;
 		end_turn_limit_wins += stats.turn_limit_wins;
 		score_p1_sum += stats.score_p1;
 		score_p2_sum += stats.score_p2;
@@ -1495,6 +1535,25 @@ fn run(cfg: BenchConfig) {
 	);
 	lines.push(count_line.clone());
 	println!("{count_line}");
+	let bn = f64::from(bench_n.max(1));
+	let hist = bench_color_hist.map(|n| f64::from(n) / bn);
+	let bench_line = format!(
+		"# bench_caps  n={bench_n} rings_avg={:.2} cost_avg={:.2} emblems_avg={:.2} max_color_avg={:.2} colors_used_avg={:.2} entropy_avg={:.3}  color_hist g={:.2} b={:.2} o={:.2} p={:.2} t={:.2} m={:.2}  color_cap_tight={color_cap_tight} cost_cap_tight={cost_cap_tight}  color_skips={color_skips} cost_skips={cost_skips}",
+		f64::from(bench_rings) / bn,
+		f64::from(bench_cost) / bn,
+		f64::from(bench_emblems) / bn,
+		f64::from(bench_max_color) / bn,
+		f64::from(bench_colors_used) / bn,
+		bench_entropy / bn,
+		hist[0],
+		hist[1],
+		hist[2],
+		hist[3],
+		hist[4],
+		hist[5],
+	);
+	lines.push(bench_line.clone());
+	println!("{bench_line}");
 	let mm_avg = if mm_depth_n == 0 { 0.0 } else { mm_depth_sum / f64::from(mm_depth_n) };
 	let mcts_avg = if mcts_depth_n == 0 { 0.0 } else { mcts_depth_sum / f64::from(mcts_depth_n) };
 	lines.push(format!(
@@ -2022,6 +2081,20 @@ fn summarize_pairing(
 		stats.streak_resets += result.streak_resets;
 		stats.lead_flips += result.lead_flips;
 		stats.tip_swap_off += result.tip_swap_off;
+		stats.bench_rings += result.bench_rings;
+		stats.bench_cost += result.bench_cost;
+		stats.bench_emblems += result.bench_emblems;
+		stats.bench_max_color += result.bench_max_color;
+		stats.bench_colors_used += result.bench_colors_used;
+		stats.bench_entropy += result.bench_entropy;
+		for i in 0..6 {
+			stats.bench_color_hist[i] += result.bench_color_hist[i];
+		}
+		stats.color_cap_tight += result.color_cap_tight;
+		stats.cost_cap_tight += result.cost_cap_tight;
+		stats.color_skips += result.color_skips;
+		stats.cost_skips += result.cost_skips;
+		stats.bench_n += result.bench_n;
 		stats.score_p1 += u32::from(result.p1_score);
 		stats.score_p2 += u32::from(result.p2_score);
 		stats.score_margin_abs += u32::from(result.p1_score.abs_diff(result.p2_score));
@@ -2479,6 +2552,18 @@ struct PlayResult {
 	streak_resets: u32,
 	lead_flips: u32,
 	tip_swap_off: u32,
+	bench_rings: u32,
+	bench_cost: u32,
+	bench_emblems: u32,
+	bench_max_color: u32,
+	bench_colors_used: u32,
+	bench_entropy: f64,
+	bench_color_hist: [u32; 6],
+	color_cap_tight: u32,
+	cost_cap_tight: u32,
+	color_skips: u32,
+	cost_skips: u32,
+	bench_n: u32,
 	record: Option<GameRecord>,
 	log: Option<GameLog>,
 	deck: DeckRow,
@@ -2527,6 +2612,40 @@ fn play_game(
 		eprintln!("{e}");
 		std::process::exit(1);
 	});
+	let (color_skips, cost_skips) = apa_kan::deck::take_bench_cap_skips();
+	let mut bench_rings = 0u32;
+	let mut bench_cost = 0u32;
+	let mut bench_emblems = 0u32;
+	let mut bench_max_color = 0u32;
+	let mut bench_colors_used = 0u32;
+	let mut bench_entropy = 0.0f64;
+	let mut bench_color_hist = [0u32; 6];
+	let mut color_cap_tight = 0u32;
+	let mut cost_cap_tight = 0u32;
+	let mut bench_n = 0u32;
+	for p in [Player::One, Player::Two] {
+		let b = game.bench(p);
+		bench_n += 1;
+		bench_rings += apa_kan::deck::ring_sum(b);
+		bench_cost += apa_kan::deck::bench_cost_sum(b);
+		bench_emblems += apa_kan::deck::emblem_count(b);
+		let max_c = apa_kan::deck::max_color_rings(b);
+		bench_max_color += max_c;
+		bench_colors_used += apa_kan::deck::colors_used(b);
+		bench_entropy += apa_kan::deck::color_entropy(b);
+		let hist = apa_kan::deck::color_ring_counts(b);
+		for i in 0..6 {
+			bench_color_hist[i] += hist[i];
+		}
+		if rules.bench_color_ring_cap > 0 && max_c >= u32::from(rules.bench_color_ring_cap) {
+			color_cap_tight += 1;
+		}
+		if rules.bench_cost_cap > 0
+			&& apa_kan::deck::bench_cost_sum(b) >= u32::from(rules.bench_cost_cap)
+		{
+			cost_cap_tight += 1;
+		}
+	}
 	let p1_open = DeckStrength::of(game.bench(Player::One));
 	let p2_open = DeckStrength::of(game.bench(Player::Two));
 	let p1_bench = scenario::format_kind_list(game.bench(Player::One));
@@ -3002,6 +3121,18 @@ fn play_game(
 		streak_resets: game.extract_streak_resets(),
 		lead_flips,
 		tip_swap_off,
+		bench_rings,
+		bench_cost,
+		bench_emblems,
+		bench_max_color,
+		bench_colors_used,
+		bench_entropy,
+		bench_color_hist,
+		color_cap_tight,
+		cost_cap_tight,
+		color_skips,
+		cost_skips,
+		bench_n,
 		record,
 		log: game_log,
 		deck: DeckRow {

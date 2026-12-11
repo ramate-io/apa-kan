@@ -3248,6 +3248,12 @@ pub struct RuleSet {
 	/// Max total rings on the picked 11-tile bench (0 = off).
 	/// `--bench-ring-cap`.
 	pub bench_ring_cap: u8,
+	/// Max rings of any single color on the picked 11-tile bench (0 = off).
+	/// Emblem cost does not count. `--bench-color-ring-cap`.
+	pub bench_color_ring_cap: u8,
+	/// Max sum of [`Tile::cost`] on the picked 11-tile bench (0 = off).
+	/// Cost is `n_rings + emblem.cost()` floored at 0. `--bench-cost-cap`.
+	pub bench_cost_cap: u8,
 	/// P2's mirrored collection gets [`permute_palette`] colors.
 	/// `--mirror-palette permute`.
 	pub mirror_palette: bool,
@@ -3530,6 +3536,12 @@ pub const CAPTURE_B_SCORE_TARGET: u8 = 5;
 
 /// [`RulesetPreset::CaptureC`]'s bench ring cap.
 pub const CAPTURE_C_BENCH_RING_CAP: u8 = 17;
+/// Per-color ring cap for the color-diversity bench experiment.
+/// `--bench-color-ring-cap 5`.
+pub const BENCH_COLOR_RING_CAP: u8 = 5;
+/// Total [`Tile::cost`] cap for the color-diversity bench experiment.
+/// `--bench-cost-cap 22`.
+pub const BENCH_COST_CAP: u8 = 22;
 
 /// [`RulesetPreset::CaptureD`]'s no-return window, in plies.
 pub const CAPTURE_D_NO_RETURN_TURNS: u8 = 2;
@@ -3694,6 +3706,8 @@ impl RuleSet {
 		self.move_support = if c { MoveSupport::Matched } else { d.move_support };
 		self.match_gain = if c { MatchGain::MinusRings } else { d.match_gain };
 		self.bench_ring_cap = if c { CAPTURE_C_BENCH_RING_CAP } else { d.bench_ring_cap };
+		self.bench_color_ring_cap = d.bench_color_ring_cap;
+		self.bench_cost_cap = d.bench_cost_cap;
 		self.surround_flip = c;
 		self.no_suicide_add = c;
 		// Capture-D additions.
@@ -3908,6 +3922,8 @@ impl Default for RuleSet {
 			move_support: MoveSupport::Off,
 			match_gain: MatchGain::Flat,
 			bench_ring_cap: 0,
+			bench_color_ring_cap: 0,
+			bench_cost_cap: 0,
 			mirror_palette: false,
 			surround_flip: false,
 			no_suicide_add: false,
@@ -17278,6 +17294,30 @@ mod team_spawn_rules_tests {
 		for p in [Player::One, Player::Two] {
 			let rings: u32 = game.bench(p).iter().map(|t| u32::from(t.n_rings)).sum();
 			assert!(rings <= 17, "{p:?} bench has {rings} rings");
+		}
+	}
+
+	#[test]
+	fn bench_color_and_cost_caps_limit_the_pick() {
+		let mut r = RuleSet::capture_b();
+		r.bench_ring_cap = 0;
+		r.bench_color_ring_cap = BENCH_COLOR_RING_CAP;
+		r.bench_cost_cap = BENCH_COST_CAP;
+		let game = Game::new(r, 13);
+		let _g = crate::deck::BenchCapGuard::install(game.rules());
+		for p in [Player::One, Player::Two] {
+			let b = game.bench(p);
+			assert!(
+				crate::deck::max_color_rings(b) <= u32::from(BENCH_COLOR_RING_CAP),
+				"{p:?} max color {}",
+				crate::deck::max_color_rings(b)
+			);
+			assert!(
+				crate::deck::bench_cost_sum(b) <= u32::from(BENCH_COST_CAP),
+				"{p:?} cost {}",
+				crate::deck::bench_cost_sum(b)
+			);
+			assert!(crate::deck::respects_type_cap(b));
 		}
 	}
 

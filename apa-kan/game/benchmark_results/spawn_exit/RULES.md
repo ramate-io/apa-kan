@@ -188,3 +188,28 @@ cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extrac
 cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak
 cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak-stepon
 ```
+
+## Color-diversity bench (`--bench-color-ring-cap`, `--bench-cost-cap`)
+
+Same 7+4 pick as `--bench-ring-cap`, plus two optional caps. Failing either
+makes the bench illegal. `RING_TYPE_CAP` (6 per non-normal ring type) is
+unchanged. Capture-c still uses `--bench-ring-cap 17` (raw rings, emblems
+ignored). The color-diversity experiment turns that off and uses:
+
+- **`--bench-color-ring-cap 5`.** At most 5 rings of any one color on the
+  11-tile bench (7-pick and +4). Counted by ring slots, same as type caps.
+  Emblem cost does **not** count toward any color.
+- **`--bench-cost-cap 22`.** Sum of `Tile::cost` ≤ 22. Cost is
+  `n_rings + emblem.cost()` floored at 0: Crescent/Zs/Blocker +1, Rosette −1,
+  none 0. This is the difference from `within_ring_cap`, which summed only
+  `n_rings` against 17.
+
+Completability, greedy/heuristic/search pick, and last-resort reserve
+swaps all see both caps. Collection sampling turns off color-drift when
+the color cap is on (default drift 160 otherwise collapses a 27-tile
+collection onto one color, so a legal 11-subset cannot exist). Play:
+
+```
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak --bench-ring-cap 0 --bench-color-ring-cap 5 --bench-cost-cap 22
+```
