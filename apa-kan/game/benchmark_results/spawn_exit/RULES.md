@@ -212,4 +212,9 @@ collection onto one color, so a legal 11-subset cannot exist). Play:
 ```
 cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak
 cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak --bench-ring-cap 0 --bench-color-ring-cap 5 --bench-cost-cap 22
+cargo run --release --no-default-features -p apa-kan -- --ruleset capture-extract-streak --bench-ring-cap 0 --bench-color-ring-cap 5 --bench-cost-cap 22 --score-target 0
 ```
+
+`--score-target 0` (alias `--score-win off`) disables the first-to-N capture
+win. Captures still remove tiles and still decide the turn-limit /
+repetition fallback. Extraction streak is then the only objective win.

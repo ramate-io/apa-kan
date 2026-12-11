@@ -411,10 +411,22 @@ where
 		}
 		"--score-target" => {
 			let n = parse_u64(arg, &require_value(arg, it.next())?)?;
-			if n == 0 || n > 64 {
-				return Err("invalid --score-target (expected 1..64)".into());
+			if n > 64 {
+				return Err(
+					"invalid --score-target (expected 0..64; 0 disables the Score win)".into()
+				);
 			}
 			rules.score_target = n as u8;
+		}
+		"--score-win" => {
+			let on = parse_bool(arg, &require_value(arg, it.next())?)?;
+			if on {
+				if rules.score_target == 0 {
+					rules.score_target = crate::game::CAPTURE_B_SCORE_TARGET;
+				}
+			} else {
+				rules.score_target = 0;
+			}
 		}
 		"--ruleset" => {
 			rules.apply_preset(crate::game::RulesetPreset::parse(&require_value(arg, it.next())?)?);
@@ -715,7 +727,8 @@ pub fn usage() -> &'static str {
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
 	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-v3|capture-v4|capture-v5|capture-extract|capture-extract-n2|capture-extract-n3|capture-extract-n4|capture-extract-streak|capture-extract-streak-stepon>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-v3 = capture-e + spawn-exit exit-if-possible. capture-v4 = capture-e + spawn-exit exit-or-graveyard. capture-v5 = capture-v4 + spawn-no-return. capture-extract = capture-v3 + extraction-win. capture-extract-n2/n3/n4 = first to N step-on extractions (piece removed). capture-extract-streak = two extractions in a row; -stepon requires a neighbor MOVE. Later flags override (default: control)\n\
-	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
+	   --score-target <0..64>                     First-to-N captures under capture-score, 0 = no Score win (captures still count; turn-limit still compares scores) (default: 6; capture-b: 5)\n\
+	   --score-win <on|off>                       Alias: off sets --score-target 0; on restores 5 if the target is 0\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
 	   --mark-capture-routing <off|b|shared|e|f1|f2>      Acting tile's mark routes captures. b: dots soak to your graveyard; triangle self-capture -> their graveyard, opponent capture -> your hand. shared: one graveyard for both; triangle opponent capture -> shared, self-capture -> your hand; dot self-capture -> shared, opponent capture -> your hand. e: triangle opponent discard / self -> shared; dot opponent -> shared / self discard. f1: all self-captures discarded; triangle opponent -> shared, dot opponent discarded. f2: all self-captures discarded; triangle opponent discarded, dot opponent -> shared. CLAIM has no acting tile and routes as triangle (Pass and RECOVER never capture). RECOVER takes the oldest shared tile. Discarded opponent captures still score. (default: off)\n\
@@ -1095,7 +1108,22 @@ mod tests {
 		let alias = GameConfig::parse(["--objective", "score"]).unwrap();
 		assert_eq!(alias.rules.objective, crate::game::Objective::CaptureScore);
 		assert!(GameConfig::parse(["--objective", "points"]).is_err());
-		assert!(GameConfig::parse(["--score-target", "0"]).is_err());
+		assert_eq!(GameConfig::parse(["--score-target", "0"]).unwrap().rules.score_target, 0);
+		assert!(!GameConfig::parse(["--score-target", "0"]).unwrap().rules.score_wins_active());
+		assert_eq!(
+			GameConfig::parse(["--ruleset", "capture", "--score-win", "off"])
+				.unwrap()
+				.rules
+				.score_target,
+			0
+		);
+		assert_eq!(
+			GameConfig::parse(["--score-target", "0", "--score-win", "on"])
+				.unwrap()
+				.rules
+				.score_target,
+			crate::game::CAPTURE_B_SCORE_TARGET
+		);
 	}
 
 	#[test]
@@ -1214,6 +1242,23 @@ mod tests {
 		assert_eq!(color.rules.bench_color_ring_cap, 5);
 		assert_eq!(color.rules.bench_cost_cap, 22);
 		assert!(color.rules.extract_streak);
+		let no_score = GameConfig::parse([
+			"--ruleset",
+			"capture-extract-streak",
+			"--bench-ring-cap",
+			"0",
+			"--bench-color-ring-cap",
+			"5",
+			"--bench-cost-cap",
+			"22",
+			"--score-target",
+			"0",
+		])
+		.unwrap();
+		assert_eq!(no_score.rules.score_target, 0);
+		assert!(!no_score.rules.score_wins_active());
+		assert!(no_score.rules.extract_streak);
+		assert_eq!(no_score.rules.bench_color_ring_cap, 5);
 	}
 
 	#[test]

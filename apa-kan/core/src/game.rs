@@ -1827,7 +1827,7 @@ pub enum EndReason {
 	/// `max_mat <= 1` (both sides have at most one total material).
 	LowValue,
 	/// Reached [`RuleSet::score_target`] opponent captures under
-	/// [`Objective::CaptureScore`].
+	/// [`Objective::CaptureScore`]. Never fires when `score_target` is 0.
 	Score,
 	/// [`RuleSet::repetition_ends`]: third occurrence of the visible position;
 	/// the capture-score leader wins, a tie is a draw.
@@ -3196,7 +3196,9 @@ pub struct RuleSet {
 	pub objective: Objective,
 	/// First-to-N opponent captures when [`Self::objective`] is
 	/// [`Objective::CaptureScore`]. Default [`SCORE_TARGET_DEFAULT`] (6).
-	/// `--score-target`. Unused under control. Missing JSONL replays as 6.
+	/// `--score-target`. `0` disables the Score win (captures still count
+	/// and still decide the turn-limit / repetition fallback). Unused under
+	/// control. Missing JSONL replays as 6.
 	pub score_target: u8,
 	/// Captured tiles return to the owner's bench and spawn tokens are not
 	/// spent, so occupying spawn nodes is how you draw the opponent down.
@@ -3475,7 +3477,7 @@ impl SelfCapturePenalty {
 		match self {
 			Self::Off => false,
 			Self::Always => true,
-			Self::MatchPoint => score == target.max(1) - 1,
+			Self::MatchPoint => target > 0 && score == target - 1,
 		}
 	}
 }
@@ -3971,6 +3973,13 @@ impl RuleSet {
 
 	pub fn is_capture_score(self) -> bool {
 		self.objective.is_capture_score()
+	}
+
+	/// First-to-N capture-score is a live win. False when
+	/// [`Self::score_target`] is 0: captures still count, they just do not
+	/// end the game. Turn-limit / repetition still compare scores.
+	pub fn score_wins_active(self) -> bool {
+		self.is_capture_score() && self.score_target > 0
 	}
 
 	/// Control occupancy can still win. False under capture-score so the
@@ -7875,10 +7884,10 @@ impl Game {
 	}
 
 	fn check_score_win(&mut self) {
-		if self.status.is_over() || !self.rules.is_capture_score() {
+		if self.status.is_over() || !self.rules.score_wins_active() {
 			return;
 		}
-		let target = self.rules.score_target.max(1);
+		let target = self.rules.score_target;
 		let p1 = self.capture_score[0];
 		let p2 = self.capture_score[1];
 		if p1 >= target && p1 > p2 {
@@ -16356,6 +16365,20 @@ mod tests {
 	}
 
 	#[test]
+	fn score_target_zero_does_not_end_on_five_captures() {
+		let mut rules = capture_score_rules();
+		rules.score_target = 0;
+		assert!(!rules.score_wins_active());
+		let (mut game, node) = claimable_opponent(rules);
+		game.set_capture_score_for_test(Player::One, 4);
+		game.apply(Action::Claim { node }).unwrap();
+		assert_eq!(game.capture_score(Player::One), 5);
+		assert_eq!(game.status(), GameStatus::InProgress);
+		game.set_capture_score_for_test(Player::One, 9);
+		assert_eq!(game.status(), GameStatus::InProgress);
+	}
+
+	#[test]
 	fn capture_score_turn_limit_awards_the_leader() {
 		let mut rules = capture_score_rules();
 		rules.turn_limit = 1;
@@ -17641,6 +17664,37 @@ mod extraction_tests {
 		assert_eq!(game.extract_score(Player::One), 0);
 		assert!(game.tile_at(7).is_some_and(|t| t.owner == Player::One));
 		assert_eq!(game.status(), GameStatus::InProgress);
+	}
+
+	#[test]
+	fn score_target_zero_streak_still_wins() {
+		let mut rules = RuleSet::capture_extract_streak();
+		rules.score_target = 0;
+		assert!(!rules.score_wins_active());
+		let mut game = Game::empty(rules);
+		game.adds_made = [3, 3];
+		game.set_capture_score_for_test(Player::One, 9);
+		game.set_capture_score_for_test(Player::Two, 9);
+		let from = neighbor_of_p1_tip(&game);
+		let a = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let b = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+		let keep = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 1, 1);
+		game.place_tile(from, a);
+		game.place_tile(0, keep);
+		game.place_tile(1, opp);
+		game.set_current(Player::One);
+		game.apply(Action::Move { from, to: 7 }).unwrap();
+		assert_eq!(game.extract_streak_len(), 1);
+		assert_eq!(game.status(), GameStatus::InProgress);
+		game.place_tile(from, b);
+		game.set_current(Player::One);
+		game.apply(Action::Move { from, to: 7 }).unwrap();
+		assert_eq!(game.extract_score(Player::One), 2);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Extraction }
+		);
 	}
 
 	#[test]

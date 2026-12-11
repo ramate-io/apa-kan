@@ -160,8 +160,9 @@ pub struct SearchConfig {
 	pub eval_margin_scale: i32,
 
 	/// Leaf term for `my_capture_score − opp_capture_score` under
-	/// [`crate::game::Objective::CaptureScore`]. Default 0 (control games
-	/// ignore it). Tune from H2H; do not bake capture tactics into search.
+	/// [`crate::game::Objective::CaptureScore`] when `score_target > 0`.
+	/// Off when first-to-N is disabled. Default 0 (control games ignore it).
+	/// Tune from H2H; do not bake capture tactics into search.
 	pub eval_capture_score: i32,
 
 	/// Percent of the next RECOVER's value credited in the leaf under

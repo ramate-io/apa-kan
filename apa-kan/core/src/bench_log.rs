@@ -518,6 +518,7 @@ pub struct RulesLog {
 	#[serde(default = "default_control_objective", skip_serializing_if = "skip_control_objective")]
 	pub objective: String,
 	/// First-to-N under capture-score. Absent: [`SCORE_TARGET_DEFAULT`].
+	/// Explicit `0` disables the Score win (not treated as missing).
 	#[serde(default = "default_score_target", skip_serializing_if = "skip_score_target")]
 	pub score_target: u8,
 	/// Removed rule (majority-spawn bonus, #94 sweep). Read only so a log
@@ -839,11 +840,7 @@ impl RulesLog {
 			blocker_blocks: BlockerBlocks::parse(&self.blocker_blocks).unwrap_or_default(),
 			swap_mode: SwapMode::parse_log(&self.swap_mode).unwrap_or(SwapMode::Off),
 			objective: Objective::parse(&self.objective).unwrap_or(Objective::Control),
-			score_target: if self.score_target == 0 {
-				SCORE_TARGET_DEFAULT
-			} else {
-				self.score_target
-			},
+			score_target: self.score_target,
 			unlimited_spawn: self.unlimited_spawn,
 			graveyard: self.graveyard,
 			mark_capture_routing: if self.mark_capture_routing.is_empty() {
@@ -2421,6 +2418,12 @@ mod tests {
 		assert!(!json.contains("majority_spawn_bonus"), "{json}");
 		assert!(json.contains("unlimited_spawn"), "{json}");
 		assert_eq!(on.to_rules().unwrap().score_target, 8);
+		r.score_target = 0;
+		let off = RulesLog::from_rules(r);
+		let json = serde_json::to_string(&off).unwrap();
+		assert!(json.contains("\"score_target\":0"), "{json}");
+		assert_eq!(off.to_rules().unwrap().score_target, 0);
+		assert!(!off.to_rules().unwrap().score_wins_active());
 	}
 
 	#[test]

@@ -340,9 +340,11 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 		score += extraction_race(game, me, opp, &config);
 	}
 	if game.rules().is_capture_score() {
-		let my_s = i32::from(game.capture_score(me));
-		let opp_s = i32::from(game.capture_score(opp));
-		score += config.eval_capture_score * (my_s - opp_s);
+		if game.rules().score_wins_active() {
+			let my_s = i32::from(game.capture_score(me));
+			let opp_s = i32::from(game.capture_score(opp));
+			score += config.eval_capture_score * (my_s - opp_s);
+		}
 		if config.eval_graveyard != 0 && game.graveyards_live() {
 			score += graveyard_score(game, me, opp) * config.eval_graveyard / 100;
 		}
@@ -1201,6 +1203,35 @@ mod tests {
 		assert_eq!(
 			evaluate_with(&ahead, Player::One, 0, cfg),
 			evaluate_with(&behind, Player::One, 0, cfg)
+		);
+	}
+
+	#[test]
+	fn score_target_zero_drops_the_capture_score_leaf() {
+		use crate::game::{Objective, TileColor};
+		let mut rules = RuleSet::default();
+		rules.objective = Objective::CaptureScore;
+		rules.score_target = 0;
+		let mut behind = Game::empty(rules);
+		let mut ahead = Game::empty(rules);
+		let spawn = behind.board().spawns()[0];
+		let other = behind.board().spawns()[4];
+		let p1 = behind.alloc_tile(Player::One, TileColor::Green, 3, 1);
+		let p2 = behind.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+		behind.place_tile(spawn, p1);
+		behind.place_tile(other, p2);
+		ahead.place_tile(spawn, p1);
+		ahead.place_tile(other, p2);
+		behind.pad_above_low_value();
+		ahead.pad_above_low_value();
+		ahead.set_capture_score_for_test(Player::One, 5);
+		ahead.set_capture_score_for_test(Player::Two, 0);
+		let mut cfg = SearchConfig::enhanced();
+		cfg.eval_capture_score = 400;
+		assert_eq!(
+			evaluate_with(&ahead, Player::One, 0, cfg),
+			evaluate_with(&behind, Player::One, 0, cfg),
+			"first-to-N is off, so capture-score progress must not move the leaf"
 		);
 	}
 

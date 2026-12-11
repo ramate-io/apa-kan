@@ -200,10 +200,14 @@ pub fn help_text(rules: &RuleSet) -> String {
 		return HELP_TEXT.to_string();
 	}
 	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
-	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
-		rules.score_target
-	);
+	let mut s = if rules.score_wins_active() {
+		format!(
+			"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
+			rules.score_target
+		)
+	} else {
+		format!("Captures do not win.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile")
+	};
 	if rules.capture_mode.allows_claim() {
 		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
 	}
@@ -3373,13 +3377,21 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				));
 			}
 			if game.rules().is_capture_score() {
-				extra.push_str(&format!(
-					"{HUD_SEP}score P1 {}/{} P2 {}/{}",
-					game.capture_score(Player::One),
-					game.rules().score_target,
-					game.capture_score(Player::Two),
-					game.rules().score_target
-				));
+				if game.rules().score_wins_active() {
+					extra.push_str(&format!(
+						"{HUD_SEP}score P1 {}/{} P2 {}/{}",
+						game.capture_score(Player::One),
+						game.rules().score_target,
+						game.capture_score(Player::Two),
+						game.rules().score_target
+					));
+				} else {
+					extra.push_str(&format!(
+						"{HUD_SEP}score P1 {} P2 {}",
+						game.capture_score(Player::One),
+						game.capture_score(Player::Two)
+					));
+				}
 			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
@@ -5344,6 +5356,18 @@ mod tests {
 		let game = Game::empty(rules);
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
+		assert!(!turn.contains("ctl "), "{turn}");
+	}
+
+	#[test]
+	fn capture_score_hud_omits_target_when_score_win_is_off() {
+		let mut rules = RuleSet::default();
+		rules.objective = crate::game::Objective::CaptureScore;
+		rules.score_target = 0;
+		let game = Game::empty(rules);
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("score P1 0 P2 0"), "{turn}");
+		assert!(!turn.contains("0/0"), "{turn}");
 		assert!(!turn.contains("ctl "), "{turn}");
 	}
 
