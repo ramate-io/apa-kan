@@ -642,6 +642,7 @@ mod tests {
 				draws: 0,
 				log_line: String::new(),
 				emblem: crate::game::EmblemTrigger::default(),
+				flips: Vec::new(),
 			}
 		));
 	}

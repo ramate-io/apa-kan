@@ -1,0 +1,7 @@
+# Generated cell output. Scripts, docs, and CI fixtures stay tracked.
+stage1/
+stage3/
+*.jsonl
+*.jsonl.gz
+!fixtures/**
+run_meta.txt

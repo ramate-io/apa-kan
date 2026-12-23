@@ -34,6 +34,10 @@ path = "src/bin/bench.rs"
 name = "apa-kan-analyze"
 path = "src/bin/analyze.rs"
 
+[[bin]]
+name = "apa-kan-h2h"
+path = "src/bin/h2h.rs"
+
 [dependencies]
 apa-kan-account = { path = "../account" }
 apa-kan-core = { path = "../core" }

@@ -68,6 +68,8 @@ struct BenchConfig {
 	/// Replay a JSONL.gz of games and dump light-budget vs logged (deep) root
 	/// decisions with `cheap_order` fit features. Then exit.
 	compare_roots: Option<PathBuf>,
+	/// Exact CLI argv (excluding argv0) for reconstructible H2H logs.
+	argv: Vec<String>,
 }
 
 fn usage() -> &'static str {
@@ -180,8 +182,11 @@ where
 		ply_probe: None,
 		same_deck: false,
 		compare_roots: None,
+		argv: Vec::new(),
 	};
-	let mut it = args.into_iter();
+	let collected: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
+	cfg.argv = collected.clone();
+	let mut it = collected.into_iter();
 	while let Some(raw) = it.next() {
 		let arg = raw.as_ref();
 		match arg {
@@ -905,6 +910,11 @@ fn run(cfg: BenchConfig) {
 
 	lines.push(String::new());
 	lines.push(format!("# {}", cfg.label));
+	if !cfg.argv.is_empty() {
+		// Recorded on the text summary, not GameLog JSONL: `--jobs` is
+		// parallelism, not play, and must not break jobs=1 vs jobs=4 identity.
+		lines.push(format!("# argv {}", cfg.argv.join(" ")));
+	}
 	lines.push(limit_header(&cfg, rules.turn_limit));
 	lines.push(format!(
 		"# search  p1={}  p2={}",
@@ -1100,6 +1110,7 @@ fn run(cfg: BenchConfig) {
 			log.p1 = out.job.p1.name().to_string();
 			log.p2 = out.job.p2.name().to_string();
 			log.deck_matchup = Some(matchup_label(out.job.p1_deck, out.job.p2_deck));
+			log.pairing_index = Some(out.job.pi as u32);
 			logs.push(log);
 		}
 		let mut row = out.result.deck.clone();
@@ -2565,6 +2576,7 @@ fn play_game(
 		let piece = bench_log::piece_for_action(&game, action);
 		let partner = bench_log::partner_for_action(&game, action);
 		let st = searcher.stats();
+		let truncated = seat_limit.nodes().is_some_and(|n| st.nodes >= n);
 		if actor == Actor::Minimax {
 			depth_sum += f64::from(st.depth);
 			depth_n += 1;
@@ -2692,6 +2704,7 @@ fn play_game(
 					);
 					if let Some(last) = log.actions.last_mut() {
 						last.healed = healed_now as u8;
+						last.search_truncated = truncated;
 					}
 				}
 			}
@@ -2702,6 +2715,12 @@ fn play_game(
 					if let Ok(outcome) = game.apply(fallback) {
 						if let Some(log) = game_log.as_mut() {
 							log.push_action_partner(fallback, piece, partner, &outcome, &game);
+							if let Some(last) = log.actions.last_mut() {
+								last.search_truncated = truncated;
+								last.search_fallback = true;
+								last.search_nodes = st.nodes;
+								last.search_iters = st.iterations;
+							}
 						}
 					}
 				} else {
@@ -2709,6 +2728,9 @@ fn play_game(
 					if let Ok(outcome) = game.apply(Action::Pass) {
 						if let Some(log) = game_log.as_mut() {
 							log.push_action(Action::Pass, piece, &outcome, &game);
+							if let Some(last) = log.actions.last_mut() {
+								last.search_fallback = true;
+							}
 						}
 					}
 				}
