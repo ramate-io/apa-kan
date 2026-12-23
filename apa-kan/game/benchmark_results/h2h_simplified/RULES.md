@@ -24,10 +24,13 @@ later explicit switch.
 
 | Label | What changes vs Capture E (#119) | Status |
 |---|---|---|
-| `legacy` | nothing | wired (`--ruleset capture-e`) |
-| `edge` | `--channel-mode extremum` and resolved friendly support | wired (#125 / #132) |
-| `deck` | `--bench-color-ring-cap 5 --bench-ring-cap 17`, zero color drift when the color cap is on | wired (#126 / #140) |
-| `simple` | both (`--ruleset capture-simple`) | wired (#125 + #126) |
+| `legacy` | nothing | **150 games done** (`--ruleset capture-e`) |
+| `edge` | `--channel-mode extremum` and resolved friendly support | wired; **fan-out** 150 games |
+| `deck` | `--bench-color-ring-cap 5 --bench-ring-cap 17`, zero color drift when the color cap is on | wired; **fan-out** 150 games |
+| `simple` | both (`--ruleset capture-simple`) | wired; **fan-out** 150 games |
+
+`legacy_perm` / `edge_perm` / `deck_perm` / `simple_perm` also remain for
+fan-out (`--mirror-palette permute`). See `RESULTS.md`.
 
 Adjudication for Stage 1: first to five opponent captures with a strict
 lead, self-captures worth zero, Capture E elimination, lockout, repetition,

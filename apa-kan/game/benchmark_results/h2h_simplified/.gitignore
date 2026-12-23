@@ -1,7 +1,5 @@
-# Generated cell output. Scripts, docs, and CI fixtures stay tracked.
-stage1/
-stage3/
+# Uncompressed dumps and Stage 3 scratch. Stage 1 compressed JSONL,
+# run_meta.txt, validate.txt, and summaries are required evidence (#127).
 *.jsonl
-*.jsonl.gz
-!fixtures/**
-run_meta.txt
+stage3/
+stage1/**/record.txt
