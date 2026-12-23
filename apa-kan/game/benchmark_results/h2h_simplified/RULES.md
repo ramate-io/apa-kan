@@ -24,10 +24,10 @@ later explicit switch.
 
 | Label | What changes vs Capture E (#119) | Status |
 |---|---|---|
-| `legacy` | nothing | on `main` |
-| `edge` | `--channel-mode extremum` and resolved friendly support | #125 |
-| `deck` | `--bench-color-ring-cap 5 --bench-ring-cap 17`, zero color drift when the color cap is on | #126 |
-| `simple` | both (`--ruleset capture-simple`) | #125 + #126 |
+| `legacy` | nothing | wired (`--ruleset capture-e`) |
+| `edge` | `--channel-mode extremum` and resolved friendly support | wired (#125 / #132) |
+| `deck` | `--bench-color-ring-cap 5 --bench-ring-cap 17`, zero color drift when the color cap is on | wired (#126 / #140) |
+| `simple` | both (`--ruleset capture-simple`) | wired (#125 + #126) |
 
 Adjudication for Stage 1: first to five opponent captures with a strict
 lead, self-captures worth zero, Capture E elimination, lockout, repetition,
@@ -35,8 +35,12 @@ lead, self-captures worth zero, Capture E elimination, lockout, repetition,
 single/double/triple shares, colors per bench, tie frequency, **neutral
 edges**, **dropped support**, and clean vs mutual capture rates. Color-capped
 sampling zeros drift: collection fingerprints differ from `legacy`/`edge`
-by design. Neutral-edge and dropped-support counters stay 0 until #125
-writes them onto each action.
+by design. Neutral-edge, positive-tie (`tie_freq`), and dropped-support
+counters are filled read-only at log time from the post-action board
+(MOVE origin neighbors for dropped support). They do not change scoring,
+legality, or search hashes. Draft pick-failures / resamples / repairs
+come from `SetupLog.draft` (`DraftDiagnostics`), not a second copy on
+`GameLog.draft`.
 
 ## Stage 3 treatments (after the verified Stage 1 SHA)
 
@@ -54,9 +58,13 @@ player turn (both phases).
 
 ## Integration notes for this runner
 
-- `--channel-mode` is currently a removed CLI flag on `main`. #125 re-exposes `extremum`.
-- `--bench-color-ring-cap` and `--ruleset capture-simple` arrive with #126.
+- `--channel-mode extremum` is accepted on `apa-kan` and `apa-kan-bench`
+  (`ChannelMode::parse("extremum")`). `RulesLog.bench_color_ring_cap`
+  maps through `to_rules()`; a missing field is 0.
+- `--bench-color-ring-cap` and `--ruleset capture-simple` are live on this
+  stack (#126). `capture-e` replay and live defaults are unchanged.
 - `--turn-mode` and the new presets arrive with #128–#131.
 - JSONL optional fields for flips, search nodes/truncation/fallback,
   fingerprints, draft shares, `phase`, `clean`, `missing_marks` are already
   defined so those PRs can fill them without a schema bump.
+- Wall-clock `search_ms` is never serialized.

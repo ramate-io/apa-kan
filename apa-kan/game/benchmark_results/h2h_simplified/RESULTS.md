@@ -1,14 +1,14 @@
 # RESULTS — H2H simplified (#127)
 
-Stage 1 (1,200 games) is **not** in this PR. Run it on the verified branch
-that contains #125, #126, and this runner. Do not retune rules in response
-to poor scores.
+Do not retune rules in response to poor scores. Live defaults and
+`capture-e` replay are unchanged. Nothing in this stack is merged to
+`main`.
 
-Smoke on `main` (Capture E / `legacy` + perm, `--games 2`) is a tooling
-check only. See the PR body and `README.md`.
+Dependency order: **#132** (#125 extremum) → **#140** (#126 color cap) +
+**#136** (#127 runner) → this Stage 1 integration/results PR.
 
 | stage | status |
 |---|---|
-| runner + `apa-kan-h2h` | this PR |
-| Stage 1 8×150 | after #125+#126 |
+| engine + `apa-kan-h2h` glue | this PR (engine SHA recorded below after the code commit) |
+| Stage 1 8×150 | pending on this PR after the engine SHA |
 | Stage 3 16 cells | after #128–#131 on the Stage 1 SHA |

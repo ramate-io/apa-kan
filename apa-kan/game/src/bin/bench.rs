@@ -3552,6 +3552,35 @@ mod tests {
 		assert_eq!(off.rules.emblem_weights, apa_kan::game::EmblemWeights::off());
 	}
 
+	#[test]
+	fn parse_channel_mode_extremum_and_capture_simple() {
+		let ext = parse(vec![
+			"--ruleset".to_string(),
+			"capture-e".to_string(),
+			"--channel-mode".to_string(),
+			"extremum".to_string(),
+		])
+		.unwrap();
+		assert_eq!(ext.rules.channel_mode, apa_kan::game::ChannelMode::Extremum);
+		assert_eq!(ext.rules.bench_color_ring_cap, 0);
+		let simple = parse(vec!["--ruleset".to_string(), "capture-simple".to_string()]).unwrap();
+		assert_eq!(simple.rules.channel_mode, apa_kan::game::ChannelMode::Extremum);
+		assert_eq!(simple.rules.bench_color_ring_cap, 5);
+		assert_eq!(simple.rules.bench_ring_cap, 17);
+		let deck = parse(vec![
+			"--ruleset".to_string(),
+			"capture-e".to_string(),
+			"--bench-color-ring-cap".to_string(),
+			"5".to_string(),
+			"--bench-ring-cap".to_string(),
+			"17".to_string(),
+		])
+		.unwrap();
+		assert_eq!(deck.rules.channel_mode, apa_kan::game::ChannelMode::Additive);
+		assert_eq!(deck.rules.bench_color_ring_cap, 5);
+		assert_eq!(deck.rules.bench_ring_cap, 17);
+	}
+
 	/// Default rules include beads; `--jobs 1` and `--jobs 4` must still
 	/// produce identical JSONL (generation, picks, and play).
 	#[test]

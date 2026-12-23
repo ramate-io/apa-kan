@@ -42,6 +42,7 @@ h2h_common_cli() {
     --zag-mismatch sum \
     --budget "$LIGHT" \
     --no-depth-probe \
+    --measure-games 0 \
     --jobs "$H2H_JOBS"
 }
 

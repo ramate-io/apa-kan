@@ -287,13 +287,20 @@ pub struct CellSummary {
 	pub pick_failures: u32,
 	pub resamples: u32,
 	pub repairs: u32,
+	pub extend_repairs: u32,
+	pub color_cap_skips: u32,
+	pub ring_cap_skips: u32,
+	pub type_cap_skips: u32,
 	pub cap_saturation: u32,
+	pub color_tight: u32,
+	pub ring_tight: u32,
 	pub singles: u32,
 	pub doubles: u32,
 	pub triples: u32,
 	pub bench_n: u32,
 	pub colors_sum: u32,
 	pub ties: u32,
+	pub positive_ties: u32,
 	pub clean_captures: u32,
 	pub mutual_captures: u32,
 	pub search_nodes_sum: u64,
@@ -374,6 +381,56 @@ impl ZugzwangCall {
 	}
 }
 
+/// Prefer [`crate::bench_log::SetupLog::draft`] (`DraftDiagnostics` from #126)
+/// when present. Fall back to [`GameLog::draft`] bench shares only — never add
+/// both, so pick-failure / share fields are not double-counted.
+fn accumulate_draft(s: &mut CellSummary, log: &GameLog) {
+	if let Some(d) = log.setup.as_ref().and_then(|setup| setup.draft.as_ref()) {
+		s.pick_failures += d.pick_failures;
+		s.resamples += d.collection_resamples;
+		s.repairs += d.collection_repairs;
+		s.extend_repairs += d.extend_repairs;
+		s.color_cap_skips += d.color_cap_skips;
+		s.ring_cap_skips += d.ring_cap_skips;
+		s.type_cap_skips += d.type_cap_skips;
+		s.singles += d.p1.singles + d.p2.singles;
+		s.doubles += d.p1.doubles + d.p2.doubles;
+		s.triples += d.p1.triples + d.p2.triples;
+		s.colors_sum += d.p1.colors_used + d.p2.colors_used;
+		if d.p1.color_tight {
+			s.color_tight += 1;
+		}
+		if d.p2.color_tight {
+			s.color_tight += 1;
+		}
+		if d.p1.ring_tight {
+			s.ring_tight += 1;
+		}
+		if d.p2.ring_tight {
+			s.ring_tight += 1;
+		}
+		if d.p1.color_tight || d.p1.ring_tight {
+			s.cap_saturation += 1;
+		}
+		if d.p2.color_tight || d.p2.ring_tight {
+			s.cap_saturation += 1;
+		}
+		s.bench_n += 2;
+		return;
+	}
+	if let Some(d) = &log.draft {
+		s.pick_failures += d.pick_failures;
+		s.resamples += d.resamples;
+		s.repairs += d.repairs;
+		s.cap_saturation += d.cap_saturation;
+		s.singles += u32::from(d.p1.singles) + u32::from(d.p2.singles);
+		s.doubles += u32::from(d.p1.doubles) + u32::from(d.p2.doubles);
+		s.triples += u32::from(d.p1.triples) + u32::from(d.p2.triples);
+		s.colors_sum += u32::from(d.p1.colors) + u32::from(d.p2.colors);
+		s.bench_n += 2;
+	}
+}
+
 pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 	let mut s = CellSummary { name: name.into(), n: logs.len(), ..CellSummary::default() };
 	for log in logs {
@@ -449,6 +506,7 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 			}
 			s.dropped_support += u32::from(act.dropped_support);
 			s.neutral_edges += u32::from(act.neutral_edges);
+			s.positive_ties += u32::from(act.positive_ties);
 			if act.phase.is_some() {
 				s.two_phase.present = true;
 				match act.phase.as_deref() {
@@ -488,17 +546,7 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		if let Some(fp) = &log.p2_collection_fp {
 			s.fingerprints_p2.insert(fp.clone());
 		}
-		if let Some(d) = &log.draft {
-			s.pick_failures += d.pick_failures;
-			s.resamples += d.resamples;
-			s.repairs += d.repairs;
-			s.cap_saturation += d.cap_saturation;
-			s.singles += u32::from(d.p1.singles) + u32::from(d.p2.singles);
-			s.doubles += u32::from(d.p1.doubles) + u32::from(d.p2.doubles);
-			s.triples += u32::from(d.p1.triples) + u32::from(d.p2.triples);
-			s.colors_sum += u32::from(d.p1.colors) + u32::from(d.p2.colors);
-			s.bench_n += 2;
-		}
+		accumulate_draft(&mut s, log);
 		if log.end.p1_score == log.end.p2_score && log.end.status != "won" {
 			s.ties += 1;
 		}
@@ -628,8 +676,18 @@ impl CellSummary {
 			"# occupancy center_end={center:.3} diamond_end={diamond:.3}  (denom: games × 1 center; games × 8 diamond nodes)"
 		));
 		lines.push(format!(
-			"# draft pick_failures={} resamples={} repairs={} cap_saturation={}  (denom: benches={}; 0 until #126 fills counters)",
-			self.pick_failures, self.resamples, self.repairs, self.cap_saturation, self.bench_n
+			"# draft pick_failures={} collection_resamples={} collection_repairs={} extend_repairs={} color_cap_skips={} ring_cap_skips={} type_cap_skips={}  (denom: games; from SetupLog.draft)",
+			self.pick_failures,
+			self.resamples,
+			self.repairs,
+			self.extend_repairs,
+			self.color_cap_skips,
+			self.ring_cap_skips,
+			self.type_cap_skips
+		));
+		lines.push(format!(
+			"# cap_saturation={} color_tight={} ring_tight={}  (denom: benches={})",
+			self.cap_saturation, self.color_tight, self.ring_tight, self.bench_n
 		));
 		let benches = self.bench_n.max(1) as f64;
 		lines.push(format!(
@@ -644,8 +702,8 @@ impl CellSummary {
 			self.ties
 		));
 		lines.push(format!(
-			"# dropped_support={} neutral_edges={}  (denom: actions; 0 until #125 fills them)",
-			self.dropped_support, self.neutral_edges
+			"# edge_telemetry positive_ties={} (tie_freq) neutral_edges={} dropped_support={}  (denom: directed scoring contacts / MOVE origins; read-only)",
+			self.positive_ties, self.neutral_edges, self.dropped_support
 		));
 		lines.push(format!(
 			"# search nodes_sum={} truncated={} fallback={} mm_depth_mean={:.2}  (denom: completed search plies)",
@@ -720,6 +778,27 @@ pub fn comparison_table(cells: &[(&str, &CellSummary)]) -> String {
 			mean_u32(&s.enemy_removals),
 			mean_u32(&s.self_removals),
 			mean_u32(&s.longest_quiet_run),
+		));
+	}
+	out.push_str(
+		"\n| cell | pick_fail | resamples | repairs | extend_rep | color_skips | ring_skips | type_skips | color_tight | ring_tight | +ties | neutral | dropped |\n\
+		 |---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+	);
+	for (name, s) in cells {
+		out.push_str(&format!(
+			"| {name} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+			s.pick_failures,
+			s.resamples,
+			s.repairs,
+			s.extend_repairs,
+			s.color_cap_skips,
+			s.ring_cap_skips,
+			s.type_cap_skips,
+			s.color_tight,
+			s.ring_tight,
+			s.positive_ties,
+			s.neutral_edges,
+			s.dropped_support,
 		));
 	}
 	out
@@ -890,8 +969,8 @@ mod tests {
 
 	use super::*;
 	use crate::ai::{Actor, Searcher};
-	use crate::bench_log::{self, GameLog};
-	use crate::game::{Action, GameStatus, Player, RuleSet};
+	use crate::bench_log::{self, GameLog, RulesLog};
+	use crate::game::{Action, ChannelMode, GameStatus, Player, RuleSet};
 	use rand::rngs::StdRng;
 	use rand::SeedableRng;
 	use std::time::Duration;
@@ -1039,6 +1118,8 @@ mod tests {
 		assert_eq!(back[0].turn_mode.as_deref(), Some("single"));
 		assert!(back[0].p1_collection_fp.is_some());
 		assert!(back[0].draft.is_some());
+		let json = bench_log::encode_jsonl(&back).unwrap();
+		assert!(!json.contains("search_ms"), "{json}");
 	}
 
 	#[test]
@@ -1049,5 +1130,64 @@ mod tests {
 		let _ = Player::One;
 		let st = GameStatus::InProgress;
 		assert!(!st.is_over());
+	}
+
+	#[test]
+	fn channel_mode_parse_extremum_and_color_cap_to_rules() {
+		assert_eq!(ChannelMode::parse("extremum").unwrap(), ChannelMode::Extremum);
+		assert_eq!(ChannelMode::parse("extreme").unwrap(), ChannelMode::Extremum);
+		let mut r = RuleSet::capture_e();
+		r.channel_mode = ChannelMode::parse("extremum").unwrap();
+		r.bench_color_ring_cap = 5;
+		let log = RulesLog::from_rules(r);
+		let back = log.to_rules().unwrap();
+		assert_eq!(back.channel_mode, ChannelMode::Extremum);
+		assert_eq!(back.bench_color_ring_cap, 5);
+		let ejson = serde_json::to_string(&RulesLog::from_rules(RuleSet::capture_e())).unwrap();
+		assert!(!ejson.contains("bench_color_ring_cap"), "{ejson}");
+		let missing: RulesLog = serde_json::from_str(&ejson).unwrap();
+		assert_eq!(missing.to_rules().unwrap().bench_color_ring_cap, 0);
+		assert_eq!(missing.to_rules().unwrap().channel_mode, ChannelMode::Additive);
+	}
+
+	#[test]
+	fn setup_draft_feeds_summary_once_without_game_log_draft() {
+		let mut game = crate::game::Game::new(RuleSet::capture_simple(), 300);
+		let mut log =
+			GameLog::begin(1, "minimax vs minimax", "minimax", "minimax", 0, "default", &game);
+		let draft = log.setup.as_ref().and_then(|s| s.draft).expect("SetupLog.draft from #126");
+		assert!(draft.p1.ring_sum > 0 || draft.p2.ring_sum > 0);
+		let mut rng = StdRng::seed_from_u64(bench_log::search_rng_seed(300));
+		let mut s1 = Searcher::new();
+		for _ in 0..4 {
+			if game.status().is_over() {
+				break;
+			}
+			let action = s1.choose(&game, Actor::Greedy, &mut rng, Duration::from_millis(1));
+			let piece = bench_log::piece_for_action(&game, action);
+			let partner = bench_log::partner_for_action(&game, action);
+			let outcome = game.apply(action).expect("greedy applies");
+			log.push_action_partner(action, piece, partner, &outcome, &game);
+		}
+		log.finish(&game, bench_log::low_value_of(&game));
+		let sum = summarize("simple", std::slice::from_ref(&log));
+		assert_eq!(sum.bench_n, 2);
+		assert_eq!(
+			sum.singles + sum.doubles + sum.triples,
+			draft.p1.singles
+				+ draft.p1.doubles
+				+ draft.p1.triples
+				+ draft.p2.singles
+				+ draft.p2.doubles
+				+ draft.p2.triples
+		);
+		assert_eq!(sum.pick_failures, draft.pick_failures);
+		assert_eq!(sum.resamples, draft.collection_resamples);
+		assert_eq!(sum.repairs, draft.collection_repairs);
+		assert_eq!(sum.extend_repairs, draft.extend_repairs);
+		let text = sum.render();
+		assert!(text.contains("SetupLog.draft"));
+		assert!(text.contains("tie_freq"));
+		replay_and_check(&log).expect("replay");
 	}
 }

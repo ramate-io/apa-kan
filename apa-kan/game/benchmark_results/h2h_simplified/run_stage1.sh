@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stage 1 of #127: Capture E simplifications, 4 treatments × base/perm.
 # 8 cells × 150 games = 1,200. Do not run the full matrix from this PR;
-# smoke (--games 2) is the CI/dev check on current main (legacy only).
+# smoke (--games 2) is the CI/dev check across all 8 Stage 1 cells.
 #
 # Treatments (preset, then overrides, then permute only on the twin):
 #   legacy  --ruleset capture-e
@@ -11,7 +11,7 @@
 #
 # Usage:
 #   run_stage1.sh list
-#   run_stage1.sh smoke                         # 4 games on capture-e base+perm
+#   run_stage1.sh smoke                         # --games 2 across all 8 cells
 #   run_stage1.sh --cells legacy,legacy_perm    # one worker
 #   run_stage1.sh --cells all                   # 8 cells sequentially
 #   H2H_JOBS=4 H2H_CPU_BUDGET=16 run_stage1.sh --cells edge,deck
@@ -91,7 +91,7 @@ done
 
 if [[ "$MODE" == "smoke" ]]; then
   H2H_GAMES=2
-  CELLS=(legacy legacy_perm)
+  CELLS=("${ALL_CELLS[@]}")
 fi
 
 if [[ ${#CELLS[@]} -eq 0 || "${CELLS[0]}" == "all" ]]; then
@@ -109,7 +109,7 @@ for cell in "${CELLS[@]}"; do
   out="$H2H_DIR/stage1/$cell"
   # shellcheck disable=SC2046
   if ! h2h_run_cell "$cell" "$out" $(cell_flags "$cell"); then
-    echo "FAIL run $cell (on current main only legacy exists until #125/#126 land)" >&2
+    echo "FAIL run $cell" >&2
     failed=1
     continue
   fi

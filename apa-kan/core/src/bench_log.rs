@@ -1077,8 +1077,9 @@ pub struct ActionLog {
 	pub search_nodes: u64,
 	#[serde(default, skip_serializing_if = "skip_zero_u32")]
 	pub search_iters: u32,
-	/// Wall-clock ms of this search ply. Diagnostic only; not a replay input.
-	#[serde(default, skip_serializing_if = "skip_zero_u64")]
+	/// Wall-clock ms of this search ply. Never written to JSONL so `--jobs 1`
+	/// and `--jobs 4` stay byte-identical; CLI/runtime stay in `run_meta.txt`.
+	#[serde(default, skip_serializing)]
 	pub search_ms: u64,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub search_truncated: bool,
@@ -1099,14 +1100,18 @@ pub struct ActionLog {
 	/// Clean-capture predicate on this action. Absent on Stage 1.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub clean: Option<bool>,
-	/// #125: friendly support that additive scoring would have used and
-	/// extremum dropped. 0 / omitted until that lands.
+	/// Friendly neighbors whose additive match would have counted as MOVE
+	/// support but [`crate::game::EdgeChannels::extremum_score`] drops
+	/// (tied or losing). Read-only; does not feed scoring or hashes.
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub dropped_support: u8,
-	/// Edges whose zag/channel contribution was zero (neither match nor
-	/// mismatch). Filled by #125 when it can observe them; 0 until then.
+	/// Occupied–occupied scoring contacts whose extremum resolution is
+	/// `(0, 0)` (including positive ties and empty channels).
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub neutral_edges: u8,
+	/// Occupied–occupied scoring contacts where `M == X` and `M > 0`.
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub positive_ties: u8,
 }
 
 /// One surround-flip recorded after removals.
@@ -1174,6 +1179,57 @@ fn graveyard_events_for(
 	out
 }
 
+/// Read-only #125 edge telemetry. Does not feed scoring, legality, or hashes.
+fn action_edge_telemetry(game: &Game, action: Action, piece: Option<Tile>) -> (u8, u8, u8) {
+	let (positive_ties, neutral_edges) = board_edge_telemetry(game);
+	let dropped_support = match (action, piece) {
+		(Action::Move { from, .. }, Some(tile)) => dropped_support_at(game, from, tile),
+		_ => 0,
+	};
+	(positive_ties, neutral_edges, dropped_support)
+}
+
+fn board_edge_telemetry(game: &Game) -> (u8, u8) {
+	let mut ties = 0u8;
+	let mut neutrals = 0u8;
+	for (node, tile) in game.tiles() {
+		for nb in game.board().incident_others(node) {
+			let Some(other) = game.tile_at(nb) else {
+				continue;
+			};
+			let ch = game.edge_channels(tile, other);
+			let m = ch.match_candidates();
+			let x = ch.mismatch_candidates();
+			if ch.extremum_score() == (0, 0) {
+				neutrals = neutrals.saturating_add(1);
+			}
+			if m > 0 && m == x {
+				ties = ties.saturating_add(1);
+			}
+		}
+	}
+	(ties, neutrals)
+}
+
+fn dropped_support_at(game: &Game, node: crate::board::NodeId, tile: Tile) -> u8 {
+	let mut n = 0u8;
+	for &nb in game.board().neighbors(node) {
+		let Some(other) = game.tile_at(nb) else {
+			continue;
+		};
+		if other.owner != tile.owner {
+			continue;
+		}
+		let ch = game.edge_channels(tile, other);
+		let additive = ch.match_weight_for(game.rules().bead_scoring) > 0;
+		let extremum = ch.extremum_score().0 > 0;
+		if additive && !extremum {
+			n = n.saturating_add(1);
+		}
+	}
+	n
+}
+
 impl ActionLog {
 	pub fn record(
 		action: Action,
@@ -1209,6 +1265,8 @@ impl ActionLog {
 			.collect();
 		let capture_dest = captures.first().map(|c| c.dest.clone());
 		let graveyard_events = graveyard_events_for(action, player, &captures);
+		let (positive_ties, neutral_edges, dropped_support) =
+			action_edge_telemetry(game_after, action, piece);
 		Self {
 			turn: game_after.turn_count(),
 			player: player_num(player),
@@ -1283,8 +1341,9 @@ impl ActionLog {
 			missing_marks: None,
 			restoration: None,
 			clean: None,
-			dropped_support: 0,
-			neutral_edges: 0,
+			dropped_support,
+			neutral_edges,
+			positive_ties,
 		}
 	}
 
@@ -1315,8 +1374,9 @@ impl ActionLog {
 		self
 	}
 
-	pub fn with_search_meta(mut self, search_ms: u64, truncated: bool, fallback: bool) -> Self {
-		self.search_ms = search_ms;
+	pub fn with_search_meta(mut self, _search_ms: u64, truncated: bool, fallback: bool) -> Self {
+		// Wall-clock search_ms is never stored: `--jobs 1` vs `--jobs 4` must match.
+		self.search_ms = 0;
 		self.search_truncated = truncated;
 		self.search_fallback = fallback;
 		self
@@ -1739,8 +1799,9 @@ pub struct GameLog {
 	/// Pairing index in `--pairings` (0 = first, 1 = +10_000 seed block).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub pairing_index: Option<u32>,
-	/// Draft diagnostics. Shares/colors are filled from the logged bench
-	/// even before #126; failure/resample counters stay 0 until that lands.
+	/// Bench-share snapshot derived at finish from the opening benches.
+	/// Pick-failure / resample / repair counters live on [`SetupLog::draft`]
+	/// (`DraftDiagnostics`) so they are not duplicated here.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub draft: Option<DraftLog>,
 	/// Sum of search nodes over completed player actions.
@@ -1750,7 +1811,8 @@ pub struct GameLog {
 	pub search_truncated: u32,
 	#[serde(default, skip_serializing_if = "skip_zero_u32")]
 	pub search_fallback: u32,
-	#[serde(default, skip_serializing_if = "skip_zero_f64")]
+	/// Always 0 / omitted: wall-clock averages would break jobs identity.
+	#[serde(default, skip_serializing)]
 	pub search_ms_avg: f64,
 	/// `single` or `two-phase`. Written as `single` on finish unless a
 	/// caller already set two-phase (#128).

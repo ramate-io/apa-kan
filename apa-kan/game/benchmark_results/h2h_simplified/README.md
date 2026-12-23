@@ -64,10 +64,15 @@ Each search stays single-threaded. Split cells across workers with unique
 the machine. Independent output directories: `stage1/<cell>/` and
 `stage3/<cell>/`.
 
-## Stage 1 — 1,200 games after #125 and #126 land
+## Stage 1 — 1,200 games on the #125+#126+#136 stack
 
-Do **not** run the full 1,200-game matrix on this PR. Wait for a single
-tested branch that contains #125, #126, and this runner, then:
+This integration PR wires the runner onto #140 and runs Stage 1. Smoke:
+
+```
+apa-kan/game/benchmark_results/h2h_simplified/run_stage1.sh smoke
+```
+
+Full matrix (150 games × 8 cells):
 
 ```
 apa-kan/game/benchmark_results/h2h_simplified/run_stage1.sh --cells all
@@ -146,9 +151,9 @@ Every metric line in `apa-kan-h2h summary` names its denominator:
 - **repeated SWAP pairs**: unordered tile-id pairs that SWAP at least twice in a game, summed over games.
 - **longest quiet run**: max consecutive completed player turns with 0 enemy removals.
 - **center / diamond occupancy**: final position; center is node 0; diamonds are the near-side rosette sets P1 `{17,18,19,20}` and P2 `{5,6,7,8}` (8 slots × games).
-- **draft shares**: per bench (2 per game). Pick failures / resamples / repairs stay 0 until #126 fills them. Cap saturation uses `bench_ring_cap` when it is on.
+- **draft shares**: per bench (2 per game), from `SetupLog.draft` (`DraftDiagnostics`) when present, else `GameLog.draft` bench shares. Never both. Cap saturation is benches sitting on a live color or ring cap.
 - **ties**: games that are not a win and have equal capture scores.
-- **dropped support / neutral edges**: per action; 0 until #125 records them.
+- **positive ties (`tie_freq`) / neutral edges / dropped support**: read-only from the post-action board (MOVE origin for dropped support). Does not change scoring, legality, or hashes.
 - **search truncated / fallback**: completed search plies (unknown ≠ zugzwang). Wall-clock `search_ms` is **not** written to JSONL (`--jobs 1` vs `--jobs 4` must match). Exact CLI lives in `run_meta.txt` and the text summary `# argv` line.
 
 Stage 3 hooks (extinction, clean, two-phase, threat/zugzwang) print
@@ -168,8 +173,9 @@ cargo run --release --no-default-features -p apa-kan -- --ruleset clean-capture 
 cargo run --release --no-default-features -p apa-kan -- --ruleset clean-breakthrough --turn-mode single
 ```
 
-`--channel-mode`, `--bench-color-ring-cap`, `capture-simple`, `--turn-mode`,
-and the new objectives are **not** on this PR.
+`--channel-mode extremum`, `--bench-color-ring-cap`, and `capture-simple`
+are wired on this integration stack. `--turn-mode` and the new objectives
+are **not** (they belong to #128–#131).
 
 ## CI
 
