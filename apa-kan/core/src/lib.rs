@@ -31,9 +31,10 @@ pub mod clock;
 pub mod core_pass;
 pub mod deck;
 pub mod game;
+pub mod h2h;
 pub mod scenario;
 pub mod vocabulary;
 
 pub use board::{Board, NodeId};
 pub use clock::{Clock, ClockTick, TimeControl};
-pub use game::{Action, ActionOutcome, EndReason, Game, GameStatus, Player, RuleSet};
+pub use game::{Action, ActionOutcome, EndReason, FlipEvent, Game, GameStatus, Player, RuleSet};

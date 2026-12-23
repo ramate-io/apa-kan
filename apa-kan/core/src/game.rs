@@ -3765,6 +3765,15 @@ pub struct EmblemTrigger {
 	pub zs_bonuses: u8,
 }
 
+/// One surround-flip: the tile stays on `node` and changes owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlipEvent {
+	pub node: NodeId,
+	pub tile_id: u32,
+	pub from_owner: Player,
+	pub to_owner: Player,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionOutcome {
 	pub action: Action,
@@ -3773,6 +3782,9 @@ pub struct ActionOutcome {
 	pub draws: u8,
 	pub log_line: String,
 	pub emblem: EmblemTrigger,
+	/// Surround-flips applied after removals. Empty when the rule is off
+	/// or nothing flipped. Logged for H2H diagnostics (#127); not a capture.
+	pub flips: Vec<FlipEvent>,
 }
 
 #[derive(Clone, Debug)]
@@ -6816,10 +6828,13 @@ impl Game {
 				}
 			}
 		}
+		let mut flips = Vec::new();
 		if self.rules.surround_flip && !matches!(action, Action::Pass | Action::Recover) {
 			for node in self.surrounded_nodes() {
 				if let Some(t) = self.tiles[node as usize].as_mut() {
+					let from_owner = t.owner;
 					t.owner = t.owner.other();
+					flips.push(FlipEvent { node, tile_id: t.id, from_owner, to_owner: t.owner });
 				}
 				if let Some(t) = self.tiles[node as usize] {
 					if self.rules.no_immediate_return {
@@ -6870,7 +6885,7 @@ impl Game {
 			self.mark_end_timing();
 		}
 
-		Ok(ActionOutcome { action, player, removals, draws, log_line, emblem })
+		Ok(ActionOutcome { action, player, removals, draws, log_line, emblem, flips })
 	}
 
 	fn finish_turn(&mut self, who: Player) {
@@ -16446,9 +16461,13 @@ mod team_spawn_rules_tests {
 		game.set_bench(Player::One, vec![closer]);
 		game.set_budget_tokens(Player::One, vec![BudgetToken::Blank; 3]);
 		game.set_current(Player::One);
-		game.apply(Action::Add { bench_index: 0, node: 8 }).unwrap();
+		let outcome = game.apply(Action::Add { bench_index: 0, node: 8 }).unwrap();
 		assert_eq!(game.tile_at(6).unwrap().owner, Player::One, "enclosed tile flips");
 		assert_eq!(game.capture_score(Player::One), 0, "a flip scores nothing");
+		assert_eq!(outcome.flips.len(), 1);
+		assert_eq!(outcome.flips[0].node, 6);
+		assert_eq!(outcome.flips[0].from_owner, Player::Two);
+		assert_eq!(outcome.flips[0].to_owner, Player::One);
 	}
 
 	/// Spawn node `s` ringed by enemy orange triples (mismatch 1 each on a

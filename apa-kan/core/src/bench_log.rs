@@ -48,6 +48,10 @@ fn skip_zero_f64(v: &f64) -> bool {
 	*v == 0.0
 }
 
+fn skip_zero_u64(v: &u64) -> bool {
+	*v == 0
+}
+
 fn default_independent() -> String {
 	BeadScoring::Independent.name().to_string()
 }
@@ -564,6 +568,9 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub bench_ring_cap: u8,
+	/// Per-color ring cap on a bench (#126). 0 / omitted until that lands.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub bench_color_ring_cap: u8,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub mirror_palette: bool,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -727,6 +734,7 @@ impl RulesLog {
 				r.match_gain.name().into()
 			},
 			bench_ring_cap: r.bench_ring_cap,
+			bench_color_ring_cap: 0,
 			mirror_palette: r.mirror_palette,
 			surround_flip: r.surround_flip,
 			no_suicide_add: r.no_suicide_add,
@@ -1052,6 +1060,67 @@ pub struct ActionLog {
 	pub p1_graveyard: u8,
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub p2_graveyard: u8,
+	/// Surround-flips this action. Absent/empty on older logs and when none flipped.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub flips: Vec<FlipLog>,
+	/// Explicit graveyard/pile events (RECOVER, tiles entering a pile).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub graveyard_events: Vec<GraveyardEventLog>,
+	/// Minimax/MCTS nodes consumed this ply. Absent on older logs.
+	#[serde(default, skip_serializing_if = "skip_zero_u64")]
+	pub search_nodes: u64,
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub search_iters: u32,
+	/// Wall-clock ms of this search ply. Diagnostic only; not a replay input.
+	#[serde(default, skip_serializing_if = "skip_zero_u64")]
+	pub search_ms: u64,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub search_truncated: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub search_fallback: bool,
+	/// Two-phase phase label (`prep` / `move` / `skip-prep`). Absent on single-action logs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub phase: Option<String>,
+	/// Completed-player-turn id when it differs from [`Self::turn`] (two-phase).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub turn_id: Option<u32>,
+	/// Extinction: missing marks at turn entry. Absent on Stage 1.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub missing_marks: Option<String>,
+	/// Extinction restoration method (`add` / `flip` / `none` / …). Absent on Stage 1.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub restoration: Option<String>,
+	/// Clean-capture predicate on this action. Absent on Stage 1.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub clean: Option<bool>,
+	/// #125: friendly support that additive scoring would have used and
+	/// extremum dropped. 0 / omitted until that lands.
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub dropped_support: u8,
+	/// Edges whose zag/channel contribution was zero (neither match nor
+	/// mismatch). Filled by #125 when it can observe them; 0 until then.
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub neutral_edges: u8,
+}
+
+/// One surround-flip recorded after removals.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FlipLog {
+	pub node: u8,
+	pub tile_id: u32,
+	pub from_owner: u8,
+	pub to_owner: u8,
+}
+
+/// One graveyard / shared-pile event on an action.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GraveyardEventLog {
+	pub kind: String,
+	pub player: u8,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tile_id: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub dest: Option<String>,
 }
 
 /// One captured tile: original owner and where it went.
@@ -1069,6 +1138,34 @@ pub struct CaptureEventLog {
 	/// Fresh 2-ring ADD popped; a 1-bead neighbor was decisive.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub spawn_two_ring_single_bead: bool,
+}
+
+fn graveyard_events_for(
+	action: Action,
+	player: Player,
+	captures: &[CaptureEventLog],
+) -> Vec<GraveyardEventLog> {
+	let mut out = Vec::new();
+	if matches!(action, Action::Recover) {
+		out.push(GraveyardEventLog {
+			kind: "recover".into(),
+			player: player_num(player),
+			tile_id: None,
+			dest: Some("bench".into()),
+		});
+	}
+	for cap in captures {
+		if matches!(cap.dest.as_str(), "graveyard" | "opp_graveyard" | "shared_graveyard" | "owner")
+		{
+			out.push(GraveyardEventLog {
+				kind: "capture_in".into(),
+				player: cap.owner,
+				tile_id: None,
+				dest: Some(cap.dest.clone()),
+			});
+		}
+	}
+	out
 }
 
 impl ActionLog {
@@ -1105,6 +1202,7 @@ impl ActionLog {
 			})
 			.collect();
 		let capture_dest = captures.first().map(|c| c.dest.clone());
+		let graveyard_events = graveyard_events_for(action, player, &captures);
 		Self {
 			turn: game_after.turn_count(),
 			player: player_num(player),
@@ -1158,6 +1256,29 @@ impl ActionLog {
 			p2_score: game_after.capture_score(Player::Two),
 			p1_graveyard: game_after.graveyard(Player::One).len().min(255) as u8,
 			p2_graveyard: game_after.graveyard(Player::Two).len().min(255) as u8,
+			flips: outcome
+				.flips
+				.iter()
+				.map(|f| FlipLog {
+					node: f.node,
+					tile_id: f.tile_id,
+					from_owner: player_num(f.from_owner),
+					to_owner: player_num(f.to_owner),
+				})
+				.collect(),
+			graveyard_events,
+			search_nodes: 0,
+			search_iters: 0,
+			search_ms: 0,
+			search_truncated: false,
+			search_fallback: false,
+			phase: None,
+			turn_id: None,
+			missing_marks: None,
+			restoration: None,
+			clean: None,
+			dropped_support: 0,
+			neutral_edges: 0,
 		}
 	}
 
@@ -1183,6 +1304,15 @@ impl ActionLog {
 		self.root_q_spread_top10 = stats.root_q_spread_top10;
 		self.root_best_stability = stats.root_best_stability;
 		self.root_legal = stats.root_legal;
+		self.search_nodes = stats.nodes;
+		self.search_iters = stats.iterations;
+		self
+	}
+
+	pub fn with_search_meta(mut self, search_ms: u64, truncated: bool, fallback: bool) -> Self {
+		self.search_ms = search_ms;
+		self.search_truncated = truncated;
+		self.search_fallback = fallback;
 		self
 	}
 
@@ -1590,6 +1720,68 @@ pub struct GameLog {
 	pub p1_search: String,
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	pub p2_search: String,
+	/// Exact CLI argv. Left empty on `apa-kan-bench` JSONL so `--jobs`
+	/// cannot break jobs=1 vs jobs=4 identity; the runner writes argv to
+	/// `run_meta.txt` and the text summary `# argv` line instead.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub argv: Vec<String>,
+	/// Hex FNV-1a of P1's 27-tile collection (id-sorted). Absent on older logs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub p1_collection_fp: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub p2_collection_fp: Option<String>,
+	/// Pairing index in `--pairings` (0 = first, 1 = +10_000 seed block).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pairing_index: Option<u32>,
+	/// Draft diagnostics. Shares/colors are filled from the logged bench
+	/// even before #126; failure/resample counters stay 0 until that lands.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub draft: Option<DraftLog>,
+	/// Sum of search nodes over completed player actions.
+	#[serde(default, skip_serializing_if = "skip_zero_u64")]
+	pub search_nodes_sum: u64,
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub search_truncated: u32,
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub search_fallback: u32,
+	#[serde(default, skip_serializing_if = "skip_zero_f64")]
+	pub search_ms_avg: f64,
+	/// `single` or `two-phase`. Written as `single` on finish unless a
+	/// caller already set two-phase (#128).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub turn_mode: Option<String>,
+}
+
+/// Draft / bench composition counters for #126 and Stage 1 reporting.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DraftLog {
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub pick_failures: u32,
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub resamples: u32,
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub repairs: u32,
+	/// Benches sitting exactly on a live ring/color cap (0, 1, or 2).
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub cap_saturation: u32,
+	pub p1: BenchShareLog,
+	pub p2: BenchShareLog,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BenchShareLog {
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub singles: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub doubles: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub triples: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub colors: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub rings: u8,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub max_color_rings: u8,
 }
 
 impl GameLog {
@@ -1647,6 +1839,16 @@ impl GameLog {
 			root_legal_avg: 0.0,
 			p1_search: String::new(),
 			p2_search: String::new(),
+			argv: Vec::new(),
+			p1_collection_fp: None,
+			p2_collection_fp: None,
+			pairing_index: None,
+			draft: None,
+			search_nodes_sum: 0,
+			search_truncated: 0,
+			search_fallback: 0,
+			search_ms_avg: 0.0,
+			turn_mode: None,
 		}
 	}
 
@@ -1806,7 +2008,135 @@ impl GameLog {
 			self.root_best_stability_avg = stab / n;
 			self.root_legal_avg = legal / n;
 		}
+		self.search_nodes_sum = self.actions.iter().map(|a| a.search_nodes).sum();
+		self.search_truncated = self.actions.iter().filter(|a| a.search_truncated).count() as u32;
+		self.search_fallback = self.actions.iter().filter(|a| a.search_fallback).count() as u32;
+		let ms_n = self.actions.iter().filter(|a| a.search_ms > 0).count() as u32;
+		self.search_ms_avg = if ms_n == 0 {
+			0.0
+		} else {
+			self.actions.iter().map(|a| a.search_ms as f64).sum::<f64>() / f64::from(ms_n)
+		};
+		if self.turn_mode.is_none() {
+			self.turn_mode = Some("single".into());
+		}
+		if let Some(setup) = &self.setup {
+			self.p1_collection_fp = Some(collection_fingerprint(&setup.p1_deck));
+			self.p2_collection_fp = Some(collection_fingerprint(&setup.p2_deck));
+			self.draft = Some(draft_from_benches(
+				&self.opening.p1_bench,
+				&self.opening.p2_bench,
+				self.rules.bench_ring_cap,
+			));
+		} else {
+			self.p1_collection_fp = Some(collection_fingerprint(&self.opening.p1_bench));
+			self.p2_collection_fp = Some(collection_fingerprint(&self.opening.p2_bench));
+			self.draft = Some(draft_from_benches(
+				&self.opening.p1_bench,
+				&self.opening.p2_bench,
+				self.rules.bench_ring_cap,
+			));
+		}
 	}
+}
+
+/// Stable hex FNV-1a of a collection. Tiles are sorted by id so order in the
+/// bag does not change the fingerprint. Color-capped sampling (#126) zeros
+/// drift and therefore changes this value relative to the uncapped deal.
+pub fn collection_fingerprint(tiles: &[TileLog]) -> String {
+	let mut tiles: Vec<&TileLog> = tiles.iter().collect();
+	tiles.sort_by_key(|t| t.id);
+	let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+	for t in tiles {
+		h = fnv1a64(h, u64::from(t.id));
+		h = fnv1a64(h, u64::from(t.owner));
+		h = fnv1a64(h, u64::from(t.dots));
+		h = fnv1a64(h, u64::from(t.n_rings));
+		h = fnv1a64(h, u64::from(t.weight));
+		h = fnv1a64(h, fnv_str(&t.capture));
+		h = fnv1a64(h, fnv_str(&t.emblem));
+		for r in &t.rings {
+			h = fnv1a64(h, fnv_str(&r.c));
+			h = fnv1a64(h, u64::from(r.z));
+			h = fnv1a64(h, u64::from(r.b));
+			h = fnv1a64(h, u64::from(r.e));
+		}
+	}
+	format!("{h:016x}")
+}
+
+fn fnv1a64(mut h: u64, v: u64) -> u64 {
+	h ^= v;
+	h = h.wrapping_mul(0x100_0000_01b3);
+	h
+}
+
+fn fnv_str(s: &str) -> u64 {
+	let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+	for b in s.as_bytes() {
+		h = fnv1a64(h, u64::from(*b));
+	}
+	h
+}
+
+fn bench_share(tiles: &[TileLog]) -> BenchShareLog {
+	let mut singles = 0u8;
+	let mut doubles = 0u8;
+	let mut triples = 0u8;
+	let mut rings = 0u8;
+	let mut color_rings = [0u8; 8];
+	let mut colors = std::collections::BTreeSet::new();
+	for t in tiles {
+		match t.n_rings {
+			1 => singles = singles.saturating_add(1),
+			2 => doubles = doubles.saturating_add(1),
+			3 => triples = triples.saturating_add(1),
+			_ => {}
+		}
+		rings = rings.saturating_add(t.n_rings);
+		for r in &t.rings {
+			colors.insert(r.c.as_str());
+			let idx = color_index(&r.c);
+			if let Some(slot) = color_rings.get_mut(idx) {
+				*slot = slot.saturating_add(1);
+			}
+		}
+	}
+	BenchShareLog {
+		singles,
+		doubles,
+		triples,
+		colors: colors.len() as u8,
+		rings,
+		max_color_rings: color_rings.into_iter().max().unwrap_or(0),
+	}
+}
+
+fn color_index(tag: &str) -> usize {
+	match tag {
+		"g" => 0,
+		"b" => 1,
+		"o" => 2,
+		"p" => 3,
+		"t" => 4,
+		"m" => 5,
+		_ => 6,
+	}
+}
+
+fn draft_from_benches(p1: &[TileLog], p2: &[TileLog], ring_cap: u8) -> DraftLog {
+	let p1s = bench_share(p1);
+	let p2s = bench_share(p2);
+	let mut cap_saturation = 0u32;
+	if ring_cap > 0 {
+		if p1s.rings >= ring_cap {
+			cap_saturation += 1;
+		}
+		if p2s.rings >= ring_cap {
+			cap_saturation += 1;
+		}
+	}
+	DraftLog { pick_failures: 0, resamples: 0, repairs: 0, cap_saturation, p1: p1s, p2: p2s }
 }
 
 pub fn low_value_of(game: &Game) -> Option<LowValueResolution> {
@@ -1931,6 +2261,46 @@ pub fn assert_same_terminal(live: &Game, replayed: &Game) -> Result<(), String> 
 	Ok(())
 }
 
+/// Compare a replayed game to the log's recorded end status, turns, board,
+/// and benches. Used when the original live `Game` is gone.
+pub fn assert_same_terminal_status_and_board(log: &GameLog, replayed: &Game) -> Result<(), String> {
+	let want = log.end.to_status().map_err(|e| format!("end status: {e}"))?;
+	if replayed.status() != want {
+		return Err(format!("status {:?} vs logged {:?}", replayed.status(), want));
+	}
+	if replayed.turn_count() != log.turns {
+		return Err(format!("turns {} vs logged {}", replayed.turn_count(), log.turns));
+	}
+	if replayed.capture_score(Player::One) != log.end.p1_score
+		|| replayed.capture_score(Player::Two) != log.end.p2_score
+	{
+		return Err(format!(
+			"scores {}-{} vs logged {}-{}",
+			replayed.capture_score(Player::One),
+			replayed.capture_score(Player::Two),
+			log.end.p1_score,
+			log.end.p2_score
+		));
+	}
+	if let Some(fin) = &log.final_state {
+		let mut logged: Vec<(u8, u32)> =
+			fin.p1_board.iter().chain(fin.p2_board.iter()).map(|p| (p.node, p.id)).collect();
+		logged.sort_unstable();
+		let mut got: Vec<(u8, u32)> = replayed.tiles().map(|(n, t)| (n, t.id)).collect();
+		got.sort_unstable();
+		if logged != got {
+			return Err(format!("board {got:?} vs logged {logged:?}"));
+		}
+		if tiles_to_log(replayed.bench(Player::One)) != fin.p1_bench {
+			return Err("P1 bench mismatch vs final_state".into());
+		}
+		if tiles_to_log(replayed.bench(Player::Two)) != fin.p2_bench {
+			return Err("P2 bench mismatch vs final_state".into());
+		}
+	}
+	Ok(())
+}
+
 pub fn encode_jsonl(logs: &[GameLog]) -> Result<String, String> {
 	let mut out = String::new();
 	for log in logs {
@@ -1939,6 +2309,16 @@ pub fn encode_jsonl(logs: &[GameLog]) -> Result<String, String> {
 		out.push('\n');
 	}
 	Ok(out)
+}
+
+/// Gzip the JSONL. Default compression; byte-for-byte gzip is not a
+/// replay input — decode and compare `GameLog`s instead.
+pub fn encode_jsonl_gz(logs: &[GameLog]) -> Result<Vec<u8>, String> {
+	use std::io::Write;
+	let body = encode_jsonl(logs)?;
+	let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+	enc.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+	enc.finish().map_err(|e| e.to_string())
 }
 
 pub fn decode_jsonl(text: &str) -> Result<Vec<GameLog>, String> {
@@ -3094,13 +3474,14 @@ mod tests {
 			"move_support",
 			"match_gain",
 			"bench_ring_cap",
+			"bench_color_ring_cap",
 			"mirror_palette",
 			"surround_flip",
 			"no_suicide_add",
 			"strict_suicide_add",
 			"no_return_turns",
 		] {
-			assert!(!json.contains(k), "{k} omitted when off: {json}");
+			assert!(!json.contains(&format!("\"{k}\"")), "{k} omitted when off: {json}");
 		}
 		r.team_spawn = true;
 		r.move_support = crate::game::MoveSupport::Matched;
