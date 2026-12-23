@@ -9,8 +9,8 @@ use std::f64::consts::PI;
 use crate::board::{ArcEdge, Board, NodeId};
 use crate::game::{
 	selected_braid_with, Action, ActionOutcome, BraidScoring, BudgetToken, CaptureDest,
-	CaptureMark, ChannelKind, EdgeChannels, Emblem, Game, GameStatus, Objective, Player, RingType,
-	RuleSet, Tile, TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
+	CaptureMark, ChannelKind, ChannelMode, EdgeChannels, Emblem, Game, GameStatus, Objective,
+	Player, RingType, RuleSet, Tile, TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
 };
 
 /// Previous desktop tile radius was 22px at a fixed scale of 210 board-px.
@@ -852,6 +852,164 @@ impl ArcPaint {
 		}
 		self
 	}
+
+	/// Extremum HUD: one winning effect (or a quiet/neutral contact).
+	/// Equal winning types on one side count once (same kind order as
+	/// independent-max). Raw firing channels stay available via
+	/// [`arc_paint`] for inspection.
+	pub fn keep_extremum_lanes(self, ch: EdgeChannels) -> Self {
+		self.keep_extremum_lanes_directed(ch, ch)
+	}
+
+	/// Directed extremum paint. Symmetric contacts (`from_recv` and
+	/// `to_recv` resolve the same) use the undirected max. When endpoints
+	/// disagree (Two Zag Zs), keep the winning effect on the affected
+	/// endpoint only.
+	pub fn keep_extremum_lanes_directed(
+		mut self,
+		from_recv: EdgeChannels,
+		to_recv: EdgeChannels,
+	) -> Self {
+		let from_score = from_recv.extremum_score();
+		let to_score = to_recv.extremum_score();
+		if from_score == to_score {
+			let ch = EdgeChannels {
+				normal_match: from_recv.normal_match.max(to_recv.normal_match),
+				normal_mismatch: from_recv.normal_mismatch.max(to_recv.normal_mismatch),
+				zag_mismatch: from_recv.zag_mismatch.max(to_recv.zag_mismatch),
+				braid_match: from_recv.braid_match.max(to_recv.braid_match),
+				braid_mismatch: from_recv.braid_mismatch.max(to_recv.braid_mismatch),
+				bead_match: from_recv.bead_match.max(to_recv.bead_match),
+				bead_mismatch: from_recv.bead_mismatch.max(to_recv.bead_mismatch),
+			};
+			return self.keep_extremum_one_side(ch.extremum_score(), ch);
+		}
+		// Endpoints differ: apply each receiver's winner to that end, then
+		// drop any channel neither end won.
+		let from_kept = self.keep_extremum_one_side(from_score, from_recv);
+		let to_kept = self.keep_extremum_one_side(to_score, to_recv);
+		self.body = if from_score.0 > 0 || to_score.0 > 0 {
+			if from_kept.has_normal_lane() {
+				from_kept.body
+			} else {
+				to_kept.body
+			}
+		} else {
+			ArcBody::Hidden
+		};
+		let from_zag = from_score.1 > 0 && from_recv.max_mismatch_kind() == Some(ChannelKind::Zag);
+		let to_zag = to_score.1 > 0 && to_recv.max_mismatch_kind() == Some(ChannelKind::Zag);
+		if from_zag && !to_zag {
+			self.zags_to = Self::no_zags();
+		} else if to_zag && !from_zag {
+			self.zags_from = Self::no_zags();
+		} else if !from_zag && !to_zag {
+			self.zags_from = Self::no_zags();
+			self.zags_to = Self::no_zags();
+			self.zags_mid = Self::no_mid();
+		}
+		let keep_braid_match = (from_score.0 > 0
+			&& from_recv.max_match_kind() == Some(ChannelKind::Braid))
+			|| (to_score.0 > 0 && to_recv.max_match_kind() == Some(ChannelKind::Braid));
+		let keep_braid_fail = (from_score.1 > 0
+			&& from_recv.max_mismatch_kind() == Some(ChannelKind::Braid))
+			|| (to_score.1 > 0 && to_recv.max_mismatch_kind() == Some(ChannelKind::Braid));
+		self.braid = match self.braid {
+			Some(BraidLane::Weave { colors }) if keep_braid_match => {
+				Some(BraidLane::Weave { colors })
+			}
+			Some(BraidLane::Failed { from, to }) if keep_braid_fail => {
+				Some(BraidLane::Failed { from, to })
+			}
+			_ => None,
+		};
+		let keep_beads = matches!(from_recv.max_match_kind(), Some(ChannelKind::Bead))
+			&& from_score.0 > 0
+			|| matches!(to_recv.max_match_kind(), Some(ChannelKind::Bead)) && to_score.0 > 0
+			|| matches!(
+				from_recv.max_mismatch_kind(),
+				Some(ChannelKind::Bead | ChannelKind::Normal)
+			) && from_score.1 > 0
+			|| matches!(to_recv.max_mismatch_kind(), Some(ChannelKind::Bead | ChannelKind::Normal))
+				&& to_score.1 > 0;
+		if !keep_beads {
+			self.bead_match = None;
+			self.beads_from = Self::no_beads();
+			self.beads_to = Self::no_beads();
+			self.beads_mid = Self::no_bead_mid();
+		}
+		self
+	}
+
+	fn keep_extremum_one_side(mut self, resolved: (i32, i32), ch: EdgeChannels) -> Self {
+		let (m, x) = resolved;
+		if m == 0 && x == 0 {
+			self.body = ArcBody::Neutral;
+			self.zags_from = Self::no_zags();
+			self.zags_to = Self::no_zags();
+			self.zags_mid = Self::no_mid();
+			self.braid = None;
+			self.bead_match = None;
+			self.beads_from = Self::no_beads();
+			self.beads_to = Self::no_beads();
+			self.beads_mid = Self::no_bead_mid();
+			return self;
+		}
+		if m > x {
+			let match_k = ch.max_match_kind();
+			self.body = match self.body {
+				ArcBody::Solid { .. } | ArcBody::Stripes { .. }
+					if match_k == Some(ChannelKind::Normal) =>
+				{
+					self.body
+				}
+				_ => ArcBody::Hidden,
+			};
+			self.zags_from = Self::no_zags();
+			self.zags_to = Self::no_zags();
+			self.zags_mid = Self::no_mid();
+			self.braid = match self.braid {
+				Some(BraidLane::Weave { colors }) if match_k == Some(ChannelKind::Braid) => {
+					Some(BraidLane::Weave { colors })
+				}
+				_ => None,
+			};
+			let keep_beads =
+				match_k == Some(ChannelKind::Bead) || match_k == Some(ChannelKind::Normal);
+			if !keep_beads {
+				self.bead_match = None;
+				self.beads_from = Self::no_beads();
+				self.beads_to = Self::no_beads();
+				self.beads_mid = Self::no_bead_mid();
+			}
+			return self;
+		}
+		let mismatch_k = ch.max_mismatch_kind();
+		self.body = match self.body {
+			ArcBody::Hitch { .. } if mismatch_k == Some(ChannelKind::Normal) => self.body,
+			_ => ArcBody::Hidden,
+		};
+		if mismatch_k != Some(ChannelKind::Zag) {
+			self.zags_from = Self::no_zags();
+			self.zags_to = Self::no_zags();
+			self.zags_mid = Self::no_mid();
+		}
+		self.braid = match self.braid {
+			Some(BraidLane::Failed { from, to }) if mismatch_k == Some(ChannelKind::Braid) => {
+				Some(BraidLane::Failed { from, to })
+			}
+			_ => None,
+		};
+		let keep_beads =
+			mismatch_k == Some(ChannelKind::Bead) || mismatch_k == Some(ChannelKind::Normal);
+		if !keep_beads {
+			self.bead_match = None;
+			self.beads_from = Self::no_beads();
+			self.beads_to = Self::no_beads();
+			self.beads_mid = Self::no_bead_mid();
+		}
+		self
+	}
 }
 
 pub fn shared_normal_colors(a: Tile, b: Tile) -> [Option<TileColor>; 2] {
@@ -1260,8 +1418,10 @@ pub fn arc_paint_with(from: Option<Tile>, to: Option<Tile>, mode: ZagMismatchCou
 }
 
 /// Live HUD/renderer paint: independent-max keeps only the two winning
-/// channels; additive still draws every firing channel. Additive Independent
-/// keeps beads on their own lane.
+/// channels; extremum keeps a single winning effect (or a quiet contact);
+/// additive still draws every firing channel. Additive Independent
+/// keeps beads on their own lane. Raw `arc_paint` still has every firing
+/// channel for inspection.
 pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet) -> ArcPaint {
 	let fold = rules.folds_beads_into_normal();
 	let paint = match (from, to) {
@@ -1270,13 +1430,14 @@ pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet
 		(None, Some(t)) => one_ended_with(t, false, fold, rules.braid_scoring),
 		(Some(a), Some(b)) => two_ended_with(a, b, rules.zag_mismatch, fold, rules.braid_scoring),
 	};
-	if !rules.channel_mode.is_independent_max() {
-		return paint;
-	}
-	match (from, to) {
-		(Some(a), Some(b)) => {
+	match (from, to, rules.channel_mode) {
+		(Some(a), Some(b), ChannelMode::IndependentMax) => {
 			paint.keep_independent_max_lanes(EdgeChannels::undirected(a, b, rules))
 		}
+		(Some(a), Some(b), ChannelMode::Extremum) => paint.keep_extremum_lanes_directed(
+			EdgeChannels::between(a, b, rules),
+			EdgeChannels::between(b, a, rules),
+		),
 		_ => paint,
 	}
 }
@@ -3792,10 +3953,60 @@ pub fn demo_typed_pair(
 	b_parts: &[(TileColor, RingType)],
 	b_weight: u8,
 ) -> Game {
-	let mut game = Game::empty(RuleSet::default());
+	demo_typed_pair_with(RuleSet::default(), a_parts, a_weight, b_parts, b_weight)
+}
+
+pub fn demo_typed_pair_with(
+	rules: RuleSet,
+	a_parts: &[(TileColor, RingType)],
+	a_weight: u8,
+	b_parts: &[(TileColor, RingType)],
+	b_weight: u8,
+) -> Game {
+	let mut game = Game::empty(rules);
 	if let Some((a, b)) = empty_neighbor_pair(&game) {
 		let t = game.alloc_typed_rings(Player::One, a_parts, a_weight, 1);
 		let u = game.alloc_typed_rings(Player::Two, b_parts, b_weight, 1);
+		game.place_tile(a, t);
+		game.place_tile(b, u);
+	}
+	game
+}
+
+/// Capture-E + extremum board with a positive-tie contact and a winning
+/// extreme on the same rosette, for the OTB screenshot.
+pub fn demo_extremum_tie_and_extreme() -> Game {
+	let mut rules = RuleSet::capture_e();
+	rules.channel_mode = ChannelMode::Extremum;
+	let mut game = Game::empty(rules);
+	if let Some((a, b)) = empty_neighbor_pair(&game) {
+		let t = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Bead)],
+			1,
+			1,
+		);
+		let u = game.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		game.place_tile(a, t);
+		game.place_tile(b, u);
+	}
+	if let Some((a, b)) = empty_neighbor_pair(&game) {
+		let t = game.alloc_typed_rings(
+			Player::One,
+			&[
+				(TileColor::Orange, RingType::Bead),
+				(TileColor::Orange, RingType::Bead),
+				(TileColor::Orange, RingType::Bead),
+			],
+			1,
+			1,
+		);
+		let u = game.alloc_typed_rings(
+			Player::Two,
+			&[(TileColor::Blue, RingType::Braid), (TileColor::Teal, RingType::Braid)],
+			1,
+			1,
+		);
 		game.place_tile(a, t);
 		game.place_tile(b, u);
 	}
@@ -4199,6 +4410,65 @@ mod tests {
 		assert!(matches!(paint.braid, Some(BraidLane::Weave { .. })));
 		let offs = paint.lane_offsets(pitch);
 		assert_eq!(offs, [Some(pitch), Some(0.0), Some(-pitch), None]);
+	}
+
+	#[test]
+	fn extremum_hud_paints_a_neutral_tie_or_a_single_winner() {
+		let rules = RuleSet::extremum();
+		let mixed = Tile::with_typed_rings(
+			1,
+			Player::One,
+			&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Bead)],
+			1,
+			1,
+		);
+		let hit =
+			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Normal)], 1, 1);
+		let raw = arc_paint(Some(mixed), Some(hit));
+		assert!(raw.has_bead_lane(), "raw inspection still shows both bead effects");
+		let hud = arc_paint_for_rules(Some(mixed), Some(hit), &rules);
+		assert!(
+			!hud.has_bead_lane() && !hud.has_normal_lane() && !hud.has_zag_lane(),
+			"positive tie paints as a quiet contact: {hud:?}"
+		);
+		assert!(matches!(hud.body, ArcBody::Neutral | ArcBody::Hidden));
+
+		let beads = Tile::with_typed_rings(
+			3,
+			Player::One,
+			&[
+				(TileColor::Orange, RingType::Bead),
+				(TileColor::Orange, RingType::Bead),
+				(TileColor::Orange, RingType::Bead),
+			],
+			1,
+			1,
+		);
+		let fail = Tile::with_typed_rings(
+			4,
+			Player::Two,
+			&[(TileColor::Blue, RingType::Braid), (TileColor::Teal, RingType::Braid)],
+			1,
+			1,
+		);
+		let bomb = arc_paint_for_rules(Some(beads), Some(fail), &rules);
+		assert!(bomb.has_bead_lane(), "bead mismatch 3 is the winning extreme");
+		assert!(!bomb.has_braid_lane(), "failed-braid 1 loses");
+	}
+
+	#[test]
+	fn extremum_hud_shows_zs_on_the_affected_endpoint() {
+		let rules = RuleSet::extremum();
+		let zs =
+			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Zag)], 1, 1)
+				.with_emblem(Emblem::TwoZagZs);
+		let hit =
+			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Normal)], 1, 1);
+		let from_zs = EdgeChannels::between(zs, hit, &rules);
+		let from_hit = EdgeChannels::between(hit, zs, &rules);
+		assert!(from_zs.extremum_score().1 > from_hit.extremum_score().1);
+		let hud = arc_paint_for_rules(Some(zs), Some(hit), &rules);
+		assert!(hud.has_zag_lane(), "larger Zs mismatch is the painted effect");
 	}
 
 	#[test]

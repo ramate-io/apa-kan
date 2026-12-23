@@ -128,7 +128,7 @@ fn usage() -> &'static str {
 	   --cascade-winner-swap, --ratchet-cascade, --opening-double, --opening,\n\
 	   --starting-tokens, --starting-bench, --deck-size, --bag-size, --self-capture-budget,\n\
 	   --max-rings, --ring-count-weights, --color-drift, --zag-chance, --zags, --braid-chance, --braids, --bead-chance, --dot-chance, --zag-mismatch,\n\
-	   --single-braids, --capture-mode, --singles-swap,\n\
+	   --single-braids, --capture-mode, --singles-swap, --channel-mode,\n\
 	   --emblem-weights, --emblems, --blocker-blocks,\n\
 	   --path-constraint, --no-repeated-edge, --turn-limit,\n\
 	   --ruleset, --objective, --score-target, --unlimited-spawn, --graveyard, --mark-capture-routing, --no-immediate-return, --repetition-ends\n\

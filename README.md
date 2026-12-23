@@ -37,6 +37,8 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **Capture-score experiment** (`--ruleset capture-b`). One switch turns on the capture-score game: you score 1 per opponent piece captured, first to 5 wins, and control, cascade and ratchet wins are off. It also turns on unlimited spawn, the 1-1-1-1 opening, a graveyard with RECOVER, mark routing B, no-immediate-return and repetition-ends. Rules and results are in `apa-kan/game/benchmark_results/capture_score/RULES.md`. The building blocks stay available as separate flags for comparisons: `--objective capture-score`, `--score-target`, `--unlimited-spawn`, `--graveyard`, `--mark-capture-routing off|b`, `--no-immediate-return` and `--repetition-ends`.
 
+**Extremum channels** (`--ruleset capture-e --channel-mode extremum`). Opt-in. Each contact keeps only its strongest ring-type effect (or none on a tie). Live additive scoring is unchanged. Over-the-board reading and screenshots: [`rfc-001-001-009`](rfc/rfc-001-001-009-extremum-channels/README.md).
+
 ## Locked defaults
 
 Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
@@ -93,6 +95,7 @@ Usage: apa-kan [OPTIONS]
   --capture-mode <local-claim|cascade>
   --singles-swap <on|off|normal-only>
   --single-braids <on|off>
+  --channel-mode <additive|independent-max|extremum>
   -h, --help
 ```
 

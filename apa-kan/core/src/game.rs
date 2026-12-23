@@ -2251,6 +2251,13 @@ pub enum ChannelMode {
 	/// (`max(normal, bead)`) remains for JSONL. Generation is the same
 	/// clustering as IndependentMax.
 	Additive,
+	/// Opt-in experiment (`--channel-mode extremum`). Raw per-type
+	/// candidates, then **one** winning effect: if max match `M` beats max
+	/// mismatch `X`, emit `(M, 0)`; if `X` beats `M`, emit `(0, X)`; a tie
+	/// (including both zero) is `(0, 0)`. Never stacks types, subtracts the
+	/// loser, or keeps both signs. Uses raw channel strengths, including
+	/// normal and bead matches under Capture E's braid-only-exact setting.
+	Extremum,
 }
 
 impl ChannelMode {
@@ -2262,9 +2269,10 @@ impl ChannelMode {
 			"additive" | "legacy" | "sum" | "shared-sum" | "add" | "shared" | "off" => {
 				Ok(Self::Additive)
 			}
-			other => {
-				Err(format!("unknown channel-mode '{other}' (expected independent-max|additive)"))
-			}
+			"extremum" | "extreme" | "winner-take-all" | "winner" => Ok(Self::Extremum),
+			other => Err(format!(
+				"unknown channel-mode '{other}' (expected independent-max|additive|extremum)"
+			)),
 		}
 	}
 
@@ -2272,11 +2280,20 @@ impl ChannelMode {
 		match self {
 			Self::IndependentMax => "independent-max",
 			Self::Additive => "additive",
+			Self::Extremum => "extremum",
 		}
 	}
 
 	pub fn is_independent_max(self) -> bool {
 		matches!(self, Self::IndependentMax)
+	}
+
+	pub fn is_extremum(self) -> bool {
+		matches!(self, Self::Extremum)
+	}
+
+	pub fn is_additive(self) -> bool {
+		matches!(self, Self::Additive)
 	}
 }
 
@@ -2510,16 +2527,55 @@ impl EdgeChannels {
 		(self.match_weight_for(scoring), self.mismatch_weight_for(scoring))
 	}
 
-	/// Match total under [`ChannelMode`]: max of any channel, or additive
-	/// stacking with [`BeadScoring`]. [`BraidScoring::BraidOnlyMatch`] keeps
-	/// only [`Self::braid_match`] as the match total (other channels still
-	/// occupy: a normal match is not a hitch).
+	/// Strongest raw match candidate: `max(normal, bead, braid, 0)`.
+	/// Ignores braid-only-match occupancy filters; [`ChannelMode::Extremum`]
+	/// uses this as `M`.
+	pub fn match_candidates(self) -> i32 {
+		self.normal_match.max(self.bead_match).max(self.braid_match).max(0)
+	}
+
+	/// Strongest raw mismatch candidate:
+	/// `max(normal, bead, braid, zag, 0)`. [`ChannelMode::Extremum`] uses
+	/// this as `X`.
+	pub fn mismatch_candidates(self) -> i32 {
+		self.normal_mismatch
+			.max(self.bead_mismatch)
+			.max(self.braid_mismatch)
+			.max(self.zag_mismatch)
+			.max(0)
+	}
+
+	/// Winner-take-all resolution: `(M, 0)` if `M > X`, `(0, X)` if `X > M`,
+	/// else `(0, 0)` (including positive ties). Equal winners on one side
+	/// count once. Never stacks types or subtracts the loser.
+	pub fn extremum_score(self) -> (i32, i32) {
+		let m = self.match_candidates();
+		let x = self.mismatch_candidates();
+		if m > x {
+			(m, 0)
+		} else if x > m {
+			(0, x)
+		} else {
+			(0, 0)
+		}
+	}
+
+	/// Match total under [`ChannelMode`]: max of any channel, additive
+	/// stacking with [`BeadScoring`], or [`ChannelMode::Extremum`] winner
+	/// take-all. [`BraidScoring::BraidOnlyMatch`] keeps only
+	/// [`Self::braid_match`] as the match total for additive and
+	/// independent-max (other channels still occupy: a normal match is not
+	/// a hitch). Extremum uses **raw** channel strengths, including normal
+	/// and bead matches under Capture E's braid-only-exact setting.
 	pub fn match_weight_for_mode(
 		self,
 		mode: ChannelMode,
 		scoring: BeadScoring,
 		braid: BraidScoring,
 	) -> i32 {
+		if mode.is_extremum() {
+			return self.extremum_score().0;
+		}
 		if braid.only_braid_match() {
 			return self.braid_match;
 		}
@@ -2528,6 +2584,7 @@ impl EdgeChannels {
 				self.normal_match.max(self.bead_match).max(self.braid_match)
 			}
 			ChannelMode::Additive => self.match_weight_for(scoring),
+			ChannelMode::Extremum => self.extremum_score().0,
 		}
 	}
 
@@ -2544,6 +2601,7 @@ impl EdgeChannels {
 				.max(self.zag_mismatch)
 				.max(self.braid_mismatch),
 			ChannelMode::Additive => self.mismatch_weight_for(scoring),
+			ChannelMode::Extremum => self.extremum_score().1,
 		}
 	}
 
@@ -2577,7 +2635,14 @@ impl EdgeChannels {
 	/// every channel's match (normal + bead + braid, as the HUD shows them),
 	/// even under a braid-only [`BraidScoring`]; the mismatch side is the
 	/// live mismatch total.
+	///
+	/// **Not equivalent to [`Self::score_for_rules`].** Independent-max can
+	/// retain both signs; this path still sums every match. Under
+	/// [`ChannelMode::Extremum`] both paths share [`Self::extremum_score`].
 	pub fn gain_score(self, rules: &RuleSet) -> (i32, i32) {
+		if rules.channel_mode.is_extremum() {
+			return self.extremum_score();
+		}
 		(
 			self.match_weight_for(rules.bead_scoring),
 			self.mismatch_weight_for_mode(
@@ -2586,6 +2651,17 @@ impl EdgeChannels {
 				rules.braid_scoring,
 			),
 		)
+	}
+
+	/// Resolved `(match, mismatch)` that capture, CLAIM, legality, support,
+	/// search, HUD, and replay all share under [`ChannelMode::Extremum`].
+	/// Additive and independent-max keep their historical paths.
+	pub fn resolved_score(self, rules: &RuleSet) -> (i32, i32) {
+		if rules.channel_mode.is_extremum() {
+			self.extremum_score()
+		} else {
+			self.score_for_rules(rules)
+		}
 	}
 
 	pub fn effective_for_rules(self, rules: &RuleSet) -> i32 {
@@ -3135,8 +3211,9 @@ pub struct RuleSet {
 	/// max of the four components (associative with the fold).
 	pub bead_scoring: BeadScoring,
 	/// How channel totals combine. Live default [`ChannelMode::Additive`]
-	/// (beads separate). Independent-max remains for JSONL. Does not change
-	/// tile generation.
+	/// (beads separate). Independent-max remains for JSONL.
+	/// [`ChannelMode::Extremum`] is the opt-in winner-take-all experiment.
+	/// Does not change tile generation.
 	pub channel_mode: ChannelMode,
 	/// If true, each unique node pair contributes once to match/mismatch
 	/// scoring. The two generating-circle petals between the center and an
@@ -3671,8 +3748,18 @@ impl RuleSet {
 		rules
 	}
 
+	/// Winner-take-all aggregation (`--channel-mode extremum`) on the live
+	/// generation. Capture, CLAIM, support, search, HUD and replay all
+	/// share [`EdgeChannels::extremum_score`].
+	pub fn extremum() -> Self {
+		let mut rules = Self::default();
+		rules.channel_mode = ChannelMode::Extremum;
+		rules
+	}
+
 	/// HUD / IndependentMax paint folds beads onto the normal lane.
-	/// Additive Independent keeps a separate bead lane.
+	/// Additive Independent keeps a separate bead lane. Extremum keeps
+	/// beads on their own channel so the winning type is readable.
 	pub fn folds_beads_into_normal(self) -> bool {
 		self.channel_mode.is_independent_max() || self.bead_scoring == BeadScoring::SharedChannel
 	}
@@ -5370,9 +5457,10 @@ impl Game {
 	/// [`RuleSet::channel_mode`]: live default [`ChannelMode::Additive`]
 	/// sums every channel ([`BeadScoring::Independent`]).
 	/// [`ChannelMode::IndependentMax`] takes max match and max mismatch of
-	/// any one channel. Shared-channel bead scoring folds Additive
-	/// normal/bead with `max`. IndependentMax HUD still paints beads on the
-	/// normal lane.
+	/// any one channel (both signs may remain). [`ChannelMode::Extremum`]
+	/// keeps only the stronger side, or neither on a tie. Shared-channel
+	/// bead scoring folds Additive normal/bead with `max`. IndependentMax
+	/// HUD still paints beads on the normal lane.
 	///
 	/// - **Normal:** match 1 if some normal-ring color of either tile is in
 	///   the other tile's [`Tile::non_zag_colors_multiset`]; otherwise
@@ -5564,6 +5652,12 @@ impl Game {
 	/// Unique graph neighbors of `node` holding a tile that `tile` matches
 	/// (edge match weight > 0), restricted to `tile.owner` under
 	/// [`MoveSupport::Matched`].
+	///
+	/// Under [`ChannelMode::Extremum`] only a **strictly positive resolved
+	/// match** counts: a tied or losing match gives no support. Additive and
+	/// independent-max keep the historical `match_weight_for` path, which
+	/// can still count a match that sits next to a mismatch on the same
+	/// edge.
 	pub fn matched_support(&self, node: NodeId, tile: Tile) -> u8 {
 		let friendly = self.rules.move_support == MoveSupport::Matched;
 		let mut n = 0u8;
@@ -5574,11 +5668,21 @@ impl Game {
 			if friendly && other.owner != tile.owner {
 				continue;
 			}
-			if self.edge_channels(tile, other).match_weight_for(self.rules.bead_scoring) > 0 {
+			if self.support_match(tile, other) > 0 {
 				n = n.saturating_add(1);
 			}
 		}
 		n
+	}
+
+	/// Match contribution that counts for MOVE support on `tile` vs `other`.
+	fn support_match(&self, tile: Tile, other: Tile) -> i32 {
+		let ch = self.edge_channels(tile, other);
+		if self.rules.channel_mode.is_extremum() {
+			ch.extremum_score().0
+		} else {
+			ch.match_weight_for(self.rules.bead_scoring)
+		}
 	}
 
 	/// MMM: `1 + matched neighbors >= n_rings` (always true when off).
@@ -13212,6 +13316,374 @@ mod tests {
 		assert_eq!(max_game.edge_score(a_max, b_max), (0, 1), "independent-max of the two");
 	}
 
+	fn empty_extremum() -> Game {
+		Game::empty(RuleSet::extremum())
+	}
+
+	fn empty_capture_e_extremum() -> Game {
+		let mut rules = RuleSet::capture_e();
+		rules.channel_mode = ChannelMode::Extremum;
+		Game::empty(rules)
+	}
+
+	/// Direct candidates: fill match slots as normal/bead/braid and mismatch
+	/// slots as normal/bead/braid/zag, in that order.
+	fn extremum_channels(matches: &[i32], mismatches: &[i32]) -> EdgeChannels {
+		let mut ch = EdgeChannels::default();
+		let mut m = matches.iter().copied();
+		ch.normal_match = m.next().unwrap_or(0);
+		ch.bead_match = m.next().unwrap_or(0);
+		ch.braid_match = m.next().unwrap_or(0);
+		let mut x = mismatches.iter().copied();
+		ch.normal_mismatch = x.next().unwrap_or(0);
+		ch.bead_mismatch = x.next().unwrap_or(0);
+		ch.braid_mismatch = x.next().unwrap_or(0);
+		ch.zag_mismatch = x.next().unwrap_or(0);
+		ch
+	}
+
+	#[test]
+	fn extremum_table_resolves_the_six_issue_examples() {
+		let cases: &[(&[i32], &[i32], (i32, i32), &str)] = &[
+			(&[1, 1], &[1], (0, 0), "two match-1 vs mismatch-1 is a positive tie"),
+			(&[1, 1], &[2], (0, 2), "mismatch 2 beats two match-1 candidates"),
+			(&[2, 1], &[1, 1], (2, 0), "match 2 beats two mismatch-1 candidates"),
+			(&[3], &[1, 2], (3, 0), "match 3 beating mismatch 2 is 3 match"),
+			(&[], &[1, 1, 1], (0, 1), "three mismatch-1 candidates count once"),
+			(&[2], &[2], (0, 0), "equal 2 vs 2 is neutral"),
+		];
+		for &(matches, mismatches, want, why) in cases {
+			let ch = extremum_channels(matches, mismatches);
+			assert_eq!(ch.extremum_score(), want, "{why}");
+			assert_eq!(ch.match_candidates(), matches.iter().copied().max().unwrap_or(0).max(0));
+			assert_eq!(
+				ch.mismatch_candidates(),
+				mismatches.iter().copied().max().unwrap_or(0).max(0)
+			);
+		}
+	}
+
+	#[test]
+	fn extremum_mixed_bead_can_supply_a_candidate_on_each_side() {
+		let mut game = empty_extremum();
+		let mixed = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Bead)],
+			1,
+			1,
+		);
+		let hit = game.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		let ch = game.edge_channels(mixed, hit);
+		assert_eq!(ch.bead_match, 1, "orange bead matches");
+		assert_eq!(ch.bead_mismatch, 1, "green unmatched");
+		assert_eq!(ch.normal_match, 1, "orange presence still occupies the normal channel");
+		assert_eq!(
+			game.edge_score(mixed, hit),
+			(0, 0),
+			"M=1 (bead/normal) vs X=1 (unmatched bead) is a positive tie"
+		);
+		assert_eq!(ch.gain_score(&game.rules), (0, 0));
+		assert_eq!(ch.score_for_rules(&game.rules), (0, 0));
+		assert_eq!(ch.resolved_score(&game.rules), (0, 0));
+	}
+
+	#[test]
+	fn extremum_zag_sum_is_one_mismatch_candidate() {
+		let mut game = empty_extremum();
+		assert_eq!(game.rules.zag_mismatch, ZagMismatchCount::Sum);
+		let two = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Zag), (TileColor::Orange, RingType::Zag)],
+			1,
+			1,
+		);
+		let one = game.alloc_typed_rings(Player::Two, &[(TileColor::Orange, RingType::Zag)], 1, 1);
+		let ch = game.edge_channels(two, one);
+		assert_eq!(ch.zag_mismatch, 3, "SUM of 2+1 hitting strokes");
+		assert_eq!(game.edge_score(two, one), (0, 3));
+		assert_eq!(game.edge_score(one, two), (0, 3), "symmetric contact agrees");
+	}
+
+	#[test]
+	fn extremum_fulfilled_and_failed_braid() {
+		let mut game = empty_extremum();
+		let braid = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Braid), (TileColor::Green, RingType::Braid)],
+			1,
+			1,
+		);
+		let cover = game.alloc_rings(Player::Two, &[TileColor::Orange, TileColor::Green], 1, 1);
+		let ch = game.edge_channels(braid, cover);
+		assert_eq!(ch.braid_match, 2);
+		assert_eq!(ch.normal_match, 1, "leftover normals still occupy");
+		assert_eq!(
+			game.edge_score(braid, cover),
+			(2, 0),
+			"raw braid 2 wins; leftover normal match is not stacked"
+		);
+		let miss = game.alloc_rings(Player::Two, &[TileColor::Blue, TileColor::Teal], 1, 1);
+		assert_eq!(game.edge_score(braid, miss), (0, 1), "failed braid cost 1");
+	}
+
+	#[test]
+	fn extremum_uses_raw_normal_match_under_capture_e_braid_setting() {
+		let mut game = empty_capture_e_extremum();
+		assert_eq!(game.rules.braid_scoring, BraidScoring::BraidOnlyExact);
+		let a = game.alloc_rings(Player::One, &[TileColor::Orange], 1, 1);
+		let b = game.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		let ch = game.edge_channels(a, b);
+		assert_eq!(ch.normal_match, 1);
+		assert_eq!(ch.braid_match, 0);
+		assert_eq!(
+			game.edge_score(a, b),
+			(1, 0),
+			"Capture E braid-only-exact still feeds the raw normal match to extremum"
+		);
+		assert_eq!(ch.gain_score(&game.rules), (1, 0));
+		let additive_e = RuleSet::capture_e();
+		assert_eq!(additive_e.channel_mode, ChannelMode::Additive);
+		let mut add = Game::empty(additive_e);
+		let a2 = add.alloc_rings(Player::One, &[TileColor::Orange], 1, 1);
+		let b2 = add.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		assert_eq!(
+			add.edge_score(a2, b2),
+			(0, 0),
+			"additive Capture E still zeros non-braid match in HUD totals"
+		);
+		assert_eq!(
+			add.edge_channels(a2, b2).gain_score(&add.rules),
+			(1, 0),
+			"historical gain_score still counts every match under additive"
+		);
+	}
+
+	#[test]
+	fn extremum_two_zag_zs_is_receiver_specific() {
+		let mut game = empty_extremum();
+		let zs = game
+			.alloc_typed_rings(Player::One, &[(TileColor::Orange, RingType::Zag)], 1, 1)
+			.with_emblem(Emblem::TwoZagZs);
+		let hit = game.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		let to_zs = game.edge_channels(zs, hit);
+		let to_hit = game.edge_channels(hit, zs);
+		assert!(to_zs.zag_mismatch >= 2, "base zag plus Zs +1, got {}", to_zs.zag_mismatch);
+		assert_eq!(to_hit.zag_mismatch, to_zs.zag_mismatch - 1);
+		assert_eq!(to_zs.extremum_score(), (0, to_zs.zag_mismatch.max(to_zs.normal_mismatch)));
+		assert_eq!(to_hit.extremum_score(), (0, to_hit.zag_mismatch.max(to_hit.normal_mismatch)));
+		assert_ne!(
+			to_zs.extremum_score().1,
+			to_hit.extremum_score().1,
+			"endpoints differ; the Zs tile shows the larger mismatch"
+		);
+	}
+
+	#[test]
+	fn extremum_center_inner_arcs_score_twice_support_counts_once() {
+		let mut game = empty_capture_e_extremum();
+		let center = game.board().center();
+		let inner = game.board().inner_ring()[0];
+		assert_eq!(game.board().connecting_arc_indices(center, inner).count(), 2);
+		let a = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Braid), (TileColor::Green, RingType::Braid)],
+			2,
+			1,
+		);
+		let b = game.alloc_rings(Player::One, &[TileColor::Orange, TileColor::Green], 2, 1);
+		game.place_tile(center, a);
+		game.place_tile(inner, b);
+		assert_eq!(game.edge_score(a, b), (2, 0));
+		assert_eq!(
+			game.tile_score(center),
+			Some((2 + 2 + 2, 0)),
+			"each of the two petals contributes match 2"
+		);
+		assert_eq!(game.matched_support(center, a), 1, "unique neighbor, not two petals");
+		assert!(game.move_is_supported(center, a), "1 + 1 >= 2 rings");
+	}
+
+	#[test]
+	fn extremum_tied_or_losing_match_gives_no_support() {
+		let mut game = empty_capture_e_extremum();
+		let spawn = game.board().spawns()[0];
+		let nbs = game.board().neighbors(spawn).to_vec();
+		let double = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Normal), (TileColor::Blue, RingType::Bead)],
+			2,
+			1,
+		);
+		game.place_tile(spawn, double);
+		// Orange match 1 + unmatched blue bead 1 → M=1, X=1 → no support.
+		let friend = game.alloc_rings(Player::One, &[TileColor::Orange], 1, 1);
+		game.place_tile(nbs[0], friend);
+		let ch = game.edge_channels(double, friend);
+		assert_eq!(ch.normal_match, 1);
+		assert_eq!(ch.bead_mismatch, 1);
+		assert_eq!(ch.extremum_score(), (0, 0));
+		assert_eq!(game.matched_support(spawn, double), 0);
+		assert!(!game.move_is_supported(spawn, double), "tied match is dropped");
+		game.rules.channel_mode = ChannelMode::Additive;
+		assert!(
+			game.matched_support(spawn, double) >= 1,
+			"additive/historical support still counts the raw match"
+		);
+		game.rules.channel_mode = ChannelMode::Extremum;
+		// Replace the friend with a 2-braid cover so the resolved match is 2.
+		game.clear_tile(nbs[0]);
+		let cover = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Braid), (TileColor::Blue, RingType::Braid)],
+			1,
+			1,
+		);
+		game.place_tile(nbs[0], cover);
+		let ch = game.edge_channels(double, cover);
+		assert!(ch.extremum_score().0 > 0, "resolved match {ch:?}");
+		assert_eq!(game.matched_support(spawn, double), 1);
+		assert!(game.move_is_supported(spawn, double));
+	}
+
+	#[test]
+	fn extremum_strict_add_and_capture_preview_match_apply() {
+		let mut game = empty_capture_e_extremum();
+		let s = game.add_spawns(Player::One)[0];
+		let nbs = game.board().neighbors(s).to_vec();
+		for &n in &nbs {
+			let t = game.alloc_ring_kinds(Player::Two, &[(TileColor::Orange, false); 3], 3, 1);
+			game.place_tile(n, t);
+		}
+		let green = game.alloc_ring_kinds(Player::One, &[(TileColor::Green, false)], 1, 1);
+		game.set_bench(Player::One, vec![green]);
+		game.set_budget_tokens(Player::One, vec![crate::game::BudgetToken::Blank; 3]);
+		game.set_current(Player::One);
+		assert!(game.would_overwhelm_add(green, s));
+		assert!(game.add_is_banned_suicide(0, s), "strict ADD uses the same resolved result");
+		assert!(!game.legal_adds().contains(&Action::Add { bench_index: 0, node: s }));
+		assert!(game.apply(Action::Add { bench_index: 0, node: s }).is_err());
+
+		// Swap one ring neighbor for an orange single: suicide that also captures.
+		let n0 = nbs[0];
+		game.clear_tile(n0);
+		let prey = game.alloc_ring_kinds(Player::Two, &[(TileColor::Orange, false)], 1, 1);
+		game.place_tile(n0, prey);
+		assert!(!game.add_is_banned_suicide(0, s), "enemy capture makes the ADD legal");
+		let mut preview = game.clone();
+		preview.place_tile(s, green);
+		assert!(preview.is_overwhelmed(s), "preview: added green dies");
+		assert!(preview.is_overwhelmed(n0), "preview: orange single dies");
+		let out = game.apply(Action::Add { bench_index: 0, node: s }).unwrap();
+		assert!(
+			out.removals.iter().any(|r| r.node == n0),
+			"apply captures the previewed prey: {:?}",
+			out.removals
+		);
+		assert!(game.tile_at(n0).is_none());
+	}
+
+	#[test]
+	fn extremum_search_and_game_agree_on_legal_actions() {
+		use crate::ai::{legal_search_moves, SearchMove};
+
+		let mut game = empty_capture_e_extremum();
+		let spawn = game.board().spawns()[0];
+		let nbs = game.board().neighbors(spawn).to_vec();
+		let double = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Normal), (TileColor::Blue, RingType::Bead)],
+			2,
+			1,
+		);
+		game.place_tile(spawn, double);
+		let friend = game.alloc_rings(Player::One, &[TileColor::Orange], 1, 1);
+		game.place_tile(nbs[0], friend);
+		game.set_current(Player::One);
+		game.set_budget_tokens(Player::One, vec![crate::game::BudgetToken::Blank; 3]);
+		let legal = game.legal_actions();
+		assert!(
+			!legal.iter().any(|a| matches!(a, Action::Move { from, .. } if *from == spawn)),
+			"tied support drops the 2-ring MOVE"
+		);
+		let search = legal_search_moves(&game);
+		assert!(
+			!search
+				.iter()
+				.any(|m| matches!(m, SearchMove::Move { from, .. } if *from == spawn)),
+			"search must not invent a MOVE the game forbids"
+		);
+		for mv in &search {
+			if let Some(action) = mv.to_action(&game) {
+				assert!(
+					legal.contains(&action) || matches!(action, Action::Add { .. }),
+					"search move {mv:?} -> {action:?} missing from game legal"
+				);
+			}
+		}
+		for a in &legal {
+			if matches!(a, Action::Move { .. } | Action::Swap { .. } | Action::Claim { .. }) {
+				assert!(
+					search.contains(&SearchMove::from_action(&game, *a)),
+					"game legal {a:?} missing from search"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn extremum_capture_e_smoke_original_deck_first_to_five() {
+		let mut rules = RuleSet::capture_e();
+		rules.channel_mode = ChannelMode::Extremum;
+		assert_eq!(rules.score_target, 5);
+		assert_eq!(rules.deck_size as usize, BAG_SIZE);
+		assert_eq!(rules.objective, Objective::CaptureScore);
+		assert_eq!(rules.channel_mode, ChannelMode::Extremum);
+		let mut game = Game::new(rules, 300);
+		assert_eq!(game.rules().channel_mode, ChannelMode::Extremum);
+		assert_eq!(game.rules().score_target, 5);
+		assert_eq!(game.bench(Player::One).len() + game.bag_len(Player::One), BAG_SIZE);
+		assert_eq!(game.bench(Player::Two).len() + game.bag_len(Player::Two), BAG_SIZE);
+		let mut played = 0u32;
+		while played < 24 && !game.status().is_over() {
+			let action = game.legal_actions().into_iter().next().unwrap_or(Action::Pass);
+			game.apply(action).unwrap();
+			played += 1;
+		}
+		assert!(played > 0, "smoke must take at least one action");
+		assert_eq!(game.rules().channel_mode, ChannelMode::Extremum);
+		assert!(
+			game.capture_score(Player::One) < 5 || game.status().is_over(),
+			"first-to-five still the capture-score target"
+		);
+	}
+
+	#[test]
+	fn extremum_independent_max_disagree_when_both_signs_are_present() {
+		let mut ext = empty_extremum();
+		let mut maxg = empty_independent_max();
+		let mixed = [(TileColor::Orange, RingType::Normal), (TileColor::Blue, RingType::Bead)];
+		let a_e = ext.alloc_typed_rings(Player::One, &mixed, 1, 1);
+		let b_e = ext.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		let a_m = maxg.alloc_typed_rings(Player::One, &mixed, 1, 1);
+		let b_m = maxg.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		assert_eq!(maxg.edge_score(a_m, b_m), (1, 1), "independent-max keeps both signs");
+		assert_eq!(ext.edge_score(a_e, b_e), (0, 0), "extremum ties to neutral");
+		// gain_score stacks every match; independent-max HUD takes the max.
+		let braid_plus = [
+			(TileColor::Orange, RingType::Braid),
+			(TileColor::Green, RingType::Braid),
+			(TileColor::Orange, RingType::Normal),
+		];
+		let p = maxg.alloc_typed_rings(Player::One, &braid_plus, 1, 1);
+		let q = maxg.alloc_rings(Player::Two, &[TileColor::Orange, TileColor::Green], 1, 1);
+		assert_eq!(maxg.edge_score(p, q), (2, 0));
+		assert_eq!(
+			maxg.edge_channels(p, q).gain_score(&maxg.rules),
+			(3, 0),
+			"audit: gain_score still stacks leftover normal match under independent-max"
+		);
+	}
+
 	#[test]
 	fn bead_off_deal_has_no_bead_rings() {
 		let mut off = RuleSet::default();
@@ -13230,7 +13702,7 @@ mod tests {
 		let mut next_id = 1u32;
 		let n = 8_000u32;
 		let mut singles = 0u32;
-		for mode in [ChannelMode::Additive, ChannelMode::IndependentMax] {
+		for mode in [ChannelMode::Additive, ChannelMode::IndependentMax, ChannelMode::Extremum] {
 			for _ in 0..n {
 				let t = sample_tile_with(
 					Player::One,
@@ -13257,8 +13729,10 @@ mod tests {
 	fn channel_mode_does_not_change_tile_generation() {
 		let mut a_id = 1u32;
 		let mut b_id = 1u32;
+		let mut c_id = 1u32;
 		let mut a_rng = StdRng::seed_from_u64(19);
 		let mut b_rng = StdRng::seed_from_u64(19);
+		let mut c_rng = StdRng::seed_from_u64(19);
 		for _ in 0..200 {
 			let a = sample_tile_with(
 				Player::One,
@@ -13286,9 +13760,24 @@ mod tests {
 				&mut b_id,
 				&mut b_rng,
 			);
+			let c = sample_tile_with(
+				Player::One,
+				3,
+				ZAG_NUMER_DEFAULT,
+				BRAID_NUMER_DEFAULT,
+				BEAD_NUMER_DEFAULT,
+				DOT_PERCENT_DEFAULT,
+				EmblemWeights::default(),
+				ChannelMode::Extremum,
+				RingCountWeights::default(),
+				&mut c_id,
+				&mut c_rng,
+			);
 			assert_eq!(a.collection_kind(), b.collection_kind());
 			assert_eq!(a.n_rings, b.n_rings);
 			assert_eq!(a.ring_type, b.ring_type);
+			assert_eq!(a.collection_kind(), c.collection_kind());
+			assert_eq!(a.ring_type, c.ring_type);
 		}
 	}
 

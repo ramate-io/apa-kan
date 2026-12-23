@@ -1412,6 +1412,56 @@ mod tests {
 	}
 
 	#[test]
+	fn write_extremum_otb_renders() {
+		use crate::visual::{demo_extremum_tie_and_extreme, demo_typed_pair_with};
+
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
+		std::fs::create_dir_all(&dir).unwrap();
+		let art_dir = std::path::Path::new("/opt/cursor/artifacts");
+		let _ = std::fs::create_dir_all(art_dir);
+		let mut rules = RuleSet::capture_e();
+		rules.channel_mode = crate::game::ChannelMode::Extremum;
+		let save = |game: &Game, name: &str, caption: &str| {
+			let path = dir.join(name);
+			write_png_sized(game, &path, caption, 1280, 800).unwrap();
+			if art_dir.is_dir() {
+				let _ = std::fs::copy(&path, art_dir.join(name));
+			}
+		};
+		save(
+			&demo_typed_pair_with(
+				rules,
+				&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Bead)],
+				1,
+				&[(TileColor::Orange, RingType::Normal)],
+				1,
+			),
+			"extremum_positive_tie.png",
+			"extremum: mixed beads vs orange is a positive tie (quiet contact)",
+		);
+		save(
+			&demo_typed_pair_with(
+				rules,
+				&[
+					(TileColor::Orange, RingType::Bead),
+					(TileColor::Orange, RingType::Bead),
+					(TileColor::Orange, RingType::Bead),
+				],
+				1,
+				&[(TileColor::Blue, RingType::Braid), (TileColor::Teal, RingType::Braid)],
+				1,
+			),
+			"extremum_winning_extreme.png",
+			"extremum: unmatched beads 3 beat failed-braid 1 → mismatch 3",
+		);
+		save(
+			&demo_extremum_tie_and_extreme(),
+			"extremum_tie_and_extreme.png",
+			"extremum OTB: left pair is a positive tie; right pair is mismatch 3",
+		);
+	}
+
+	#[test]
 	fn write_character_tile_previews() {
 		use crate::characters::CharacterLibrary;
 		use std::path::PathBuf;

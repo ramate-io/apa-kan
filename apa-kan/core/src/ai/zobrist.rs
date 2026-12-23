@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use crate::game::{Game, Player, KIND_COUNT};
+use crate::game::{ChannelMode, Game, Player, KIND_COUNT};
 
 const MAX_NODES: usize = 32;
 /// Captures-to-bench can grow past the 11-tile draft, so copy keys go higher.
@@ -322,6 +322,13 @@ pub fn hash(game: &Game) -> u64 {
 		let key = id ^ (u32::from(node) << 20) ^ (age << 27) ^ 0x1F83_D9AB;
 		h ^= mix_id(key).rotate_left(29);
 	}
+	// Channel mode changes MOVE support, overwhelm, and eval. Additive (the
+	// live default) adds nothing so existing hashes stay put.
+	match game.rules().channel_mode {
+		ChannelMode::Additive => {}
+		ChannelMode::IndependentMax => h ^= mix_id(0xC8A4_4E10),
+		ChannelMode::Extremum => h ^= mix_id(0xC8A4_4E11),
+	}
 	h
 }
 
@@ -568,5 +575,25 @@ mod tests {
 		b.set_capture_score_for_test(Player::One, 2);
 		assert_ne!(hash(&a), hash(&b), "TT key must include capture-score");
 		assert_eq!(occupancy_hash(&a), occupancy_hash(&b));
+	}
+
+	#[test]
+	fn hash_distinguishes_channel_mode_and_keeps_additive_stable() {
+		use crate::game::Game;
+
+		let additive = Game::empty(RuleSet::default());
+		assert_eq!(additive.rules().channel_mode, ChannelMode::Additive);
+		let also_additive = Game::empty(RuleSet::additive());
+		assert_eq!(
+			hash(&additive),
+			hash(&also_additive),
+			"additive (live default) must not salt the hash"
+		);
+		let max = Game::empty(RuleSet::independent_max());
+		let ext = Game::empty(RuleSet::extremum());
+		assert_ne!(hash(&additive), hash(&max));
+		assert_ne!(hash(&additive), hash(&ext));
+		assert_ne!(hash(&max), hash(&ext), "independent-max and extremum must not collide");
+		assert_eq!(occupancy_hash(&additive), occupancy_hash(&ext));
 	}
 }

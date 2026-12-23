@@ -10,9 +10,9 @@ use crate::ai::{Actor, SearchConfig};
 use crate::clock::TimeControl;
 use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, DECK_SIZE_MAX};
 use crate::game::{
-	color_drift_diagonal, BlockerBlocks, CaptureMode, EmblemWeights, EndgameRule, HopWeightCmp,
-	Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet, SamePieceTwice,
-	SwapMode, ZagMismatchCount, BAG_SIZE,
+	color_drift_diagonal, BlockerBlocks, CaptureMode, ChannelMode, EmblemWeights, EndgameRule,
+	HopWeightCmp, Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet,
+	SamePieceTwice, SwapMode, ZagMismatchCount, BAG_SIZE,
 };
 use crate::scenario::Scenario;
 
@@ -351,13 +351,15 @@ where
 		| "--extra-turn-action"
 		| "--braid-scoring"
 		| "--bead-scoring"
-		| "--channel-mode"
 		| "--independent-channels"
 		| "--score-unique-neighbors"
 		| "--link-once"
 		| "--braid-fail-mismatch" => {
 			let _ = it.next();
 			return Err(removed_rule_flag(arg));
+		}
+		"--channel-mode" => {
+			rules.channel_mode = ChannelMode::parse(&require_value(arg, it.next())?)?;
 		}
 		"--no-same-piece-twice" => {
 			rules.no_same_piece_twice = SamePieceTwice::parse(&require_value(arg, it.next())?)?;
@@ -716,6 +718,8 @@ pub fn usage() -> &'static str {
 	   --emblems <on|off>                         Alias for default weights or 1,0,0,0,0 (skip RNG)\n\
 	   --blocker-blocks <traversal|pass|hop|off>  What Blocker stops as a MOVE intermediate (default: traversal)\n\
 	   --zag-mismatch <sum|max>                   Zag edge count (default: sum)\n\
+	   --channel-mode <additive|independent-max|extremum>\n\
+	                                              How channels combine (default: additive). extremum keeps one winning effect per contact (or none on a tie); independent-max is JSONL/research\n\
 	   --path-constraint <no-node-revisit|no-edge-revisit|both>\n\
 	                                              MOVE path uniqueness (default: no-edge-revisit)\n\
 	   --no-repeated-edge <on|off>                Alias for path-constraint edge/node\n\
@@ -1108,6 +1112,15 @@ mod tests {
 		let tweak =
 			GameConfig::parse(["--ruleset", "capture-d", "--mark-capture-routing", "e"]).unwrap();
 		assert_eq!(tweak.rules, crate::game::RuleSet::capture_e(), "later flag overrides routing");
+		let ext =
+			GameConfig::parse(["--ruleset", "capture-e", "--channel-mode", "extremum"]).unwrap();
+		assert_eq!(ext.rules.channel_mode, crate::game::ChannelMode::Extremum);
+		assert_eq!(ext.rules.mark_capture_routing, crate::game::MarkCaptureRouting::E);
+		assert_eq!(ext.rules.score_target, crate::game::CAPTURE_B_SCORE_TARGET);
+		assert_eq!(ext.rules.objective, crate::game::Objective::CaptureScore);
+		let mut expect = crate::game::RuleSet::capture_e();
+		expect.channel_mode = crate::game::ChannelMode::Extremum;
+		assert_eq!(ext.rules, expect, "extremum is the only capture-e field that changes");
 	}
 
 	#[test]
@@ -1230,10 +1243,17 @@ mod tests {
 		assert_eq!(def.rules.channel_mode, crate::game::ChannelMode::Additive);
 		let err = GameConfig::parse(["--bead-scoring", "shared"]).unwrap_err();
 		assert!(err.contains("removed"), "{err}");
-		let err = GameConfig::parse(["--channel-mode", "independent-max"]).unwrap_err();
-		assert!(err.contains("removed"), "{err}");
 		let err = GameConfig::parse(["--independent-channels", "on"]).unwrap_err();
 		assert!(err.contains("removed"), "{err}");
+		let max = GameConfig::parse(["--channel-mode", "independent-max"]).unwrap();
+		assert_eq!(max.rules.channel_mode, crate::game::ChannelMode::IndependentMax);
+		let ext = GameConfig::parse(["--channel-mode", "extremum"]).unwrap();
+		assert_eq!(ext.rules.channel_mode, crate::game::ChannelMode::Extremum);
+		let add = GameConfig::parse(["--channel-mode", "additive"]).unwrap();
+		assert_eq!(add.rules.channel_mode, crate::game::ChannelMode::Additive);
+		assert!(GameConfig::parse(["--channel-mode", "stacked"])
+			.unwrap_err()
+			.contains("channel-mode"));
 		let decks = GameConfig::parse(["--p1-deck", "braid", "--p2-deck", "bead"]).unwrap();
 		assert_eq!(decks.setup.p1_deck, crate::deck::DeckArchetype::BraidHeavy);
 		assert_eq!(decks.setup.p2_deck, crate::deck::DeckArchetype::BeadHeavy);

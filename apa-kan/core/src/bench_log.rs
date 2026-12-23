@@ -2232,6 +2232,35 @@ mod tests {
 	}
 
 	#[test]
+	fn replay_scripted_capture_e_extremum_round_trips() {
+		let mut rules = RuleSet::capture_e();
+		rules.channel_mode = ChannelMode::Extremum;
+		rules.turn_limit = 24;
+		let mut live = Game::new(rules, 300);
+		assert_eq!(live.rules().score_target, 5);
+		assert_eq!(live.rules().channel_mode, ChannelMode::Extremum);
+		let mut log =
+			GameLog::begin(3, "scripted vs scripted", "scripted", "scripted", 0, "default", &live);
+		for _ in 0..16 {
+			if live.status().is_over() {
+				break;
+			}
+			let action = live.legal_actions().into_iter().next().unwrap_or(Action::Pass);
+			let piece = piece_for_action(&live, action);
+			let outcome = live.apply(action).unwrap();
+			log.push_action(action, piece, &outcome, &live);
+		}
+		log.finish(&live, low_value_of(&live));
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(json.contains("extremum"), "{json}");
+		let parsed: GameLog = serde_json::from_str(&json).unwrap();
+		let replayed = replay(&parsed).unwrap();
+		assert_same_terminal(&live, &replayed).unwrap();
+		assert_eq!(parsed.rules.to_rules().unwrap().channel_mode, ChannelMode::Extremum);
+		assert_eq!(parsed.rules.to_rules().unwrap(), rules);
+	}
+
+	#[test]
 	fn low_value_end_fields_roundtrip() {
 		let res = LowValueResolution::Win { winner: Player::Two, pair: 1, by_piece_count: true };
 		let end = EndLog::from_status(
@@ -2333,6 +2362,19 @@ mod tests {
 		let parsed: RulesLog = serde_json::from_str(&json).unwrap();
 		assert_eq!(parsed.channel_mode, "additive");
 		assert_eq!(parsed.to_rules().unwrap().channel_mode, ChannelMode::Additive);
+	}
+
+	#[test]
+	fn extremum_channel_mode_round_trips_in_jsonl() {
+		let mut r = RuleSet::capture_e();
+		r.channel_mode = ChannelMode::Extremum;
+		let log = RulesLog::from_rules(r);
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(json.contains("\"channel_mode\":\"extremum\""), "{json}");
+		let parsed: RulesLog = serde_json::from_str(&json).unwrap();
+		assert_eq!(parsed.channel_mode, "extremum");
+		assert_eq!(parsed.to_rules().unwrap().channel_mode, ChannelMode::Extremum);
+		assert_eq!(parsed.to_rules().unwrap(), r);
 	}
 
 	#[test]

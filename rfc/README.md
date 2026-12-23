@@ -31,6 +31,7 @@ Each RFC directory should contain:
 - [rfc-001-001-001-rosette-redesign](./rfc-001-001-001-rosette-redesign/README.md) — 8-petal rosette board, color overwhelm, bench/bag, exact-`d` MOVE, stall-prevention RuleSet options
 - [rfc-001-001-002-independent-channels](./rfc-001-001-002-independent-channels/README.md) — independent additive normal / zag / braid / bead edge channels; `--channel-mode additive` restores this stacking
 - [rfc-001-001-008-independent-max-channels](./rfc-001-001-008-independent-max-channels/README.md) — experimental default: max match / max mismatch of any one channel; beads are light 5:3:1; braids remain the only heavy group
+- [rfc-001-001-009-extremum-channels](./rfc-001-001-009-extremum-channels/README.md) — opt-in `--channel-mode extremum`: one winning effect per contact (or a dead contact on a tie)
 - [rfc-001-001-003-deck-building](./rfc-001-001-003-deck-building/README.md) — 27-tile collections, 7+4 public bench, reserves never usable, 6-ring-per-type cap (zag, braid, bead; braids count by slots)
 - [rfc-001-001-004-beads](./rfc-001-001-004-beads/README.md) — fourth ring type: beads as a bomb against non-matching colors; unmatched bead rings +1 each, single match −1 per edge
 - [rfc-001-001-005-capture-modifiers](./rfc-001-001-005-capture-modifiers/README.md) — every tile is a dot or a triangle: captures from that tile go to the mover's bench or to spawn tokens
