@@ -3446,7 +3446,7 @@ pub fn format_header(bot1: &str, bot2: &str, turn: &str) -> String {
 }
 
 pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
-	format!(
+	let types = format!(
 		"zag {}/{} braid {}/{} bead {}/{}",
 		crate::deck::zag_ring_count(tiles),
 		crate::deck::RING_TYPE_CAP,
@@ -3454,7 +3454,13 @@ pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
 		crate::deck::RING_TYPE_CAP,
 		crate::deck::bead_ring_count(tiles),
 		crate::deck::RING_TYPE_CAP
-	)
+	);
+	let extra = crate::deck::format_active_caps(tiles);
+	if extra.is_empty() {
+		types
+	} else {
+		format!("{types} {extra}")
+	}
 }
 
 pub fn format_turn_line(game: &Game, actor_name: &str) -> String {

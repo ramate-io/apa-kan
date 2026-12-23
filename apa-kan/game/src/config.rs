@@ -464,6 +464,18 @@ where
 				.parse()
 				.map_err(|e| format!("invalid --bench-ring-cap: {e}"))?;
 		}
+		"--bench-color-ring-cap" => {
+			rules.bench_color_ring_cap = require_value(arg, it.next())?
+				.parse()
+				.map_err(|e| format!("invalid --bench-color-ring-cap: {e}"))?;
+		}
+		"--bench-cost-cap" => {
+			let _ = it.next();
+			return Err(
+				"--bench-cost-cap was not ported: capture-simple has no cost cap (issue #126)"
+					.into(),
+			);
+		}
 		"--mirror-palette" => {
 			let v = require_value(arg, it.next())?;
 			rules.mirror_palette = match v.as_str() {
@@ -679,7 +691,7 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. Later flags override (default: control)\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -692,6 +704,7 @@ pub fn usage() -> &'static str {
 	   --move-support <off|matched|matched-any>   MOVE needs 1 + matched neighbors >= rings (default: off)\n\
 	   --match-gain <flat|minus-rings>            Matches defend only beyond ring count under minus-rings (default: flat)\n\
 	   --bench-ring-cap <n>                       Max total rings on the picked 11-tile bench, 0 = off (default: 0)\n\
+	   --bench-color-ring-cap <n>                 Max rings of any one color on the picked 11-tile bench, 0 = unlimited (default: 0). Emblems consume no color slots. Draft only.\n\
 	   --mirror-palette <off|permute>             P2's mirrored collection gets permuted colors (default: off)\n\
 	   --surround-flip <on|off>                   A tile with every neighbor enemy-held flips owner (default: off)\n\
 	   --no-suicide-add <on|off>                  ADD that only loses the added tile is illegal (default: off)\n\
@@ -1121,6 +1134,41 @@ mod tests {
 		let mut expect = crate::game::RuleSet::capture_e();
 		expect.channel_mode = crate::game::ChannelMode::Extremum;
 		assert_eq!(ext.rules, expect, "extremum is the only capture-e field that changes");
+	}
+
+	#[test]
+	fn ruleset_capture_simple_and_color_cap_parse() {
+		let s = GameConfig::parse(["--ruleset", "capture-simple"]).unwrap();
+		assert_eq!(s.rules, crate::game::RuleSet::capture_simple());
+		assert_eq!(s.rules.channel_mode, crate::game::ChannelMode::Extremum);
+		assert_eq!(s.rules.bench_color_ring_cap, crate::game::CAPTURE_SIMPLE_COLOR_RING_CAP);
+		assert_eq!(s.rules.bench_ring_cap, crate::game::CAPTURE_C_BENCH_RING_CAP);
+		assert_eq!(s.rules.mark_capture_routing, crate::game::MarkCaptureRouting::E);
+		let e = GameConfig::parse(["--ruleset", "capture-e"]).unwrap();
+		assert_eq!(e.rules, crate::game::RuleSet::capture_e());
+		assert_eq!(e.rules.channel_mode, crate::game::ChannelMode::Additive);
+		assert_eq!(e.rules.bench_color_ring_cap, 0);
+		let deck = GameConfig::parse([
+			"--ruleset",
+			"capture-e",
+			"--bench-color-ring-cap",
+			"5",
+			"--bench-ring-cap",
+			"17",
+		])
+		.unwrap();
+		assert_eq!(deck.rules.bench_color_ring_cap, 5);
+		assert_eq!(deck.rules.bench_ring_cap, 17);
+		assert_eq!(deck.rules.channel_mode, crate::game::ChannelMode::Additive);
+		let zero =
+			GameConfig::parse(["--ruleset", "capture-simple", "--bench-color-ring-cap", "0"])
+				.unwrap();
+		assert_eq!(zero.rules.bench_color_ring_cap, 0);
+		assert_eq!(zero.rules.channel_mode, crate::game::ChannelMode::Extremum);
+		let back =
+			GameConfig::parse(["--ruleset", "capture-simple", "--ruleset", "capture-e"]).unwrap();
+		assert_eq!(back.rules, crate::game::RuleSet::capture_e(), "later preset resets simple");
+		assert!(GameConfig::parse(["--bench-cost-cap", "22"]).unwrap_err().contains("cost cap"));
 	}
 
 	#[test]

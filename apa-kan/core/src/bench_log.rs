@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::clock::{ClockTick, TimeControl};
-use crate::deck::{DeckArchetype, PickStrategy};
+use crate::deck::{DeckArchetype, DraftDiagnostics, PickStrategy};
 use crate::game::{
 	color_drift_diagonal, color_drift_diagonal_value, color_drift_zero, Action, ActionOutcome,
 	BeadScoring, BlockerBlocks, BraidFailMismatch, BraidScoring, BudgetToken, CaptureMark,
@@ -564,6 +564,9 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub bench_ring_cap: u8,
+	/// 0 (off / unlimited per color) is omitted. Absent: 0.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub bench_color_ring_cap: u8,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub mirror_palette: bool,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -727,6 +730,7 @@ impl RulesLog {
 				r.match_gain.name().into()
 			},
 			bench_ring_cap: r.bench_ring_cap,
+			bench_color_ring_cap: r.bench_color_ring_cap,
 			mirror_palette: r.mirror_palette,
 			surround_flip: r.surround_flip,
 			no_suicide_add: r.no_suicide_add,
@@ -839,6 +843,7 @@ impl RulesLog {
 				crate::game::MatchGain::parse(&self.match_gain)?
 			},
 			bench_ring_cap: self.bench_ring_cap,
+			bench_color_ring_cap: self.bench_color_ring_cap,
 			mirror_palette: self.mirror_palette,
 			surround_flip: self.surround_flip,
 			no_suicide_add: self.no_suicide_add,
@@ -885,6 +890,9 @@ pub struct SetupLog {
 	pub p1_arch: String,
 	#[serde(default = "default_mixed", skip_serializing_if = "skip_mixed")]
 	pub p2_arch: String,
+	/// Draft counters and per-bench cap stats. Absent on older logs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub draft: Option<DraftDiagnostics>,
 }
 
 impl SetupLog {
@@ -901,6 +909,7 @@ impl SetupLog {
 			p2_extend: tiles_to_log(&rec.extend[1]),
 			p1_arch: rec.p1_deck.name().into(),
 			p2_arch: rec.p2_deck.name().into(),
+			draft: (rec.diagnostics != DraftDiagnostics::default()).then_some(rec.diagnostics),
 		}
 	}
 
@@ -918,6 +927,7 @@ impl SetupLog {
 			deck_noise: self.deck_noise,
 			p1_deck: DeckArchetype::parse(&self.p1_arch).unwrap_or(DeckArchetype::Mixed),
 			p2_deck: DeckArchetype::parse(&self.p2_arch).unwrap_or(DeckArchetype::Mixed),
+			diagnostics: self.draft.unwrap_or_default(),
 		})
 	}
 }
@@ -2378,6 +2388,23 @@ mod tests {
 	}
 
 	#[test]
+	fn bench_color_ring_cap_round_trips_and_missing_defaults_to_zero() {
+		let e = RuleSet::capture_e();
+		let json = serde_json::to_string(&RulesLog::from_rules(e)).unwrap();
+		assert!(!json.contains("bench_color_ring_cap"), "{json}");
+		assert_eq!(RulesLog::from_rules(e).to_rules().unwrap().bench_color_ring_cap, 0);
+		let missing: RulesLog = serde_json::from_str(&json).unwrap();
+		assert_eq!(missing.to_rules().unwrap().bench_color_ring_cap, 0);
+		let s = RuleSet::capture_simple();
+		let slog = RulesLog::from_rules(s);
+		let sjson = serde_json::to_string(&slog).unwrap();
+		assert!(sjson.contains("\"bench_color_ring_cap\":5"), "{sjson}");
+		assert!(sjson.contains("\"channel_mode\":\"extremum\""), "{sjson}");
+		assert_eq!(slog.to_rules().unwrap(), s);
+		assert_eq!(slog.to_rules().unwrap().bench_color_ring_cap, 5);
+	}
+
+	#[test]
 	fn missing_objective_replays_as_control() {
 		let log = RulesLog::from_rules(RuleSet::default());
 		let json = serde_json::to_string(&log).unwrap();
@@ -3136,6 +3163,7 @@ mod tests {
 			"move_support",
 			"match_gain",
 			"bench_ring_cap",
+			"bench_color_ring_cap",
 			"mirror_palette",
 			"surround_flip",
 			"no_suicide_add",

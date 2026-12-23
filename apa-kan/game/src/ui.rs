@@ -23,7 +23,8 @@ use crate::bench_log::{self, GameLog};
 use crate::board::NodeId;
 use crate::config::GameConfig;
 use crate::deck::{
-	self, pick_from_pool, pick_plan, respects_type_cap, would_respect_cap, SetupConfig, SetupRecord,
+	self, has_legal_prefixed, pick_from_pool, pick_plan, respects_type_cap, with_bench_caps,
+	would_respect_cap, SetupConfig, SetupRecord,
 };
 use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile};
 use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
@@ -445,10 +446,30 @@ impl SetupSession {
 	fn can_confirm(&self) -> bool {
 		match self.stage {
 			SetupStage::Reveal | SetupStage::Done => true,
-			SetupStage::Opening(p) | SetupStage::Extend(p) => {
-				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
+			SetupStage::Opening(p) => {
+				self.selected.len() == self.need() && self.opening_is_legal_and_completable(p)
 			}
+			SetupStage::Extend(p) => with_bench_caps(&self.rules, || {
+				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
+			}),
 		}
+	}
+
+	fn opening_is_legal_and_completable(&self, p: Player) -> bool {
+		with_bench_caps(&self.rules, || {
+			let prefix = self.candidate_tiles(p);
+			if !respects_type_cap(&prefix) {
+				return false;
+			}
+			let selected_ids: Vec<u32> = prefix.iter().map(|t| t.id).collect();
+			let rest: Vec<_> = self.decks[p.index()]
+				.iter()
+				.copied()
+				.filter(|t| !selected_ids.contains(&t.id))
+				.collect();
+			let need_ext = pick_plan(self.decks[p.index()].len()).1;
+			has_legal_prefixed(&prefix, &rest, need_ext)
+		})
 	}
 
 	fn toggle(&mut self, index: usize) -> Result<(), String> {
@@ -472,11 +493,11 @@ impl SetupSession {
 				cur.push(*t);
 			}
 		}
-		if !would_respect_cap(&cur, tile) {
+		if !with_bench_caps(&self.rules, || would_respect_cap(&cur, tile)) {
 			cur.push(tile);
 			return Err(format!(
-				"illegal: exceeds the 6-ring-per-type cap ({})",
-				visual::format_setup_cap(&cur)
+				"illegal: exceeds a draft cap ({})",
+				with_bench_caps(&self.rules, || visual::format_setup_cap(&cur))
 			));
 		}
 		self.selected.push(index);
@@ -555,7 +576,8 @@ impl SetupSession {
 		};
 		if !self.can_confirm() {
 			return Err(
-				"pick a legal set under the 6-ring-per-type cap (braids count by slots)".into()
+				"pick a legal set under the draft caps (total rings, per-color rings, and 6 per zag/braid/bead); a 7 that cannot extend to 11 is rejected"
+					.into(),
 			);
 		}
 		match self.stage {
@@ -597,6 +619,7 @@ impl SetupSession {
 			deck_noise: self.cfg.deck_noise,
 			p1_deck: self.cfg.p1_deck,
 			p2_deck: self.cfg.p2_deck,
+			diagnostics: crate::deck::DraftDiagnostics::default(),
 		}
 	}
 
@@ -606,7 +629,7 @@ impl SetupSession {
 				"{}: pick {} tiles for your bench ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				with_bench_caps(&self.rules, || visual::format_setup_cap(&self.candidate_tiles(p)))
 			),
 			SetupStage::Reveal => {
 				"Both 7-tile benches are public. Click confirm to pick 4 from reserves.".into()
@@ -616,7 +639,7 @@ impl SetupSession {
 				"{}: pick {} from reserves ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				with_bench_caps(&self.rules, || visual::format_setup_cap(&self.candidate_tiles(p)))
 			),
 		}
 	}

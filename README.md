@@ -39,6 +39,8 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **Extremum channels** (`--ruleset capture-e --channel-mode extremum`). Opt-in. Each contact keeps only its strongest ring-type effect (or none on a tie). Live additive scoring is unchanged. Over-the-board reading and screenshots: [`rfc-001-001-009`](rfc/rfc-001-001-009-extremum-channels/README.md).
 
+**Capture-simple** (`--ruleset capture-simple`). Capture E plus extremum plus combined draft caps: at most 17 rings, 5 of any one color, and 6 each of zag, braid, and bead on the 11-tile bench. Emblems take no color slots. RECOVER may exceed a draft cap. Live `capture-e` is unchanged. Over-the-board reading: [`rfc-001-001-010`](rfc/rfc-001-001-010-capture-simple/README.md).
+
 ## Locked defaults
 
 Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
@@ -87,8 +89,9 @@ Usage: apa-kan [OPTIONS]
   --ratchet-cascade <on|off>                 Cascade drops count as ratchets (default: on)
   --opening-double <on|off> / --opening <2-2-1-1|1-1-1-1>
   --objective <control|capture-score>        Win condition (default: control)
-  --ruleset <control|capture-b>              One-switch preset; later flags override (default: control)
+  --ruleset <control|capture-b|capture-e|capture-simple>
   --score-target <n> / --unlimited-spawn / --graveyard / --mark-capture-routing <off|b>
+  --bench-color-ring-cap <n>                 0 = unlimited per color (default: 0)
   --no-immediate-return / --repetition-ends
   --cascade-turn-gain <on|off>               Extra-turn on cascade drop when the ratchet is off (default: on)
   --endgame-rule <control-cascade|low-value>

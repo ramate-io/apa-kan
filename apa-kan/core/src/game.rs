@@ -3320,6 +3320,12 @@ pub struct RuleSet {
 	/// Max total rings on the picked 11-tile bench (0 = off).
 	/// `--bench-ring-cap`.
 	pub bench_ring_cap: u8,
+	/// Max rings of any one color on the picked 11-tile bench (0 = off).
+	/// `--bench-color-ring-cap`. Counted by ring slots across every type;
+	/// duplicate rings on the same tile count individually. Emblems consume
+	/// no color slots. Draft only: [`Action::Recover`] may exceed it.
+	/// Missing JSONL replays as 0 (unlimited per color).
+	pub bench_color_ring_cap: u8,
 	/// P2's mirrored collection gets [`permute_palette`] colors.
 	/// `--mirror-palette permute`.
 	pub mirror_palette: bool,
@@ -3495,6 +3501,11 @@ pub enum RulesetPreset {
 	CaptureF1,
 	/// [`Self::CaptureD`] with [`MarkCaptureRouting::F2`].
 	CaptureF2,
+	/// Capture E plus [`ChannelMode::Extremum`] and the combined draft
+	/// restrictions (`bench_ring_cap` 17, `bench_color_ring_cap` 5, six
+	/// zag/braid/bead rings). `--ruleset capture-simple`. Does not change
+	/// live defaults or the [`Self::CaptureE`] comparator.
+	CaptureSimple,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3508,6 +3519,9 @@ pub const CAPTURE_C_BENCH_RING_CAP: u8 = 17;
 /// [`RulesetPreset::CaptureD`]'s no-return window, in plies.
 pub const CAPTURE_D_NO_RETURN_TURNS: u8 = 2;
 
+/// [`RulesetPreset::CaptureSimple`]'s per-color ring cap on the 11-tile draft.
+pub const CAPTURE_SIMPLE_COLOR_RING_CAP: u8 = 5;
+
 impl RulesetPreset {
 	pub fn parse(s: &str) -> Result<Self, String> {
 		match s.to_ascii_lowercase().as_str() {
@@ -3518,8 +3532,9 @@ impl RulesetPreset {
 			"capture-e" | "capture_e" | "capture" | "capture-score" => Ok(Self::CaptureE),
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
+			"capture-simple" | "capture_simple" | "simple" => Ok(Self::CaptureSimple),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple)"
 			)),
 		}
 	}
@@ -3533,6 +3548,7 @@ impl RulesetPreset {
 			Self::CaptureE => "capture-e",
 			Self::CaptureF1 => "capture-f1",
 			Self::CaptureF2 => "capture-f2",
+			Self::CaptureSimple => "capture-simple",
 		}
 	}
 
@@ -3545,13 +3561,25 @@ impl RulesetPreset {
 	pub fn has_capture_c_bundle(self) -> bool {
 		matches!(
 			self,
-			Self::CaptureC | Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2
+			Self::CaptureC
+				| Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::CaptureSimple
 		)
 	}
 
 	/// Capture-d bundle (strict suicide ADD + 2-ply no-return) on top of C.
 	pub fn has_capture_d_bundle(self) -> bool {
-		matches!(self, Self::CaptureD | Self::CaptureE | Self::CaptureF1 | Self::CaptureF2)
+		matches!(
+			self,
+			Self::CaptureD
+				| Self::CaptureE
+				| Self::CaptureF1
+				| Self::CaptureF2
+				| Self::CaptureSimple
+		)
 	}
 
 	pub fn mark_capture_routing(self) -> MarkCaptureRouting {
@@ -3559,7 +3587,7 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE => MarkCaptureRouting::E,
+			Self::CaptureE | Self::CaptureSimple => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3600,6 +3628,13 @@ impl RuleSet {
 		self.strict_suicide_add = dd;
 		self.no_return_turns = if dd { CAPTURE_D_NO_RETURN_TURNS } else { 0 };
 		self.mirror_palette = false;
+		// Capture-simple owns extremum + the per-color draft cap. Other
+		// presets reset both so `--ruleset capture-simple --ruleset capture-e`
+		// is the legacy additive comparator again. Later flags still override.
+		let simple = matches!(preset, RulesetPreset::CaptureSimple);
+		self.channel_mode = if simple { ChannelMode::Extremum } else { d.channel_mode };
+		self.bench_color_ring_cap =
+			if simple { CAPTURE_SIMPLE_COLOR_RING_CAP } else { d.bench_color_ring_cap };
 	}
 
 	/// [`RuleSet::default`] with [`RulesetPreset::CaptureC`] applied.
@@ -3636,6 +3671,14 @@ impl RuleSet {
 	pub fn capture_f2() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureF2);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::CaptureSimple`] applied:
+	/// Capture E routing plus extremum channels and the combined draft caps.
+	pub fn capture_simple() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CaptureSimple);
 		r
 	}
 
@@ -3715,6 +3758,7 @@ impl Default for RuleSet {
 			move_support: MoveSupport::Off,
 			match_gain: MatchGain::Flat,
 			bench_ring_cap: 0,
+			bench_color_ring_cap: 0,
 			mirror_palette: false,
 			surround_flip: false,
 			no_suicide_add: false,
@@ -4135,6 +4179,7 @@ impl Game {
 				deck_noise: setup.deck_noise,
 				p1_deck: setup.p1_deck,
 				p2_deck: setup.p2_deck,
+				diagnostics: crate::deck::DraftDiagnostics::default(),
 			}
 		};
 		let mut game = Self {
@@ -17059,6 +17104,73 @@ mod team_spawn_rules_tests {
 			let rings: u32 = game.bench(p).iter().map(|t| u32::from(t.n_rings)).sum();
 			assert!(rings <= 17, "{p:?} bench has {rings} rings");
 		}
+	}
+
+	#[test]
+	fn capture_simple_is_capture_e_plus_extremum_and_color_cap() {
+		let s = RuleSet::capture_simple();
+		assert_eq!(RulesetPreset::parse("capture-simple"), Ok(RulesetPreset::CaptureSimple));
+		assert_eq!(RulesetPreset::parse("simple"), Ok(RulesetPreset::CaptureSimple));
+		let mut e = RuleSet::capture_e();
+		e.channel_mode = ChannelMode::Extremum;
+		e.bench_color_ring_cap = CAPTURE_SIMPLE_COLOR_RING_CAP;
+		assert_eq!(s, e, "capture-simple = capture-e + extremum + color cap 5");
+		assert_eq!(s.bench_ring_cap, CAPTURE_C_BENCH_RING_CAP);
+		assert_eq!(s.mark_capture_routing, MarkCaptureRouting::E);
+		assert_eq!(s.score_target, CAPTURE_B_SCORE_TARGET);
+		assert_eq!(s.team_opening_adds, 3);
+		assert!(s.unlimited_spawn && s.graveyard && s.team_spawn && s.strict_suicide_add);
+		let legacy = RuleSet::capture_e();
+		assert_eq!(legacy.channel_mode, ChannelMode::Additive);
+		assert_eq!(legacy.bench_color_ring_cap, 0);
+		let mut back = s;
+		back.apply_preset(RulesetPreset::CaptureE);
+		assert_eq!(back, RuleSet::capture_e(), "capture-e stays the additive comparator");
+	}
+
+	#[test]
+	fn capture_simple_deal_and_human_bot_setup_agree_on_caps() {
+		let rules = RuleSet::capture_simple();
+		let game = Game::new(rules, 300);
+		assert_eq!(game.rules().channel_mode, ChannelMode::Extremum);
+		assert_eq!(game.rules().bench_color_ring_cap, 5);
+		let rec = game.setup_record().unwrap();
+		let _g = crate::deck::BenchCapGuard::install(game.rules());
+		for p in [Player::One, Player::Two] {
+			let bench = game.bench(p);
+			assert_eq!(bench, rec.bench(p).as_slice());
+			assert!(crate::deck::respects_type_cap(bench));
+			assert!(crate::deck::max_color_rings(bench) <= 5);
+			assert!(crate::deck::ring_sum(bench) <= 17);
+		}
+	}
+
+	#[test]
+	fn recover_can_exceed_draft_color_and_ring_caps() {
+		let mut game = Game::empty(RuleSet::capture_simple());
+		game.adds_made = [3, 3];
+		let far = game.board().spawns()[4];
+		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+		game.place_tile(far, opp);
+		let mut greens = Vec::new();
+		for _ in 0..5 {
+			greens.push(game.alloc_tile(Player::One, TileColor::Green, 1, 1));
+		}
+		let extra = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
+		game.set_bench(Player::One, greens);
+		game.graveyards[0].push(extra);
+		game.set_current(Player::One);
+		let before = crate::deck::ring_sum(game.bench(Player::One));
+		let before_color = crate::deck::max_color_rings(game.bench(Player::One));
+		assert_eq!(before, 5);
+		assert_eq!(before_color, 5);
+		assert!(!game.team_opening_forces_add());
+		assert_eq!(game.legal_recovers(), vec![Action::Recover]);
+		game.apply(Action::Recover).unwrap();
+		assert_eq!(game.bench(Player::One).len(), 6);
+		assert!(crate::deck::ring_sum(game.bench(Player::One)) > 5);
+		assert!(crate::deck::max_color_rings(game.bench(Player::One)) > 5);
+		assert_eq!(game.status(), GameStatus::InProgress);
 	}
 
 	#[test]
