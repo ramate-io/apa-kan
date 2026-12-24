@@ -7,7 +7,7 @@ use apa_kan_account::crypto::VerifyingKeyBytes;
 use apa_kan_account::id::AccountId;
 use rand::RngCore;
 
-const SESSION_TTL_SECS: i64 = 24 * 3600;
+pub(crate) const SESSION_TTL_SECS: i64 = 24 * 3600;
 
 #[derive(Clone, Debug)]
 pub struct Session {

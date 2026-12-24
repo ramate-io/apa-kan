@@ -33,7 +33,7 @@ apa-kan-store = { workspace = true, features = ["sqlite", "postgres", "memory"] 
 apa-kan-tx = { workspace = true }
 apa-kan-view = { workspace = true }
 async-trait.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
 hex.workspace = true
 rand.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -50,6 +50,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", features = ["sink"] }
 apa-kan-ledger = { workspace = true, features = ["sqlite"] }
 apa-kan-account = { workspace = true }
 apa-kan-view = { workspace = true }

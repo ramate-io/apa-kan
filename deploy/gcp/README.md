@@ -52,6 +52,10 @@ python verify.py
 
 In an interruption, inspect traffic and the last release record before retrying. A force-cancel, runner loss or infrastructure outage can interrupt restoration. Restore each affected service to its recorded serving revision with `gcloud run services update-traffic SERVICE --project=PROJECT --region=us-central1 --to-revisions=REVISION=100`, then verify. Keep previous images available. A service rollback never requires restoring OpenTofu state. Existing builds are recorded under `builds/` and complete staging passes under `verified/`. The Git manifests in `releases/` seed the initial infrastructure only. Use `release.py` only to prepare a first installation.
 
+## Hosted play from v0.2.0
+
+The v0.2.0 API accepts both historic games and signed bench drafts. The first rollout checks the upgraded server with the old client and records that combination before switching web and admin. Once upgraded, keep a draft-aware reader even when rolling back the web client. A pre-draft API cannot read the new transactions. Direct previews stay opt-in.
+
 ## Large changes
 
 1. Add a uniquely named SQL file under `apa-kan/server/migrations` and append an entry to the appropriate list in [migrations.rs](../../apa-kan/server/src/migrations.rs). Never edit a recorded SQL body, including the original platform and ledger baselines. Keep each step transactional. The runner uses a session advisory lock, a five-second lock timeout, a two-minute SQL timeout and one transaction per schema step. The job has one task, no automatic retries and a 30-minute timeout.
