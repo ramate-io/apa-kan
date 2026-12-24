@@ -14260,7 +14260,7 @@ mod tests {
 	}
 
 	#[test]
-	fn extra_convert_jsonl_roundtrip_keeps_owner_flip() {
+	fn legacy_convert_flips_ownership_but_is_not_a_v3_action() {
 		let mut game = Game::empty(fight_gain_rules());
 		let center = game.board().center();
 		put(&mut game, center, Player::Two, TileColor::Orange, 3, 1);
@@ -14273,10 +14273,10 @@ mod tests {
 		let outcome = game.apply(action).unwrap();
 		let rec = crate::bench_log::ActionLog::record(action, piece, &outcome, &game);
 		assert_eq!(rec.kind, "CONVERT");
-		assert_eq!(rec.to_action().unwrap(), action);
+		assert!(rec.to_action().is_err());
 		replay.set_current(Player::One);
 		replay.set_ratchet_reward(RatchetTier::Later);
-		replay.apply(rec.to_action().unwrap()).unwrap();
+		replay.apply(action).unwrap();
 		assert_eq!(replay.tile_at(center).map(|t| t.id), Some(stolen_id));
 		assert_eq!(replay.tile_at(center).map(|t| t.owner), Some(Player::One));
 	}
