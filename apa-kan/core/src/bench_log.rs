@@ -2325,11 +2325,30 @@ mod pattern_replay {
 						GameLog::begin(1, "fixture", "random", "random", 0, "default", &game);
 					while !game.status().is_over() {
 						let legal = game.legal_actions();
-						let action = game
-							.pattern_legal_finishes()
-							.first()
-							.map(|(a, _)| *a)
-							.unwrap_or_else(|| legal[rng.gen_range(0..legal.len())]);
+						// Prefer developing a formation over wandering inside home.
+						let player = game.current_player();
+						let action = legal
+							.into_iter()
+							.max_by_key(|&a| {
+								let mut next = game.clone();
+								next.apply(a).unwrap();
+								let occupied = next.pattern_occupancy(player);
+								let progress = next
+									.pattern_set()
+									.unwrap()
+									.masks(player)
+									.iter()
+									.map(|m| m.owned_count(occupied))
+									.max()
+									.unwrap();
+								(
+									next.pattern_hold().is_some(),
+									progress,
+									occupied.count_ones(),
+									rng.gen_range(0..1000000),
+								)
+							})
+							.unwrap();
 						let mut child = game.clone();
 						child.apply_search(action).unwrap();
 						let piece = bench_log::piece_for_action(&game, action);

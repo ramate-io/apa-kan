@@ -1152,8 +1152,8 @@ pub fn generate_both_collections(
 			apply_deck_noise(&p1, Player::Two, setup.deck_noise, &sample, next_id, &mut rng);
 		if rules.mirror_palette {
 			for t in p2.iter_mut() {
-				let n = t.n_rings.clamp(1, MAX_COLOR_RINGS) as usize;
-				for c in t.rings.iter_mut().take(n) {
+				// Keep unused slots equal to the first color, as in Tile::with_typed_rings.
+				for c in &mut t.rings {
 					*c = crate::game::permute_palette(*c);
 				}
 			}
