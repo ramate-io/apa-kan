@@ -35,7 +35,8 @@ async fn main() {
 			if me().send().await.is_ok_and(|response| response.status() == 401) {
 				let profile = http.get(format!("{root}/v1/accounts/{id}")).send().await.unwrap();
 				assert_eq!(profile.status(), 200);
-				let (after, _, _, privileged) = api.sign_in(&seed, None).await.expect("sign in again");
+				let (after, _, _, privileged) =
+					api.sign_in(&seed, None).await.expect("sign in again");
 				assert_eq!(after, id);
 				assert!(!privileged);
 				println!(
