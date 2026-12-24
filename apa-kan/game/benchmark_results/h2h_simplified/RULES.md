@@ -57,6 +57,8 @@ come from `SetupLog.draft` (`DraftDiagnostics`), not a second copy on
 | `capture-simple` | Stage 1 simple (score to 5) | `single` (reuse Stage 1 if equivalent) and `two-phase` |
 | `extinction` | restore both marks by the end of the reply (#129) | both |
 | `clean-capture` | first clean opposing removal (#130) | both |
+
+**Clean Capture OTB:** Win on the first action that captures at least one opposing tile and none of your own.
 | `clean-breakthrough` | clean capture of a defender in its home diamond (#131); reuses #130's predicate | both |
 
 No extraction, compulsory exit, forced ADD after opening, alternative tie

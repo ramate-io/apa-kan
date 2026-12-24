@@ -9,9 +9,8 @@ use std::f64::consts::PI;
 use crate::board::{ArcEdge, Board, NodeId};
 use crate::game::{
 	selected_braid_with, Action, ActionOutcome, BraidScoring, BudgetToken, CaptureDest,
-	CaptureMark, ChannelKind, ChannelMode, EdgeChannels, Emblem, Game, GameStatus, Objective,
-	Player, RingType, RuleSet, Tile, TileColor, TurnMode, TurnPhase, ZagMismatchCount,
-	BAG_SIZE_DEFAULT,
+	CaptureMark, ChannelKind, ChannelMode, EdgeChannels, Emblem, Game, GameStatus, Player,
+	RingType, RuleSet, Tile, TileColor, TurnMode, TurnPhase, ZagMismatchCount, BAG_SIZE_DEFAULT,
 };
 
 /// Previous desktop tile radius was 22px at a fixed scale of 210 board-px.
@@ -197,14 +196,18 @@ pub const HUD_SEP: &str = " | ";
 /// window (the old fixed text described the retired control game and ran
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
-	if rules.objective != Objective::CaptureScore {
+	if rules.objective.is_control() {
 		return HELP_TEXT.to_string();
 	}
 	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
-	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
-		rules.score_target
-	);
+	let win = if rules.objective.is_clean_capture() {
+		"First clean opposing capture wins.".to_string()
+	} else if rules.objective.is_capture_score() {
+		format!("First to {} captures wins.", rules.score_target)
+	} else {
+		return HELP_TEXT.to_string();
+	};
+	let mut s = format!("{win}{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile");
 	if rules.capture_mode.allows_claim() {
 		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
 	}
@@ -221,8 +224,10 @@ pub fn help_text_game(game: &Game) -> String {
 		return help_text(game.rules());
 	}
 	let mut s = format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP");
-	if game.rules().objective == Objective::CaptureScore {
+	if game.rules().objective.is_capture_score() {
 		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
+	} else if game.rules().objective.is_clean_capture() {
+		s.push_str(&format!("{HUD_SEP}First clean capture wins."));
 	}
 	s
 }
@@ -426,9 +431,14 @@ impl History {
 				pending: Some(light),
 			});
 		}
+		let mut after_label = format!("after {desc}");
+		if let Some(detail) = after.clean_capture_win_detail() {
+			after_label.push_str("; ");
+			after_label.push_str(&detail);
+		}
 		self.entries.push(HistoryEntry {
 			game: after.clone(),
-			label: format!("after {desc}"),
+			label: after_label,
 			half: false,
 			pending: None,
 		});
@@ -3511,7 +3521,7 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.capture_score(Player::Two),
 					game.rules().score_target
 				));
-			} else if game.rules().control_win {
+			} else if game.rules().control_wins_active() {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
 				{
@@ -3582,7 +3592,11 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 			}
 		}
 		GameStatus::Won { winner, reason } => {
-			format!("Game over: {} wins by {:?}", winner.label(), reason)
+			if let Some(detail) = game.clean_capture_win_detail() {
+				format!("Game over: {} wins by CleanCapture ({detail})", winner.label())
+			} else {
+				format!("Game over: {} wins by {:?}", winner.label(), reason)
+			}
 		}
 		GameStatus::Draw { reason } => format!("Draw ({reason:?})"),
 	}
@@ -5626,6 +5640,57 @@ mod tests {
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
 		assert!(!turn.contains("ctl "), "{turn}");
+	}
+
+	fn clean_claim_win() -> Game {
+		use crate::game::{Action, EndReason, GameStatus, Player, TileColor};
+		let mut game = Game::empty(RuleSet::clean_capture());
+		let focus = game.board().spawns()[0];
+		let nbs = game.board().neighbors(focus).to_vec();
+		let t1 = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		let t2 = game.alloc_tile(Player::One, TileColor::Orange, 1, 1);
+		let weak = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.place_tile(nbs[0], t1);
+		game.place_tile(nbs[1], t2);
+		game.place_tile(focus, weak);
+		game.set_current(Player::One);
+		game.apply(Action::Claim { node: focus }).unwrap();
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::CleanCapture }
+		);
+		game
+	}
+
+	#[test]
+	fn clean_capture_footer_states_the_otb_rule() {
+		let h = help_text(&RuleSet::clean_capture());
+		assert!(h.contains("First clean opposing capture wins"), "{h}");
+		assert!(h.contains("CLAIM"), "{h}");
+		assert!(!h.contains("First to 5 captures"), "{h}");
+		assert!(is_hud_safe(&h), "{h}");
+		assert!(h.len() <= 150, "{} chars: {h}", h.len());
+		let mut game = Game::empty(RuleSet::clean_capture());
+		game.set_turn_mode(TurnMode::TwoPhase);
+		let two = help_text_game(&game);
+		assert!(two.contains("First clean capture wins"), "{two}");
+		assert!(is_hud_safe(&two), "{two}");
+		assert!(two.len() <= 105, "footer must fit 1280px bitmap HUD: {} {two}", two.len());
+	}
+
+	#[test]
+	fn clean_capture_turn_and_history_name_action_phase_and_casualties() {
+		let game = clean_claim_win();
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("CleanCapture"), "{turn}");
+		assert!(turn.contains("CLAIM"), "{turn}");
+		assert!(turn.contains("1-0"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		let mut h = History::start(&Game::empty(RuleSet::clean_capture()));
+		h.record("P1 CLAIM", None, &game);
+		let label = &h.entries.last().unwrap().label;
+		assert!(label.contains("CLAIM"), "{label}");
+		assert!(label.contains("1-0"), "{label}");
 	}
 
 	#[test]

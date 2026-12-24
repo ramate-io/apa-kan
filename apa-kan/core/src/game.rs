@@ -1838,6 +1838,9 @@ pub enum EndReason {
 	/// Flag-fall draw: opponent cannot win by cheap checks (issue #50 rec).
 	/// OPEN-Q #23.
 	FlagDraw,
+	/// First action that captured at least one opposing tile and none of
+	/// the mover's own ([`crate::clean::CleanAction`]). `--ruleset clean-capture`.
+	CleanCapture,
 }
 
 /// Restriction on moving the same tile on two consecutive own turns.
@@ -2802,11 +2805,14 @@ impl InsufficientTilesLoss {
 /// What the game is playing for. Live default is the 9-node control race.
 /// [`Self::CaptureScore`] is the scoring experiment: 1 point per opponent
 /// piece captured, no control / cascade occupancy wins.
+/// [`Self::CleanCapture`] wins on the first clean opposing removal (#130).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Objective {
 	#[default]
 	Control,
 	CaptureScore,
+	/// First action with ≥1 enemy removal and 0 own removals. No points.
+	CleanCapture,
 }
 
 impl Objective {
@@ -2814,7 +2820,10 @@ impl Objective {
 		match s.to_ascii_lowercase().as_str() {
 			"control" | "control-cascade" | "hold" => Ok(Self::Control),
 			"capture-score" | "capture_score" | "score" | "scoring" => Ok(Self::CaptureScore),
-			other => Err(format!("unknown --objective '{other}' (expected control|capture-score)")),
+			"clean-capture" | "clean_capture" | "clean" => Ok(Self::CleanCapture),
+			other => Err(format!(
+				"unknown --objective '{other}' (expected control|capture-score|clean-capture)"
+			)),
 		}
 	}
 
@@ -2822,11 +2831,16 @@ impl Objective {
 		match self {
 			Self::Control => "control",
 			Self::CaptureScore => "capture-score",
+			Self::CleanCapture => "clean-capture",
 		}
 	}
 
 	pub fn is_capture_score(self) -> bool {
 		matches!(self, Self::CaptureScore)
+	}
+
+	pub fn is_clean_capture(self) -> bool {
+		matches!(self, Self::CleanCapture)
 	}
 
 	pub fn is_control(self) -> bool {
@@ -3506,6 +3520,9 @@ pub enum RulesetPreset {
 	/// zag/braid/bead rings). `--ruleset capture-simple`. Does not change
 	/// live defaults or the [`Self::CaptureE`] comparator.
 	CaptureSimple,
+	/// [`Self::CaptureSimple`] movement with [`Objective::CleanCapture`]
+	/// instead of first-to-5. `--ruleset clean-capture`. No capture points.
+	CleanCapture,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3533,8 +3550,9 @@ impl RulesetPreset {
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
 			"capture-simple" | "capture_simple" | "simple" => Ok(Self::CaptureSimple),
+			"clean-capture" | "clean_capture" => Ok(Self::CleanCapture),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|clean-capture)"
 			)),
 		}
 	}
@@ -3549,10 +3567,11 @@ impl RulesetPreset {
 			Self::CaptureF1 => "capture-f1",
 			Self::CaptureF2 => "capture-f2",
 			Self::CaptureSimple => "capture-simple",
+			Self::CleanCapture => "clean-capture",
 		}
 	}
 
-	/// Any capture-score preset (not live control).
+	/// Any capture-score / capture-physics preset (not live control).
 	pub fn is_capture(self) -> bool {
 		!matches!(self, Self::Control)
 	}
@@ -3567,6 +3586,7 @@ impl RulesetPreset {
 				| Self::CaptureF1
 				| Self::CaptureF2
 				| Self::CaptureSimple
+				| Self::CleanCapture
 		)
 	}
 
@@ -3579,6 +3599,7 @@ impl RulesetPreset {
 				| Self::CaptureF1
 				| Self::CaptureF2
 				| Self::CaptureSimple
+				| Self::CleanCapture
 		)
 	}
 
@@ -3587,7 +3608,7 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE | Self::CaptureSimple => MarkCaptureRouting::E,
+			Self::CaptureE | Self::CaptureSimple | Self::CleanCapture => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3601,7 +3622,12 @@ impl RuleSet {
 		let capture = preset.is_capture();
 		let c = preset.has_capture_c_bundle();
 		let dd = preset.has_capture_d_bundle();
-		self.objective = if capture { Objective::CaptureScore } else { d.objective };
+		self.objective = match preset {
+			RulesetPreset::Control => d.objective,
+			RulesetPreset::CleanCapture => Objective::CleanCapture,
+			_ if capture => Objective::CaptureScore,
+			_ => d.objective,
+		};
 		self.score_target = if capture { CAPTURE_B_SCORE_TARGET } else { d.score_target };
 		self.unlimited_spawn = capture;
 		self.opening_double = if capture { false } else { d.opening_double };
@@ -3631,7 +3657,7 @@ impl RuleSet {
 		// Capture-simple owns extremum + the per-color draft cap. Other
 		// presets reset both so `--ruleset capture-simple --ruleset capture-e`
 		// is the legacy additive comparator again. Later flags still override.
-		let simple = matches!(preset, RulesetPreset::CaptureSimple);
+		let simple = matches!(preset, RulesetPreset::CaptureSimple | RulesetPreset::CleanCapture);
 		self.channel_mode = if simple { ChannelMode::Extremum } else { d.channel_mode };
 		self.bench_color_ring_cap =
 			if simple { CAPTURE_SIMPLE_COLOR_RING_CAP } else { d.bench_color_ring_cap };
@@ -3679,6 +3705,14 @@ impl RuleSet {
 	pub fn capture_simple() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureSimple);
+		r
+	}
+
+	/// [`RuleSet::capture_simple`] with [`Objective::CleanCapture`]: first
+	/// clean opposing removal wins. `--ruleset clean-capture`.
+	pub fn clean_capture() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CleanCapture);
 		r
 	}
 
@@ -3812,6 +3846,10 @@ impl RuleSet {
 		self.objective.is_capture_score()
 	}
 
+	pub fn is_clean_capture(self) -> bool {
+		self.objective.is_clean_capture()
+	}
+
 	/// Control occupancy can still win. False under capture-score so the
 	/// live `control_win` default is ignored rather than mutated.
 	pub fn control_wins_active(self) -> bool {
@@ -3873,6 +3911,19 @@ impl Action {
 	/// MOVE or SWAP — the mandatory two-phase main kinds.
 	pub fn is_main(self) -> bool {
 		matches!(self, Action::Move { .. } | Action::Swap { .. })
+	}
+
+	/// ADD / MOVE / CLAIM / SWAP / CONVERT / RECOVER / PASS.
+	pub fn kind_name(self) -> &'static str {
+		match self {
+			Self::Add { .. } => "ADD",
+			Self::Move { .. } => "MOVE",
+			Self::Claim { .. } => "CLAIM",
+			Self::Swap { .. } => "SWAP",
+			Self::Convert { .. } => "CONVERT",
+			Self::Recover => "RECOVER",
+			Self::Pass => "PASS",
+		}
 	}
 }
 
@@ -4668,6 +4719,18 @@ impl Game {
 
 	pub fn last_resolution(&self) -> Option<&ActionResolution> {
 		self.last_resolution.as_ref()
+	}
+
+	/// Winning-action label for a [`EndReason::CleanCapture`]: kind, phase,
+	/// and unique enemy–own casualties (e.g. `CLAIM prep 1-0`).
+	pub fn clean_capture_win_detail(&self) -> Option<String> {
+		let GameStatus::Won { reason: EndReason::CleanCapture, .. } = self.status else {
+			return None;
+		};
+		let res = self.last_resolution.as_ref()?;
+		let counts = crate::clean::clean_action(res);
+		let phase = self.last_phase_label.unwrap_or("action");
+		Some(format!("{} {} {}-{}", res.action.kind_name(), phase, counts.enemy, counts.own))
 	}
 
 	/// Two-phase structure is live for this player turn: not a forced opening
@@ -5503,7 +5566,7 @@ impl Game {
 	/// [`EndgameRule::ControlCascade`]: `max_mat <= 1` (both sides have at
 	/// most one total material). Does not require usable budget to be 0.
 	pub fn low_value_applies(&self) -> bool {
-		if self.rules.is_capture_score() {
+		if !self.rules.objective.is_control() {
 			return false;
 		}
 		match self.rules.endgame_rule {
@@ -7338,8 +7401,19 @@ impl Game {
 
 	/// Hook for non-score objectives (#129–#131). Capture-simple / capture-e
 	/// keep their existing score check (already run during action effects).
+	/// Clean Capture (#130) is checked here, before elimination / lockout /
+	/// repetition / the 200-turn cap. Only the acting side can win.
 	fn check_objective(&mut self, resolution: &ActionResolution) {
-		let _ = resolution;
+		if self.status.is_over() {
+			return;
+		}
+		if !self.rules.objective.is_clean_capture() {
+			return;
+		}
+		if crate::clean::acting_side_wins_clean(resolution) {
+			self.status =
+				GameStatus::Won { winner: resolution.player, reason: EndReason::CleanCapture };
+		}
 	}
 
 	fn acting_tile_id(&self, action: Action) -> Option<u32> {
@@ -17462,6 +17536,29 @@ mod team_spawn_rules_tests {
 			let rings: u32 = game.bench(p).iter().map(|t| u32::from(t.n_rings)).sum();
 			assert!(rings <= 17, "{p:?} bench has {rings} rings");
 		}
+	}
+
+	#[test]
+	fn clean_capture_is_capture_simple_with_clean_objective() {
+		let c = RuleSet::clean_capture();
+		assert_eq!(RulesetPreset::parse("clean-capture"), Ok(RulesetPreset::CleanCapture));
+		assert_eq!(RulesetPreset::parse("clean_capture"), Ok(RulesetPreset::CleanCapture));
+		assert_eq!(Objective::parse("clean-capture").unwrap(), Objective::CleanCapture);
+		assert_eq!(c.objective, Objective::CleanCapture);
+		assert!(!c.is_capture_score());
+		assert!(c.is_clean_capture());
+		let mut s = RuleSet::capture_simple();
+		s.objective = Objective::CleanCapture;
+		assert_eq!(c, s, "clean-capture = capture-simple + CleanCapture objective");
+		assert_eq!(c.channel_mode, ChannelMode::Extremum);
+		assert_eq!(c.bench_color_ring_cap, CAPTURE_SIMPLE_COLOR_RING_CAP);
+		assert_eq!(c.mark_capture_routing, MarkCaptureRouting::E);
+		assert!(c.unlimited_spawn && c.graveyard && c.team_spawn && c.strict_suicide_add);
+		let mut back = c;
+		back.apply_preset(RulesetPreset::CaptureSimple);
+		assert_eq!(back, RuleSet::capture_simple(), "later preset restores score objective");
+		back.apply_preset(RulesetPreset::CaptureE);
+		assert_eq!(back, RuleSet::capture_e(), "capture-e comparator is untouched");
 	}
 
 	#[test]
