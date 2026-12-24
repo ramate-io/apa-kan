@@ -1,0 +1,176 @@
+@font-face {
+	font-family: "Apa Serif";
+	src: url("../assets/fonts/LiberationSerif-Bold.ttf") format("truetype");
+	font-weight: 700;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Apa Sans";
+	src: url("../assets/fonts/OpenSans-Regular.ttf") format("truetype");
+	font-display: swap;
+}
+
+#accounts {
+	--teal: #076f62;
+	--wash: #e2ede3;
+	--rule: #b7cbc2;
+	--rust: #93441a;
+	--title: "Apa Serif", var(--display);
+	position: fixed;
+	inset: 0;
+	z-index: 1;
+	display: flex;
+	overflow: auto;
+	overscroll-behavior: contain;
+	background: var(--bg);
+	color: var(--ink);
+	font: 1rem/1.48 "Apa Sans", var(--body);
+	overflow-wrap: anywhere;
+}
+#accounts * { box-sizing: border-box; min-width: 0; }
+#accounts .layout {
+	display: grid;
+	align-items: center;
+	grid-template-columns: 1fr 1.08fr;
+	gap: clamp(2rem, 7vw, 7rem);
+	width: min(100%, 67rem);
+	margin: auto;
+	padding: max(2rem, env(safe-area-inset-top)) max(2rem, env(safe-area-inset-right))
+		max(2rem, env(safe-area-inset-bottom)) max(2rem, env(safe-area-inset-left));
+}
+#accounts aside { position: sticky; top: 10%; align-self: start; margin-top: auto; margin-bottom: auto; }
+#accounts svg { display: block; width: 100%; max-height: 76dvh; }
+#accounts .ring { fill: none; stroke: var(--rule); stroke-width: 1.7; }
+#accounts .move { fill: var(--teal); fill-opacity: 0.045; stroke: var(--ink); stroke-width: 3; }
+#accounts .dot { fill: var(--bg); stroke: #819f95; stroke-width: 1.6; }
+#accounts .teal { fill: var(--teal); }
+#accounts .gold { fill: #ffcf70; stroke: var(--rust); stroke-width: 1.8; }
+#accounts .center { fill: var(--ink); }
+#accounts .hole { fill: var(--bg); }
+#accounts .brand {
+	background: url("../assets/ododo.svg") left center / 2rem no-repeat;
+	padding-left: 2.4rem;
+	font: bold 1.5rem/1.6 var(--title);
+}
+#accounts .panel, #accounts .content, #accounts .group, #accounts section {
+	display: grid;
+	gap: 0.8rem;
+}
+#accounts .panel { gap: 1.4rem; }
+#accounts .row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+#accounts section { border-top: 1px solid var(--rule); padding: 1rem 0 0.25rem; }
+#accounts h1, #accounts h2, #accounts p { margin: 0; }
+#accounts h1 {
+	font: bold clamp(2.25rem, 4vw, 3.3rem)/1.02 var(--title);
+	letter-spacing: -0.03em;
+	outline: none;
+}
+#accounts.entry h1 { font-size: clamp(4rem, 8vw, 6.8rem); text-align: center; }
+#accounts h2 { font: bold 1.45rem/1.1 var(--title); }
+#accounts p { color: var(--muted); }
+#accounts .note { font-size: 0.91rem; }
+#accounts .warning, #accounts .notice {
+	background: var(--wash);
+	padding: 0.8rem 1rem;
+	border-inline-start: 3px solid var(--teal);
+	color: var(--ink);
+}
+#accounts .warning { color: #783911; background: #f9ecd9; border-color: var(--rust); }
+#accounts p:empty { display: none; }
+#accounts .or {
+	display: flex;
+	gap: 1rem;
+	align-items: center;
+	color: var(--muted);
+	font: italic 1.2rem var(--display);
+}
+#accounts .or::before, #accounts .or::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--rule);
+}
+
+#accounts button, #accounts input, #accounts textarea, #accounts summary {
+	min-height: 46px;
+	font: inherit;
+	color: inherit;
+	border-radius: 0.5rem;
+	touch-action: manipulation;
+}
+#accounts button, #accounts summary { cursor: pointer; font-weight: 600; }
+#accounts button {
+	background: transparent;
+	color: var(--teal);
+	border: 1px solid var(--teal);
+	padding: 0.75rem 1rem;
+}
+#accounts.entry button { font-size: 1.13rem; padding-block: 1rem; }
+#accounts .primary { background: var(--teal); color: white; }
+#accounts .danger { color: var(--red); border-color: var(--red); }
+#accounts .quiet { border-color: transparent; text-decoration: underline; text-underline-offset: 0.25em; }
+#accounts .row .quiet { padding: 0.5rem; }
+#accounts details { border-block: 1px solid var(--rule); }
+#accounts summary { padding: 0.75rem 0.25rem; color: var(--teal); }
+#accounts details > .group { padding-block: 0.5rem; }
+#accounts button:disabled { cursor: default; opacity: 0.55; }
+#accounts[aria-busy="true"] button { cursor: progress; pointer-events: none; }
+#accounts :is(summary, button, input, textarea, code):focus-visible {
+	outline: 3px solid var(--rust);
+	outline-offset: 3px;
+}
+@media (hover:hover) {
+	#accounts :is(button, summary):enabled:hover, #accounts summary:hover { background: var(--wash); }
+	#accounts .primary:enabled:hover { background: var(--ink); }
+	#accounts .danger:enabled:hover { background: #f9ecd9; }
+}
+#accounts label { display: grid; gap: 0.4rem; font-weight: 600; }
+#accounts input, #accounts textarea {
+	width: 100%;
+	background: #fffdf6;
+	border: 1px solid var(--muted);
+	padding: 0.7rem;
+	font-weight: 400;
+	font-size: max(16px, 1rem);
+	scroll-margin-block: 2rem;
+}
+#accounts textarea { resize: vertical; }
+#accounts .code {
+	font: 1.5rem/1.4 var(--mono);
+	letter-spacing: 0.22em;
+	text-align: center;
+}
+#accounts .mono, #accounts code, #accounts .fingerprint {
+	font: 0.95rem/1.5 var(--mono);
+}
+#accounts code {
+	display: block;
+	background: var(--wash);
+	padding: 0.85rem;
+	max-height: 9rem;
+	overflow-y: auto;
+	white-space: pre-wrap;
+	user-select: all;
+	-webkit-user-select: all;
+}
+#accounts code.secret { max-height: 14rem; }
+#accounts .fingerprint { font-size: 1.18rem; text-align: center; }
+#accounts .qr { width: min(100%, 14rem); justify-self: center; image-rendering: pixelated; }
+
+@media (max-width: 48rem) {
+	#accounts .layout {
+		grid-template-columns: 1fr;
+		max-width: 32rem;
+		gap: 1rem;
+		padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right))
+			max(1.25rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
+	}
+	#accounts:not(.entry) aside { display: none; }
+	#accounts aside { position: static; }
+	#accounts svg { max-height: 34dvh; }
+	#accounts .panel { gap: 1rem; }
+}
+@media (max-height: 32rem) {
+	#accounts aside { position: static; }
+	#accounts.entry svg { max-height: 25dvh; }
+}
