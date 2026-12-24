@@ -226,7 +226,7 @@ pub const HELP_TEXT: &str =
 
 /// Puzzle-mode footer. Camera chords stay on the Recenter button too.
 pub const PUZZLE_HELP_TEXT: &str =
-	"Fill every crown leaf. WASD/arrows pan | edge pan | right-drag pan | wheel/pinch zoom | F fit | R retry";
+	"Match each goal color. WASD/arrows pan | wheel/pinch zoom | F fit | U undo | R retry";
 
 pub const SETUP_HELP_TEXT: &str =
 	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";

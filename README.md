@@ -12,7 +12,23 @@ Rules, bots, JSONL replay, and match clocks live in `apa-kan-core` (`apa-kan/cor
 
 Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
 
-**Puzzles → Grove Ascent** starts the solo Tree of Life puzzle. Begin at the roots and fill the eight leaves in the crown. Pinch or scroll to zoom, use the arrow keys or WASD to pan, and use **Recenter** or F to see the whole tree.
+## Solo puzzles
+
+Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. The ring color must match the colored center of a goal. Fill all the goals at once to win. Placements and moves both count toward par, and you can keep playing past it.
+
+| Board | Challenge | Par |
+| --- | --- | --- |
+| Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 34, 38 |
+| Lily Delta | Reach four lilies. Two fixed guardians block landing spots, but a matching tile can hop over a guardian in one step. | 16 |
+| Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
+
+A **padlock** marks a fixed guardian. **Twin chevrons** mark a rival that moves one step after each of your actions if it can. It prefers captures, then approaches your tiles. A captured tile returns to your hand. Opponents affect connected edges and cannot be swapped or claimed. Tap one to inspect it. Finishing the puzzle wins before the rival can reply.
+
+**Undo** (U or Z) reverses your action and the reply together. **Retry** (R) restarts the same deal. Pinch or scroll to zoom, drag with a finger or the right mouse button to pan, and use **Recenter** (F) to see the whole board.
+
+On desktop use `--puzzle crown`, `--puzzle delta`, `--puzzle plume` or a path to a puzzle TOML file. The original `grove` alias still works. The web routes are `/#/puzzles?play=crown`, `/#/puzzles?play=delta` and `/#/puzzles?play=plume`.
+
+To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock Court](apa-kan/core/puzzles/plume.toml). Each optional `[[opponents]]` entry specifies a starting `node`, a `color` and a `kind` of `"fixed"` or `"bot"`. A bot's optional `patrol` lists allowed nodes including its start. Without a patrol it can use any adjacent empty non-goal node. Bots resolve in file order. Set the optional top-level `par` to a verified action count.
 
 ## How to play
 

@@ -517,13 +517,13 @@ pub(super) fn build(
 	let title = match shell.page {
 		ShellPage::Home => "Apa Kan",
 		ShellPage::HeadToHead => "Head-to-Head",
-		ShellPage::Puzzles => "Grove Ascent",
+		ShellPage::Puzzles => "Puzzles",
 		ShellPage::Market => "Market",
 		ShellPage::Settings => "Settings",
 	};
 	let mut items = vec![];
 	if shell.page == ShellPage::Puzzles {
-		items.push(caption(commands, font, "Puzzles   /   Solo"));
+		items.push(caption(commands, font, "Solo   /   Three boards"));
 	}
 	let size = match (home, wide) {
 		(true, true) => 78.0,
@@ -562,22 +562,15 @@ pub(super) fn build(
 		}
 		ShellPage::HeadToHead => lobby(commands, font, shell, &mut items),
 		ShellPage::Puzzles => {
-			let goal =
-				"Start at the roots. Fill every leaf at the crown, matching the marked colors.";
-			let controls = if wide {
-				"Pan with the arrow keys or WASD. Scroll to zoom. Press F to see the whole tree."
-			} else {
-				"Pinch to zoom in on a branch or see the whole tree."
-			};
-			items.push(copy(commands, font, goal, MUTED));
-			items.push(copy(commands, font, controls, MUTED));
-			items.push(button(
-				commands,
-				font,
-				"Play Grove Ascent",
-				ShellBtn::PlayPuzzle,
-				Style::Primary,
-			));
+			items.push(copy(commands,font,"Place a tile on gold. Each mark is one step. Reach every goal with a matching color.",MUTED));
+			for (key,label,description) in [
+                ("crown","Crown Ascent","Climb the tree to eight leaves. Try three different deals at your own pace."),
+                ("delta","Lily Delta","Find a route to the lilies. Locked guardians stay put. Hop over one with a matching color."),
+                ("plume","Peacock Court","Thread the feathers past the locks. The rival with twin chevrons moves after you."),
+            ] {
+                items.push(button(commands,font,label,ShellBtn::PlayPuzzle(key),Style::Menu));
+                items.push(copy(commands,font,description,MUTED));
+            }
 		}
 		ShellPage::Market => {
 			items.push(copy(

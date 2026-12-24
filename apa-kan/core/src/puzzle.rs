@@ -1,5 +1,8 @@
 //! Data-driven single-player puzzles: a themed board, a fixed hand, a crown ring.
 
+pub mod crown;
+pub mod opponents;
+
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
@@ -84,10 +87,13 @@ impl PuzzleTheme {
 pub struct PuzzleSpec {
 	pub name: String,
 	pub description: String,
+	/// Target number of player actions. Exceeding par never ends play.
+	pub par: Option<u32>,
 	pub theme: PuzzleTheme,
 	pub board: BoardSpec,
 	pub crowns: Vec<CrownSlot>,
 	pub hand: Vec<TileSpec>,
+	pub opponents: Vec<opponents::Opponent>,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +102,7 @@ struct PuzzleFile {
 	name: Option<String>,
 	#[serde(default)]
 	description: Option<String>,
+	par: Option<u32>,
 	#[serde(default)]
 	theme: Option<PuzzleTheme>,
 	board: PuzzleBoard,
@@ -103,6 +110,8 @@ struct PuzzleFile {
 	crowns: Vec<FileCrown>,
 	#[serde(default)]
 	hand: Vec<FileTile>,
+	#[serde(default)]
+	opponents: Vec<opponents::Opponent>,
 }
 
 #[derive(Deserialize)]
@@ -148,10 +157,12 @@ impl PuzzleSpec {
 		Ok(Self {
 			name: file.name.unwrap_or_else(|| board.name.clone()),
 			description: file.description.unwrap_or_default(),
+			par: file.par,
 			theme: file.theme.unwrap_or_default(),
 			board,
 			crowns,
 			hand,
+			opponents: file.opponents,
 		})
 	}
 
@@ -161,10 +172,21 @@ impl PuzzleSpec {
 		Self::from_toml_str(&text)
 	}
 
-	/// Builtin `grove` / `grove-ascent`, or a filesystem path.
+	/// Built-in puzzle slug (including historical Grove aliases) or a TOML path.
 	pub fn load(name_or_path: &str) -> Result<Self, String> {
 		let key = name_or_path.trim();
+		match key.to_ascii_lowercase().as_str() {
+			"delta" | "lily-delta" => {
+				return Self::from_toml_str(include_str!("../puzzles/delta.toml"))
+			}
+			"plume" | "peacock-court" => {
+				return Self::from_toml_str(include_str!("../puzzles/plume.toml"))
+			}
+			_ => {}
+		}
 		if key.is_empty()
+			|| key.eq_ignore_ascii_case("crown")
+			|| key.eq_ignore_ascii_case("crown-ascent")
 			|| key.eq_ignore_ascii_case("grove")
 			|| key.eq_ignore_ascii_case("grove-ascent")
 			|| key.eq_ignore_ascii_case("default")
@@ -203,7 +225,7 @@ fn grove_board() -> (BoardSpec, Vec<CrownSlot>) {
 	use crate::board::{GeometrySpec, SpawnSpec};
 	let g = crate::grove_tree::graph();
 	let board = BoardSpec {
-		name: "Grove Ascent".into(),
+		name: "Crown Ascent".into(),
 		geometry: GeometrySpec::Graph { nodes: g.nodes, edges: g.edges, paths: g.paths },
 		spawns: SpawnSpec { open: g.spawns, p1: Vec::new(), p2: Vec::new() },
 		center: Some(g.center),
@@ -235,7 +257,7 @@ fn parse_crowns(board: &BoardSpec, entries: &[FileCrown]) -> Result<Vec<CrownSlo
 }
 
 impl Game {
-	/// Empty solo table: P1 holds `spec.hand`, P2 is vacant, crown is the rim ring.
+	/// Deal the human hand, set goal colors and place any authored opponents.
 	pub fn from_puzzle(spec: &PuzzleSpec) -> Result<Self, String> {
 		let board = Arc::new(spec.build_board()?);
 		let n = spec.hand.len().max(1) as u8;
@@ -261,6 +283,7 @@ impl Game {
 		game.set_bench(Player::One, tiles);
 		game.set_crown_slots(spec.crowns.clone());
 		game.set_palette(Some(spec.theme.palette()));
+		opponents::install(&mut game, &spec.opponents)?;
 		Ok(game)
 	}
 }
@@ -287,7 +310,8 @@ pub fn is_puzzle_fail(status: GameStatus) -> bool {
 	)
 }
 
-/// Can remaining P1 tiles still fill every empty crown slot?
+/// Conservative lockout check. A tile on a wildcard goal may still be
+/// needed elsewhere, so consider the whole hand and every occupied goal.
 pub fn can_still_reach_crown(game: &Game) -> bool {
 	if game.crowns_complete(Player::One) {
 		return true;
@@ -295,36 +319,18 @@ pub fn can_still_reach_crown(game: &Game) -> bool {
 	if game.status().is_over() {
 		return false;
 	}
-	let empty = empty_slots(game);
-	if empty.is_empty() {
-		return true;
-	}
-	let free_tiles = free_tiles(game);
-	if free_tiles.len() < empty.len() {
+	let mut available = game.bench(Player::One).to_vec();
+	available.extend(game.tiles().filter_map(|(_, t)| (t.owner == Player::One).then_some(t)));
+	let slots = game.crown_slots();
+	if available.len() < slots.len()
+		|| slots.iter().any(|slot| !available.iter().any(|&t| slot.accepts(t)))
+	{
 		return false;
 	}
-	for slot in &empty {
-		if let Some(need) = slot.color {
-			if !free_tiles.iter().any(|t| t.has_color(need)) {
-				return false;
-			}
-		}
-	}
-	if game.legal_actions().iter().any(|a| action_fills_empty_crown(*a, &empty)) {
-		return true;
-	}
-	for (node, tile) in on_board_free(game) {
-		if empty.iter().any(|s| s.node == node && s.accepts(tile)) {
-			return true;
-		}
-		if !game.destinations(node).is_empty() {
-			return true;
-		}
-	}
-	if !game.legal_adds().is_empty() {
-		return true;
-	}
-	false
+	!game.legal_adds().is_empty()
+		|| !game.legal_moves().is_empty()
+		|| !game.legal_swaps().is_empty()
+		|| !game.legal_claims().is_empty()
 }
 
 fn empty_slots(game: &Game) -> Vec<CrownSlot> {
@@ -356,22 +362,6 @@ fn on_board_free(game: &Game) -> Vec<(NodeId, Tile)> {
 	out
 }
 
-fn free_tiles(game: &Game) -> Vec<Tile> {
-	let mut tiles: Vec<Tile> = game.bench(Player::One).to_vec();
-	tiles.extend(on_board_free(game).into_iter().map(|(_, t)| t));
-	tiles
-}
-
-fn action_fills_empty_crown(action: Action, empty: &[CrownSlot]) -> bool {
-	let node = match action {
-		Action::Add { node, .. }
-		| Action::Move { to: node, .. }
-		| Action::Swap { to: node, .. } => node,
-		_ => return false,
-	};
-	empty.iter().any(|s| s.node == node)
-}
-
 /// Search for a sequence of legal actions that fills every crown slot.
 /// Prefers delivering one tile all the way onto a matching empty leaf before
 /// placing the next, so the shipped Grove hand stays in a small search tree.
@@ -385,19 +375,7 @@ pub fn solve_crown(game: &Game) -> Option<Vec<Action>> {
 		if g.status().is_over() {
 			return None;
 		}
-		if let Some(seq) = deliver_any(&g) {
-			for a in seq {
-				g.apply(a).ok()?;
-				plan.push(a);
-			}
-			continue;
-		}
-		let (add, seq) = match place_and_deliver(&g) {
-			Some(v) => v,
-			None => return None,
-		};
-		g.apply(add).ok()?;
-		plan.push(add);
+		let seq = deliver_any(&g).or_else(|| place_and_deliver(&g))?;
 		for a in seq {
 			g.apply(a).ok()?;
 			plan.push(a);
@@ -419,28 +397,25 @@ fn deliver_any(game: &Game) -> Option<Vec<Action>> {
 	None
 }
 
-fn place_and_deliver(game: &Game) -> Option<(Action, Vec<Action>)> {
+fn place_and_deliver(game: &Game) -> Option<Vec<Action>> {
 	let empty = empty_slots(game);
 	let bench = game.bench(Player::One);
 	let mut order: Vec<usize> = (0..bench.len()).collect();
 	order.sort_by_key(|&i| {
 		let tile = bench[i];
 		let constrained = empty.iter().any(|s| s.color.is_some() && s.accepts(tile));
-		(!constrained, std::cmp::Reverse(tile.dots))
+		(!constrained, tile.dots)
 	});
 	for i in order {
-		for spawn in game.add_target_nodes_for(i) {
-			let add = Action::Add { bench_index: i, node: spawn };
-			let mut g = game.clone();
-			if g.apply(add).is_err() {
-				continue;
-			}
-			if g.crowns_complete(Player::One) || is_crown_win(g.status()) {
-				return Some((add, Vec::new()));
-			}
-			if let Some(seq) = deliver_tile(&g, spawn) {
-				return Some((add, seq));
-			}
+		let goals = matching_goals(game, bench[i]);
+		// Try all roots at the same depth so a short route from the far
+		// side of the tree wins over a long climb from the first root.
+		let starts = game
+			.add_target_nodes_for(i)
+			.into_iter()
+			.map(|node| (node, vec![Action::Add { bench_index: i, node }]));
+		if let Some(path) = route_to_leaf(game, &goals, starts) {
+			return Some(path);
 		}
 	}
 	None
@@ -462,42 +437,40 @@ fn matching_goals(game: &Game, tile: Tile) -> Vec<NodeId> {
 fn deliver_tile(game: &Game, from: NodeId) -> Option<Vec<Action>> {
 	let tile = game.tile_at(from)?;
 	let goals = matching_goals(game, tile);
+	route_to_leaf(game, &goals, [(from, Vec::new())])
+}
+
+fn route_to_leaf(
+	game: &Game,
+	goals: &[NodeId],
+	starts: impl IntoIterator<Item = (NodeId, Vec<Action>)>,
+) -> Option<Vec<Action>> {
 	if goals.is_empty() {
 		return None;
 	}
-	if goals.contains(&from) {
-		return None;
-	}
-	let mut q: VecDeque<(NodeId, Vec<Action>)> = VecDeque::from([(from, Vec::new())]);
-	let mut seen = HashSet::from([from]);
-	let mut steps = 0usize;
+	let mut q: VecDeque<_> = starts.into_iter().collect();
+	let mut seen = HashSet::new();
 	while let Some((pos, path)) = q.pop_front() {
-		if goals.contains(&pos) && !path.is_empty() {
-			return Some(path);
-		}
-		if path.len() > 32 {
+		if seen.contains(&pos) {
 			continue;
 		}
 		let mut g = game.clone();
-		for a in &path {
-			if g.apply(*a).is_err() {
-				continue;
-			}
-		}
-		if g.tile_at(pos).is_none() {
+		if path.iter().any(|&a| g.apply(a).is_err()) {
 			continue;
 		}
-		for to in g.legal_destinations(pos) {
-			if !seen.insert(to) {
-				continue;
-			}
-			let mut next = path.clone();
-			next.push(Action::Move { from: pos, to });
-			q.push_back((to, next));
+		if !g.tile_at(pos).is_some_and(|tile| tile.owner == Player::One) {
+			continue;
 		}
-		steps += 1;
-		if steps > 4000 {
-			break;
+		seen.insert(pos);
+		if goals.contains(&pos) && !path.is_empty() {
+			return Some(path);
+		}
+		for to in g.legal_destinations(pos) {
+			if !seen.contains(&to) {
+				let mut next = path.clone();
+				next.push(Action::Move { from: pos, to });
+				q.push_back((to, next));
+			}
 		}
 	}
 	None
@@ -513,7 +486,7 @@ mod tests {
 	#[test]
 	fn grove_loader_builds_a_tree_of_life_with_a_crown_ring() {
 		let spec = PuzzleSpec::grove();
-		assert_eq!(spec.name, "Grove Ascent");
+		assert_eq!(spec.name, "Crown Ascent");
 		assert_eq!(spec.theme.name, "tree-of-life");
 		assert_eq!(spec.crowns.len(), 8);
 		assert!(spec.crowns.iter().any(|s| s.color == Some(TileColor::Green)));
@@ -611,6 +584,20 @@ dots = 1
 			GameStatus::Won { winner: Player::One, reason: EndReason::Crown }
 		);
 		assert!(is_crown_win(game.status()));
+	}
+
+	#[test]
+	fn wildcard_goal_can_be_vacated_for_another_color() {
+		let mut spec = PuzzleSpec::grove().clone();
+		spec.crowns.truncate(2);
+		spec.crowns[0].color = None;
+		spec.crowns[1].color = Some(TileColor::Green);
+		spec.hand.truncate(2);
+		let mut game = spec.build_game().unwrap();
+		let green = game.bench(Player::One)[0];
+		game.set_bench(Player::One, vec![game.bench(Player::One)[1]]);
+		game.place_tile(spec.crowns[0].node, green);
+		assert!(can_still_reach_crown(&game));
 	}
 
 	#[test]

@@ -22,21 +22,21 @@ pub struct ArtPoly {
 	pub z: f32,
 }
 impl ArtPoly {
-	fn new(color: [f32; 3], z: f32) -> Self {
+	pub(crate) fn new(color: [f32; 3], z: f32) -> Self {
 		Self { tris: Vec::new(), color, z }
 	}
-	fn fill(&mut self, layout: &ViewLayout, poly: &[[f64; 2]]) {
+	pub(crate) fn fill(&mut self, layout: &ViewLayout, poly: &[[f64; 2]]) {
 		let pts: Vec<_> = poly.iter().map(|&p| layout.board_to_world(p)).collect();
 		self.tris.extend(visual::polygon_triangles(&pts));
 	}
-	fn line(&mut self, layout: &ViewLayout, p: &[[f64; 2]], a: f64, b: f64) {
+	pub(crate) fn line(&mut self, layout: &ViewLayout, p: &[[f64; 2]], a: f64, b: f64) {
 		self.tris.extend(
 			grove_tree::ribbon_triangles(p, a, b)
 				.iter()
 				.map(|tri| tri.map(|v| layout.board_to_world(v))),
 		);
 	}
-	fn disc(&mut self, layout: &ViewLayout, [x, y]: [f64; 2], r: f64) {
+	pub(crate) fn disc(&mut self, layout: &ViewLayout, [x, y]: [f64; 2], r: f64) {
 		let pts: Vec<_> = (0..32)
 			.map(|i| {
 				let (s, c) = (std::f64::consts::TAU * (i as f64) / 32.).sin_cos();

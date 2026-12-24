@@ -330,15 +330,29 @@ async function hostedJoin(browser) {
 	await b.close();
 }
 
+// Follow an actual route. The hand compacts after a placement and the
+// camera may have moved between actions, so refresh both coordinates.
+async function puzzleRoute(page, index, stops) {
+	for (const [i, to] of stops.entries()) {
+		const { match: m } = await snap(page);
+		const from = i === 0 ? m.hand[index] : m.nodes[stops[i - 1]];
+		await page.mouse.click(...from);
+		const selected = await waitSnap(page, (s) => s.match?.selection?.startsWith(i === 0 ? "Bench" : "Piece"), "select puzzle tile");
+		await page.mouse.click(...selected.match.nodes[to]);
+		const after = await waitSnap(page, (s) => s.match?.moves === m.moves + 1, "apply puzzle action");
+		log(`${m.board} move ${after.match.moves} to ${to}, goals ${after.match.crown_filled}/${m.crown_total}`);
+	}
+}
+
 async function puzzleGrove(browser) {
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const page = await ctx.newPage();
 	watch(page, "puzzle");
 	await load(page, "/", "puzzle-home");
 	await clickButton(page, "Puzzles");
-	await waitSnap(page, (s) => s.buttons.some((b) => /Grove/i.test(b.label)), "puzzles page");
+	await waitSnap(page, (s) => s.buttons.some((b) => /Crown/i.test(b.label)), "puzzles page");
 	await shot(page, "20-puzzles-menu");
-	await clickButton(page, "Play Grove Ascent");
+	await clickButton(page, "Crown Ascent");
 	const opened = await waitSnap(
 		page,
 		(s) => s.screen === "match" && s.match && s.match.solo,
@@ -370,38 +384,42 @@ async function puzzleGrove(browser) {
 	await clickButton(page, "Recenter");
 	await page.waitForTimeout(300);
 	await shot(page, "23-puzzle-recenter");
-	if (!(await humanAction(page, "puzzle 1", 60_000))) {
-		throw new Error("puzzle: could not make a single move");
-	}
-	const first = await snap(page);
-	if (!first?.match?.log) {
-		throw new Error(
-			`puzzle: first click did not apply a move: ${JSON.stringify(first?.match)?.slice(0, 400)}`,
-		);
-	}
-	let moves = 1;
-	for (; moves < 48; moves++) {
-		const s = await snap(page);
-		if (s?.match?.over) break;
-		if (!(await humanAction(page, `puzzle ${moves + 1}`, 60_000))) break;
-	}
-	const after = await snap(page);
-	log(
-		`puzzle moves=${moves} over=${after?.match?.over} status=${after?.match?.status} crown=${after?.match?.crown_filled}/${after?.match?.crown_total} log=${after?.match?.log}`,
-	);
-	if ((after?.match?.crown_total ?? 0) < 2) {
-		throw new Error("puzzle: crown ring should have several leaf slots");
-	}
+	await waitSnap(page, (s) => Math.abs(s.match.zoom - z0) < 0.02, "fit puzzle");
+	await puzzleRoute(page, 1, [12, 47, 62, 63]);
+	await waitSnap(page, (s) => s.match?.crown_filled === 1, "first matching leaf");
 	await shot(page, "24-puzzle-play");
-	if (after?.buttons?.some((b) => b.label.trim() === "Retry")) {
-		await clickButton(page, "Retry");
-		await waitSnap(page, (s) => s.screen === "match" && !s.match?.over, "puzzle retry", 20_000);
-		await shot(page, "25-puzzle-retry");
-	}
-	if ((await snap(page))?.buttons?.some((b) => /Give up/i.test(b.label))) {
-		await clickButton(page, "Give up");
-		await waitSnap(page, (s) => s.match?.over, "puzzle fail", 15_000);
-		await shot(page, "26-puzzle-fail");
+	await clickButton(page, "Undo");
+	await waitSnap(page, (s) => s.match?.moves === 3 && !s.match.crown_filled, "undo last step");
+	await clickButton(page, "Next deal");
+	await waitSnap(page, (s) => s.match?.deal === 2 && s.match.moves === 0, "second deal");
+	await clickButton(page, "Give up");
+	await waitSnap(page, (s) => s.match?.over, "puzzle fail");
+	await shot(page, "25-puzzle-fail");
+	await clickButton(page, "Retry");
+	await waitSnap(page, (s) => s.match?.deal === 2 && !s.match.over, "retry same deal");
+	await shot(page, "26-puzzle-retry");
+
+	for (const [board, id, guard, index, stops] of [
+		["Lily Delta", "27-delta", 9, 0, [0, 2, 15, 21]],
+		["Peacock Court", "28-plume", 9, 1, [0, 13, 24]],
+	]) {
+		await clickButton(page, "Home");
+		const shell = await waitSnap(page, (s) => s.screen === "shell" && s.buttons.length, "back to shell");
+		if (!shell.buttons.some((b) => b.label.startsWith(board))) await clickButton(page, "Puzzles");
+		await clickButton(page, board);
+		const start = await waitSnap(page, (s) => s.match?.board === board && !s.match.intro, board);
+		await shot(page, id);
+		await page.mouse.click(...start.match.nodes[guard]);
+		await waitSnap(page, (s) => s.details && s.match.moves === 0, "inspect opponent");
+		await shot(page, id + "-detail");
+		await page.keyboard.press("Escape");
+		await waitSnap(page, (s) => !s.details, "close opponent detail");
+		await puzzleRoute(page, index, stops);
+		const { match } = await snap(page);
+		if (match.crown_filled !== 1 || match.patrol.length !== (board === "Lily Delta" ? 0 : 1)) {
+			throw new Error(board + " did not resolve its opening route");
+		}
+		await shot(page, id + "-play");
 	}
 	await ctx.close();
 }

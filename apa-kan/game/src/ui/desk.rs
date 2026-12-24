@@ -2,6 +2,7 @@
 //! Positions here are logical pixels from the upper left. Only the meshes use world space.
 use super::*;
 use crate::events;
+use crate::puzzle::opponents::Kind;
 
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
 const INK: Color = Color::srgb(0.078, 0.18, 0.169);
@@ -246,6 +247,12 @@ pub(super) struct Desk {
 	last_key: u64,
 }
 impl Desk {
+	pub fn cancel_tap(&mut self) {
+		self.pending = None;
+		self.press = None;
+		self.focus = None;
+		self.inspecting = false;
+	}
 	pub fn covered(&self) -> bool {
 		self.panel != Panel::Board || self.enlarged.is_some()
 	}
@@ -261,6 +268,7 @@ impl Desk {
 		materials: &mut Assets<ColorMaterial>,
 		l: Layout,
 		art: &art::TileArt,
+		game: &Game,
 	) {
 		if !self.covered() {
 			return;
@@ -287,7 +295,19 @@ impl Desk {
 				.id();
 			camera::set_board_parent(Some(parent));
 			let (center, r) = l.enlarged();
-			spawn_tile(commands, meshes, materials, center, tile, false, false, r, &art.detail());
+			let detail = art.detail();
+			spawn_tile(
+				commands,
+				meshes,
+				materials,
+				center,
+				tile,
+				false,
+				false,
+				r,
+				if art.solo { art } else { &detail },
+				puzzle_view::role(game, tile),
+			);
 			camera::set_board_parent(None);
 		}
 	}
@@ -893,6 +913,7 @@ impl Paint<'_, '_, '_> {
 		let top = (h * 0.08).max(8.);
 		self.button(x + w - 60., top + 16., 60., "Close", Command::Close, false);
 		if let Some(tile) = self.desk.enlarged {
+			let role = puzzle_view::role(g, tile);
 			self.text(
 				x,
 				top,
@@ -908,7 +929,14 @@ impl Paint<'_, '_, '_> {
 				h * 0.125,
 				w,
 				size,
-				title(tile.character.as_str()),
+				match role {
+					Some(Kind::Fixed) => "Fixed guardian".into(),
+					Some(Kind::Bot) => "Patrolling rival".into(),
+					None if g.rules().solo => {
+						format!("{} step{}", tile.dots, if tile.dots == 1 { "" } else { "s" })
+					}
+					None => title(tile.character.as_str()),
+				},
 				INK,
 				true,
 				Justify::Center,
@@ -938,9 +966,20 @@ impl Paint<'_, '_, '_> {
 				crate::game::Emblem::TwoZagZs => "Two zags".into(),
 				e => title(e.name()),
 			};
-			for (i, (label, value)) in
-				[("Rings", rings), ("Marks", marks), ("Emblem", emblem)].into_iter().enumerate()
-			{
+			let rows = match role {
+				Some(Kind::Fixed) => [
+					("Color", rings),
+					("Movement", "Stays put".into()),
+					("Tactic", "Match its color to hop over it".into()),
+				],
+				Some(Kind::Bot) => [
+					("Color", rings),
+					("Movement", "One step after you".into()),
+					("Tactic", "Block its path or hop over it".into()),
+				],
+				None => [("Rings", rings), ("Marks", marks), ("Emblem", emblem)],
+			};
+			for (i, (label, value)) in rows.into_iter().enumerate() {
 				let y = h * (0.655 + i as f32 * 0.106);
 				self.line(x, y, w, 1., RULE);
 				let fs = (h * 0.032).clamp(13., 20.);
@@ -1089,40 +1128,91 @@ impl Paint<'_, '_, '_> {
 			_ => {}
 		}
 	}
-	fn puzzle(&mut self, g: &Game, play: &PlayState) {
+	fn puzzle(&mut self, g: &Game, play: &PlayState, cfg: &GameConfig) {
 		let l = self.l;
+		let compact = l.w < 765.;
+		let y = if compact { 54. } else { 14. };
 		let (filled, total) = g.crown_progress();
-		let y = if l.phone || l.w < 640. { 54. } else { 12. };
+		let moves = play.history.entries.len().saturating_sub(1);
+		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
+		let won = crate::puzzle::is_crown_win(g.status());
+		let title = if won { "Puzzle complete" } else { g.board().name() };
 		self.text(
-			20.,
+			18.,
 			y,
 			l.w - 30.,
-			if l.phone { 24. } else { 32. },
-			"Grove Ascent",
+			if compact { 24. } else { 34. },
+			title,
 			PAPER,
 			true,
 			Justify::Left,
 		);
+		let mut stats = format!(
+			"Goals  {filled}/{total}    ·    {moves} move{}",
+			if moves == 1 { "" } else { "s" }
+		);
+		if let Some(par) = par {
+			stats.push_str(&format!("    ·    Par {par}"));
+		}
+		if let Some(i) = play.deal {
+			stats.push_str(&format!("    ·    Deal {}/{}", i + 1, crate::puzzle::crown::DEALS));
+		}
 		self.text(
-			20.,
-			y + if l.phone { 31. } else { 43. },
-			l.w - 35.,
-			15.,
-			format!("Crown   {filled} / {total}"),
+			18.,
+			y + if compact { 31. } else { 45. },
+			l.w - 24.,
+			if compact { 13. } else { 16. },
+			stats,
 			GOLD,
 			false,
 			Justify::Left,
 		);
-		let note = if !play.warning.is_empty() && !play.warning.starts_with("Selected ") {
-			events::friendly_error(&play.warning)
+		let note = if won {
+			match par {
+				Some(p) if moves <= p as usize => {
+					"Excellent! You matched every goal within par.".into()
+				}
+				Some(p) => format!("All goals matched. Try again in {p} moves."),
+				_ => "All goals matched.".into(),
+			}
 		} else if g.status().is_over() {
-			"Retry or exit to the home screen.".into()
-		} else if l.phone {
-			"Fill the crown   ·   Pinch to zoom".into()
+			"Run ended. Undo or retry the puzzle.".into()
+		} else if !play.warning.is_empty() && !play.warning.starts_with("Selected ") {
+			events::friendly_error(&play.warning)
+		} else if let Selection::Piece(node) = play.selection {
+			let n = g.tile_at(node).map_or(1, |t| t.dots);
+			if g.legal_destinations(node).is_empty() {
+				"No open route. Try another tile.".into()
+			} else {
+				format!("Move exactly {n} step{} to a marked spot.", if n == 1 { "" } else { "s" })
+			}
+		} else if matches!(play.selection, Selection::Bench(_)) {
+			"Choose a gold starting spot.".into()
+		} else if let Some((msg, _)) = &play.notice {
+			msg.clone()
+		} else if moves == 0 || matches!(play.selection, Selection::Spawn(_)) {
+			"Pick a tile below and place it on gold.".into()
+		} else if moves == 1 {
+			"Select your tile. Each mark is one step.".into()
 		} else {
-			"Fill the crown   ·   Scroll to zoom   ·   F to fit".into()
+			match g.board().name() {
+				"Lily Delta" => "Hop over a lock with a matching color.",
+				"Peacock Court" => "The chevrons move after your turn.",
+				_ if l.phone => "Match the leaf colors. Pinch to zoom.",
+				_ => "Match the leaf colors   ·   Scroll to zoom   ·   F to fit",
+			}
+			.into()
 		};
-		self.text(6., l.h - 97., l.w - 12., 14., note, PAPER, false, Justify::Center);
+		self.text(
+			6.,
+			l.h - 98.,
+			l.w - 12.,
+			if compact { 13. } else { 16. },
+			note,
+			if won { GOLD } else { PAPER },
+			false,
+			Justify::Center,
+		);
 	}
 }
 
@@ -1172,7 +1262,7 @@ pub(super) fn update_hud(
 	if paint.desk.covered() {
 		paint.panel(&play, &cfg);
 	} else if g.rules().solo {
-		paint.puzzle(g, &play);
+		paint.puzzle(g, &play, &cfg);
 	} else {
 		paint.top_bar(&play, &preferences);
 		if play.setup.is_none() {
@@ -1468,8 +1558,9 @@ pub(super) fn handle_click(
 		item.pos.distance(point) <= item.r + 4.
 	});
 	if let Some(item) = hit {
-		if long
-			|| double || desk.inspecting
+		if (solo && puzzle_view::role(&play.game, item.tile).is_some())
+			|| long || double
+			|| desk.inspecting
 			|| desk.panel == Panel::Graveyard
 			|| desk.pending.is_some_and(|tap| tap.tile == item.tile.id)
 		{

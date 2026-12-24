@@ -56,7 +56,7 @@ fn png_layout(game: &Game, width: u32, height: u32) -> ViewLayout {
 			game.board(),
 		);
 		layout.origin_x = 0.;
-		if game.board().name() == "Grove Ascent" {
+		if matches!(game.board().name(), "Crown Ascent" | "Peacock Court" | "Lily Delta") {
 			// The outer ring is centered on the origin. The asymmetrical graph
 			// bounds omit the lower root ornaments and the tips of the leaves.
 			layout.board_origin = [0., 0.];
@@ -89,11 +89,7 @@ pub fn write_png_view_preview(
 	let bg = visual::rgb8(game.palette().map(|p| p.background).unwrap_or(visual::BG_RGB));
 	let mut img = RgbaImage::from_pixel(width, height, rgba(bg[0], bg[1], bg[2], 255));
 	// Paint the node outlines above the playable edges as in the live camera.
-	let art = if game.rules().solo && game.board().name() == "Grove Ascent" {
-		crate::tree_art::world_polygons(&layout)
-	} else {
-		Vec::new()
-	};
+	let art = crate::puzzle_view::art(&layout, game);
 	let (background, sockets) = art.split_at(art.partition_point(|p| p.z < visual::Z_ARC));
 	draw_grove_art(&mut img, background, &layout);
 	draw_arcs(&mut img, game, &layout);
@@ -501,14 +497,17 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 				fill_circle(img, tup(p), f64::from(layout.node_radius + 1.5), rgb_of(fill))
 			}
 			visual::NodeMark::Crown => {
-				if let Some(leaf) = crate::tree_art::crown_leaf_near(board.position(id)) {
+				if let Some(leaf) = (board.name() == "Crown Ascent")
+					.then(|| crate::tree_art::crown_leaf_near(board.position(id)))
+					.flatten()
+				{
 					let pts: Vec<[f32; 2]> = crate::grove_tree::leaf_polygon(&leaf)
 						.iter()
 						.map(|q| layout.board_to_image(*q))
 						.collect();
 					fill_polygon(img, &pts, rgb_of(fill));
 				} else {
-					fill_circle(img, tup(p), f64::from(layout.node_radius + 2.4), rgb_of(fill));
+					fill_circle(img, tup(p), f64::from(layout.scale * 0.18), rgb_of(fill));
 				}
 				if let Some(need) = game.crown_required_color(id) {
 					fill_circle(
@@ -622,6 +621,25 @@ fn draw_graveyard_panel(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	}
 }
 
+fn draw_solo(
+	img: &mut RgbaImage,
+	[x, y]: [f32; 2],
+	r: f32,
+	tile: Tile,
+	role: Option<crate::puzzle::opponents::Kind>,
+) {
+	if let Some(face) = crate::puzzle_view::face(tile, role) {
+		for (mut poly, ink) in face {
+			for p in &mut poly {
+				*p = [x + r * p[0], y - r * p[1]];
+			}
+			fill_polygon(img, &poly, rgb_of(ink));
+		}
+	} else {
+		draw_tile(img, (x.into(), y.into()), r.into(), tile);
+	}
+}
+
 fn draw_tiles_preview(
 	img: &mut RgbaImage,
 	game: &Game,
@@ -632,6 +650,16 @@ fn draw_tiles_preview(
 	for id in 0..board.node_count() as u8 {
 		if let Some(tile) = game.tile_at(id) {
 			let p = image_pt(layout, board.position(id));
+			if game.rules().solo {
+				draw_solo(
+					img,
+					p.map(|v| v as f32),
+					layout.tile_radius,
+					tile,
+					game.opponent_kind(id),
+				);
+				continue;
+			}
 			let art = characters
 				.iter()
 				.find(|(n, _)| *n == id)
@@ -698,7 +726,7 @@ fn draw_benches(
 		for (i, tile) in hand.iter().enumerate() {
 			let x = layout.width * 0.5 + (i as f32 - count * 0.5) * 2.45 * r;
 			let y = (layout.height * 0.925).min(layout.height - 29. - r);
-			draw_tile(img, (f64::from(x), f64::from(y)), f64::from(r), *tile);
+			draw_solo(img, [x, y], r, *tile, None);
 		}
 		return;
 	}

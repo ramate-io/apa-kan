@@ -80,6 +80,19 @@ const LIMBS: &[(&[u8], f64, f64)] = &[
 	(&[38, 68, 59], 0.15, 0.10),
 	(&[37, 60, 69, 61], 0.15, 0.10),
 	(&[48, 62, 70, 63], 0.15, 0.10),
+	// The outer roots offer direct climbs. Inside, cross the trunk or
+	// change branches at a scroll to adjust an exact two- or three-step move.
+	(&[6, 44], 0.18, 0.14),
+	(&[11, 47], 0.18, 0.14),
+	(&[5, 24], 0.19, 0.14),
+	(&[10, 34], 0.19, 0.14),
+	(&[31, 21], 0.11, 0.11),
+	(&[30, 2, 35], 0.13, 0.13),
+	(&[4, 43, 28], 0.15, 0.11),
+	(&[41, 39], 0.11, 0.11),
+	(&[42, 40], 0.11, 0.11),
+	(&[46, 26], 0.11, 0.11),
+	(&[49, 37], 0.11, 0.11),
 ];
 
 fn positions() -> Vec<[f64; 2]> {
@@ -173,7 +186,15 @@ fn limb_path(nodes: &[[f64; 2]], ids: &[u8]) -> Vec<[f64; 2]> {
 		let [ax, ay] = nodes[usize::from(edge[0])];
 		let [bx, by] = nodes[usize::from(edge[1])];
 		let bend = match (edge[0], edge[1]) {
-			(0, 5)
+			(11, 47)
+			| (10, 34)
+			| (2, 35)
+			| (4, 43)
+			| (41, 39)
+			| (43, 28)
+			| (46, 26)
+			| (49, 37)
+			| (0, 5)
 			| (14, 0)
 			| (6, 7)
 			| (7, 8)
@@ -190,7 +211,12 @@ fn limb_path(nodes: &[[f64; 2]], ids: &[u8]) -> Vec<[f64; 2]> {
 			| (41, 42)
 			| (42, 43)
 			| (38, 39) => -0.13,
-			(0, 10)
+			(6, 44)
+			| (5, 24)
+			| (30, 2)
+			| (42, 40)
+			| (31, 21)
+			| (0, 10)
 			| (9, 0)
 			| (11, 12)
 			| (12, 13)
@@ -220,22 +246,14 @@ pub fn graph() -> GroveGraph {
 			paths.push(pts[i * STEPS..=(i + 1) * STEPS].to_vec());
 		}
 	}
-	let colors = [
-		Some(TileColor::Green),
-		None,
-		Some(TileColor::Orange),
-		None,
-		None,
-		None,
-		Some(TileColor::Green),
-		Some(TileColor::Teal),
-	];
+	use TileColor::{Blue, Green, Orange, Teal};
+	let colors = [Green, Blue, Orange, Teal, Blue, Green, Orange, Teal];
 	let crowns = CROWNS
 		.into_iter()
 		.zip(colors)
-		.map(|(node, color)| CrownSlot { node, color })
+		.map(|(node, color)| CrownSlot { node, color: Some(color) })
 		.collect();
-	GroveGraph { nodes, edges, paths, crowns, spawns: vec![6, 7, 11, 12, 18, 5], center: 4 }
+	GroveGraph { nodes, edges, paths, crowns, spawns: vec![0, 6, 7, 11, 12, 18], center: 4 }
 }
 
 pub fn crown_leaves() -> impl Iterator<Item = Leaf> {
@@ -279,18 +297,18 @@ pub fn art() -> GroveArt {
 	// follow any further adjustments to the playable node positions.
 	for &(id, angle, length) in &[
 		(1, 177., 0.86),
-		(1, 32., 1.05),
+		(1, 14., 1.05),
 		(3, 9., 0.71),
 		(3, 170., 1.0),
 		(4, 37., 0.76),
-		(4, 117., 0.74),
+		(4, 92., 0.74),
 		(22, 204., 0.45),
 		(24, 202., 0.67),
 		(25, 163., 0.54),
 		(26, 115., 1.12),
 		(28, 20., 0.64),
 		(29, 127., 0.68),
-		(30, 216., 0.53),
+		(30, 244., 0.52),
 		(31, 194., 0.75),
 		(32, 64., 0.77),
 		(33, 5., 0.78),
@@ -428,7 +446,7 @@ impl GroveArt {
 		}
 
 		for &(x, y, angle, length) in
-			&[(1.27, -1.27, 54., 0.58), (2.67, -1.16, 4., 0.91), (3.88, -0.05, 39., 0.56)]
+			&[(1.27, -1.27, 54., 0.58), (2.40, -1.17, 54., 0.61), (3.88, -0.05, 39., 0.56)]
 		{
 			self.sprig([side * x, y], if side > 0. { angle } else { 180. - angle }, length);
 		}
@@ -608,12 +626,12 @@ mod tests {
 	fn grove_graph_is_a_playable_tree_of_life() {
 		let g = graph();
 		assert_eq!(g.nodes.len(), 71);
-		assert_eq!(g.edges.len(), 73);
+		assert_eq!(g.edges.len(), 86);
 		assert_eq!(
 			g.crowns.iter().map(|c| c.node).collect::<Vec<_>>(),
 			[51, 53, 55, 56, 58, 59, 61, 63]
 		);
-		assert_eq!(g.spawns, [6, 7, 11, 12, 18, 5]);
+		assert_eq!(g.spawns, [0, 6, 7, 11, 12, 18]);
 		assert_eq!(g.paths.len(), g.edges.len());
 		for slot in &g.crowns {
 			assert!(g.nodes[slot.node as usize][1] > 0.8, "crown must sit on the upper rim");
@@ -623,7 +641,7 @@ mod tests {
 		}
 		use crate::board::{BoardSpec, GeometrySpec, SpawnSpec};
 		let spec = BoardSpec {
-			name: "Grove Ascent".into(),
+			name: "Crown Ascent".into(),
 			geometry: GeometrySpec::Graph {
 				nodes: g.nodes.clone(),
 				edges: g.edges.clone(),

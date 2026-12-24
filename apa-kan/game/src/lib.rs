@@ -21,6 +21,8 @@ pub mod keyguard;
 #[cfg(feature = "desktop")]
 pub mod platform;
 pub mod play_log;
+pub mod puzzle_art;
+mod puzzle_view;
 #[cfg(feature = "desktop")]
 pub mod remote;
 pub mod render;

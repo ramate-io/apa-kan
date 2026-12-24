@@ -3965,6 +3965,8 @@ pub struct Game {
 	crown_slots: Vec<CrownSlot>,
 	/// Puzzle theme colors. `None` on H2H tables.
 	palette: Option<BoardPalette>,
+	/// Installed only on solo boards with fixed pieces or automatic patrols.
+	pub(crate) opponents: Option<Box<crate::puzzle::opponents::Opposition>>,
 }
 
 impl Game {
@@ -4108,6 +4110,7 @@ impl Game {
 			clock: None,
 			crown_slots: Vec::new(),
 			palette: None,
+			opponents: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4200,6 +4203,7 @@ impl Game {
 			clock: None,
 			crown_slots: Vec::new(),
 			palette: None,
+			opponents: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4301,6 +4305,7 @@ impl Game {
 			clock: None,
 			crown_slots: Vec::new(),
 			palette: None,
+			opponents: None,
 		}
 	}
 
@@ -5867,6 +5872,9 @@ impl Game {
 	}
 
 	pub fn is_overwhelmed(&self, node: NodeId) -> bool {
+		if self.opponent_kind(node).is_some() {
+			return false;
+		}
 		let Some(tile) = self.tile_at(node) else {
 			return false;
 		};
@@ -6026,6 +6034,9 @@ impl Game {
 	}
 
 	fn claim_removal(&self, node: NodeId) -> Option<Removal> {
+		if self.opponent_kind(node).is_some() {
+			return None;
+		}
 		let tile = self.tile_at(node)?;
 		let (matches, mismatches) = self.tile_score(node).unwrap_or((i32::from(tile.weight), 0));
 		Some(Removal {
@@ -6240,7 +6251,7 @@ impl Game {
 		}
 		let mut acts = Vec::new();
 		for (node, tile) in self.tiles() {
-			if tile.owner != self.current {
+			if tile.owner != self.current && self.opponent_kind(node).is_none() {
 				acts.push(Action::Convert { node });
 			}
 		}
@@ -6308,7 +6319,10 @@ impl Game {
 	}
 
 	fn swap_partner_allowed(&self, from: NodeId, to: NodeId, init: Tile, partner: Tile) -> bool {
-		if !self.swap_is_available() {
+		if !self.swap_is_available()
+			|| self.opponent_kind(from).is_some()
+			|| self.opponent_kind(to).is_some()
+		{
 			return false;
 		}
 		if !self.extra_swap_active() && !self.board.neighbors(from).contains(&to) {
@@ -6512,6 +6526,9 @@ impl Game {
 
 	/// Exact-`dots` destinations for the tile at `from`, with the mover vacated.
 	pub fn destinations(&self, from: NodeId) -> Vec<NodeId> {
+		if self.opponent_kind(from).is_some() {
+			return Vec::new();
+		}
 		let Some(tile) = self.tile_at(from) else {
 			return Vec::new();
 		};
@@ -6814,6 +6831,20 @@ impl Game {
 		out
 	}
 
+	fn remove_captured(&mut self, rem: &Removal) {
+		self.tiles[rem.node as usize] = None;
+		if self.rules.no_immediate_return {
+			self.forget_return_block(rem.tile.id);
+		}
+		self.left_nodes.retain(|&(id, _, _)| id != rem.tile.id);
+	}
+
+	pub(crate) fn return_to_puzzle_hand(&mut self, rem: &mut Removal) {
+		self.remove_captured(rem);
+		rem.dest = CaptureDest::Owner;
+		self.benches[rem.tile.owner.index()].push(rem.tile);
+	}
+
 	pub fn apply(&mut self, action: Action) -> Result<ActionOutcome, String> {
 		if self.status.is_over() {
 			return Err("game is over".into());
@@ -6923,11 +6954,7 @@ impl Game {
 		let mut draws = 0u8;
 		let is_move = matches!(action, Action::Move { .. });
 		for rem in &removals {
-			self.tiles[rem.node as usize] = None;
-			if self.rules.no_immediate_return {
-				self.forget_return_block(rem.tile.id);
-			}
-			self.left_nodes.retain(|&(id, _, _)| id != rem.tile.id);
+			self.remove_captured(rem);
 			match rem.dest {
 				CaptureDest::Bench => {
 					let mut tile = rem.tile;
@@ -6995,14 +7022,17 @@ impl Game {
 				}
 			}
 		}
-		let log_line = format_log(player, action, &removals, draws, self.board.as_ref());
-
 		if !self.rules.solo {
 			self.check_elimination();
 		}
 		if !self.status.is_over() && self.rules.objective.is_crown() {
 			self.check_crown(player);
 		}
+		// A completed crown wins before an opposing patrol can dislodge it.
+		if self.opponents.is_some() {
+			self.advance_patrols(&mut removals);
+		}
+		let log_line = format_log(player, action, &removals, draws, self.board.as_ref());
 		if !self.status.is_over() && self.rules.solo && !crate::puzzle::can_still_reach_crown(self)
 		{
 			self.status = GameStatus::Won { winner: player.other(), reason: EndReason::PuzzleFail };
@@ -7695,7 +7725,7 @@ impl Game {
 			return Err("CONVERT is only legal after the second (or later) ratchet".into());
 		}
 		let mut tile = self.tile_at(node).ok_or_else(|| "no tile to convert".to_string())?;
-		if tile.owner == self.current {
+		if tile.owner == self.current || self.opponent_kind(node).is_some() {
 			return Err("CONVERT targets an opponent tile".into());
 		}
 		tile.owner = self.current;

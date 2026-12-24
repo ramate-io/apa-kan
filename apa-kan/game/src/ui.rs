@@ -24,7 +24,7 @@ use desk::{handle_click, update_hud, Desk};
 pub(crate) use preferences::Preferences;
 mod smoke;
 
-use crate::tree_art;
+use crate::{puzzle_view, tree_art};
 
 use crate::ai::{self, SearchLimit, SearchStats};
 use crate::bench_log::{self, GameLog};
@@ -127,7 +127,6 @@ pub fn run_app(cfg: GameConfig) {
 			refresh_view,
 			update_hud,
 			puzzle_chrome,
-			puzzle_toasts,
 			sync_camera_follow,
 			camera::camera_input,
 			camera::follow_placed,
@@ -245,6 +244,11 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		light: None,
 		light_t: 0.0,
 		fingerprint: 0,
+		deal: cfg
+			.puzzle
+			.as_ref()
+			.filter(|s| *s == crate::puzzle::PuzzleSpec::grove())
+			.map(|_| 0),
 		search1: ai::Searcher::with_config(cfg.search),
 		search2: ai::Searcher::with_config(cfg.search),
 		bot_thinking: false,
@@ -318,6 +322,8 @@ struct PlayState {
 	/// Read-only position history (full + pre-capture half positions).
 	history: visual::History,
 	fingerprint: u64,
+	/// Only the bundled Crown Ascent has alternate deals.
+	deal: Option<usize>,
 	search1: ai::Searcher,
 	search2: ai::Searcher,
 	bot_thinking: bool,
@@ -702,6 +708,8 @@ struct PuzzleHudRoot;
 enum PuzzleBtn {
 	Home,
 	Recenter,
+	Undo,
+	Deal,
 	Retry,
 	GiveUp,
 }
@@ -711,7 +719,7 @@ fn puzzle_chrome(
 	mut commands: Commands,
 	font: Res<UiFont>,
 	existing: Query<Entity, With<PuzzleHudRoot>>,
-	desk: Res<Desk>,
+	mut desk: ResMut<Desk>,
 	mut clicks: Query<(&Interaction, &PuzzleBtn), Changed<Interaction>>,
 	cfg: Res<ConfigRes>,
 	mut play: ResMut<PlayState>,
@@ -726,7 +734,13 @@ fn puzzle_chrome(
 		}
 		return;
 	}
-	if existing.iter().next().is_none() {
+	if layout.is_changed() {
+		for e in &existing {
+			commands.entity(e).despawn();
+		}
+	}
+	let narrow = layout.width < 525.;
+	if layout.is_changed() || existing.iter().next().is_none() {
 		let root = commands
 			.spawn((
 				PuzzleHudRoot,
@@ -742,25 +756,35 @@ fn puzzle_chrome(
 			.id();
 		for (btn, label) in [
 			(PuzzleBtn::Home, "Home"),
-			(PuzzleBtn::Recenter, "Recenter"),
+			(PuzzleBtn::Recenter, if narrow { "Fit" } else { "Recenter" }),
+			(PuzzleBtn::Undo, "Undo"),
 			(PuzzleBtn::Retry, "Retry"),
+			(PuzzleBtn::Deal, if narrow { "Deal" } else { "Next deal" }),
 			(PuzzleBtn::GiveUp, "Give up"),
 		] {
+			if (matches!(btn, PuzzleBtn::Deal) && play.deal.is_none())
+				|| (narrow && matches!(btn, PuzzleBtn::GiveUp))
+			{
+				continue;
+			}
 			let child = commands
 				.spawn((
 					Button,
 					btn,
 					Node {
-						padding: UiRect::axes(Val::Px(8.0), Val::Px(11.0)),
+						padding: UiRect::axes(
+							Val::Px(if narrow { 6. } else { 10. }),
+							Val::Px(11.0),
+						),
 						border_radius: BorderRadius::all(Val::Px(4.0)),
 						..default()
 					},
-					BackgroundColor(Color::srgb(0.22, 0.28, 0.20)),
+					BackgroundColor(Color::srgba(0.94, 0.95, 0.84, 0.115)),
 				))
 				.with_children(|p| {
 					p.spawn((
 						Text::new(label),
-						ui_text_font(&font, 15.0),
+						ui_text_font(&font, if narrow { 14. } else { 15. }),
 						TextColor(Color::srgb(0.93, 0.94, 0.88)),
 					));
 				})
@@ -773,51 +797,50 @@ fn puzzle_chrome(
 		.next()
 		.map(|w| [w.width().max(1.0), w.height().max(1.0)])
 		.unwrap_or([1280.0, 900.0]);
-	for (interaction, btn) in &mut clicks {
-		if *interaction != Interaction::Pressed {
-			continue;
-		}
-		match btn {
-			PuzzleBtn::Home => {
-				leave.write(LeaveMatch);
-			}
-			PuzzleBtn::Recenter => {
-				camera::fit_now(&mut cam, &play, &layout, vs);
-			}
-			PuzzleBtn::Retry => {
-				retry_puzzle(&mut play, &cfg.0);
-				cam.fit_pending = true;
-			}
-			PuzzleBtn::GiveUp => play.game.fail_puzzle(),
-		}
-		play.fingerprint = 0;
-	}
-	if keys.just_pressed(KeyCode::KeyR) {
-		retry_puzzle(&mut play, &cfg.0);
-		cam.fit_pending = true;
-		play.fingerprint = 0;
-	}
-}
-
-fn puzzle_toasts(
-	play: Res<PlayState>,
-	mut toasts: ResMut<crate::toast::Toasts>,
-	mut seen: Local<String>,
-) {
-	if !play.game.rules().solo {
+	let command = clicks
+		.iter_mut()
+		.find_map(|(i, b)| (*i == Interaction::Pressed).then_some(*b))
+		.or_else(|| keys.just_pressed(KeyCode::KeyR).then_some(PuzzleBtn::Retry))
+		.or_else(|| {
+			keys.any_just_pressed([KeyCode::KeyZ, KeyCode::KeyU]).then_some(PuzzleBtn::Undo)
+		});
+	let Some(btn) = command else {
 		return;
-	}
-	let key = format!("{:?}", play.game.status());
-	if key == *seen {
-		return;
-	}
-	*seen = key;
-	use crate::puzzle::{is_crown_win, is_puzzle_fail};
-	use crate::toast::ToastKind;
-	if is_crown_win(play.game.status()) {
-		toasts.push("Crown complete!", ToastKind::Win);
-	} else if is_puzzle_fail(play.game.status()) {
-		toasts.push("No more ways to the crown.", ToastKind::Fail);
+	};
+	desk.cancel_tap();
+	match btn {
+		PuzzleBtn::Home => {
+			leave.write(LeaveMatch);
+		}
+		PuzzleBtn::Recenter => camera::fit_now(&mut cam, &play, &layout, vs),
+		PuzzleBtn::Retry | PuzzleBtn::Deal => {
+			if let (PuzzleBtn::Deal, Some(i)) = (btn, &mut play.deal) {
+				*i = (*i + 1) % crate::puzzle::crown::DEALS;
+			}
+			retry_puzzle(&mut play, &cfg.0);
+			camera::fit_now(&mut cam, &play, &layout, vs);
+		}
+		PuzzleBtn::Undo => {
+			// A manual Give up changes only status and consumes no action.
+			if play.history.entries.len() > 1
+				&& play
+					.history
+					.entries
+					.last()
+					.is_some_and(|h| h.game.status() == play.game.status())
+			{
+				play.history.entries.pop();
+			}
+			if let Some(last) = play.history.entries.last() {
+				play.game = last.game.clone();
+				clear_puzzle_input(&mut play);
+				cam.follow = None;
+			}
+		}
+		PuzzleBtn::GiveUp => {
+			play.game.fail_puzzle();
+			clear_puzzle_input(&mut play);
+		}
 	}
 }
 
@@ -1033,24 +1056,33 @@ fn apply_action(play: &mut PlayState, action: Action) {
 	apply_action_with_stats(play, action, None);
 }
 
+fn clear_puzzle_input(play: &mut PlayState) {
+	play.selection = Selection::None;
+	play.log.clear();
+	play.warning.clear();
+	play.last_removals.clear();
+	play.flash = visual::CaptureFlash::empty();
+	play.light = None;
+	play.light_t = 0.;
+	play.fingerprint = 0;
+	play.bot_thinking = false;
+	play.last_board_node = None;
+	play.notice = None;
+}
+
 fn retry_puzzle(play: &mut PlayState, cfg: &GameConfig) {
 	let Some(spec) = cfg.puzzle.as_ref() else {
 		return;
 	};
-	match spec.build_game() {
+	let next = match play.deal {
+		Some(i) => crate::puzzle::crown::deal(spec, i).build_game(),
+		None => spec.build_game(),
+	};
+	match next {
 		Ok(game) => {
 			play.game = game;
-			play.selection = Selection::None;
-			play.log.clear();
-			play.warning.clear();
-			play.last_removals.clear();
-			play.flash = visual::CaptureFlash::empty();
-			play.light = None;
-			play.light_t = 0.0;
 			play.history = visual::History::start(&play.game);
-			play.fingerprint = 0;
-			play.bot_thinking = false;
-			play.last_board_node = None;
+			clear_puzzle_input(play);
 		}
 		Err(err) => play.warning = err,
 	}
@@ -1062,7 +1094,7 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	let before = [Player::One, Player::Two].map(|p| play.game.capture_score(p));
 	let pending_tx = play.remote.as_ref().and_then(|r| r.transaction(action));
 	let mover = play.game.current_player();
-	let half = play.game.half_position(action);
+	let half = if play.game.rules().solo { None } else { play.game.half_position(action) };
 	let route = match action {
 		Action::Move { from, to } => play.game.move_path(from, to).unwrap_or_default(),
 		_ => Vec::new(),
@@ -1093,6 +1125,9 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 						if matches!(action, Action::Add { .. }) { "placed" } else { "moved" };
 					play.notice = Some((format!("{} {verb} {piece}.", mover.label()), 1.65));
 				}
+			}
+			if !play.game.last_bot_moves().is_empty() {
+				play.notice = Some(("The rival moved. Watch the chevrons.".into(), 1.8));
 			}
 			play.flash = visual::CaptureFlash::from_outcome(&outcome);
 			play.light =
@@ -1143,7 +1178,7 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 }
 
 fn play_log_meta(cfg: &GameConfig, screenshot: bool) -> Option<PlayLogMeta> {
-	if screenshot || cfg.games_log_off {
+	if screenshot || cfg.games_log_off || cfg.puzzle.is_some() {
 		return None;
 	}
 	let path = cfg.games_log.clone().unwrap_or_else(|| play_log::new_path(cfg.seed));
@@ -1882,7 +1917,7 @@ fn draw_capture_light(
 			.id();
 		camera::attach_view(commands, e);
 		if game.tile_at(node).is_none() {
-			spawn_tile(commands, meshes, materials, p, tile, false, false, r, art);
+			spawn_tile(commands, meshes, materials, p, tile, false, false, r, art, None);
 		}
 		spawn_ring(
 			commands,
@@ -1957,9 +1992,10 @@ fn refresh_view(
 			flash,
 			item.r,
 			&art,
+			None,
 		);
 	}
-	desk.draw_dialog(&mut commands, &mut meshes, &mut materials, l, &art);
+	desk.draw_dialog(&mut commands, &mut meshes, &mut materials, l, &art, game);
 	if play.setup.is_some() || !desk.show_board() {
 		return;
 	}
@@ -1995,8 +2031,8 @@ fn refresh_view(
 		.collect();
 
 	let palette = game.palette();
-	if game.rules().solo && board.name() == "Grove Ascent" {
-		for poly in tree_art::world_polygons(layout) {
+	{
+		for poly in puzzle_view::art(layout, game) {
 			spawn_filled_tris(
 				&mut commands,
 				&mut meshes,
@@ -2099,6 +2135,7 @@ fn refresh_view(
 				layout,
 				p,
 				board.position(id),
+				board.name() == "Crown Ascent",
 				mark,
 				palette,
 				game.crown_required_color(id),
@@ -2179,10 +2216,13 @@ fn refresh_view(
 			false,
 			t.r,
 			&art,
+			if art.solo { puzzle_view::role(game, t.tile) } else { None },
 		);
 	}
 	for (id, _) in game.tiles() {
-		let claim = game.rules().capture_mode.allows_claim() && game.is_overwhelmed(id);
+		let claim = game.opponent_kind(id).is_none()
+			&& game.rules().capture_mode.allows_claim()
+			&& game.is_overwhelmed(id);
 		if claim || swap_partners.contains(&id) {
 			let pos = world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius + 10.);
 			spawn_label(&mut commands, &font, pos, if claim { "CLAIM" } else { "SWAP" });
@@ -2213,6 +2253,7 @@ fn spawn_empty_node(
 	layout: &ViewLayout,
 	pos: Vec2,
 	board_pos: [f64; 2],
+	tree: bool,
 	mark: visual::NodeMark,
 	palette: Option<crate::game::BoardPalette>,
 	crown_color: Option<crate::game::TileColor>,
@@ -2220,13 +2261,13 @@ fn spawn_empty_node(
 	let r = match mark {
 		visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => layout.spawn_radius,
 		visual::NodeMark::Center => layout.node_radius + 1.5,
-		visual::NodeMark::Crown => layout.node_radius + 2.4,
+		visual::NodeMark::Crown => layout.scale * 0.18,
 		visual::NodeMark::Rim => layout.node_radius + 1.2,
 		visual::NodeMark::Plain => layout.node_radius,
 	};
 	let color = rgb(visual::node_fill_rgb(mark, palette));
 	if mark == visual::NodeMark::Crown {
-		if let Some(leaf) = tree_art::crown_leaf_near(board_pos) {
+		if let Some(leaf) = tree.then(|| tree_art::crown_leaf_near(board_pos)).flatten() {
 			let poly = grove_tree_leaf_world(layout, &leaf);
 			spawn_filled_poly(commands, meshes, materials, &poly, color, visual::Z_NODE);
 		} else {
@@ -2964,7 +3005,39 @@ fn spawn_tile(
 	just_captured: bool,
 	radius: f32,
 	art: &art::TileArt,
+	role: Option<crate::puzzle::opponents::Kind>,
 ) {
+	if art.solo {
+		if let Some(face) = puzzle_view::face(tile, role) {
+			for (index, (mut poly, ink)) in face.into_iter().enumerate() {
+				for pt in &mut poly {
+					*pt = (pos + radius * Vec2::from_array(*pt)).to_array();
+				}
+				spawn_filled_poly(
+					commands,
+					meshes,
+					materials,
+					&poly,
+					rgb(ink),
+					visual::Z_TILE + index as f32 * 0.01,
+				);
+			}
+			if highlight {
+				spawn_ring(
+					commands,
+					meshes,
+					materials,
+					pos,
+					radius * 1.08,
+					radius * 1.22,
+					rgb(visual::HIGHLIGHT_RGB),
+					visual::Z_HIGHLIGHT,
+				);
+			}
+			return;
+		}
+	}
+
 	let fill =
 		if art.solo { rgb(visual::owner_fill_rgb(tile.owner)) } else { art::owner(tile.owner) };
 	let primary = art.ring(tile.owner, tile.primary());
@@ -3260,6 +3333,7 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 	use std::hash::{Hash, Hasher};
 	let mut h = DefaultHasher::new();
 	play.game.turn_count().hash(&mut h);
+	play.deal.hash(&mut h);
 	play.game.current_player().hash(&mut h);
 	play.game.extra_convert_active().hash(&mut h);
 	play.game.extra_swap_active().hash(&mut h);

@@ -113,6 +113,22 @@ fn match_snapshot(
 			.collect(),
 		None => Vec::new(),
 	};
+	// The browser can replay specific puzzle routes without embedding a
+	// solver in the client. Respect the current camera and remaining hand.
+	let mut nodes = Vec::new();
+	let mut hand = Vec::new();
+	if play.game.rules().solo {
+		let l = super::desk::Layout::new(layout.width, layout.height);
+		let screen = |p: Vec2| [layout.width / 2. + p.x, layout.height / 2. - p.y];
+		for &pos in play.game.board().positions() {
+			nodes.push(screen(cam.to_world(world_v(layout, pos))));
+		}
+		let player = crate::game::Player::One;
+		let count = play.game.bench(player).len();
+		for i in 0..count {
+			hand.push(screen(l.rack(player, i, count, true).0));
+		}
+	}
 	serde_json::json!({
 		"setup": play.setup.is_some(),
 		"turn": play.game.turn_count(),
@@ -126,6 +142,12 @@ fn match_snapshot(
 		"zoom": cam.view.zoom,
 		"pan": cam.view.pan,
 		"solo": play.game.rules().solo,
+		"deal": play.deal.map(|i|i+1),
+		"moves": play.history.entries.len().saturating_sub(1),
+		"patrol": play.game.last_bot_moves(),
+		"nodes": nodes,
+		"hand": hand,
+		"board": play.game.board().name(),
 		"crown_filled": play.game.crown_progress().0,
 		"crown_total": play.game.crown_progress().1,
 		"intro": cam.intro_active(),

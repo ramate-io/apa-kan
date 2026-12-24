@@ -714,7 +714,7 @@ pub fn usage() -> &'static str {
 	   --height <px>                              Window height (default: 900)\n\
 	   --shell / --no-shell                       Bevy home + H2H lobby (web/mobile default: on)\n\
 	   --mode <h2h|puzzle>                        Match type. puzzle is a solo crown-race on a themed board (default: h2h)\n\
-	   --puzzle <grove|path>                      Puzzle TOML (implies --mode puzzle). Builtin: grove\n\
+	   --puzzle <crown|delta|plume|path>          Play a built-in puzzle or a puzzle TOML file\n\
 	   --camera-config <path>                     Pan/zoom TOML (default: apa-kan/game/assets/camera.toml)\n\
 	   --time-control <5+0|2+1|off>               Fischer clock; off is unclocked (default: off)\n\
 	   --screenshot <path>                        Capture a mid-game board PNG and exit\n\
@@ -918,7 +918,7 @@ mod tests {
 		assert!(cfg.rules.objective.is_crown());
 		assert!(cfg.skip_setup);
 		assert!(cfg.bot2.is_human());
-		assert_eq!(cfg.puzzle.as_ref().map(|p| p.name.as_str()), Some("Grove Ascent"));
+		assert_eq!(cfg.puzzle.as_ref().map(|p| p.name.as_str()), Some("Crown Ascent"));
 		let named = GameConfig::parse(["--puzzle", "grove"]).unwrap();
 		assert!(named.rules.solo);
 		assert_eq!(

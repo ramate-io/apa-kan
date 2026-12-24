@@ -162,7 +162,7 @@ enum ShellBtn {
 	Rules,
 	Characters(bool),
 	Play,
-	PlayPuzzle,
+	PlayPuzzle(&'static str),
 	OpenMarket,
 	OpenLegal,
 	OpenPay,
@@ -456,7 +456,7 @@ fn handle_clicks(
 				}
 				Err(msg) => shell.notice = msg,
 			},
-			ShellBtn::PlayPuzzle => match start_puzzle_cfg(&base.0) {
+			ShellBtn::PlayPuzzle(name) => match start_puzzle_named(&base.0, name) {
 				Ok(cfg) => {
 					division.pending = None;
 					replace_browser_route(&Route::Puzzles);
@@ -653,10 +653,6 @@ fn apply_deep_links(
 	}
 }
 
-fn start_puzzle_cfg(base: &GameConfig) -> Result<GameConfig, String> {
-	start_puzzle_named(base, "grove")
-}
-
 fn start_puzzle_named(base: &GameConfig, name: &str) -> Result<GameConfig, String> {
 	let mut cfg = base.clone();
 	cfg.apply_puzzle(name)?;
@@ -747,7 +743,7 @@ mod tests {
 
 	#[test]
 	fn puzzle_launch_never_replaces_the_regular_deal() {
-		let puzzle = start_puzzle_cfg(&GameConfig::default()).unwrap();
+		let puzzle = start_puzzle_named(&GameConfig::default(), "crown").unwrap();
 		let base = LobbyConfig::new(&puzzle);
 		let (cfg, _) = start_cfg(&ShellState::default(), &base.0).unwrap();
 		assert!(!cfg.skip_setup && !cfg.rules.solo);
