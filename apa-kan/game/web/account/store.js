@@ -56,7 +56,9 @@ const write = run => transaction("readwrite", run);
 async function persistent(request = false) {
 	try {
 		if (await navigator.storage.persisted()) return true;
-		return request && await navigator.storage.persist();
+		// A permission prompt can remain unanswered indefinitely (Firefox).
+		return request && await Promise.race([navigator.storage.persist(),
+			new Promise(resolve => setTimeout(() => resolve(false), 2000))]);
 	} catch {
 		return false;
 	}

@@ -267,6 +267,9 @@ export function render(model, act) {
 	case "select":
 		page("Choose your account", ...model.accounts.map(id => action(id, "select", id, "mono")));
 		break;
+	case "ended":
+		page("Request ended", primary("Start over", "cancel"));
+		break;
 	case "pending":
 		page("Recovery pending",
 			note("Eligible from"), node("strong", "", localTime(model.recovery.usable_at_unix)),
@@ -293,6 +296,7 @@ export function render(model, act) {
 			!requesting && identity && group(note(profile?.label || "Account ID"), node("code", "", identity.account)),
 			requesting && link.qr && qr, node("strong", "fingerprint", link.fingerprint),
 			copy(link.status), link.expires_at_unix && note("Expires " + localTime(link.expires_at_unix)),
+			requesting && link.proposed && !link.accepted && group(note("Only join an account you recognize."), node("code", "", link.proposed), primary("Confirm account", "consentLink")),
 			requesting && link.url && copyable("claim link", link.url),
 			more("New public key", copyable("public key", link.vk)),
 			requesting ? action("Cancel link", "cancel") : group(approve, danger("Reject", "reject")),
