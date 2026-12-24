@@ -30,11 +30,8 @@ use crate::ai::{self, SearchLimit, SearchStats};
 use crate::bench_log::{self, GameLog};
 use crate::board::NodeId;
 use crate::config::GameConfig;
-use crate::deck::{
-	self, has_legal_prefixed, pick_from_pool, pick_plan, respects_type_cap, with_bench_caps,
-	would_respect_cap, SetupConfig, SetupRecord,
-};
-use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, Game, Player, Tile};
+use crate::deck::{self, pick_from_pool, pick_plan, with_bench_caps, SetupConfig, SetupRecord};
+use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, Game, Player, RuleSet, Tile};
 use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
 use crate::play_log;
 use crate::remote;
@@ -410,6 +407,7 @@ impl SetupSession {
 	// committing or reconnecting must not erase the user's local selection.
 	fn hosted_prompt(
 		current: &mut Option<Self>,
+		rules: RuleSet,
 		player: Player,
 		seed: u64,
 		round: apa_kan_view::DraftRound,
@@ -422,6 +420,7 @@ impl SetupSession {
 		};
 		if current.as_ref().is_some_and(|s| {
 			s.seed == seed
+				&& s.rules == rules
 				&& s.stage == stage
 				&& s.pick7
 					.iter()
@@ -435,10 +434,10 @@ impl SetupSession {
 			DraftRound::Opening => [Vec::new(), Vec::new()],
 		};
 		*current = Some(Self {
-			rules: crate::game::RuleSet::default(),
+			rules,
 			seed,
 			cfg: SetupConfig::for_seed(seed),
-			decks: apa_kan_tx::bench_decks(seed),
+			decks: apa_kan_tx::bench_decks(&rules, seed),
 			pick7,
 			extend: [Vec::new(), Vec::new()],
 			selected: Vec::new(),
@@ -569,33 +568,26 @@ impl SetupSession {
 		cur
 	}
 
-	fn can_confirm(&self) -> bool {
-		match self.stage {
-			SetupStage::Reveal | SetupStage::Done => true,
-			SetupStage::Opening(p) => {
-				self.selected.len() == self.need() && self.opening_is_legal_and_completable(p)
-			}
-			SetupStage::Extend(p) => with_bench_caps(&self.rules, || {
-				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
-			}),
-		}
+	/// Test the exact physical cards that would remain for a joint completion.
+	/// Another tile with the same artwork is still an available choice.
+	fn validate_selection(&self, p: Player, chosen: &[Tile]) -> Result<(), String> {
+		let remaining: Vec<_> = self.decks[p.index()]
+			.iter()
+			.copied()
+			.filter(|t| !chosen.iter().any(|u| t.id == u.id))
+			.collect();
+		deck::validate_draft(&self.rules, chosen, &remaining)
 	}
 
-	fn opening_is_legal_and_completable(&self, p: Player) -> bool {
-		with_bench_caps(&self.rules, || {
-			let prefix = self.candidate_tiles(p);
-			if !respects_type_cap(&prefix) {
-				return false;
-			}
-			let selected_ids: Vec<u32> = prefix.iter().map(|t| t.id).collect();
-			let rest: Vec<_> = self.decks[p.index()]
-				.iter()
-				.copied()
-				.filter(|t| !selected_ids.contains(&t.id))
-				.collect();
-			let need_ext = pick_plan(self.decks[p.index()].len()).1;
-			has_legal_prefixed(&prefix, &rest, need_ext)
-		})
+	fn check_round(&self, p: Player) -> Result<(), String> {
+		if self.selected.len() != self.need() {
+			return Err(format!("Choose {} tiles this round.", self.need()));
+		}
+		self.validate_selection(p, &self.candidate_tiles(p))
+	}
+
+	fn can_confirm(&self) -> bool {
+		self.actor_player().is_none_or(|p| self.check_round(p).is_ok())
 	}
 
 	fn toggle(&mut self, index: usize) -> Result<(), String> {
@@ -613,19 +605,10 @@ impl SetupSession {
 		let Some(tile) = pool.get(index).copied() else {
 			return Err("no tile there".into());
 		};
-		let mut cur = self.committed_tiles(p);
-		for &i in &self.selected {
-			if let Some(t) = pool.get(i) {
-				cur.push(*t);
-			}
-		}
-		if !with_bench_caps(&self.rules, || would_respect_cap(&cur, tile)) {
-			cur.push(tile);
-			return Err(format!(
-				"illegal: exceeds a draft cap ({})",
-				with_bench_caps(&self.rules, || visual::format_setup_cap(&cur))
-			));
-		}
+		let mut chosen = self.candidate_tiles(p);
+		chosen.push(tile);
+		self.validate_selection(p, &chosen)
+			.map_err(|why| format!("Pick rejected · {why}"))?;
 		self.selected.push(index);
 		Ok(())
 	}
@@ -700,12 +683,7 @@ impl SetupSession {
 		let Some(p) = self.actor_player() else {
 			return Ok(());
 		};
-		if !self.can_confirm() {
-			return Err(
-				"pick a legal set under the draft caps (total rings, per-color rings, and 6 per zag/braid/bead); a 7 that cannot extend to 11 is rejected"
-					.into(),
-			);
-		}
+		self.check_round(p)?;
 		match self.stage {
 			SetupStage::Opening(_) => {
 				self.pick7[p.index()] = self.selected.clone();
@@ -733,7 +711,7 @@ impl SetupSession {
 		let tiles = |deck: &[Tile], idx: &[usize]| {
 			idx.iter().filter_map(|&i| deck.get(i).copied()).collect::<Vec<_>>()
 		};
-		SetupRecord {
+		let mut record = SetupRecord {
 			decks: self.decks.clone(),
 			pick7: [tiles(&self.decks[0], &self.pick7[0]), tiles(&self.decks[1], &self.pick7[1])],
 			extend: [
@@ -746,7 +724,9 @@ impl SetupSession {
 			p1_deck: self.cfg.p1_deck,
 			p2_deck: self.cfg.p2_deck,
 			diagnostics: crate::deck::DraftDiagnostics::default(),
-		}
+		};
+		record.refresh_bench_stats(&self.rules);
+		record
 	}
 
 	fn prompt(&self) -> String {
@@ -1147,11 +1127,15 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 			_ => {}
 		}
 		if let Some(tile) = play.game.tile_at(node) {
-			if play.game.legal_converts().contains(&Action::Convert { node }) {
+			if !play.game.rules().is_pattern()
+				&& play.game.legal_converts().contains(&Action::Convert { node })
+			{
 				apply_action(play, Action::Convert { node });
 				return;
 			}
-			if play.game.legal_claims().contains(&Action::Claim { node }) {
+			if !play.game.rules().is_pattern()
+				&& play.game.legal_claims().contains(&Action::Claim { node })
+			{
 				apply_action(play, Action::Claim { node });
 				return;
 			}
@@ -1686,12 +1670,13 @@ fn remote_sync(
 		}
 	}
 	let update = r.tick(time.elapsed().as_millis() as u64);
-	let picker_changed = match (r.player(), r.bench_prompt()) {
-		(Some(player), Some((seed, round, public))) => {
-			SetupSession::hosted_prompt(&mut play.setup, player, seed, round, public)
-		}
-		_ => play.setup.take().is_some(),
-	};
+	let picker_changed =
+		match (r.player(), r.bench_prompt(), r.session.view().and_then(|v| v.rule_set().ok())) {
+			(Some(player), Some((seed, round, public)), Some(rules)) => {
+				SetupSession::hosted_prompt(&mut play.setup, rules, player, seed, round, public)
+			}
+			_ => play.setup.take().is_some(),
+		};
 	if picker_changed {
 		desk.cancel_tap();
 		desk.enlarged = None;
@@ -2369,7 +2354,8 @@ fn refresh_view(
 		);
 	}
 	for (id, _) in game.tiles() {
-		let claim = game.opponent_kind(id).is_none()
+		let claim = !game.rules().is_pattern()
+			&& game.opponent_kind(id).is_none()
 			&& game.rules().capture_mode.allows_claim()
 			&& game.is_overwhelmed(id);
 		if claim || swap_partners.contains(&id) {
@@ -3540,14 +3526,17 @@ mod hosted_tests {
 	#[test]
 	fn hosted_bench_keeps_private_picks_and_submits_ordered_deck_indices() {
 		use apa_kan_view::DraftRound::{Extend, Opening};
+		let rules = RuleSet::default();
 		let mut picker = None;
 		let player = Player::Two;
 		let seed = 19;
 		let empty = || [vec![], vec![]];
-		assert!(SetupSession::hosted_prompt(&mut picker, player, seed, Opening, empty()));
+		assert!(SetupSession::hosted_prompt(&mut picker, rules, player, seed, Opening, empty()));
 		let Some(s) = picker.as_mut() else { panic!("missing opening prompt") };
 		let legal = |deck: &[Tile]| {
-			let Some(picks) = deck::find_legal_subset(deck, 11) else { panic!("invalid deck") };
+			let Some(picks) = with_bench_caps(&rules, || deck::find_legal_subset(deck, 11)) else {
+				panic!("invalid deck")
+			};
 			picks.into_iter().map(|i| i as u8).collect::<Vec<_>>()
 		};
 		let mine = legal(&s.decks[1]);
@@ -3559,12 +3548,19 @@ mod hosted_tests {
 		}
 		assert_eq!(s.stage, SetupStage::Opening(player));
 		assert!(s.visible_bench(Player::One).is_empty());
-		assert!(!SetupSession::hosted_prompt(&mut picker, player, seed, Opening, empty()));
+		assert!(!SetupSession::hosted_prompt(&mut picker, rules, player, seed, Opening, empty()));
 		let Some(s) = picker.as_ref() else { panic!("opening lost") };
 		assert_eq!(s.bench_indices(), Ok(opening.clone()));
 
 		let public = [theirs[..7].to_vec(), opening];
-		assert!(SetupSession::hosted_prompt(&mut picker, player, seed, Extend, public.clone()));
+		assert!(SetupSession::hosted_prompt(
+			&mut picker,
+			rules,
+			player,
+			seed,
+			Extend,
+			public.clone()
+		));
 		let Some(s) = picker.as_mut() else { panic!("missing reserve prompt") };
 		assert!(s.selected.is_empty());
 		for p in [Player::One, Player::Two] {
@@ -3580,7 +3576,7 @@ mod hosted_tests {
 			};
 			assert!(s.toggle(slot).is_ok());
 		}
-		assert!(!SetupSession::hosted_prompt(&mut picker, player, seed, Extend, public));
+		assert!(!SetupSession::hosted_prompt(&mut picker, rules, player, seed, Extend, public));
 		let Some(s) = picker.as_ref() else { panic!("reserve lost") };
 		assert_eq!(s.bench_indices(), Ok(reserve));
 		assert_eq!(s.visible_bench(Player::One).len(), 7);
@@ -3645,7 +3641,7 @@ mod pattern_local_play {
 				};
 				if cfg.actor(p).is_human() {
 					let mut pool = session.pool_tiles();
-					pool.sort_by_key(|t| t.n_rings);
+					pool.sort_by_key(|t| t.cost());
 					for tile in pool {
 						let index =
 							session.pool_tiles().iter().position(|t| t.id == tile.id).unwrap();
