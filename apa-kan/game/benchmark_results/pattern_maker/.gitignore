@@ -1,0 +1,17 @@
+# Local / worker cell dumps from smoke or the 2,400-game matrix.
+# Scripts, RULES.md, MANIFEST.json, SCHEMA.md stay in git. The later
+# integration PR may force-add reconstructable gzip as evidence.
+cells/
+smoke/
+COMPARE.txt
+FINGERPRINTS.txt
+**/games.jsonl.gz
+**/record.txt
+**/summary.txt
+**/validate.txt
+**/metrics.txt
+**/run_meta.txt
+**/pattern.txt
+**/forks.txt
+**/block_300.txt
+**/block_10300.txt

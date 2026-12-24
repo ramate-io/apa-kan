@@ -1,0 +1,77 @@
+{
+  "issue": 139,
+  "title": "Pattern Maker comparative H2H matrix",
+  "do_not_run_full_matrix_in_this_pr": true,
+  "foundation": {
+    "base_sha": "ba0157e44ec96a141541aeba68a7a4ba14af085d",
+    "base_branch": "cursor/pattern-pairs-133",
+    "base_pr": 146,
+    "stage1_engine_sha_note": "Stage 1 evidence lives under h2h_simplified/; this matrix is separate and must not be added to #127 totals."
+  },
+  "challenger": {
+    "triple": "bridge,constellation,wheel",
+    "catalog": "pattern-book-134-v1",
+    "source_issue": 135,
+    "source_pr": 143,
+    "frozen_cli": "--ruleset pattern-book --turn-mode single --pattern-book bridge,constellation,wheel",
+    "selection_seeds": "300-374",
+    "held_out_seeds": "10300-10374",
+    "note": "Canonical sorted IDs from PR #143. Record the actual triple in run_meta.txt before running. No random draw inside this cell. Show the two seed blocks separately."
+  },
+  "light_package": {
+    "build": "cargo build --release --no-default-features -p apa-kan --bin apa-kan-bench && cargo build --release --no-default-features -p apa-kan --bin apa-kan-h2h",
+    "common_cli": [
+      "--pairings", "minimax:minimax,minimax:minimax",
+      "--games", "75",
+      "--seed", "300",
+      "--same-deck", "on",
+      "--pick", "search",
+      "--search-profile", "exactplay",
+      "--zags", "on",
+      "--zag-mismatch", "sum",
+      "--budget", "nodes:33000,iters:650",
+      "--no-depth-probe",
+      "--jobs", "4"
+    ],
+    "twin": "--mirror-palette permute",
+    "seed_blocks": {
+      "pairing_0": "300-374",
+      "pairing_1": "10300-10374",
+      "note": "Two seed blocks from pairing_index * 10_000, not 75 verified seat swaps. 150 unique seeds per cell."
+    }
+  },
+  "cells": [
+    {"label": "pairs", "palette": "base", "cli": "--ruleset pattern-pairs --turn-mode single", "needs": ["#133"]},
+    {"label": "pairs_perm", "palette": "permute", "cli": "--ruleset pattern-pairs --turn-mode single --mirror-palette permute", "needs": ["#133"]},
+    {"label": "pairs_two", "palette": "base", "cli": "--ruleset pattern-pairs --turn-mode two-phase", "needs": ["#133", "#128"]},
+    {"label": "pairs_two_perm", "palette": "permute", "cli": "--ruleset pattern-pairs --turn-mode two-phase --mirror-palette permute", "needs": ["#133", "#128"]},
+    {"label": "pairs_add", "palette": "base", "cli": "--ruleset pattern-pairs --turn-mode single --must-add soft", "needs": ["#133", "#138"]},
+    {"label": "pairs_add_perm", "palette": "permute", "cli": "--ruleset pattern-pairs --turn-mode single --must-add soft --mirror-palette permute", "needs": ["#133", "#138"]},
+    {"label": "pairs_add_two", "palette": "base", "cli": "--ruleset pattern-pairs --turn-mode two-phase --must-add soft", "needs": ["#133", "#128", "#138"]},
+    {"label": "pairs_add_two_perm", "palette": "permute", "cli": "--ruleset pattern-pairs --turn-mode two-phase --must-add soft --mirror-palette permute", "needs": ["#133", "#128", "#138"]},
+    {"label": "hold", "palette": "base", "cli": "--ruleset pattern-pairs --turn-mode single --pattern-finish hold", "needs": ["#133", "#137"]},
+    {"label": "hold_perm", "palette": "permute", "cli": "--ruleset pattern-pairs --turn-mode single --pattern-finish hold --mirror-palette permute", "needs": ["#133", "#137"]},
+    {"label": "double", "palette": "base", "cli": "--ruleset pattern-pairs --turn-mode single --pattern-finish double", "needs": ["#133", "#137"]},
+    {"label": "double_perm", "palette": "permute", "cli": "--ruleset pattern-pairs --turn-mode single --pattern-finish double --mirror-palette permute", "needs": ["#133", "#137"]},
+    {"label": "book", "palette": "base", "cli": "--ruleset pattern-book --turn-mode single --pattern-book crescent,twins,constellation", "needs": ["#133", "#134"]},
+    {"label": "book_perm", "palette": "permute", "cli": "--ruleset pattern-book --turn-mode single --pattern-book crescent,twins,constellation --mirror-palette permute", "needs": ["#133", "#134"]},
+    {"label": "challenger", "palette": "base", "cli": "--ruleset pattern-book --turn-mode single --pattern-book bridge,constellation,wheel", "needs": ["#133", "#134", "#135"]},
+    {"label": "challenger_perm", "palette": "permute", "cli": "--ruleset pattern-book --turn-mode single --pattern-book bridge,constellation,wheel --mirror-palette permute", "needs": ["#133", "#134", "#135"]}
+  ],
+  "counts": {
+    "configs": 8,
+    "palettes": 2,
+    "cells": 16,
+    "games_per_cell": 150,
+    "total_games": 2400
+  },
+  "blocks": {
+    "pairs_block": ["pairs", "pairs_perm", "pairs_two", "pairs_two_perm", "pairs_add", "pairs_add_perm", "pairs_add_two", "pairs_add_two_perm"],
+    "objective_book_block": ["hold", "hold_perm", "double", "double_perm", "book", "book_perm", "challenger", "challenger_perm"]
+  },
+  "unspecified_defaults": {
+    "pattern_finish": "instant",
+    "must_add": "off",
+    "turn_mode": "single"
+  }
+}
