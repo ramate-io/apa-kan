@@ -4,7 +4,7 @@ Apa Kan's hosted state is a small state-machine / chain-style service:
 
 - **Transactions** are the only way to change state. One common, signed
   envelope (`apa-kan-tx::SignedTx`) carries every mutation: game creation,
-  seat joins, the deal reveal, moves, resignations, cancellation, account
+  seat joins, deal and bench commitments and reveals, moves, resignations, cancellation, account
   keys and recovery, and admin role grants.
 - **The ledger** (`apa-kan-ledger`) is an ordered, append-only,
   hash-linked log of accepted transactions, one chain per **stream**.
@@ -14,8 +14,8 @@ Apa Kan's hosted state is a small state-machine / chain-style service:
 - **Views** (`apa-kan-view`) are read models derived from state. Views never
   mutate; transactions never read except through the state they fold into.
 
-HTTP is one transport (`POST /v1/tx` to write; `GET` views to read). The same
-bytes can travel peer-to-peer over UDP later.
+Clients submit signed writes over HTTP. The host streams committed entries
+over WebSockets. An optional direct DataChannel carries disposable previews.
 
 ## Envelope
 
@@ -39,13 +39,16 @@ Payload types (tagged by `type`, namespaced by stream kind):
 
 | `type` | Fields | Allowed when |
 |---|---|---|
-| `game.create` | `seat` (1/2), `label` | `seq = 0` on a new `game/<id>` |
-| `game.join` | `label` | phase `open`, signer not seated |
-| `game.move` | `action` (`ActionWire`) | phase `playing`, signer holds the seat to move, engine accepts |
-| `game.resign` | — | phase `playing`, signer seated |
-| `game.cancel` | — | phase `open`, signer is the creator |
+| `game.create` or `game.create_draft` | `seat` (1/2), `label`, `seed_commit`, optional `preview_pk` | `seq = 0` on a new `game/<id>` |
+| `game.join` | `label`, optional `preview_pk` | open seat, signer not seated |
+| `game.reveal` | `salt` | creator after join, matches commitment |
+| `game.bench_commit` | `commitment` | once per seat per round while drafting |
+| `game.bench_reveal` | `indices`, `salt` | both seats committed this round, signer opens their own valid pick |
+| `game.move` | `action` (`ActionWire`) | playing, signer holds the seat to move, engine accepts |
+| `game.resign` | — | drafting or playing, signer seated |
+| `game.cancel` | — | creator while open or joiner while revealing |
 
-Future `account.*` (link key, revoke key, set email…) and `admin.*` payloads
+The `account.*` (link key, revoke key, set email…) and `admin.*` payloads
 use the same envelope on `account/<id>` / `admin/<scope>` streams; adding one
 is a new enum variant plus a transition function for that stream kind.
 
@@ -228,6 +231,10 @@ prev)` already makes every signed body single-use.
 
 ## State machine
 
+The original stream uses automatic bench selection. For `game.create_draft`,
+insert [two bench rounds](#signed-bench-selection) between reveal and play.
+Either player can resign during the draft.
+
 ```
 game.create (seq 0) ──► open ──game.join──► revealing ──game.reveal──► playing ──game.move*──► finished
                          │                    │                           └──game.resign──────► finished
@@ -238,7 +245,9 @@ game.create (seq 0) ──► open ──game.join──► revealing ──game
 `GameState::apply(state, tx, id)` is pure: same state and transaction give the
 same next state on every host or peer. It checks seq, prev, payload vs. phase,
 the signer's seat, and the engine (`apa-kan-core`, deterministic). It does
-**not** verify signatures — callers do that first:
+**not** verify signatures. Admission and audit callers do that first.
+Live clients trust the authenticated host for admission and check the body
+ID and ledger linkage when applying each incremental commit.
 
 - **Admission** (`admit`): domain, chain, shape, signature, key authority
   (directory lookup). Run once, when a transaction first arrives.
@@ -251,7 +260,7 @@ the signer's seat, and the engine (`apa-kan-core`, deterministic). It does
 Neither seat may pick the deal, and neither may see it before the other is
 committed:
 
-1. `game.create` carries `seed_commit = hex SHA3("apa-kan/deal-commit/v1" ‖
+1. Both creation variants carry `seed_commit = hex SHA3("apa-kan/deal-commit/v1" ‖
    len(stream) u64 LE ‖ stream ‖ salt)` for a 32-byte secret `salt`. The
    stream is bound in, so a commitment can't be replayed into another game.
 2. `game.join` moves the game to `revealing`. The joiner signed the join
@@ -259,7 +268,7 @@ committed:
 3. `game.reveal { salt }` — creator only, `revealing` only, must hash to the
    commitment (else `bad_reveal`, HTTP 422). The deal is then
    `seed = SHA3("apa-kan/deal-seed/v2" ‖ salt ‖ join_tx_id)[..8]` (u64 LE) and
-   the game is `playing`. The creator fixed `salt` before seeing the join id.
+   the game enters `playing` or `drafting`. The creator fixed `salt` before seeing the join id.
 
 **Non-reveal (default):** while `revealing`, the joiner may `game.cancel` at
 any time → `cancelled` with `cancel_reason: "no_reveal"`, and the result view
@@ -287,16 +296,16 @@ client convenience, not a protocol rule.
 
 Loading a game = read the stream from the ledger, replay. The server keeps an
 in-memory cache of folded streams, one lock per stream, refreshed whenever the
-ledger head differs (another server instance or a relay committed first).
+ledger head differs (for example after another server instance commits).
 
 ## Views
 
 | Route | View |
 |---|---|
 | `GET /v1/ledger` | `{ domain, chain, backend, operator }` — what a client needs to sign |
-| `GET /v1/games/{id}` | `HostedGameView`: phase (`open`, `revealing`, `playing`, `finished`, `cancelled`), `ledger` head (`chain`, `stream`, `seq`, `head`), seat claims (account, label, optional `preview_pk`), `seed_commit`, `cancel_reason`, `result` (winner, loser, reason) once decided, and the `GameView` (status, board, legal actions, replayable record) once the deal is revealed |
-| `GET /v1/games/{id}/txs?from=n` | committed signed transactions from `n` (audit, resync, peers) |
-
+| `GET /v1/games/{id}` | `HostedGameView`: phase (`open`, `revealing`, `drafting`, `playing`, `finished`, `cancelled`), `ledger` head (`chain`, `stream`, `seq`, `head`), seat claims (account, label, optional `preview_pk`), `seed_commit`, `cancel_reason`, `result` (winner, loser, reason) once decided, and the `GameView` (status, board, legal actions, replayable record) when play begins, plus optional `draft` during setup |
+| `GET /v1/games/{id}/txs?from=n` | committed signed transactions from `n` (audit and resync) |
+| `GET /v1/games/{id}/live` | WebSocket upgrade for ordered commits and authenticated signaling |
 | `GET /v1/accounts/{id}` | `AccountView` (keys with status, label, `email_set`, recovery switches and stage) + `tiles`, `elo_milli` from the store projection |
 | `GET /v1/accounts/{id}/keys` | the account's keys |
 | `GET /v1/admin/roles` | `RolesView`: account → roles |
@@ -304,57 +313,64 @@ ledger head differs (another server instance or a relay committed first).
 The only write route is `POST /v1/tx`; it routes by stream prefix (`game/`,
 `account/`, `admin/`) and replies `{ receipt, view }` with that stream's view.
 
-## Peer-to-peer (not built)
+## Signed bench selection
 
-- Peers exchange `SignedTx` directly. Each verifies (`verify_self_contained`),
-  applies to its local fold, and shows the move at once.
-- The ledger host stays the **reconciliation point**: either peer relays each
-  transaction to `POST /v1/tx`; first commit at a `seq` wins via the CAS;
-  duplicate relays get `stale_seq` and are harmless.
-- In a two-seat turn game only the seat to move can produce a valid
-  transaction at `seq`, so honest peers never fork. Two different signed
-  transactions by one account for the same `(stream, seq, prev)` are
-  equivocation, and the pair is self-contained proof of it.
-- A peer that diverges (missed datagrams, crash) fetches
-  `/v1/games/{id}/txs?from=k` and replays.
-- Size: an ML-DSA-65 envelope is ~10 KB as hex JSON (vk 1952 B, sig 3309 B).
-  For UDP, a compact binary encoding plus referencing the signer key by hash
-  (keys learned once per session) would bring it near one datagram; that is a
-  transport encoding change, not an envelope change.
+`game.create` retains the historical automatic picks. `game.create_draft`
+fixes manual setup before the other seat joins. Both use the same deal
+commitment and seed. In a draft, reveal makes the collections reproducible
+and public. Each player privately orders seven indices from their own full
+collection. The transaction [fold](../tx/src/draft.rs) binds a salted commitment
+to stream, deal seed, seat, round and ordered indices. Both commitments must
+land before either seat can reveal. The host verifies the opening, including
+the ring cap and existence of a legal extension. Both sets of seven become
+available before either player chooses four reserves. The same process
+repeats with four indices into the original collection. The fold rejects
+duplicates and reuse of opening tiles.
 
-### UDP previews (plan, not built)
+The second extension reveal builds the core setup record. The next ledger
+sequence is then 11 (3 for automatic setup) and the action count is zero.
+No choices travel over WebRTC. A concurrent write may require signing the
+same selection against the updated head. Restarting during a committed
+round requires the same ordered picks and device key to reopen the commitment.
+A missing reveal can stall the game. There is no automatic forfeit timer.
 
-An ML-DSA envelope doesn't fit a datagram, and the point of UDP is an early
-read, not authority. So:
+## Implemented live delivery
 
-- **Preview datagram** (unsigned but encrypted, compact binary): `game id`, `seq`, `prev`
-  (first bytes), the encoded action, and `tx_hash` — the id of the full
-  signed transaction the sender is about to submit (or has submitted) over
-  HTTP. Tens of bytes.
-- **Encryption (X25519 + ChaCha20-Poly1305; helpers in
-  `apa_kan_tx::preview`, transport not built):** each seat puts an ephemeral
-  X25519 public key in its signed payload (`game.create.preview_pk`,
-  `game.join.preview_pk`, optional, 64 hex), so the key exchange is
-  authenticated by ML-DSA and costs no extra round trip. Session keys are
-  `HKDF-SHA256(ikm = X25519 shared secret, salt = SHA-256("apa-kan/preview/v1"
-  ‖ create_tx_id ‖ join_tx_id))`, one per sending seat (`info = domain ‖
-  "/seat" ‖ seat`) so directions never share a nonce. A packet is a 96-bit
-  big-endian counter (the nonce) ‖ ChaCha20-Poly1305 ciphertext ‖ 16-byte tag
-  (28 bytes overhead), with the stream id as AAD. Receivers keep the highest
-  counter accepted and drop anything at or below it (stale, replayed or
-  reordered previews are simply lost; they are disposable). Clients derive the
-  per-game secret from the device seed (`preview_secret`), like the deal salt.
-  This replaces the earlier idea of a code derived from the public tx ids.
-  **Future:** hybrid X25519 + ML-KEM-768 if previews need post-quantum
-  confidentiality (the payload field grows; the rest is unchanged).
-- **Authority:** the receiver applies the preview tentatively (animate the
-  move, start thinking) and marks it provisional. The signed transaction —
-  via `POST /v1/tx` and the view/`/txs` poll, or relayed peer-to-peer — is
-  authoritative. When it arrives, its id must equal the preview's `tx_hash`;
-  on mismatch, or if no matching signed tx shows up within a short window,
-  the client rolls back to the last committed state and replays.
-- Previews never touch the ledger, never move `seq`, and are never relayed.
-  A bad preview costs one rollback, nothing more.
+`POST /v1/tx` still checks key authority, signatures, rules and the expected
+head before acknowledging a durable append. A [subscription](../server/LIVE.md)
+takes the next sequence and full preceding hash. It follows the ledger through
+catch-up and live events. The in-memory broadcast is a wakeup mechanism.
+A durable head check covers lost notifications and other host instances.
+Clients deduplicate by ledger position and hash, fold deltas with the same
+game transition, and recover from an HTTP view or signed history after a gap.
+A healthy subscription suppresses routine view polling.
+
+Both seats must opt in before signing their creation or join transaction.
+The host checks an account challenge and current seat authority before
+forwarding short-lived, generation-scoped WebRTC signaling. Game events
+remain public. SDP, ICE candidates and previews never enter the ledger.
+See [peer operation and privacy](../net/PEER.md).
+
+A [prepared transaction](../tx/src/envelope.rs) fixes the body and ID before
+signing. The unordered, zero-retry DataChannel carries only an encrypted
+public move, its full parent hash, sequence, generation and transaction ID.
+[Preview keys](../tx/src/preview.rs) use X25519 with the signed creation and
+join transcript, HKDF-SHA256 per direction and ChaCha20-Poly1305 with stream
+AAD and increasing counters. A fresh in-memory secret is consumed once.
+Re-pairing retains the counters. A new tab or restarted client without the
+capability stays on the host path.
+
+[Session](../net/src/session.rs) permits one reversible ply and one private
+reply. Only a matching committed action and ID can promote it and release
+a revalidated reply. Timeout, disagreement or uncertainty discards private
+input. Terminal outcomes and durable effects depend on host confirmation.
+The host never relays previews or accepts them as writes.
+
+### Future work
+
+Physical handoff and Internet NAT coverage, changes to negotiated rulesets,
+competitive clocks and any relay service require separate work. There is no
+peer authority, TURN deployment, QUIC transport or peer transaction relay.
 
 ## Backends
 

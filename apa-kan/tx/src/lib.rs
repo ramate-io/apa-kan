@@ -8,7 +8,7 @@
 //!   SHA3-256(canonical ‖ signer_vk), ML-DSA-65 over the id. The id is also the
 //!   entry hash the next transaction links to.
 //! - [`game`]: [`GameState`] and [`GameState::apply`], the transition function
-//!   for `game/<id>` streams (create, join, reveal, move, resign, cancel).
+//!   for `game/<id>` streams (create, join, reveal, optional bench selection, move, resign, cancel).
 //!   State is the fold of the stream: [`game::replay`] rebuilds it from
 //!   committed entries.
 //! - [`account`]: [`AccountState`] for `account/<id>` streams (register, link
@@ -23,9 +23,8 @@
 //! account nobody has registered is self-certifying through its genesis key
 //! (`AccountId = SHA3(domain ‖ genesis_vk)`).
 //!
-//! Nothing here does I/O: hosts (HTTP server today, peers over UDP later)
-//! carry the bytes, look up key status, and persist entries via
-//! `apa-kan-ledger`.
+//! This crate performs no I/O. The host looks up key status and persists
+//! entries via `apa-kan-ledger`. Clients send previews via `apa-kan-net`.
 
 pub mod account;
 pub mod admin;
