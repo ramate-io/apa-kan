@@ -7,8 +7,6 @@ import shutil
 import subprocess
 import time
 
-from playwright.sync_api import sync_playwright
-
 
 @contextlib.contextmanager
 def endpoint(browser, kind, args):
@@ -30,7 +28,7 @@ def endpoint(browser, kind, args):
         page.route("http://localhost/", lambda route: route.fulfill(content_type="text/html", body="<html></html>"))
         for name in ["peer_probe.js", "peer_probe_bg.wasm"]:
             page.route("http://localhost/" + name,
-                       lambda route, name=name: route.fulfill(path=args.web / name))
+                       lambda route, request: route.fulfill(path=args.web / request.url.split("/")[-1]))
         page.goto("http://localhost/")
         page.evaluate("""async () => {
             const module = await import('/peer_probe.js');
@@ -46,6 +44,7 @@ def pair(players, idle):
     clock = time.perf_counter
     start = clock()
     commands = [[{"Connect": 1}], [{"Connect": 2}]]
+    candidates = [0, 0]
     connected = [False, False]
     received = [False, False]
     sent = False
@@ -62,6 +61,8 @@ def pair(players, idle):
                     assert event["packet"] == [2 - i + len(samples)] * 128
                     received[i] = True
                 else:
+                    if "candidate" in event["signal"]:
+                        candidates[i] += 1
                     commands[1 - i].append({"Signal": event["signal"]})
         if all(connected) and not sent:
             for index, queue in enumerate(commands):
@@ -77,7 +78,7 @@ def pair(players, idle):
             sent = False
             received = [False, False]
         time.sleep(0.001)
-    raise TimeoutError(f"open={connected} received={received}")
+    raise TimeoutError(f"open={connected} received={received} candidates={candidates}")
 
 
 if __name__ == "__main__":
@@ -86,13 +87,29 @@ if __name__ == "__main__":
     parser.add_argument("web", type=pathlib.Path)
     parser.add_argument("--idle", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--native-only", action="store_true")
     args = parser.parse_args()
+    if args.native_only:
+        for _ in range(args.repeat):
+            with endpoint(None, "native", args) as one, endpoint(None, "native", args) as two:
+                elapsed = pair([one, two], args.idle)
+                print("native native bidirectional delivery ms", elapsed, flush=True)
+        raise SystemExit(0)
+
+    from playwright.sync_api import sync_playwright
+    failures = 0
     with sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=shutil.which("chromium"))
         print("Chromium", browser.version, flush=True)
         for _ in range(args.repeat):
             for a, b in [("native", "browser"), ("browser", "native"), ("browser", "browser")]:
                 with endpoint(browser, a, args) as one, endpoint(browser, b, args) as two:
-                    elapsed = pair([one, two], args.idle)
+                    try:
+                        elapsed = pair([one, two], args.idle)
+                    except (TimeoutError, RuntimeError) as exc:
+                        print(a, b, exc, flush=True)
+                        failures += 1
+                        continue
                     print(a, b, "bidirectional delivery ms", elapsed, flush=True)
         browser.close()
+    raise SystemExit(int(failures != 0))

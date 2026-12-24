@@ -46,3 +46,7 @@ web-sys = { version = "0.3", optional = true, features = [
 [[example]]
 name = "peer_probe"
 required-features = ["webrtc"]
+
+[[example]]
+name = "race"
+required-features = ["host","webrtc"]
