@@ -23,7 +23,7 @@ pub const GENESIS_PREV: &str = "000000000000000000000000000000000000000000000000
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TxPayload {
-	/// Open `game/<id>` and take `seat`. Must be `seq = 0`. `seed_commit` is
+	/// Replay only. Open a v1 `game/<id>` and take `seat`. Must be `seq = 0`. `seed_commit` is
 	/// `game::seed_commitment(stream, salt)` for a secret 32-byte salt the
 	/// creator reveals after the join. `preview_pk` (optional, 64 hex) is an
 	/// ephemeral X25519 key for encrypted UDP previews ([`crate::preview`]).
@@ -35,7 +35,7 @@ pub enum TxPayload {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		preview_pk: Option<String>,
 	},
-	/// Opt in to human bench selection without changing legacy game.create.
+	/// Replay only. Historical v1 creation with human bench selection.
 	#[serde(rename = "game.create_draft")]
 	GameCreateDraft {
 		seat: Seat,

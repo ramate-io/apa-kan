@@ -378,7 +378,16 @@ mod tests {
 		assert!(!before.rule_set().unwrap().is_pattern());
 		let resumed = host.submit(reply.clone()).await.unwrap().view;
 		assert_eq!(resumed, apa_kan_tx::game::replay("test", &log).unwrap().unwrap().view());
-		assert_eq!(resumed.game.as_ref().unwrap().replay().unwrap().turn_count(), 8);
+		let game = resumed.game.as_ref().unwrap();
+		assert_eq!(game.replay().unwrap().turn_count(), 8);
+		// GameView produced by 329b205 for this fixture, including the
+		// original ordered picks, physical IDs, board and legal actions.
+		use sha3::{Digest, Sha3_256};
+		let json = apa_kan_account::canonical::to_canonical_json(game).unwrap();
+		assert_eq!(
+			hex::encode(Sha3_256::digest(json.as_bytes())),
+			"c7f3dbc799ffc92a9de2ac8c07e671f055c243c1ade627b30255ad48dff4f0e4"
+		);
 		host.clear_cache().await;
 		assert_eq!(host.view("t1").await.unwrap(), resumed);
 		let persisted: Vec<_> =

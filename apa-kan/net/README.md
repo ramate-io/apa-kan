@@ -33,6 +33,11 @@ from terminal 2 into terminal 3. These processes get different guest accounts.
 For persistence, set a different private `APAKAN_KEY_FILE` per seat before
 launching and use `umask 077`. Never reuse a development key in production.
 
+New games use Developed C. Each player drafts 11 of 27 tiles for at most
+17 points, with at most five rings per color and six each of zag, braid
+and bead. Each tile costs its ring count plus its emblem adjustment,
+with a minimum of zero. A single-ring Rosette can complete a full budget.
+
 With manual benches, pick seven tiles in order and lock them in. Once both
 players commit, their clients reveal the picks to the server. Choose four
 reserves after inspecting both openings. The same two-step protocol applies.
@@ -57,13 +62,15 @@ same-origin workers. A missing worker fails the move. Mobile builds can set
 
 ## Deployment and rollback
 
-New matches require signed `game.create_v3` and use rules and game projection version 3. The host rejects fresh v1 creations. Historical v1 creations still fold under their original Control rules and existing sessions can finish, including signed bench selection. Keep the original signed ledger and transaction domain. There is no rewrite. The account and admin schemas and bench commitment protocol are unchanged. Update clients before starting a new match.
-
 The release manifest declares rules 3 and projection 3. Existing v1 environments need an explicit coordinated transition. The rollout gate rejects cross-version selection. Keep a reader that understands both versions after the first v3 creation. An earlier server cannot replay the new signed ledger.
 
-* Upgrade the authoritative host **before** offering manual drafts. Older
-  servers understand auto-deal and HTTP polling. They cannot replay new
-  draft entries. Keep draft-aware readers for ledgers that contain them.
+* New games require a v3-aware host and client. Older servers cannot read
+  streams beginning with `game.create_v3`. Every reader of a shared ledger
+  needs v3 support before the first such game. Keep the rollout compatibility
+  gate in place. A host that only supports v1 cannot safely take over.
+* Reload a v1 invitation to finish an existing game under its signed rules.
+  The current host accepts both automatic and manual v1 continuations.
+  Old clients must update before creating a new game.
 * Keep the same stable chain ID, operator key and shared ledger. Use TLS,
   allow the exact browser origin in `APAKAN_CORS_ORIGINS` and proxy WS upgrades
   to the app. See [nginx settings and signaling limits](../server/LIVE.md).
@@ -95,13 +102,11 @@ Only a confirmed parent releases a legal reply. The host controls results.
 Bevy drains updates before input. Preparing a legal move provides an immutable
 body ID for presentation, optional 110–119 byte encrypted preview and signing
 on a native worker or WASM module worker. Setup and account proofs still sign
-synchronously. See [the ledger design](../ledger/DESIGN.md). Network logic
-uses the engine and recorded rules, with no Pattern Maker or experimental
-H2H dependency. Coordinate changes to `game/src/ui.rs`, `ui/desk.rs` and
-`shell.rs` with #157. Changing hosted rules or the pattern book needs an
-explicit versioned setup decision for historical replay. The default rosette
-now preserves historical Linux IDs across WASM. Old browser-only local records
-using swapped IDs may need migration.
+synchronously. See [the ledger design](../ledger/DESIGN.md). The signed
+creation tag determines the rules and setup procedure. Hosted views expose
+that version before drafting. After setup the embedded record must use
+the same version. Pending Holds carry the claimant and every exact site set.
+Native and WASM clients use the same canonical rosette site numbers.
 
 ## Reproduce
 
@@ -116,17 +121,18 @@ python3 apa-kan/net/bench/run.py apa-kan/net/bench --limit 200
 ```
 
 [The mixed-client driver](tests/host_browser.py) includes the exact browser
-build and test commands. Append `--draft` for eight more signed transactions.
-Use [the ICE probes](PEER.md) separately. For fresh latency runs, use a clean
-development host with port 3123 free, [the foundation](https://github.com/ramate-io/apa-kan/commit/bce6b5439a642f493615f76e0d040674cd6f7711)
-checked out in a separate directory and that revision's server built with
-`cargo build --locked -p apa-kan-server` in its own target directory.
+build and test commands. Use `--draft --reconnect` for all eight signed
+bench transactions and a fresh browser session after four moves. It compares
+native and browser views at each ledger head, including pending Holds, legal
+actions and results, then independently verifies the signed log. Use
+[the ICE probes](PEER.md) separately. For fresh latency runs, use a clean
+development host with port 3123 free.
 
 ```sh
 cargo build --locked -p apa-kan-server --bin apa-kan-server --example poll
 cargo build --locked -p apa-kan-net --features host,webrtc --example race
 bin=${CARGO_TARGET_DIR:-target}/debug
-python3 apa-kan/net/bench/run.py --bin "$bin" --old-server /path/to/old/target/debug/apa-kan-server /tmp/apa-race
+python3 apa-kan/net/bench/run.py --bin "$bin" /tmp/apa-race
 python3 apa-kan/net/bench/run.py --bin "$bin" --paced /tmp/apa-paced
 ```
 
@@ -135,7 +141,12 @@ fresh direct keys and the same public setup transcript for all paths in
 one run. Different runs may yield different games. Never use these test keys
 on a real network. Only timings and outcome counts are stored.
 
-## Results and decision
+## Historical results and decision
+
+These measurements predate Developed C. Reproduce the historical polling
+fallback only with the [Ododo 0.2.0 clients](https://github.com/ramate-io/apa-kan/tree/329b205b6e8c17ac117a62ad44925d9130378cfb)
+as `--bin` and the foundation server as `--old-server`. Both binaries need
+to understand the same creation tag.
 
 Foundation `bce6b5439a642f493615f76e0d040674cd6f7711`. The rapid runs used
 the transport at `432d285` and the timing instrumentation in this branch.

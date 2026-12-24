@@ -210,7 +210,7 @@ pub struct SeatView {
 	pub seat: Seat,
 	pub label: String,
 	pub bench: usize,
-	/// Usable ADD permission: min(spawn tokens, remaining deck).
+	/// Usable ADD count. Only v1 limits it by spawn tokens.
 	pub budget: usize,
 	pub board_tiles: usize,
 }
@@ -429,7 +429,7 @@ pub struct HostedGameView {
 	/// Why the game was cancelled, if it was.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cancel_reason: Option<String>,
-	/// Present from game.create_draft until the bench is finalized.
+	/// Present from manual creation until the bench is finalized.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub draft: Option<BenchDraft>,
 	/// Position after setup is complete.

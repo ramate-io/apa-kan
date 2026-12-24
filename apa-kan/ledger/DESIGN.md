@@ -39,7 +39,8 @@ Payload types (tagged by `type`, namespaced by stream kind):
 
 | `type` | Fields | Allowed when |
 |---|---|---|
-| `game.create` or `game.create_draft` | `seat` (1/2), `label`, `seed_commit`, optional `preview_pk` | `seq = 0` on a new `game/<id>` |
+| `game.create_v3` | `manual_bench` (boolean), `seat` (1/2), `label`, `seed_commit`, optional `preview_pk` | `seq = 0` on a new `game/<id>` |
+| `game.create` or `game.create_draft` | Historical v1 creation fields | Replay of stored entries only |
 | `game.join` | `label`, optional `preview_pk` | open seat, signer not seated |
 | `game.reveal` | `salt` | creator after join, matches commitment |
 | `game.bench_commit` | `commitment` | once per seat per round while drafting |
@@ -231,12 +232,20 @@ prev)` already makes every signed body single-use.
 
 ## State machine
 
-The original stream uses automatic bench selection. For `game.create_draft`,
-insert [two bench rounds](#signed-bench-selection) between reveal and play.
+New games start with `game.create_v3`. Its signed tag fixes the Developed C
+rules for the entire stream. Every subsequent entry links to that choice
+through `prev`. Setting `manual_bench` to true inserts
+[two bench rounds](#signed-bench-selection) between reveal and play.
 Either player can resign during the draft.
 
+Existing streams retain the original rules and deal. Their signed genesis
+is `game.create` for automatic selection or `game.create_draft` for manual
+selection. The server rejects both tags for new writes. Reading, reconnecting
+and continuing these games requires no change to stored entries. The envelope
+domain, v1 endpoints and compact action identifiers remain unchanged.
+
 ```
-game.create (seq 0) ──► open ──game.join──► revealing ──game.reveal──► playing ──game.move*──► finished
+game.create_v3 (seq 0) ► open ──game.join──► revealing ──game.reveal──► playing ──game.move*──► finished
                          │                    │                           └──game.resign──────► finished
                          │                    └──game.cancel (joiner) ──► cancelled (no_reveal)
                          └──game.cancel (creator) ──────────────────────► cancelled (creator_withdrew)
@@ -252,15 +261,15 @@ ID and ledger linkage when applying each incremental commit.
 - **Admission** (`admit`): domain, chain, shape, signature, key authority
   (directory lookup). Run once, when a transaction first arrives.
 - **Replay** (`game::replay`): domain, chain, shape, and signature for every
-  stored entry, then `apply`. Key authority is not re-checked on replay (it
-  was valid when committed; revoking a key later must not rewrite history).
+  stored entry, then `GameState::apply_committed`. Replay preserves the
+  authorization decision at commit time, even after later key revocation.
 
 ### Deal seed: commit-reveal
 
 Neither seat may pick the deal, and neither may see it before the other is
 committed:
 
-1. Both creation variants carry `seed_commit = hex SHA3("apa-kan/deal-commit/v1" ‖
+1. All creation variants carry `seed_commit = hex SHA3("apa-kan/deal-commit/v1" ‖
    len(stream) u64 LE ‖ stream ‖ salt)` for a 32-byte secret `salt`. The
    stream is bound in, so a commitment can't be replayed into another game.
 2. `game.join` moves the game to `revealing`. The joiner signed the join
@@ -300,6 +309,12 @@ ledger head differs (for example after another server instance commits).
 
 ## Views
 
+The hosted snapshot, position and record all carry the same `v` (1 or 3).
+Version 3 permits ADD, MOVE, SWAP and RECOVER. A pending `game.hold` lists
+the claimant and every exact mask as canonical site numbers. The player
+identified by `game.to_move` has one reply to break all of them. Clients
+rebuild that state from the record when reconnecting.
+
 | Route | View |
 |---|---|
 | `GET /v1/ledger` | `{ domain, chain, backend, operator }` — what a client needs to sign |
@@ -315,16 +330,17 @@ The only write route is `POST /v1/tx`; it routes by stream prefix (`game/`,
 
 ## Signed bench selection
 
-`game.create` retains the historical automatic picks. `game.create_draft`
-fixes manual setup before the other seat joins. Both use the same deal
-commitment and seed. In a draft, reveal makes the collections reproducible
-and public. Each player privately orders seven indices from their own full
-collection. The transaction [fold](../tx/src/draft.rs) binds a salted commitment
+The creator signs the setup mode before the other seat joins. Both modes
+use the same deal commitment and seed. In a draft, reveal makes the
+collections reproducible and public. Each player privately orders seven
+indices from their own full collection. The transaction [fold](../tx/src/draft.rs) binds a salted commitment
 to stream, deal seed, seat, round and ordered indices. Both commitments must
 land before either seat can reveal. The host verifies the opening, including
-the ring cap and existence of a legal extension. Both sets of seven become
-available before either player chooses four reserves. The same process
-repeats with four indices into the original collection. The fold rejects
+a joint legal extension to eleven. In v3 the limits are 17 points including
+emblems, five physical rings of each color and six each of zag, braid and bead.
+Both sets of seven become available before either player chooses four
+reserves. The same process repeats with four indices into the original
+collection. The fold rejects
 duplicates and reuse of opening tiles.
 
 The second extension reveal builds the core setup record. The next ledger

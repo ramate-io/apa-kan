@@ -422,7 +422,7 @@ impl GameState {
 
 	/// Advance a *trusted host* snapshot and its already replayed position by one
 	/// committed transaction. Never use this for admission or for peer messages.
-	/// The v1 view omits creator and join id. During reveal the head is the join
+	/// The view omits creator and join id. During reveal the head is the join
 	/// id and the host-authorized reveal names the creator (a cancel names the
 	/// other player). Neither field affects moves once the deal is complete.
 	pub fn apply_after_view(
