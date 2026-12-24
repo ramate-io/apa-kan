@@ -81,6 +81,11 @@ dialog h2{font-size:32px;margin-bottom:18px}
 .keylabel{display:block;font-weight:600;margin:35px 0 10px}
 .login .field,.login .btn{min-height:54px;width:100%}
 .login input{flex:1;width:100%}
+.login .err{overflow-wrap:anywhere}
+.linked-key{margin-top:14px;font-size:14px;color:var(--muted)}
+.linked-key summary{cursor:pointer}
+.linked-key label{display:block;margin:12px 0 6px}
+.linked-key input.field{width:100%}
 .login .btn{margin-top:19px;gap:15px}
 .safety{border-top:1px solid var(--rule);padding-top:22px;margin-top:32px;display:flex;gap:13px;align-items:flex-start;color:var(--muted);font-size:15px;line-height:1.65}
 .safety svg{margin-top:3px}

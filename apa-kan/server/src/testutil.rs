@@ -28,6 +28,7 @@ async fn test_state(
 ) -> Result<AppState, std::io::Error> {
 	let store = test_store().await?;
 	let mut state = AppState::new(store, clock, mailer);
+	state.bootstrap_admin = None;
 	state.allow_first_admin = true;
 	admin::seed_if_needed(&state)
 		.await
@@ -61,6 +62,7 @@ pub async fn spawn_test_server_with_ledger(
 		Some(operator),
 		crate::games::DEFAULT_MAX_GAMES,
 	);
+	state.bootstrap_admin = None;
 	state.allow_first_admin = true;
 	admin::seed_if_needed(&state)
 		.await
@@ -68,7 +70,8 @@ pub async fn spawn_test_server_with_ledger(
 	serve(state).await
 }
 
-async fn serve(state: AppState) -> Result<(SocketAddr, JoinHandle<()>), std::io::Error> {
+/// Serve a caller-configured test state on a loopback ephemeral port.
+pub async fn serve(state: AppState) -> Result<(SocketAddr, JoinHandle<()>), std::io::Error> {
 	let app = api::router(state);
 
 	let listener = TcpListener::bind("127.0.0.1:0").await?;
