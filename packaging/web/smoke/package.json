@@ -8,5 +8,8 @@
 	},
 	"dependencies": {
 		"playwright": "1.65.1"
+	},
+	"devDependencies": {
+		"jsqr": "1.4.0"
 	}
 }

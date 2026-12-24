@@ -5,16 +5,12 @@
 
 use std::sync::Arc;
 
-use apa_kan_account::recovery::COOLDOWN_RECOVERY_SECS;
 use apa_kan_account::{RecoveryKind, Seed};
 use apa_kan_server::mailer::FakeMailer;
 use apa_kan_server::testutil::{base_url, spawn_test_server};
 use apa_kan_store::FakeClock;
-use apa_kan_tx::account::email_proof;
-use apa_kan_tx::{
-	account_stream, game_stream, seed_commitment, SignedTx, TxPayload, TxSigner, GENESIS_PREV,
-};
-use apa_kan_view::{AccountView, KeyState, RecoveryStage};
+use apa_kan_tx::{game_stream, seed_commitment, SignedTx, TxPayload, TxSigner, GENESIS_PREV};
+use apa_kan_view::{AccountView, KeyState};
 
 const NOW: i64 = 1_700_000_000;
 
@@ -193,112 +189,42 @@ async fn e2e_register_link_revoke_and_old_routes_gone() {
 }
 
 #[tokio::test]
-async fn e2e_email_recovery_with_operator_challenge_and_cooldown() {
+async fn e2e_legacy_recovery_and_unverified_enrollment_closed() {
 	let clock = Arc::new(FakeClock::new(NOW));
-	let mailer = FakeMailer::default();
-	let (addr, handle) =
-		spawn_test_server(clock.clone(), Arc::new(mailer.clone())).await.expect("spawn");
+	let (addr, handle) = spawn_test_server(clock, Arc::new(FakeMailer::default())).await.unwrap();
 	let api = Api::new(base_url(addr)).await;
-	let genesis = TxSigner::from_seed(&key(30));
-	let account = genesis.account();
-	let acct = account.to_hex();
-	api.ok(&genesis, &acct, TxPayload::AccountRegister { label: String::new() })
-		.await;
-	let v = api
-		.ok(
-			&genesis,
-			&acct,
-			TxPayload::AccountSetEmail {
-				email: Some("ana@example.com".into()),
-				recovery_opt_in: true,
-				approve_via_email: false,
-			},
-		)
-		.await;
-	assert!(v.email_set);
-	// The address is not in the view.
-	assert!(!serde_json::to_string(&v).unwrap().contains("example.com"));
-
-	// New device, lost the old one: request recovery with the pending key.
-	let fresh = TxSigner::for_account(&key(31), account);
-	let request = |email: &str| TxPayload::AccountRecoveryRequest {
-		kind: RecoveryKind::FullRecovery,
-		email_proof: email_proof(&account, fresh.verifying_key(), email),
-		requested_at_unix: NOW,
-	};
-	let tx = api.sign(&fresh, &acct, request("eve@example.com")).await;
-	assert_eq!(api.post(&tx).await.0, 403);
-	let v = api.ok(&fresh, &acct, request("ana@example.com")).await;
-	// The host committed the operator's challenge and mailed the token.
-	let recovery = v.recovery.clone().unwrap();
-	assert_eq!(recovery.stage, RecoveryStage::Challenged);
-	assert_eq!(recovery.usable_at_unix, Some(NOW + COOLDOWN_RECOVERY_SECS));
-	assert_eq!(v.ledger.seq, 4);
-	let token = {
-		let sent = mailer.sent.lock().unwrap();
-		assert_eq!(sent.len(), 1);
-		assert_eq!(sent[0].0, "ana@example.com");
-		assert_eq!(sent[0].1, acct);
-		sent[0].2.clone()
-	};
-
-	let tx = api
-		.sign(&fresh, &acct, TxPayload::AccountRecoveryConfirm { token: "x".into() })
-		.await;
-	assert_eq!(api.post(&tx).await.0, 403);
-	let v = api.ok(&fresh, &acct, TxPayload::AccountRecoveryConfirm { token }).await;
-	assert_eq!(v.keys.last().unwrap().status, KeyState::PendingRecovery);
-
-	// Cooldown: too early, then fine.
-	let tx = api.sign(&fresh, &acct, TxPayload::AccountRecoveryFinish).await;
-	let (status, err) = api.post(&tx).await;
-	assert_eq!(status, 409);
-	assert_eq!(err["error"], "too_early");
-	clock.advance_secs(COOLDOWN_RECOVERY_SECS);
-	let v = api.ok(&fresh, &acct, TxPayload::AccountRecoveryFinish).await;
-	assert_eq!(v.keys.last().unwrap().status, KeyState::Active);
-	// Full recovery revoked the old (genesis) key.
-	assert_eq!(v.keys[0].status, KeyState::Revoked);
-	assert!(v.recovery.is_none());
-	assert_eq!(api.view(&acct).await, v);
-
-	// A second request can be cancelled by any active key.
-	let other = TxSigner::for_account(&key(32), account);
-	let v = api
-		.ok(
-			&other,
-			&acct,
-			TxPayload::AccountRecoveryRequest {
-				kind: RecoveryKind::FullRecovery,
-				email_proof: email_proof(&account, other.verifying_key(), "ana@example.com"),
-				requested_at_unix: NOW + COOLDOWN_RECOVERY_SECS,
-			},
-		)
-		.await;
-	assert!(v.recovery.is_some());
-	let v = api
-		.ok(
-			&fresh,
-			&acct,
-			TxPayload::AccountRecoveryCancel { at_unix: NOW + COOLDOWN_RECOVERY_SECS },
-		)
-		.await;
-	assert!(v.recovery.is_none());
-	// …and then new requests wait out the retry cooldown.
-	let again = api
-		.sign(
-			&other,
-			&acct,
-			TxPayload::AccountRecoveryRequest {
-				kind: RecoveryKind::FullRecovery,
-				email_proof: email_proof(&account, other.verifying_key(), "ana@example.com"),
-				requested_at_unix: NOW + COOLDOWN_RECOVERY_SECS,
-			},
-		)
-		.await;
-	let (status, err) = api.post(&again).await;
-	assert_eq!((status, err["error"].as_str()), (409, Some("too_early")));
-	assert_eq!(account_stream(&account), v.ledger.stream);
+	let owner = TxSigner::from_seed(&key(30));
+	let acct = owner.account().to_hex();
+	let initial = api.ok(&owner, &acct, TxPayload::AccountRegister { label: String::new() }).await;
+	for payload in [
+		TxPayload::AccountSetEmail {
+			email: Some("ana@example.invalid".into()),
+			recovery_opt_in: true,
+			approve_via_email: true,
+		},
+		TxPayload::AccountRecoveryRequest {
+			kind: RecoveryKind::EmailLinkApproval,
+			email_proof: "ab".repeat(32),
+			requested_at_unix: NOW,
+		},
+		TxPayload::AccountRecoveryRequest {
+			kind: RecoveryKind::FullRecovery,
+			email_proof: "ab".repeat(32),
+			requested_at_unix: NOW,
+		},
+		TxPayload::AccountRecoveryChallenge { token_hash: "00".repeat(32), usable_at_unix: NOW },
+		TxPayload::AccountRecoveryConfirm { token: "test".into() },
+		TxPayload::AccountRecoveryFinish,
+	] {
+		let tx = api.sign(&owner, &acct, payload).await;
+		let (status, reply) = api.post(&tx).await;
+		assert_eq!(status, 409);
+		assert_eq!(reply["reason"], "legacy email recovery is disabled");
+	}
+	let intent =
+		TxPayload::AccountEmailIntent { operation: "enroll".into(), challenge: "00".repeat(32) };
+	assert_eq!(api.post(&api.sign(&owner, &acct, intent).await).await.0, 403);
+	assert_eq!(initial, api.view(&acct).await);
 	handle.abort();
 }
 

@@ -1,5 +1,5 @@
-//! HTTP surface. Mutations: `POST /v1/tx` only (one signed transaction for
-//! any stream). Everything else is a view.
+//! Signed transactions and derived views. The private mail and link routers
+//! validate inbox proof or consent before submitting account changes.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -35,6 +35,7 @@ pub struct TileView {
 /// (inventory and rating, granted at registration).
 #[derive(Serialize, Deserialize)]
 pub struct AccountProfileView {
+	pub server_unix: i64,
 	#[serde(flatten)]
 	pub account: AccountView,
 	pub tiles: Vec<TileView>,
@@ -69,6 +70,8 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/accounts/{account_id}/passkeys/{credential_id}", post(get_passkey_backup))
 		.route("/v1/admin/roles", get(get_roles))
 		.merge(crate::admin::router())
+		.merge(crate::email::router())
+		.merge(crate::link::router())
 		.layer(cors_layer())
 		.with_state(state)
 }
@@ -140,6 +143,9 @@ async fn submit_tx(
 	State(state): State<AppState>,
 	Json(tx): Json<SignedTx>,
 ) -> Result<Json<serde_json::Value>, GameApiError> {
+	if crate::link::reserved(&tx) {
+		return Err(tx_error(TxError::Unauthorized));
+	}
 	let stream = tx.body.stream.as_str();
 	if stream.starts_with("game/") {
 		to_json(Box::pin(state.games.submit(tx)).await.map_err(tx_error)?)
@@ -189,6 +195,7 @@ async fn get_account(
 		Err(_) => (Vec::new(), None),
 	};
 	Ok(Json(AccountProfileView {
+		server_unix: state.clock.now_unix(),
 		account,
 		tiles: tiles
 			.into_iter()
@@ -255,7 +262,7 @@ async fn health() -> Json<HealthResponse> {
 		version: env!("CARGO_PKG_VERSION"),
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
-			"rules": 1, "projection": 1, "epoch": epoch, "bench_draft": 1
+			"rules": 2, "projection": 1, "epoch": epoch, "bench_draft": 1
 		}),
 	})
 }
