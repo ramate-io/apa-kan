@@ -4970,11 +4970,10 @@ impl Game {
 	}
 
 	/// Nodes the side to move may legally ADD onto right now (any bench
-	/// tile), in board order. The UI's ADD markers follow this. Uses
-	/// [`Self::legal_actions`] so Soft Must Add previews match apply.
+	/// tile), in board order. Use the same generator as search and replay.
 	pub fn add_target_nodes(&self) -> Vec<NodeId> {
 		let mut out: Vec<NodeId> = Vec::new();
-		for a in self.legal_actions() {
+		for a in self.legal_adds() {
 			if let Action::Add { node, .. } = a {
 				if !out.contains(&node) {
 					out.push(node);
@@ -4988,7 +4987,7 @@ impl Game {
 	/// Nodes where bench tile `bench_index` of the side to move may legally
 	/// be ADDed right now.
 	pub fn add_target_nodes_for(&self, bench_index: usize) -> Vec<NodeId> {
-		self.legal_actions()
+		self.legal_adds()
 			.into_iter()
 			.filter_map(|a| match a {
 				Action::Add { bench_index: b, node } if b == bench_index => Some(node),
@@ -5011,7 +5010,7 @@ impl Game {
 		}
 	}
 	pub fn team_opening_forces_add(&self) -> bool {
-		self.team_opening_adds_owed(self.current) > 0 && !self.legal_adds().is_empty()
+		self.team_opening_adds_owed(self.current) > 0 && self.add_options().next().is_some()
 	}
 	pub fn move_is_supported(&self, node: NodeId, tile: Tile) -> bool {
 		!self.rules.is_pattern()
@@ -5373,44 +5372,29 @@ impl Game {
 	}
 
 	pub fn legal_adds(&self) -> Vec<Action> {
-		if self.status.is_over() {
-			return Vec::new();
-		}
-		// Usable budget is 0 when the stack is empty or the remaining deck is empty.
-		if self.budget(self.current) == 0 {
-			return Vec::new();
-		}
+		self.add_options().collect()
+	}
+	// Keep the original bench-major action order. Lockout and forced-opening
+	// checks only need the first legal ADD, even with a full bench.
+	fn add_options(&self) -> impl Iterator<Item = Action> + '_ {
+		let active = !self.status.is_over() && self.budget(self.current) > 0;
 		let bench = &self.benches[self.current.index()];
-		if bench.is_empty() {
-			return Vec::new();
-		}
-		let mut dests = Vec::new();
-		if self.rules.add_only_on_spawns {
-			for &s in self.add_spawns(self.current) {
-				if self.tile_at(s).is_none() {
-					dests.push(s);
+		let spawns = self.add_spawns(self.current);
+		let only_spawns = self.rules.add_only_on_spawns;
+		let len = if only_spawns { spawns.len() } else { self.board.node_count() };
+		(0..if active { bench.len() } else { 0 }).flat_map(move |i| {
+			(0..len).filter_map(move |index| {
+				let node = if only_spawns { spawns[index] } else { index as NodeId };
+				if self.tile_at(node).is_some()
+					|| (self.rules.solo && !self.tile_fits_node(bench[i], node))
+					|| self.add_is_banned_suicide(i, node)
+				{
+					None
+				} else {
+					Some(Action::Add { bench_index: i, node })
 				}
-			}
-		} else {
-			for id in 0..self.board.node_count() as NodeId {
-				if self.tile_at(id).is_none() {
-					dests.push(id);
-				}
-			}
-		}
-		let mut acts = Vec::new();
-		for i in 0..bench.len() {
-			for &node in &dests {
-				if self.rules.solo && !self.tile_fits_node(bench[i], node) {
-					continue;
-				}
-				if self.add_is_banned_suicide(i, node) {
-					continue;
-				}
-				acts.push(Action::Add { bench_index: i, node });
-			}
-		}
-		acts
+			})
+		})
 	}
 
 	/// An overwhelmed arrival must simultaneously remove an opposing tile.
@@ -5502,6 +5486,9 @@ impl Game {
 	/// Occupied nodes the tile at `from` may SWAP with under the live
 	/// [`RuleSet::swap_mode`] (or a loosened post-ratchet SWAP).
 	pub fn legal_swap_partners(&self, from: NodeId) -> Vec<NodeId> {
+		if self.status.is_over() || self.team_opening_forces_add() {
+			return Vec::new();
+		}
 		let Some(init) = self.tile_at(from) else {
 			return Vec::new();
 		};
@@ -5701,7 +5688,7 @@ impl Game {
 	}
 
 	pub fn has_add_or_move(&self) -> bool {
-		!self.legal_adds().is_empty()
+		self.add_options().next().is_some()
 			|| !self.legal_moves().is_empty()
 			|| !self.legal_swaps().is_empty()
 			|| !self.legal_converts().is_empty()
@@ -6057,6 +6044,20 @@ impl Game {
 	}
 
 	pub fn apply(&mut self, action: Action) -> Result<ActionOutcome, String> {
+		self.resolve_action(action, true)
+	}
+
+	/// Search needs all effects, including routing, flips and terminal priority,
+	/// but never renders the move or reads the diagnostic snapshots.
+	pub(crate) fn apply_search(&mut self, action: Action) -> Result<ActionOutcome, String> {
+		self.resolve_action(action, !self.rules.is_pattern())
+	}
+
+	fn resolve_action(
+		&mut self,
+		action: Action,
+		diagnostics: bool,
+	) -> Result<ActionOutcome, String> {
 		if self.status.is_over() {
 			return Err("game is over".into());
 		}
@@ -6128,10 +6129,10 @@ impl Game {
 			_ => None,
 		};
 		let mut removals = self.collect_captures_for(action);
-		let removed_before_routing = removals.clone();
+		let removed_before_routing = diagnostics.then(|| removals.clone());
 		let attacker_tile_id = self.acting_tile_id(action);
 		let destination = Self::action_destination(action);
-		let emblem = self.emblem_triggers();
+		let emblem = if diagnostics { self.emblem_triggers() } else { EmblemTrigger::default() };
 		for rem in &mut removals {
 			rem.dest = if self.rules.solo {
 				CaptureDest::Owner
@@ -6145,6 +6146,9 @@ impl Game {
 			} else {
 				mark.dest()
 			};
+			if !diagnostics {
+				continue;
+			}
 			let (contrib, needed, spawn) =
 				self.classify_bead_capture(rem.node, rem.tile, just_added);
 			rem.bead_contrib = contrib;
@@ -6202,25 +6206,29 @@ impl Game {
 		if self.opponents.is_some() {
 			self.advance_patrols(&mut removals);
 		}
-		let log_line = format_log(player, action, &removals, draws, self.board.as_ref());
+		let log_line = if diagnostics {
+			format_log(player, action, &removals, draws, self.board.as_ref())
+		} else {
+			String::new()
+		};
 		if !self.status.is_over() && self.rules.solo && !crate::puzzle::can_still_reach_crown(self)
 		{
 			self.status = GameStatus::Won { winner: player.other(), reason: EndReason::PuzzleFail };
 		}
 
-		let post_flip_owners: Vec<(NodeId, u32, Player)> =
-			self.tiles().map(|(node, tile)| (node, tile.id, tile.owner)).collect();
-		let resolution = ActionResolution {
+		self.last_resolution = removed_before_routing.map(|removed| ActionResolution {
 			action,
 			player,
 			attacker_tile_id,
 			destination,
-			removed: removed_before_routing,
+			removed,
 			routed: removals.clone(),
 			flips: flips.clone(),
-			post_flip_owners,
-		};
-		self.last_resolution = Some(resolution);
+			post_flip_owners: self
+				.tiles()
+				.map(|(node, tile)| (node, tile.id, tile.owner))
+				.collect(),
+		});
 		if self.rules.is_pattern() {
 			if let Some(h) = initial {
 				self.position_history.push(h);

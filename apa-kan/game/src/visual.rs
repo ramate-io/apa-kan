@@ -2263,7 +2263,7 @@ pub fn team_spawn_rgb(player: Player) -> [f32; 3] {
 pub enum NodeMark {
 	Plain,
 	Center,
-	/// Crown leaf under [`crate::game::Objective::Crown`].
+	/// Crown leaf on a solo board.
 	Crown,
 	/// Decorative canopy-rim node (the gold circle around the tree).
 	Rim,
@@ -2336,31 +2336,14 @@ impl GraveyardSection {
 	}
 }
 
-/// What the left graveyard panel shows: the shared pile under
-/// [`crate::game::MarkCaptureRouting::Shared`], per-player piles under the
-/// other graveyard rules (P2 on top, matching the bench), or a single
-/// "off" section when no graveyard rule is live.
-pub fn graveyard_sections(game: &crate::game::Game) -> Vec<GraveyardSection> {
-	if !game.graveyards_live() {
-		return vec![GraveyardSection {
-			title: "GRAVEYARD".into(),
-			tiles: Vec::new(),
-			live: false,
-		}];
-	}
-	if game.graveyard_is_shared() {
-		let tiles = game.graveyard(Player::One).to_vec();
-		return vec![GraveyardSection { title: "GRAVEYARD".into(), tiles, live: true }];
-	}
-	[Player::Two, Player::One]
-		.into_iter()
-		.map(|p| {
-			let tiles = game.graveyard(p).to_vec();
-			GraveyardSection { title: format!("P{} GRAVEYARD", p.index() + 1), tiles, live: true }
-		})
-		.collect()
+/// The shared FIFO is visible only in Pattern Maker.
+pub fn graveyard_sections(game: &Game) -> Vec<GraveyardSection> {
+	vec![GraveyardSection {
+		title: "GRAVEYARD".into(),
+		tiles: game.graveyard(Player::One).to_vec(),
+		live: game.graveyards_live(),
+	}]
 }
-
 pub fn owner_fill_rgb(player: Player) -> [f32; 3] {
 	match player {
 		Player::One => P1_FILL_RGB,
@@ -6277,13 +6260,6 @@ mod tests {
 		assert_eq!(node_mark(&cd, 19), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 17), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 7), NodeMark::TeamSpawn(Player::Two));
-		let mut far = RuleSet::pattern_maker(
-			crate::pattern_catalog::PatternBook::Classic,
-			CaptureRule::Additive,
-		);
-		far.team_spawn_far = true;
-		let legacy = Game::new(far, 300);
-		assert_eq!(node_mark(&legacy, 7), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 2), NodeMark::Plain, "open spawn outside both zones");
 		assert_eq!(node_mark(&cd, 0), NodeMark::Center);
 		let ctl = Game::new(RuleSet::default(), 300);
@@ -6292,7 +6268,7 @@ mod tests {
 	}
 
 	#[test]
-	fn graveyard_sections_show_shared_or_per_player_piles() {
+	fn graveyard_sections_show_shared_or_disabled_pile() {
 		use crate::game::{Game, RuleSet, TileColor};
 		let t = |id| Tile::mono(id, Player::One, TileColor::Green, 1, 0);
 		let ctl = Game::new(RuleSet::default(), 1);
@@ -6314,15 +6290,6 @@ mod tests {
 		assert_eq!(shared[0].title, "GRAVEYARD");
 		assert_eq!(shared[0].count_label(), "2");
 		assert_eq!(shared[0].tiles.iter().map(|t| t.id).collect::<Vec<_>>(), vec![900, 901]);
-		let mut rules = RuleSet::default();
-		rules.graveyard = true;
-		let mut per = Game::new(rules, 1);
-		per.push_graveyard_for_test(Player::One, t(902));
-		let s = graveyard_sections(&per);
-		assert_eq!(s.len(), 2);
-		assert_eq!(s[0].title, "P2 GRAVEYARD");
-		assert_eq!(s[1].title, "P1 GRAVEYARD");
-		assert_eq!(s[1].count_label(), "1");
 	}
 
 	/// The graveyard panel must not overlap any other element: benches,
@@ -6521,15 +6488,13 @@ mod tests {
 	}
 
 	#[test]
-	fn footer_describes_the_capture_game_and_fits_one_line() {
+	fn footer_describes_pattern_maker_and_fits_one_line() {
 		let cd = help_text(&RuleSet::pattern_maker(
 			crate::pattern_catalog::PatternBook::Classic,
 			CaptureRule::Additive,
 		));
 		assert!(is_hud_safe(&cd), "{cd}");
-		assert!(cd.contains("First to 5 captures wins"), "{cd}");
-		assert!(cd.contains("onto your diamond"), "{cd}");
-		assert!(cd.contains("RECOVER"), "{cd}");
+		assert!(cd.contains("Hold the same sites") && cd.contains("Exclude your home"));
 		assert!(!cd.contains("2-2-1-1"), "stale control-game opening text: {cd}");
 		// ~7.5 px per char at 15 px: stays inside a 1280 px window.
 		assert!(cd.len() <= 150, "{} chars: {cd}", cd.len());

@@ -445,7 +445,7 @@ mod tests {
 		assert_eq!(cfg.search, SearchConfig::exactplay());
 		assert_eq!(cfg.setup.p1_search, SearchConfig::exactplay());
 		assert!(!cfg.games_log_off);
-		assert_eq!(cfg.turn_mode, crate::game::TurnMode::Single);
+		assert!(!cfg.rules.is_pattern());
 	}
 
 	#[test]
