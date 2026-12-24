@@ -390,3 +390,6 @@ impl KeyDirectory for AccountKeys {
 		self.0.key_status(account, vk).await.map_err(|e| e.to_string())
 	}
 }
+
+#[cfg(test)]
+mod recovery_tests;
