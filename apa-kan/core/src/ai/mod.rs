@@ -103,7 +103,6 @@ pub enum Actor {
 	Random,
 	Greedy,
 	Minimax,
-	MinimaxLegacy,
 	Mcts,
 }
 
@@ -114,11 +113,10 @@ impl Actor {
 			"random" => Ok(Actor::Random),
 			"greedy" => Ok(Actor::Greedy),
 			"minimax" => Ok(Actor::Minimax),
-			"minimax-legacy" | "minimax_legacy" | "old-minimax" => Ok(Actor::MinimaxLegacy),
 			"mcts" => Ok(Actor::Mcts),
-			other => Err(format!(
-					"unknown actor '{other}' (expected human|random|greedy|minimax|minimax-legacy|mcts)"
-				)),
+			other => {
+				Err(format!("unknown actor '{other}' (expected human|random|greedy|minimax|mcts)"))
+			}
 		}
 	}
 
@@ -128,7 +126,6 @@ impl Actor {
 			Actor::Random => "random",
 			Actor::Greedy => "greedy",
 			Actor::Minimax => "minimax",
-			Actor::MinimaxLegacy => "minimax-legacy",
 			Actor::Mcts => "mcts",
 		}
 	}
@@ -138,7 +135,7 @@ impl Actor {
 	}
 
 	pub fn thinks(self) -> bool {
-		matches!(self, Actor::Minimax | Actor::MinimaxLegacy | Actor::Mcts)
+		matches!(self, Actor::Minimax | Actor::Mcts)
 	}
 }
 
@@ -481,8 +478,7 @@ impl Searcher {
 				let turn = greedy_turn(game, rng, &self.played_hashes);
 				turn.to_action(game).unwrap_or(legal[0])
 			}
-			Actor::Minimax | Actor::MinimaxLegacy => {
-				self.minimax.legacy = actor == Actor::MinimaxLegacy;
+			Actor::Minimax => {
 				self.minimax.config = self.config;
 				let (action, stats, trace, pv) = match yield_at {
 					None => {

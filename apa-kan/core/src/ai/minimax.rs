@@ -7,7 +7,7 @@ use rand::Rng;
 
 use crate::game::{Action, Game, Player};
 
-use super::eval::{evaluate_legacy, evaluate_with, terminal_score, WIN};
+use super::eval::{evaluate_with, terminal_score, WIN};
 use super::search_move::{
 	apply_move, cheap_order, is_tactical, legal_search_moves, PatternOrder, SearchMove,
 };
@@ -86,7 +86,6 @@ pub struct MinimaxState {
 	pub killers: [[Option<SearchMove>; 2]; MAX_PLY],
 	pub history: HistoryTable,
 	pub last_move: Option<SearchMove>,
-	pub legacy: bool,
 	pub config: SearchConfig,
 	pub max_id_depth: u8,
 	/// Position key of an in-progress ID search so a later slice can resume.
@@ -103,7 +102,6 @@ impl MinimaxState {
 			killers: [[None; 2]; MAX_PLY],
 			history: HistoryTable::new(),
 			last_move: None,
-			legacy: false,
 			config,
 			max_id_depth: 16,
 			ponder_hash: 0,
@@ -134,7 +132,6 @@ struct Ctx<'a> {
 	played: &'a [u64],
 	path_occ: Vec<u64>,
 	last_move: Option<SearchMove>,
-	legacy: bool,
 	config: SearchConfig,
 	trace: SearchTrace,
 }
@@ -236,7 +233,6 @@ pub fn search_with_yield(
 		played,
 		path_occ: Vec::with_capacity(16),
 		last_move: state.last_move,
-		legacy: state.legacy,
 		config: state.config,
 		trace: SearchTrace::default(),
 	};
@@ -354,7 +350,6 @@ fn value_at_depth(game: &Game, depth: u8, played: &[u64], config: SearchConfig) 
 		played,
 		path_occ: Vec::with_capacity(16),
 		last_move: None,
-		legacy: false,
 		config,
 		trace: SearchTrace::default(),
 	};
@@ -814,11 +809,7 @@ fn control_captures(game: &Game) -> Vec<Game> {
 fn eval_now(game: &Game, ctx: &Ctx<'_>) -> i32 {
 	let repeats = ctx.repeats(game);
 	let me = game.current_player();
-	if ctx.legacy {
-		evaluate_legacy(game, me, repeats)
-	} else {
-		evaluate_with(game, me, repeats, ctx.config)
-	}
+	evaluate_with(game, me, repeats, ctx.config)
 }
 
 fn center_relevant(game: &Game, mv: SearchMove) -> bool {

@@ -7,7 +7,7 @@ pub const WIN: i32 = 50_000;
 
 pub fn terminal_score(game: &Game, me: Player) -> Option<i32> {
 	match game.status() {
-		// Pattern Maker resolves lockout (including CLAIM and RECOVER),
+		// Pattern Maker resolves lockout (including RECOVER),
 		// material and the older Hold together in Game::apply.
 		GameStatus::InProgress if game.rules().is_pattern() => None,
 		GameStatus::InProgress => {
@@ -58,146 +58,7 @@ fn low_value_terminal(game: &Game, me: Player) -> i32 {
 	}
 }
 
-/// Pre-center-rush heuristic kept so `MinimaxLegacy` can be compared with the
-/// current evaluator on the same search.
-pub fn evaluate_legacy(game: &Game, me: Player, repeat_count: u16) -> i32 {
-	if let Some(term) = terminal_score(game, me) {
-		return term;
-	}
-	if game.rules().is_pattern() {
-		return pattern_score(game, me, repeat_count, SearchConfig::exactplay());
-	}
-	let opp = me.other();
-	let mut material = 0i32;
-	let mut at_risk = 0i32;
-	let mut margin = 0i32;
-	let mut contact = 0i32;
-	let mut geometry = 0i32;
-	let mut spawn_control = 0i32;
-	let board = game.board();
-	let r0 = board.construction_radius();
-	let turn = game.turn_count();
-	let my_board = game.board_count(me) as i32;
-	let opp_board = game.board_count(opp) as i32;
-
-	let mut contact_pairs = 0i32;
-	for (node, tile) in game.tiles() {
-		let sign = if tile.owner == me { 1 } else { -1 };
-		material += sign
-			* (48
-				+ 24 * i32::from(tile.weight)
-				+ 6 * i32::from(tile.dots)
-				+ 10 * i32::from(tile.emblem.cost())); // +1 emblems; Rosette is −1
-		if let Some((matches, mismatches)) = game.tile_score(node) {
-			margin += sign * 8 * (matches - mismatches);
-			if mismatches >= matches - 1 {
-				at_risk += sign;
-			}
-		}
-		let mut enemy_nbs = 0i32;
-		for &nb in board.neighbors(node) {
-			if let Some(other) = game.tile_at(nb) {
-				if other.owner != tile.owner {
-					enemy_nbs += 1;
-				}
-			}
-		}
-		if tile.owner == me {
-			contact_pairs += enemy_nbs;
-		}
-		contact += sign * 20 * enemy_nbs;
-
-		let r = board.radius_of(node);
-		let geo = if node == board.center() {
-			if game.rules().center_hold_win {
-				180
-			} else {
-				22
-			}
-		} else if board.is_spawn(node) {
-			if turn > 20 {
-				-12
-			} else {
-				3
-			}
-		} else if r < r0 * 1.15 {
-			16
-		} else {
-			9
-		};
-		geometry += sign * geo;
-	}
-
-	for &spawn in board.spawns() {
-		match game.tile_at(spawn) {
-			Some(tile) => {
-				spawn_control += if tile.owner == me { 6 } else { -6 };
-			}
-			None => {
-				let mut mine = 0i32;
-				let mut theirs = 0i32;
-				for &nb in board.neighbors(spawn) {
-					if let Some(t) = game.tile_at(nb) {
-						if t.owner == me {
-							mine += 1;
-						} else {
-							theirs += 1;
-						}
-					}
-				}
-				spawn_control += 8 * (mine - theirs);
-			}
-		}
-	}
-
-	let mut bench_score = 0i32;
-	for tile in game.bench(me) {
-		bench_score += 28 + 10 * i32::from(tile.weight) + 8 * i32::from(tile.emblem.cost());
-	}
-	for tile in game.bench(opp) {
-		bench_score -= 28 + 10 * i32::from(tile.weight) + 8 * i32::from(tile.emblem.cost());
-	}
-	bench_score += capture_mix_score(game, me) - capture_mix_score(game, opp);
-	let presence = 32 * (my_board - opp_board);
-
-	let mobility = 3 * (mobility_of(game, me) - mobility_of(game, opp));
-
-	let mut score =
-		material + bench_score + presence + margin + contact + geometry + spawn_control + mobility
-			- 22 * at_risk;
-
-	if game.rules().center_hold_win {
-		let n = i32::from(game.rules().center_hold_n.max(1));
-		let unit = 8_000 / n;
-		score += unit * i32::from(game.center_hold(me)) - unit * i32::from(game.center_hold(opp));
-	}
-
-	if contact_pairs == 0 && my_board > 0 && opp_board > 0 {
-		score -= 70 * (material + presence).signum();
-	}
-
-	if repeat_count >= 2 {
-		let extra = i32::from(repeat_count - 1);
-		score -= 30 * extra;
-		if score > 0 {
-			score -= 110 * extra;
-		}
-	}
-
-	if score.abs() < WIN / 2 {
-		let rem = game.rules().turn_limit.saturating_sub(turn);
-		if rem <= 90 {
-			score = (i64::from(score) * i64::from(rem) / 90) as i32;
-		}
-	}
-
-	score
-}
-
-/// Material, mobility, center-hold / petal-majority progress, next-turn
-/// center threats, overwhelm pressure on the center occupant, lockout-aware
-/// mobility, and a fade toward 0 as the turn-limit approaches.
-///
+/// Use Developed pattern progress and one-reply threats for H2H.
 /// Uses [`SearchConfig::default`] eval weights (`exactplay`). Search should
 /// call [`evaluate_with`] so per-bot personalities apply.
 pub fn evaluate(game: &Game, me: Player, repeat_count: u16) -> i32 {

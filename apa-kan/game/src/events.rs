@@ -254,10 +254,7 @@ mod tests {
 	#[test]
 	fn captures_and_own_losses_get_short_player_phrases() {
 		use crate::game::RuleSet;
-		let mut game = Game::empty(RuleSet::pattern_maker(
-			apa_kan_core::PatternBook::Classic,
-			crate::game::CaptureRule::Additive,
-		));
+		let mut game = Game::empty(RuleSet::pattern_maker());
 		let add = Action::Add { bench_index: 0, node: 0 };
 		let o = synthetic(&mut game, Player::One, add, &[Player::Two]);
 		let t = for_outcome(&o, &game);
@@ -286,10 +283,7 @@ mod tests {
 	#[test]
 	fn every_notice_text_is_hud_safe_ascii() {
 		use crate::game::RuleSet;
-		let mut game = Game::empty(RuleSet::pattern_maker(
-			apa_kan_core::PatternBook::Classic,
-			crate::game::CaptureRule::Additive,
-		));
+		let mut game = Game::empty(RuleSet::pattern_maker());
 		let add = Action::Add { bench_index: 0, node: 0 };
 		let o = synthetic(&mut game, Player::One, add, &[Player::Two, Player::One, Player::Two]);
 		for t in for_outcome(&o, &game) {
@@ -301,23 +295,14 @@ mod tests {
 	#[test]
 	fn status_line_is_mode_and_scores() {
 		use crate::game::RuleSet;
-		let game = Game::empty(RuleSet::pattern_maker(
-			apa_kan_core::PatternBook::Classic,
-			crate::game::CaptureRule::Additive,
-		));
+		let game = Game::empty(RuleSet::pattern_maker());
 		let st = crate::visual::status_line(&game);
 		assert_eq!(st.mode, "Pattern Maker");
 		assert_eq!(st.scores, ["0".to_string(), "0".to_string()]);
 		assert_eq!(st.active, Some(Player::One));
-		let ctl = crate::visual::status_line(&Game::empty(RuleSet::default()));
+		let ctl = crate::visual::status_line(&Game::empty(RuleSet::legacy_control()));
 		assert_eq!(ctl.mode, "Control");
-		assert_eq!(
-			crate::visual::game_mode_name(&RuleSet::pattern_maker(
-				apa_kan_core::PatternBook::Classic,
-				crate::game::CaptureRule::Additive
-			)),
-			"Pattern Maker"
-		);
-		assert_eq!(crate::visual::game_mode_name(&RuleSet::default()), "Control");
+		assert_eq!(crate::visual::game_mode_name(&RuleSet::pattern_maker()), "Pattern Maker");
+		assert_eq!(crate::visual::game_mode_name(&RuleSet::legacy_control()), "Control");
 	}
 }
