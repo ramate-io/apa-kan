@@ -1,4 +1,4 @@
-//! Deck-building: 27-tile collections, 7+4 public bench, ring-type cap, picks.
+//! Deck-building: 27-tile collections, 7+4 public bench, cost and physical ring caps.
 
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -349,6 +349,9 @@ impl SetupConfig {
 /// JSON field names are stable (`snake_case` on [`DraftDiagnostics`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BenchDraftStats {
+	/// Draft points, including emblem adjustments. Older records only logged ring_sum.
+	#[serde(default)]
+	pub cost: u32,
 	pub ring_sum: u32,
 	pub max_color_rings: u32,
 	pub colors_used: u32,
@@ -361,6 +364,7 @@ pub struct BenchDraftStats {
 	pub braid_rings: u8,
 	pub bead_rings: u8,
 	pub color_tight: bool,
+	/// Historical JSON key. True when the full cost budget is spent.
 	pub ring_tight: bool,
 	pub zag_tight: bool,
 	pub braid_tight: bool,
@@ -386,7 +390,7 @@ pub struct DraftDiagnostics {
 	pub extend_repairs: u32,
 	/// Greedy candidates rejected because they overflowed the color cap.
 	pub color_cap_skips: u32,
-	/// Greedy candidates rejected because they overflowed the total ring cap.
+	/// Greedy candidates rejected because they exceeded the draft cost budget (historical key).
 	pub ring_cap_skips: u32,
 	/// Greedy candidates rejected because they overflowed zag/braid/bead 6.
 	pub type_cap_skips: u32,
@@ -465,13 +469,18 @@ pub fn capped_ring_types() -> &'static [RingType] {
 }
 
 pub fn respects_type_cap(tiles: &[Tile]) -> bool {
-	capped_overflow(tiles).is_none() && within_ring_cap(tiles) && within_color_cap(tiles)
+	tiles
+		.iter()
+		.copied()
+		.try_fold(DraftBudget::active(), DraftBudget::take)
+		.is_some()
 }
 
 thread_local! {
 	/// Live bench caps while [`pick_setup`] / [`pick_from_pool`] run on this
 	/// thread (0 = off). Nested guards restore the previous values.
-	static BENCH_RING_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+	static LEGACY_PICKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+	static BENCH_COST_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 	static BENCH_COLOR_RING_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 	static COLOR_CAP_SKIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 	static RING_CAP_SKIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -482,14 +491,15 @@ thread_local! {
 	static EXTEND_REPAIRS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-fn color_cap_active() -> bool {
-	BENCH_COLOR_RING_CAP.with(|c| c.get()) > 0
+/// Each physical tile pays its own floored cost, including duplicate kinds.
+pub fn bench_cost(tiles: &[Tile]) -> u32 {
+	tiles.iter().map(|tile| u32::from(tile.cost())).sum()
 }
 
-/// Total rings stay within the active bench ring cap (always true when off).
+/// The historical API name refers to the active draft budget (0 = off).
 pub fn within_ring_cap(tiles: &[Tile]) -> bool {
-	let cap = BENCH_RING_CAP.with(|c| c.get());
-	cap == 0 || ring_sum(tiles) <= u32::from(cap)
+	let cap = BENCH_COST_CAP.with(|c| c.get());
+	cap == 0 || bench_cost(tiles) <= u32::from(cap)
 }
 
 /// No color exceeds the active per-color ring cap (always true when off).
@@ -556,9 +566,9 @@ fn ring_count_shares(tiles: &[Tile]) -> (u32, u32, u32) {
 /// Running totals vs active caps, for the draft HUD.
 pub fn format_active_caps(tiles: &[Tile]) -> String {
 	let mut parts = Vec::new();
-	let ring_cap = BENCH_RING_CAP.with(|c| c.get());
-	if ring_cap > 0 {
-		parts.push(format!("rings {}/{ring_cap}", ring_sum(tiles)));
+	let cost_cap = BENCH_COST_CAP.with(|c| c.get());
+	if cost_cap > 0 {
+		parts.push(format!("cost {}/{cost_cap}", bench_cost(tiles)));
 	}
 	let color_cap = BENCH_COLOR_RING_CAP.with(|c| c.get());
 	if color_cap > 0 {
@@ -572,58 +582,51 @@ pub fn bench_cap_reason(tiles: &[Tile]) -> String {
 	if let Some((typ, n)) = capped_overflow(tiles) {
 		return format!("{} {n}/{RING_TYPE_CAP}", typ.name());
 	}
-	let ring_cap = BENCH_RING_CAP.with(|c| c.get());
-	let rings = ring_sum(tiles);
-	if ring_cap > 0 && rings > u32::from(ring_cap) {
-		return format!("rings {rings}/{ring_cap}");
+	let cost_cap = BENCH_COST_CAP.with(|c| c.get());
+	let cost = bench_cost(tiles);
+	if cost_cap > 0 && cost > u32::from(cost_cap) {
+		return format!("cost {cost}/{cost_cap}");
 	}
 	let color_cap = BENCH_COLOR_RING_CAP.with(|c| c.get());
-	let max_c = max_color_rings(tiles);
-	if color_cap > 0 && max_c > u32::from(color_cap) {
-		return format!("max-color {max_c}/{color_cap}");
+	if color_cap > 0 {
+		for (color, n) in TileColor::ALL.into_iter().zip(color_ring_counts(tiles)) {
+			if n > u32::from(color_cap) {
+				return format!("{} rings {n}/{color_cap}", color.name());
+			}
+		}
 	}
 	String::new()
 }
 
-/// `prefix` plus the `k` lightest of `rest` fit the active ring cap.
-fn ring_cap_completable(prefix: &[Tile], rest: &[Tile], k: usize) -> bool {
-	let cap = BENCH_RING_CAP.with(|c| c.get());
-	if cap == 0 {
-		return true;
+/// Check a preview or confirmed selection against the same completion search
+/// as automatic picks. Pass the unselected tiles of this player's collection
+/// in `remaining` (or an empty slice for a full bench). The protocol checks
+/// ownership, unique indices and round sizes before resolving them to tiles.
+pub fn validate_draft(rules: &RuleSet, chosen: &[Tile], remaining: &[Tile]) -> Result<(), String> {
+	let _caps = BenchCapGuard::install(rules);
+	let Some(need) = BENCH_SIZE.checked_sub(chosen.len()) else {
+		return Err(format!("too many bench tiles (maximum {BENCH_SIZE})"));
+	};
+	let reason = bench_cap_reason(chosen);
+	if !reason.is_empty() {
+		return Err(reason);
 	}
-	if rest.len() < k {
-		return false;
+	if remaining.len() < need {
+		return Err(format!("need {need} more tiles, only {} available", remaining.len()));
 	}
-	let mut r: Vec<u32> = rest.iter().map(|t| u32::from(t.n_rings)).collect();
-	r.sort_unstable();
-	ring_sum(prefix) + r.iter().take(k).sum::<u32>() <= u32::from(cap)
-}
-
-/// Sound rejection: if any color overflows even when taking the `k` tiles
-/// from `rest` with the fewest rings of that color, no extension exists.
-fn color_cap_completable(prefix: &[Tile], rest: &[Tile], k: usize) -> bool {
-	let cap = BENCH_COLOR_RING_CAP.with(|c| c.get());
-	if cap == 0 {
-		return true;
-	}
-	let pref = color_ring_counts(prefix);
-	if pref.iter().any(|&n| n > u32::from(cap)) {
-		return false;
-	}
-	if rest.len() < k {
-		return false;
-	}
-	for ci in 0..TileColor::ALL.len() {
-		let mut adds: Vec<u32> = rest
-			.iter()
-			.map(|t| t.ring_colors().iter().filter(|&&c| c as usize == ci).count() as u32)
-			.collect();
-		adds.sort_unstable();
-		if pref[ci] + adds.iter().take(k).sum::<u32>() > u32::from(cap) {
-			return false;
+	if !has_legal_prefixed(chosen, remaining, need) {
+		let cap = u32::from(rules.bench_ring_cap);
+		if cap > 0 {
+			let mut costs: Vec<_> = remaining.iter().map(|t| u32::from(t.cost())).collect();
+			costs.sort_unstable();
+			let least = bench_cost(chosen) + costs[..need].iter().sum::<u32>();
+			if least > cap {
+				return Err(format!("minimum completed cost {least}/{cap}"));
+			}
 		}
+		return Err(format!("no legal extension by {need} tiles within all draft limits"));
 	}
-	true
+	Ok(())
 }
 
 fn note_cap_skip(tiles: &[Tile]) {
@@ -644,29 +647,24 @@ fn note_pick_failure() {
 
 /// Nested: restores the previous caps on drop.
 pub struct BenchCapGuard {
-	prev_ring: u8,
+	prev_legacy: bool,
+	prev_cost: u8,
 	prev_color: u8,
 }
 
 impl BenchCapGuard {
 	pub fn install(rules: &RuleSet) -> Self {
-		let prev_ring = BENCH_RING_CAP.with(|c| {
-			let p = c.get();
-			c.set(rules.bench_ring_cap);
-			p
-		});
-		let prev_color = BENCH_COLOR_RING_CAP.with(|c| {
-			let p = c.get();
-			c.set(rules.bench_color_ring_cap);
-			p
-		});
-		Self { prev_ring, prev_color }
+		let prev_legacy = LEGACY_PICKER.with(|c| c.replace(!rules.is_pattern() && !rules.solo));
+		let prev_cost = BENCH_COST_CAP.with(|c| c.replace(rules.bench_ring_cap));
+		let prev_color = BENCH_COLOR_RING_CAP.with(|c| c.replace(rules.bench_color_ring_cap));
+		Self { prev_legacy, prev_cost, prev_color }
 	}
 }
 
 impl Drop for BenchCapGuard {
 	fn drop(&mut self) {
-		BENCH_RING_CAP.with(|c| c.set(self.prev_ring));
+		LEGACY_PICKER.with(|c| c.set(self.prev_legacy));
+		BENCH_COST_CAP.with(|c| c.set(self.prev_cost));
 		BENCH_COLOR_RING_CAP.with(|c| c.set(self.prev_color));
 	}
 }
@@ -704,11 +702,12 @@ fn bench_stats(tiles: &[Tile], rules: &RuleSet) -> BenchDraftStats {
 	let zag = zag_ring_count(tiles);
 	let braid = braid_ring_count(tiles);
 	let bead = bead_ring_count(tiles);
-	let rings = ring_sum(tiles);
+	let cost = bench_cost(tiles);
 	let max_c = max_color_rings(tiles);
 	let entropy = color_entropy(tiles);
 	BenchDraftStats {
-		ring_sum: rings,
+		cost,
+		ring_sum: ring_sum(tiles),
 		max_color_rings: max_c,
 		colors_used: colors_used(tiles),
 		color_entropy_mbit: (entropy * 1000.0).round() as u32,
@@ -720,7 +719,7 @@ fn bench_stats(tiles: &[Tile], rules: &RuleSet) -> BenchDraftStats {
 		bead_rings: bead,
 		color_tight: rules.bench_color_ring_cap > 0
 			&& max_c == u32::from(rules.bench_color_ring_cap),
-		ring_tight: rules.bench_ring_cap > 0 && rings == u32::from(rules.bench_ring_cap),
+		ring_tight: rules.bench_ring_cap > 0 && cost == u32::from(rules.bench_ring_cap),
 		zag_tight: zag == RING_TYPE_CAP,
 		braid_tight: braid == RING_TYPE_CAP,
 		bead_tight: bead == RING_TYPE_CAP,
@@ -750,100 +749,24 @@ fn collect_diagnostics(rec: &SetupRecord, rules: &RuleSet) -> DraftDiagnostics {
 	}
 }
 
-fn violation_score(tiles: &[Tile]) -> u32 {
-	let mut s = 0u32;
-	for &typ in capped_ring_types() {
-		let n = u32::from(type_ring_count(tiles, typ));
-		let cap = u32::from(RING_TYPE_CAP);
-		if n > cap {
-			s += (n - cap) * 100;
-		}
+/// A local swap can stall when cost and ring slots conflict. Search jointly
+/// across all unused tiles, keeping every revealed pick in its original slot.
+fn repair_extend_only(deck: &[Tile], pick7: &[Tile], extend: &mut Vec<Tile>) -> u32 {
+	let (opening, k) = pick_plan(deck.len());
+	if pick7.len() != opening {
+		return 0;
 	}
-	let ring_cap = u32::from(BENCH_RING_CAP.with(|c| c.get()));
-	let rings = ring_sum(tiles);
-	if ring_cap > 0 && rings > ring_cap {
-		s += rings - ring_cap;
+	if extend.len() == k && has_legal_prefixed(pick7, extend, k) {
+		return 0;
 	}
-	let color_cap = u32::from(BENCH_COLOR_RING_CAP.with(|c| c.get()));
-	if color_cap > 0 {
-		for n in color_ring_counts(tiles) {
-			if n > color_cap {
-				s += n - color_cap;
-			}
-		}
-	}
-	s
-}
-
-/// Last-resort repair when the color cap is off: swap the heaviest bench
-/// tile for the lightest reserve until the bench fits `cap`. Legacy
-/// behavior for custom live drafts. May touch the 7-pick.
-fn enforce_ring_cap(deck: &[Tile], pick7: &mut [Tile], extend: &mut [Tile], cap: u8) {
-	if cap == 0 {
-		return;
-	}
-	for _ in 0..32 {
-		let total = ring_sum(pick7) + ring_sum(extend);
-		if total <= u32::from(cap) {
-			return;
-		}
-		let used: Vec<u32> = pick7.iter().chain(extend.iter()).map(|t| t.id).collect();
-		let Some(light) = deck
-			.iter()
-			.copied()
-			.filter(|t| !used.contains(&t.id))
-			.min_by_key(|t| (t.n_rings, t.id))
-		else {
-			return;
-		};
-		let heavy = pick7
-			.iter_mut()
-			.chain(extend.iter_mut())
-			.max_by_key(|t| (t.n_rings, std::cmp::Reverse(t.id)));
-		match heavy {
-			Some(h) if h.n_rings > light.n_rings => *h = light,
-			_ => return,
-		}
-	}
-}
-
-/// Repair the +4 only. Never swaps a revealed 7-pick.
-fn repair_extend_only(deck: &[Tile], pick7: &[Tile], extend: &mut [Tile]) -> u32 {
-	let mut repairs = 0u32;
-	for _ in 0..48 {
-		let mut all: Vec<Tile> = pick7.iter().chain(extend.iter()).copied().collect();
-		if respects_type_cap(&all) {
-			return repairs;
-		}
-		if extend.is_empty() {
-			return repairs;
-		}
-		let used: Vec<u32> = all.iter().map(|t| t.id).collect();
-		let unused: Vec<Tile> = deck.iter().copied().filter(|t| !used.contains(&t.id)).collect();
-		if unused.is_empty() {
-			return repairs;
-		}
-		let cur = violation_score(&all);
-		let offset = pick7.len();
-		let mut best: Option<(usize, Tile, u32)> = None;
-		for i in 0..extend.len() {
-			for &cand in &unused {
-				let old = all[offset + i];
-				all[offset + i] = cand;
-				let v = violation_score(&all);
-				all[offset + i] = old;
-				if v < cur && best.is_none_or(|(_, _, bv)| v < bv) {
-					best = Some((i, cand, v));
-				}
-			}
-		}
-		let Some((i, cand, _)) = best else {
-			return repairs;
-		};
-		extend[i] = cand;
-		repairs += 1;
-	}
-	repairs
+	let reserves: Vec<_> = deck.iter().copied().filter(|t| !pick7.contains(t)).collect();
+	let Some(indices) = find_legal_extension(pick7, &reserves, k) else {
+		return 0;
+	};
+	let repaired = combo_tiles(&reserves, &indices);
+	let changes = repaired.iter().filter(|t| !extend.contains(t)).count();
+	*extend = repaired;
+	changes as u32
 }
 
 /// First capped type that exceeds [`RING_TYPE_CAP`], if any.
@@ -864,12 +787,12 @@ pub fn would_respect_cap(current: &[Tile], extra: Tile) -> bool {
 	respects_type_cap(&v)
 }
 
-/// True if some `k`-subset of `tiles` stays under the per-type cap.
+/// True if some `k`-subset of `tiles` stays under every active cap.
 pub fn has_legal_subset(tiles: &[Tile], k: usize) -> bool {
 	find_legal_subset(tiles, k).is_some()
 }
 
-/// Indices of a `k`-subset under the cap, preferring fewer special rings.
+/// Indices of a feasible `k`-subset under every active cap.
 pub fn find_legal_subset(tiles: &[Tile], k: usize) -> Option<Vec<usize>> {
 	let n = tiles.len();
 	if k == 0 {
@@ -881,9 +804,10 @@ pub fn find_legal_subset(tiles: &[Tile], k: usize) -> Option<Vec<usize>> {
 	if k == n {
 		return respects_type_cap(tiles).then(|| (0..n).collect());
 	}
-	if color_cap_active() {
+	if !LEGACY_PICKER.with(|c| c.get()) {
 		return find_legal_extension(&[], tiles, k);
 	}
+	// Preserve the old type-only DP tie order for signed Control setup.
 	let cap = RING_TYPE_CAP as usize;
 	let cap1 = cap + 1;
 	let mut parent: Vec<Option<(usize, usize, usize, usize, usize)>> =
@@ -979,8 +903,7 @@ pub fn generate_archetype_collection(
 		rules.color_drift = color_drift_zero();
 	}
 	let size = size.clamp(1, DECK_SIZE_MAX);
-	let (_, target) = pick_plan(size);
-	let want = BENCH_SIZE.min(size).max(target);
+	let want = BENCH_SIZE.min(size);
 	let _caps = BenchCapGuard::install(base);
 	let mut best: Option<Vec<Tile>> = None;
 	let mut best_score = -1i32;
@@ -999,7 +922,7 @@ pub fn generate_archetype_collection(
 				&mut color_w,
 			));
 		}
-		if !collection_fits_caps(&deck, want) {
+		if !has_legal_subset(&deck, want) {
 			continue;
 		}
 		if archetype.meets_quota(&deck) {
@@ -1011,14 +934,10 @@ pub fn generate_archetype_collection(
 			best = Some(deck);
 		}
 	}
-	COLLECTION_REPAIRS.with(|c| c.set(c.get().saturating_add(1)));
-	best.unwrap_or_else(|| repair_collection(owner, size, &rules, next_id, rng, want))
-}
-
-fn collection_fits_caps(deck: &[Tile], want: usize) -> bool {
-	has_legal_subset(deck, want)
-		&& color_cap_completable(&[], deck, want)
-		&& ring_cap_completable(&[], deck, want)
+	best.unwrap_or_else(|| {
+		COLLECTION_REPAIRS.with(|c| c.set(c.get().saturating_add(1)));
+		repair_collection(owner, size, &rules, next_id, rng, want)
+	})
 }
 
 fn repair_collection(
@@ -1029,62 +948,42 @@ fn repair_collection(
 	rng: &mut impl Rng,
 	want: usize,
 ) -> Vec<Tile> {
-	for _ in 0..64 {
-		let mut deck = Vec::with_capacity(size);
-		let mut color_w = base_color_weights();
-		for _ in 0..size {
-			deck.push(sample_tile_from_rules_with_colors(owner, rules, next_id, rng, &mut color_w));
-		}
-		if collection_fits_caps(&deck, want) {
-			return deck;
-		}
-	}
 	let mut deck = Vec::with_capacity(size);
 	let mut color_w = base_color_weights();
 	for _ in 0..size {
 		deck.push(sample_tile_from_rules_with_colors(owner, rules, next_id, rng, &mut color_w));
 	}
-	let mut guard = 0u32;
-	while !collection_fits_caps(&deck, want) && guard < 64 {
-		guard += 1;
-		let Some(i) = deck
-			.iter()
-			.enumerate()
-			.max_by_key(|(_, t)| {
-				let color_load = if color_cap_active() {
-					t.ring_colors()
-						.iter()
-						.map(|c| {
-							deck.iter().flat_map(|u| u.ring_colors()).filter(|x| *x == c).count()
-						})
-						.max()
-						.unwrap_or(0)
-				} else {
-					0
-				};
-				(color_load, t.zag_ring_count() + t.braid_ring_count() + t.bead_ring_count(), t.id)
-			})
-			.map(|(i, _)| i)
-		else {
-			break;
-		};
-		let mut changed = false;
-		for slot in deck[i].ring_type.iter_mut() {
-			if !slot.is_normal() {
-				*slot = RingType::Normal;
-				changed = true;
-				break;
+	if rules.is_pattern() {
+		// After 128 failed collections, construct a feasible bench of singles.
+		// Restore sampled tiles wherever the whole bench still fits. This
+		// fallback even handles custom samplers that only produce triples.
+		if !has_legal_subset(&deck, want) {
+			let originals = deck[..want].to_vec();
+			for (i, tile) in deck.iter_mut().take(want).enumerate() {
+				let c = TileColor::ALL[i % TileColor::ALL.len()];
+				*tile = Tile::mono(tile.id, owner, c, 1, tile.dots);
+			}
+			for (i, original) in originals.into_iter().enumerate() {
+				let single = std::mem::replace(&mut deck[i], original);
+				if !respects_type_cap(&deck[..want]) {
+					deck[i] = single;
+				}
 			}
 		}
-		if !changed && color_cap_active() {
-			// Recolor the heaviest color on this tile to a rarer one. Never drop the tile.
-			let hist = color_ring_counts(&deck);
-			let n = deck[i].n_rings.clamp(1, MAX_COLOR_RINGS) as usize;
-			if let Some(slot) = (0..n).max_by_key(|&s| hist[deck[i].rings[s] as usize]) {
-				let rarest =
-					(0..TileColor::ALL.len()).min_by_key(|&ci| (hist[ci], ci)).unwrap_or(0);
-				deck[i].rings[slot] = TileColor::ALL[rarest];
-			}
+		return deck;
+	}
+	// Legacy Control sampled once and normalized special rings in place.
+	for _ in 0..64 {
+		if has_legal_subset(&deck, want) {
+			break;
+		}
+		let Some(tile) = deck.iter_mut().max_by_key(|t| {
+			(t.zag_ring_count() + t.braid_ring_count() + t.bead_ring_count(), t.id)
+		}) else {
+			break;
+		};
+		if let Some(slot) = tile.ring_type.iter_mut().find(|s| !s.is_normal()) {
+			*slot = RingType::Normal;
 		}
 	}
 	deck
@@ -1105,6 +1004,7 @@ pub fn apply_deck_noise(
 	next_id: &mut u32,
 	rng: &mut impl Rng,
 ) -> Vec<Tile> {
+	let _caps = BenchCapGuard::install(rules);
 	let noise = noise.min(100);
 	if noise == 0 {
 		return base.iter().copied().map(|t| mirror_tile(t, owner, next_id)).collect();
@@ -1175,20 +1075,10 @@ fn tile_score(tile: Tile) -> i32 {
 	s += 4 * i32::from(tile.zag_ring_count());
 	s += 5 * i32::from(tile.braid_ring_count());
 	s += 6 * i32::from(tile.bead_ring_count());
-	s += 9 * i32::from(tile.emblem.cost());
-	if tile.emblem.is_crescent() {
-		s += 4;
-	}
-	if tile.emblem.is_two_zag_zs() {
-		s += 4;
-	}
-	if tile.emblem.is_blocker() {
-		s += 4;
-	}
-	if tile.emblem.is_rosette() {
-		// Cost is −1 (−9 here). Offset so stuffed collectors still draft
-		// them at the same net +13 as Crescent/Zs/Blocker.
-		s += 22;
+	// A signed legacy auto-deal must reproduce its original picker. New
+	// games rank physical attributes only. Emblems affect affordability.
+	if LEGACY_PICKER.with(|c| c.get()) && !tile.emblem.is_none() {
+		s += 13;
 	}
 	for &c in tile.ring_colors() {
 		s += match c as u8 {
@@ -1312,7 +1202,13 @@ fn greedy_indices(
 			}
 			rest.push(*t);
 		}
-		if need_extend > 0 && !has_legal_prefixed(&trial, &rest, need_extend) {
+		// Include unfilled slots in this round as well as any future round.
+		let need = if LEGACY_PICKER.with(|c| c.get()) {
+			need_extend
+		} else {
+			k - chosen.len() - 1 + need_extend
+		};
+		if need > 0 && !has_legal_prefixed(&trial, &rest, need) {
 			continue;
 		}
 		chosen.push(i);
@@ -1324,122 +1220,97 @@ fn greedy_indices(
 /// violating any active draft cap. Public so interactive draft and the
 /// search picker share the same completeness check.
 pub fn has_legal_prefixed(prefix: &[Tile], rest: &[Tile], k: usize) -> bool {
-	if !ring_cap_completable(prefix, rest, k) || !color_cap_completable(prefix, rest, k) {
-		return false;
-	}
-	if k == 0 {
-		return respects_type_cap(prefix);
-	}
-	if k > rest.len() {
-		let mut all = prefix.to_vec();
-		all.extend_from_slice(rest);
-		return respects_type_cap(&all);
-	}
-	if color_cap_active() {
-		return find_legal_extension(prefix, rest, k).is_some();
-	}
-	has_legal_prefixed_type_dp(prefix, rest, k)
+	find_legal_extension(prefix, rest, k).is_some()
 }
 
-fn has_legal_prefixed_type_dp(prefix: &[Tile], rest: &[Tile], k: usize) -> bool {
-	let cap = RING_TYPE_CAP as usize;
-	let pz = zag_ring_count(prefix) as usize;
-	let pb = braid_ring_count(prefix) as usize;
-	let pe = bead_ring_count(prefix) as usize;
-	if pz > cap || pb > cap || pe > cap {
-		return false;
-	}
-	let n = rest.len();
-	let cap1 = cap + 1;
-	let mut reach = vec![false; (k + 1) * cap1 * cap1 * cap1];
-	let idx =
-		|taken: usize, z: usize, b: usize, e: usize| ((taken * cap1 + z) * cap1 + b) * cap1 + e;
-	reach[idx(0, pz, pb, pe)] = true;
-	for tile in rest {
-		let za = tile.zag_ring_count() as usize;
-		let ba = tile.braid_ring_count() as usize;
-		let ea = tile.bead_ring_count() as usize;
-		for taken in (0..k).rev() {
-			for z in 0..=cap {
-				for b in 0..=cap {
-					for e in 0..=cap {
-						if !reach[idx(taken, z, b, e)] {
-							continue;
-						}
-						if z + za <= cap && b + ba <= cap && e + ea <= cap {
-							reach[idx(taken + 1, z + za, b + ba, e + ea)] = true;
-						}
-					}
-				}
-			}
-		}
-	}
-	for z in 0..=cap {
-		for b in 0..=cap {
-			for e in 0..=cap {
-				if reach[idx(k.min(n), z, b, e)] {
-					return true;
-				}
-			}
-		}
-	}
-	false
+/// Remaining points and physical slots. Pass by value down the search so a
+/// branch never clones tile vectors, re-counts a prefix or sorts a suffix.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DraftBudget {
+	cost: u32,
+	colors: [u32; 6],
+	types: [u8; 4],
 }
 
-/// Exact `k`-subset of `rest` that keeps `prefix` plus those tiles under
-/// every active cap. Used when the color cap is on, because the per-color
-/// necessary check is not sufficient (min-green tiles may be max-blue).
+impl DraftBudget {
+	fn active() -> Self {
+		let limit = |cap: u8| if cap == 0 { u32::MAX } else { u32::from(cap) };
+		Self {
+			cost: BENCH_COST_CAP.with(|c| limit(c.get())),
+			colors: [BENCH_COLOR_RING_CAP.with(|c| limit(c.get())); 6],
+			types: [RING_TYPE_CAP; 4],
+		}
+	}
+
+	fn take(mut self, tile: Tile) -> Option<Self> {
+		self.cost = self.cost.checked_sub(u32::from(tile.cost()))?;
+		for (&color, typ) in tile.ring_colors().iter().zip(tile.ring_type) {
+			let slots = &mut self.colors[color as usize];
+			*slots = slots.checked_sub(1)?;
+			if !typ.is_normal() {
+				let slots = &mut self.types[typ as usize];
+				*slots = slots.checked_sub(1)?;
+			}
+		}
+		Some(self)
+	}
+}
+
+/// Exact subset search. Cost order is internal only. Return the witness in
+/// collection order, never reordering a protocol pick or its revealed prefix.
 fn find_legal_extension(prefix: &[Tile], rest: &[Tile], k: usize) -> Option<Vec<usize>> {
+	if k > rest.len() {
+		return None;
+	}
+	let budget = prefix.iter().copied().try_fold(DraftBudget::active(), DraftBudget::take)?;
 	if k == 0 {
-		return respects_type_cap(prefix).then_some(Vec::new());
+		return Some(Vec::new());
 	}
+	let mut order: Vec<_> = (0..rest.len()).filter(|&i| budget.take(rest[i]).is_some()).collect();
+	order.sort_unstable_by_key(|&i| (rest[i].cost(), i));
 	let mut chosen = Vec::with_capacity(k);
-	if dfs_extension(prefix, rest, k, 0, &mut chosen) {
-		Some(chosen)
-	} else {
-		None
+	if !dfs_extension(budget, rest, &order, k, &mut chosen) {
+		return None;
 	}
+	chosen.sort_unstable();
+	Some(chosen)
 }
 
 fn dfs_extension(
-	prefix: &[Tile],
+	budget: DraftBudget,
 	rest: &[Tile],
-	k: usize,
-	start: usize,
+	order: &[usize],
+	need: usize,
 	chosen: &mut Vec<usize>,
 ) -> bool {
-	let mut trial = prefix.to_vec();
-	trial.extend(chosen.iter().map(|&i| rest[i]));
-	if chosen.len() == k {
-		return respects_type_cap(&trial);
+	if need == 0 {
+		return true;
 	}
-	let need = k - chosen.len();
-	if rest.len().saturating_sub(start) < need {
+	if order.len() < need {
 		return false;
 	}
-	let leftover: Vec<Tile> = rest[start..].to_vec();
-	if !ring_cap_completable(&trial, &leftover, need)
-		|| !color_cap_completable(&trial, &leftover, need)
-	{
-		return false;
-	}
-	for i in start..rest.len() {
-		if rest.len() - i < need {
+	// Even a full budget can admit zero-cost Rosettes. The cheapest
+	// remaining window is a lower bound, never proof of a joint solution.
+	let mut previous = None;
+	for (start, window) in order.windows(need).enumerate() {
+		if window.iter().map(|&i| u32::from(rest[i].cost())).sum::<u32>() > budget.cost {
 			break;
 		}
-		trial.push(rest[i]);
-		// Every cap is a running maximum: overflow on a partial is fatal.
-		let legal_partial = capped_overflow(&trial).is_none()
-			&& within_color_cap(&trial)
-			&& within_ring_cap(&trial);
-		if legal_partial {
-			chosen.push(i);
-			if dfs_extension(prefix, rest, k, i + 1, chosen) {
-				return true;
-			}
-			chosen.pop();
+		let i = window[0];
+		let Some(left) = budget.take(rest[i]) else {
+			continue;
+		};
+		// Equivalent choices at this depth have a subset of the first
+		// choice's suffix. Copies remain available at *deeper* levels.
+		if previous == Some(left) {
+			continue;
 		}
-		trial.pop();
+		previous = Some(left);
+		chosen.push(i);
+		if dfs_extension(left, rest, &order[start + 1..], need - 1, chosen) {
+			return true;
+		}
+		chosen.pop();
 	}
 	false
 }
@@ -1621,20 +1492,20 @@ fn pick_indices(
 	{
 		return idx;
 	}
-	let greedy = greedy_indices(pool, k, prefix, need_extend).or_else(|| {
-		if need_extend == 0 {
-			find_legal_subset(pool, k)
-		} else {
-			find_legal_subset(pool, k + need_extend).map(|idx| idx[..k].to_vec())
-		}
-	});
-	let greedy = match greedy {
-		Some(idx) => idx,
-		None if color_cap_active() => {
-			note_pick_failure();
+	let greedy = greedy_indices(pool, k, prefix, need_extend);
+	let greedy = if LEGACY_PICKER.with(|c| c.get()) {
+		greedy
+			.or_else(|| find_legal_subset(pool, k))
+			.unwrap_or_else(|| (0..k).collect())
+	} else if let Some(idx) = greedy {
+		idx
+	} else {
+		note_pick_failure();
+		let Some(mut idx) = find_legal_extension(prefix, pool, k + need_extend) else {
 			return Vec::new();
-		}
-		None => (0..k).collect(),
+		};
+		idx.truncate(k);
+		idx
 	};
 	if strategy == PickStrategy::Greedy {
 		return greedy;
@@ -1789,21 +1660,24 @@ fn empty_setup_record(
 /// Simultaneous 7-picks (no opponent knowledge), then +4 with the revealed 7s.
 pub fn pick_setup(decks: &[Vec<Tile>; 2], rules: &RuleSet, setup: &SetupConfig) -> SetupRecord {
 	reset_draft_counters();
+	pick_with_diagnostics(decks, rules, setup)
+}
+
+fn pick_with_diagnostics(
+	decks: &[Vec<Tile>; 2],
+	rules: &RuleSet,
+	setup: &SetupConfig,
+) -> SetupRecord {
 	let _caps = BenchCapGuard::install(rules);
 	let mut config = *setup;
 	if rules.is_pattern() {
 		config.apply_same_deck();
 	}
 	let mut rec = pick_setup_inner(decks, rules, &config);
-	if color_cap_active() {
-		for p in 0..2 {
-			let n = repair_extend_only(&decks[p], &rec.pick7[p], &mut rec.extend[p]);
+	if rules.is_pattern() {
+		for (p, deck) in decks.iter().enumerate() {
+			let n = repair_extend_only(deck, &rec.pick7[p], &mut rec.extend[p]);
 			EXTEND_REPAIRS.with(|c| c.set(c.get().saturating_add(n)));
-		}
-	} else {
-		for p in 0..2 {
-			let (a, b) = (&mut rec.pick7, &mut rec.extend);
-			enforce_ring_cap(&decks[p], &mut a[p], &mut b[p], rules.bench_ring_cap);
 		}
 	}
 	rec.diagnostics = collect_diagnostics(&rec, rules);
@@ -1814,7 +1688,7 @@ fn pick_setup_inner(decks: &[Vec<Tile>; 2], rules: &RuleSet, setup: &SetupConfig
 	let seed = setup.deck_seed.unwrap_or(0);
 	let short_ok = decks[0].len() <= BENCH_SIZE
 		&& decks[1].len() <= BENCH_SIZE
-		&& (!color_cap_active() || (respects_type_cap(&decks[0]) && respects_type_cap(&decks[1])));
+		&& (!rules.is_pattern() || (respects_type_cap(&decks[0]) && respects_type_cap(&decks[1])));
 	if short_ok {
 		let mut pick7 = [Vec::new(), Vec::new()];
 		let mut extend_picks = [Vec::new(), Vec::new()];
@@ -1845,7 +1719,7 @@ fn pick_setup_inner(decks: &[Vec<Tile>; 2], rules: &RuleSet, setup: &SetupConfig
 		);
 		// Still pre-reveal: an empty or incompletable 7 is not a committed
 		// pick. Take a feasible 7 so the opponent never sees a dead opening.
-		if color_cap_active() {
+		if rules.is_pattern() {
 			let rest: Vec<Tile> = deck
 				.iter()
 				.copied()
@@ -1883,7 +1757,7 @@ fn pick_setup_inner(decks: &[Vec<Tile>; 2], rules: &RuleSet, setup: &SetupConfig
 			setup.search_for(p),
 		);
 	}
-	if color_cap_active() {
+	if rules.is_pattern() {
 		for p in [Player::One, Player::Two] {
 			let i = p.index();
 			let (opening, ext) = pick_plan(decks[i].len());
@@ -1909,12 +1783,13 @@ pub fn deal_and_pick(
 	game_seed: u64,
 	next_id: &mut u32,
 ) -> SetupRecord {
+	reset_draft_counters();
 	let decks = generate_both_collections(rules, setup, game_seed, next_id);
 	let mut cfg = *setup;
 	if cfg.deck_seed.is_none() {
 		cfg.deck_seed = Some(game_seed);
 	}
-	pick_setup(&decks, rules, &cfg)
+	pick_with_diagnostics(&decks, rules, &cfg)
 }
 
 /// Draft from already-materialized collections (scenario files).
@@ -1936,7 +1811,7 @@ mod tests {
 	#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 	use super::*;
-	use crate::game::{CaptureMark, Emblem, TileColor, STARTING_TOKENS_DEFAULT};
+	use crate::game::{CaptureMark, Emblem, TileColor};
 
 	fn zag_tile(id: u32, n_zag: u8) -> Tile {
 		let n = n_zag.clamp(1, 3);
@@ -2099,7 +1974,7 @@ mod tests {
 	fn default_deal_is_27_then_11_bench() {
 		let rules = RuleSet::default();
 		assert_eq!(rules.deck_size as usize, DECK_SIZE_DEFAULT);
-		assert_eq!(rules.starting_bench_size, STARTING_TOKENS_DEFAULT);
+		assert_eq!(rules.starting_bench_size, 0);
 		let mut next = 1u32;
 		let setup = SetupConfig::for_seed(1);
 		let rec = deal_and_pick(&rules, &setup, 1, &mut next);
@@ -2152,7 +2027,7 @@ mod tests {
 
 	#[test]
 	fn noise_makes_independent_collections() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.identical_bags = true;
 		let mut setup = SetupConfig::for_seed(9);
 		setup.deck_noise = 100;
@@ -2203,7 +2078,7 @@ mod tests {
 
 	#[test]
 	fn braid_heavy_collection_meets_quota_and_picker_stays_under_cap() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::legacy_control();
 		let mut setup = SetupConfig::for_seed(13);
 		setup.p1_deck = DeckArchetype::BraidHeavy;
 		setup.p2_deck = DeckArchetype::BraidHeavy;
@@ -2220,7 +2095,7 @@ mod tests {
 
 	#[test]
 	fn bead_heavy_collection_has_stacked_groups() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::legacy_control();
 		let mut setup = SetupConfig::for_seed(21);
 		setup.p1_deck = DeckArchetype::BeadHeavy;
 		setup.p2_deck = DeckArchetype::BeadHeavy;
@@ -2237,7 +2112,7 @@ mod tests {
 
 	#[test]
 	fn differing_archetypes_are_independent_even_when_bags_would_mirror() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.identical_bags = true;
 		let mut setup = SetupConfig::for_seed(8);
 		setup.p1_deck = DeckArchetype::BraidHeavy;
@@ -2253,7 +2128,7 @@ mod tests {
 
 	#[test]
 	fn crescent_collection_is_stuffed_with_moons() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::legacy_control();
 		let mut setup = SetupConfig::for_seed(11);
 		setup.p1_deck = DeckArchetype::Crescent;
 		setup.p2_deck = DeckArchetype::Zs;
@@ -2274,7 +2149,7 @@ mod tests {
 
 	#[test]
 	fn emblem_mix_has_both_glyphs_and_braid_bead() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::legacy_control();
 		let mut setup = SetupConfig::for_seed(17);
 		setup.p1_deck = DeckArchetype::EmblemMix;
 		setup.p2_deck = DeckArchetype::EmblemMix;
@@ -2289,7 +2164,7 @@ mod tests {
 
 	#[test]
 	fn blocker_and_rosette_collections_are_stuffed() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::legacy_control();
 		let mut setup = SetupConfig::for_seed(19);
 		setup.p1_deck = DeckArchetype::Blocker;
 		setup.p2_deck = DeckArchetype::Rosette;
@@ -2377,7 +2252,7 @@ mod tests {
 	}
 
 	#[test]
-	fn color_cap_does_not_relax_ring_type_or_total_ring_cap() {
+	fn color_cap_does_not_relax_type_or_cost_cap() {
 		let mut rules = RuleSet::default();
 		rules.bench_color_ring_cap = 5;
 		rules.bench_ring_cap = 17;
@@ -2390,20 +2265,127 @@ mod tests {
 		assert!(!within_ring_cap(&heavy));
 	}
 
-	#[test]
-	fn no_cost_cap_on_the_color_cap_path() {
-		let mut rules = RuleSet::default();
-		rules.bench_color_ring_cap = 5;
-		rules.bench_ring_cap = 17;
-		let emblems: Vec<Tile> = (1..=5)
-			.map(|i| {
-				normal_tile(i, TileColor::ALL[(i as usize - 1) % 6])
-					.with_emblem(Emblem::CrescentMoon)
-			})
+	// Seven doubles cost 14. The fourth single must be a free Rosette.
+	fn rosette_bench() -> Vec<Tile> {
+		let mut tiles: Vec<_> = (0..BENCH_SIZE)
+			.map(|i| color_n(i as u32 + 1, TileColor::ALL[i % 6], if i < 7 { 2 } else { 1 }))
 			.collect();
-		let _g = BenchCapGuard::install(&rules);
-		assert!(respects_type_cap(&emblems), "emblem surcharge is not a bench cap");
-		assert_eq!(emblems.iter().map(|t| u32::from(t.cost())).sum::<u32>(), 10);
+		tiles[10].emblem = Emblem::Rosette;
+		tiles
+	}
+
+	#[test]
+	fn cost_and_ring_count_are_independent() {
+		let rules = RuleSet::default();
+		let mut tiles = rosette_bench();
+		assert_eq!(tiles[10].cost(), 0);
+		assert_eq!((ring_sum(&tiles), bench_cost(&tiles)), (18, 17));
+		let stats = bench_stats(&tiles, &rules);
+		assert_eq!((stats.ring_sum, stats.cost, stats.ring_tight), (18, 17, true));
+		for n in 0..=BENCH_SIZE {
+			validate_draft(&rules, &tiles[..n], &tiles[n..]).unwrap();
+		}
+		tiles[10].emblem = Emblem::None;
+		assert_eq!(
+			validate_draft(&rules, &tiles[..7], &tiles[7..]).unwrap_err(),
+			"minimum completed cost 18/17"
+		);
+		tiles[6] = green(7);
+		assert_eq!((ring_sum(&tiles), bench_cost(&tiles)), (17, 17));
+		validate_draft(&rules, &tiles, &[]).unwrap();
+		for emblem in [Emblem::CrescentMoon, Emblem::TwoZagZs, Emblem::Blocker] {
+			tiles[10].emblem = emblem;
+			assert_eq!((ring_sum(&tiles), bench_cost(&tiles)), (17, 18));
+			assert_eq!(validate_draft(&rules, &tiles, &[]).unwrap_err(), "cost 18/17");
+			validate_draft(&RuleSet::legacy_control(), &tiles, &[]).unwrap();
+		}
+	}
+
+	#[test]
+	fn mixed_emblems_have_no_count_limit_or_blanket_picker_bonus() {
+		let rules = RuleSet::default();
+		let emblems = [Emblem::CrescentMoon, Emblem::TwoZagZs, Emblem::Blocker, Emblem::Rosette];
+		let tiles: Vec<_> = (0..BENCH_SIZE)
+			.map(|i| normal_tile(i as u32 + 1, TileColor::ALL[i % 6]).with_emblem(emblems[i % 4]))
+			.collect();
+		assert_eq!(bench_cost(&tiles), 18);
+		let mut tiles = tiles;
+		tiles[0].emblem = Emblem::Rosette;
+		assert_eq!(bench_cost(&tiles), 16);
+		validate_draft(&rules, &tiles, &[]).unwrap();
+		with_bench_caps(&rules, || {
+			for &tile in &tiles {
+				assert_eq!(tile_score(tile), tile_score(tile.with_emblem(Emblem::None)));
+			}
+		});
+	}
+
+	#[test]
+	fn physical_limits_include_duplicates_and_all_ring_types() {
+		let rules = RuleSet::default();
+		for &typ in capped_ring_types() {
+			let mut tiles: Vec<_> = (0..BENCH_SIZE)
+				.map(|i| normal_tile(i as u32 + 1, TileColor::ALL[i % 6]))
+				.collect();
+			tiles[0] = Tile::with_typed_rings(1, Player::One, &[(TileColor::Green, typ); 3], 3, 1);
+			for t in &mut tiles[1..4] {
+				t.ring_type[0] = typ;
+			}
+			tiles[4] = green(5);
+			assert_eq!(type_ring_count(&tiles, typ), 6);
+			assert_eq!(max_color_rings(&tiles), 5);
+			validate_draft(&rules, &tiles, &[]).unwrap();
+			tiles[5].ring_type[0] = typ;
+			assert_eq!(
+				validate_draft(&rules, &tiles, &[]).unwrap_err(),
+				format!("{} 7/6", typ.name())
+			);
+			tiles[5] = green(6);
+			assert_eq!(validate_draft(&rules, &tiles, &[]).unwrap_err(), "green rings 6/5");
+		}
+	}
+
+	#[test]
+	fn cheapest_extension_conflicts_with_color_limit() {
+		let rules = RuleSet::default();
+		let mut tiles = rosette_bench();
+		tiles[0] = green_n(1, 3);
+		tiles[2] = normal_tile(3, TileColor::Orange);
+		tiles[10] = green(11).with_emblem(Emblem::Rosette);
+		tiles.push(normal_tile(12, TileColor::Maroon));
+		let (opening, rest) = tiles.split_at(BENCH_OPENING);
+		assert_eq!((bench_cost(opening), max_color_rings(opening)), (14, 5));
+		// Every affordable choice needs the free sixth green. The four
+		// non-green singles fit all physical limits but cost one too much.
+		assert!(validate_draft(&rules, opening, rest)
+			.unwrap_err()
+			.contains("no legal extension"));
+		tiles[11].emblem = Emblem::Rosette;
+		validate_draft(&rules, &tiles[..7], &tiles[7..]).unwrap();
+	}
+
+	#[test]
+	fn auto_and_bot_picks_find_the_only_legal_eleven() {
+		let rules = RuleSet::default();
+		let mut deck = rosette_bench();
+		deck.extend((12..=27).map(|id| green_n(id, 3).with_emblem(Emblem::Blocker)));
+		let other = deck.iter().map(|&t| Tile { id: t.id + 27, owner: Player::Two, ..t }).collect();
+		let decks = [deck, other];
+		for pick in [PickStrategy::Greedy, PickStrategy::Heuristic, PickStrategy::Search] {
+			let cfg =
+				SetupConfig { pick, limit: SearchLimit::work(2, 1), ..SetupConfig::for_seed(3) };
+			let rec = pick_setup(&decks, &rules, &cfg);
+			for player in [Player::One, Player::Two] {
+				let bench = rec.bench(player);
+				assert_eq!(
+					(rec.pick7[player.index()].len(), rec.extend[player.index()].len()),
+					(7, 4)
+				);
+				assert_eq!((ring_sum(&bench), bench_cost(&bench)), (18, 17));
+				validate_draft(&rules, &bench, &[]).unwrap();
+				assert!(decks[player.index()][..11].iter().all(|t| bench.contains(t)));
+			}
+		}
 	}
 
 	#[test]
@@ -2417,10 +2399,8 @@ mod tests {
 		let rest =
 			vec![green_n(1, 3), color_n(2, TileColor::Blue, 3), color_n(3, TileColor::Blue, 3)];
 		let _g = BenchCapGuard::install(&rules);
-		assert!(
-			color_cap_completable(&prefix, &rest, 2),
-			"min-2 green adds 0+0; min-2 blue adds 0+3"
-		);
+		assert!(within_color_cap(&rest[..2]));
+		assert!(within_color_cap(&[prefix[0], rest[1]]));
 		assert!(
 			!has_legal_prefixed(&prefix, &rest, 2),
 			"no 2-subset stays at or under 5 of every color"
@@ -2440,8 +2420,7 @@ mod tests {
 
 	#[test]
 	fn deterministic_feasible_completion_does_not_replace_the_revealed_seven() {
-		let rules =
-			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Additive);
+		let rules = RuleSet::pattern_maker();
 		let _g = BenchCapGuard::install(&rules);
 		let pick7 = vec![
 			green(1),
@@ -2488,8 +2467,7 @@ mod tests {
 
 	#[test]
 	fn color_cap_generation_zeros_drift_and_picker_respects_caps() {
-		let rules =
-			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Additive);
+		let rules = RuleSet::pattern_maker();
 		for (pick, seed) in
 			[(PickStrategy::Greedy, 3u64), (PickStrategy::Heuristic, 5), (PickStrategy::Search, 7)]
 		{
@@ -2515,7 +2493,7 @@ mod tests {
 					color_ring_counts(&bench)
 				);
 				assert!(max_color_rings(&bench) <= 5);
-				assert!(ring_sum(&bench) <= 17);
+				assert!(bench_cost(&bench) <= 17);
 				assert!(zag_ring_count(&bench) <= RING_TYPE_CAP);
 				assert!(braid_ring_count(&bench) <= RING_TYPE_CAP);
 				assert!(bead_ring_count(&bench) <= RING_TYPE_CAP);
@@ -2527,7 +2505,7 @@ mod tests {
 	fn color_cap_zero_preserves_legacy_drift_and_unlimited_color() {
 		let mut capped = RuleSet::default();
 		capped.bench_color_ring_cap = 5;
-		let mut legacy = RuleSet::default();
+		let mut legacy = RuleSet::legacy_control();
 		legacy.bench_color_ring_cap = 0;
 		let setup = SetupConfig::for_seed(11);
 		let mut a = 1u32;
@@ -2548,8 +2526,7 @@ mod tests {
 
 	#[test]
 	fn draft_diagnostics_json_field_names_are_stable() {
-		let rules =
-			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Extremum);
+		let rules = RuleSet::pattern_maker();
 		let setup = SetupConfig::for_seed(300);
 		let mut next = 1u32;
 		let rec = deal_and_pick(&rules, &setup, 300, &mut next);
@@ -2564,6 +2541,7 @@ mod tests {
 			"type_cap_skips",
 			"p1",
 			"p2",
+			"cost",
 			"ring_sum",
 			"max_color_rings",
 			"colors_used",
@@ -2589,8 +2567,7 @@ mod tests {
 
 	#[test]
 	fn pattern_deal_respects_combined_caps() {
-		let rules =
-			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Extremum);
+		let rules = RuleSet::pattern_maker();
 		for seed in [300u64, 301, 302, 17, 42] {
 			let setup = SetupConfig::for_seed(seed);
 			let mut next = 1u32;
@@ -2599,7 +2576,7 @@ mod tests {
 			for p in [Player::One, Player::Two] {
 				let bench = rec.bench(p);
 				assert_eq!(bench.len(), 11);
-				assert!(ring_sum(&bench) <= 17, "seed {seed} rings {}", ring_sum(&bench));
+				assert!(bench_cost(&bench) <= 17, "seed {seed} cost {}", bench_cost(&bench));
 				assert!(
 					max_color_rings(&bench) <= 5,
 					"seed {seed} max color {}",
@@ -2620,8 +2597,7 @@ mod tests {
 
 	#[test]
 	fn mirror_palette_permute_stays_legal_under_color_cap() {
-		let mut rules =
-			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Extremum);
+		let mut rules = RuleSet::pattern_maker();
 		rules.mirror_palette = true;
 		let mut setup = SetupConfig::same_deck().with_seed(5);
 		setup.apply_same_deck();
