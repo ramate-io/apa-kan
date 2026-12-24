@@ -198,7 +198,11 @@ pub const HUD_SEP: &str = " | ";
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
 	if rules.objective.is_pattern() {
-		return PATTERN_PAIRS_HELP.to_string();
+		return match rules.pattern_finish {
+			crate::game::PatternFinish::Hold => PATTERN_HOLD_HELP.to_string(),
+			crate::game::PatternFinish::Double => PATTERN_DOUBLE_HELP.to_string(),
+			crate::game::PatternFinish::Instant => PATTERN_PAIRS_HELP.to_string(),
+		};
 	}
 	if rules.objective != Objective::CaptureScore {
 		return HELP_TEXT.to_string();
@@ -227,7 +231,12 @@ pub fn help_text_game(game: &Game) -> String {
 	if game.rules().objective == Objective::CaptureScore {
 		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
 	} else if game.rules().objective.is_pattern() {
-		s.push_str(&format!("{HUD_SEP}Win: two pairs (skip center)"));
+		let win = match game.rules().pattern_finish {
+			crate::game::PatternFinish::Hold => "Win: keep a pair through the reply",
+			crate::game::PatternFinish::Double => "Win: two complete pairs at once",
+			crate::game::PatternFinish::Instant => "Win: two pairs (skip center)",
+		};
+		s.push_str(&format!("{HUD_SEP}{win}"));
 	}
 	s
 }
@@ -240,6 +249,15 @@ pub const HELP_TEXT: &str =
 pub const PATTERN_PAIRS_HELP: &str =
 	"Win: two pairs on one printed circle (skip center). 4-in-a-row or split. Both at once = draw.";
 
+/// `--pattern-finish hold`: one-reply snapshot. Threatened sites are shown;
+/// occupy one to break.
+pub const PATTERN_HOLD_HELP: &str =
+	"Win: finish a pair and still own those 4 sites after the reply. Occupy a threatened site to break.";
+
+/// `--pattern-finish double`: two distinct complete masks at instant timing.
+pub const PATTERN_DOUBLE_HELP: &str =
+	"Win: own two distinct 4-node pairs at once. Same circle or not. Both qualify = draw.";
+
 /// Traced printed-circle polyline (skip-0 6-cycle).
 pub const PATTERN_CIRCLE_RGB: [f32; 3] = [0.95, 0.78, 0.22];
 /// Tiles of a completed (or completing) mask.
@@ -248,6 +266,10 @@ pub const PATTERN_WIN_RGB: [f32; 3] = [1.00, 0.84, 0.20];
 pub const PATTERN_GAP_RGB: [f32; 3] = [0.62, 0.68, 0.76];
 /// Legal action that actually completes a pattern after resolution.
 pub const PATTERN_LEGAL_RGB: [f32; 3] = [0.40, 0.92, 0.48];
+/// Threatened four-node hold still waiting on the reply (#137).
+pub const PATTERN_HOLD_RGB: [f32; 3] = [1.00, 0.55, 0.18];
+/// Legal landing that breaks the pending hold.
+pub const PATTERN_BREAK_RGB: [f32; 3] = [0.20, 0.78, 0.92];
 
 /// Overlay for `--ruleset pattern-pairs`: the printed circle, winning tiles,
 /// geometric gaps, and legal finishing nodes. A geometric hole is not always
@@ -259,6 +281,10 @@ pub struct PatternOverlay {
 	pub owned_threat: Vec<NodeId>,
 	pub geometric_gaps: Vec<NodeId>,
 	pub legal_finishes: Vec<NodeId>,
+	/// Pending hold sites (`--pattern-finish hold`).
+	pub hold_sites: Vec<NodeId>,
+	/// Destinations of legal replies that empty the pending hold.
+	pub hold_breaks: Vec<NodeId>,
 }
 
 impl PatternOverlay {
@@ -268,6 +294,8 @@ impl PatternOverlay {
 			&& self.owned_threat.is_empty()
 			&& self.geometric_gaps.is_empty()
 			&& self.legal_finishes.is_empty()
+			&& self.hold_sites.is_empty()
+			&& self.hold_breaks.is_empty()
 	}
 }
 
@@ -282,10 +310,9 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 	if let Some(report) = game.pattern_report() {
 		winning = report.winning_nodes().into_iter().collect();
 		provenance = report.hits.first().map(|h| h.mask.provenance);
-	} else {
+	} else if !game.rules().pattern_finish.is_hold() {
 		for player in [Player::One, Player::Two] {
-			let hits = set.matches(game.pattern_occupancy(player));
-			if let Some(mask) = hits.first() {
+			for mask in set.distinct_matches(game.pattern_occupancy(player)) {
 				winning.extend(mask.nodes);
 				if provenance.is_none() {
 					provenance = Some(mask.provenance);
@@ -294,6 +321,19 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 		}
 		winning.sort_unstable();
 		winning.dedup();
+	}
+	let mut hold_sites = Vec::new();
+	let mut hold_breaks = std::collections::BTreeSet::new();
+	if let Some(hold) = game.pattern_hold() {
+		hold_sites = hold.nodes().into_iter().collect();
+		if provenance.is_none() {
+			provenance = hold.masks.first().map(|m| m.provenance);
+		}
+		for action in game.pattern_hold_break_actions() {
+			if let Some(n) = Game::action_destination(action) {
+				hold_breaks.insert(n);
+			}
+		}
 	}
 	let mut geometric = std::collections::BTreeSet::new();
 	let mut owned_threat = std::collections::BTreeSet::new();
@@ -314,13 +354,17 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 	for n in &legal {
 		geometric.insert(*n);
 	}
-	let circle = overlay_printed_circle(game, provenance, &winning, &owned_threat, &geometric);
+	let mut circle_nodes = winning.clone();
+	circle_nodes.extend_from_slice(&hold_sites);
+	let circle = overlay_printed_circle(game, provenance, &circle_nodes, &owned_threat, &geometric);
 	Some(PatternOverlay {
 		circle,
 		winning,
 		owned_threat: owned_threat.into_iter().collect(),
 		geometric_gaps: geometric.into_iter().filter(|n| !legal.contains(n)).collect(),
 		legal_finishes: legal.into_iter().collect(),
+		hold_sites,
+		hold_breaks: hold_breaks.into_iter().collect(),
 	})
 }
 
@@ -3655,9 +3699,19 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.rules().score_target
 				));
 			} else if game.rules().is_pattern() {
-				let p1 = game.pattern_threats(Player::One).len();
-				let p2 = game.pattern_threats(Player::Two).len();
-				extra.push_str(&format!("{HUD_SEP}pairs 3/4 P1 {p1} P2 {p2}"));
+				if let Some(hold) = game.pattern_hold() {
+					let who = hold.player.label();
+					let sites: Vec<_> = hold.nodes().into_iter().map(|n| n.to_string()).collect();
+					extra.push_str(&format!("{HUD_SEP}hold {who} {}", sites.join(",")));
+				} else if game.rules().pattern_finish.is_double() {
+					let d1 = game.pattern_distinct_masks(Player::One).len();
+					let d2 = game.pattern_distinct_masks(Player::Two).len();
+					extra.push_str(&format!("{HUD_SEP}double P1 {d1} P2 {d2}"));
+				} else {
+					let p1 = game.pattern_threats(Player::One).len();
+					let p2 = game.pattern_threats(Player::Two).len();
+					extra.push_str(&format!("{HUD_SEP}pairs 3/4 P1 {p1} P2 {p2}"));
+				}
 			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
@@ -3772,6 +3826,20 @@ pub fn demo_pattern_pairs_twins() -> Game {
 	let mut game = crate::pattern::fixture_twins_finish();
 	game.remember_full_decks();
 	game.refresh_pattern_from_board();
+	game
+}
+
+/// Crescent `{1,2,4,7}` armed as a one-reply hold. P2 to reply.
+pub fn demo_pattern_finish_hold() -> Game {
+	let mut game = crate::pattern::fixture_hold_armed();
+	game.remember_full_decks();
+	game
+}
+
+/// Overlapping crescent + twins on `{1,2,4,7,8}` — a single-circle double.
+pub fn demo_pattern_finish_double() -> Game {
+	let mut game = crate::pattern::fixture_double_overlap();
+	game.remember_full_decks();
 	game
 }
 
@@ -5816,6 +5884,41 @@ mod tests {
 		assert!(ov.geometric_gaps.contains(&4) && ov.geometric_gaps.contains(&8));
 		assert!(ov.legal_finishes.is_empty());
 		assert_eq!(help_text(game.rules()), PATTERN_PAIRS_HELP);
+	}
+
+	#[test]
+	fn pattern_finish_hold_and_double_hud_and_overlay() {
+		assert!(is_hud_safe(PATTERN_HOLD_HELP), "{PATTERN_HOLD_HELP}");
+		assert!(PATTERN_HOLD_HELP.len() <= 120, "{}", PATTERN_HOLD_HELP.len());
+		assert!(is_hud_safe(PATTERN_DOUBLE_HELP), "{PATTERN_DOUBLE_HELP}");
+		assert!(PATTERN_DOUBLE_HELP.len() <= 110, "{}", PATTERN_DOUBLE_HELP.len());
+
+		let hold = demo_pattern_finish_hold();
+		assert!(hold.pattern_hold().is_some(), "armed hold");
+		let turn = format_turn_line(&hold, "human");
+		assert!(turn.contains("hold"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		assert_eq!(help_text(hold.rules()), PATTERN_HOLD_HELP);
+		let ov = pattern_overlay(&hold).unwrap();
+		assert!(ov.hold_sites.contains(&1) && ov.hold_sites.contains(&4), "{ov:?}");
+		assert!(ov.circle.contains(&1) && ov.circle.contains(&9), "{ov:?}");
+
+		let dbl = demo_pattern_finish_double();
+		assert!(matches!(
+			dbl.status(),
+			crate::game::GameStatus::Won {
+				winner: Player::One,
+				reason: crate::game::EndReason::DoublePattern
+			}
+		));
+		assert_eq!(
+			dbl.pattern_report().and_then(|r| r.double_kind()),
+			Some(crate::pattern::DoubleKind::SingleCircle)
+		);
+		assert_eq!(help_text(dbl.rules()), PATTERN_DOUBLE_HELP);
+		let ov = pattern_overlay(&dbl).unwrap();
+		assert!(ov.winning.contains(&4) && ov.winning.contains(&8), "all winning masks {ov:?}");
+		assert!(ov.hold_sites.is_empty());
 	}
 
 	#[test]

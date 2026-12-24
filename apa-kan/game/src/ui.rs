@@ -2187,6 +2187,28 @@ fn refresh_view(
 					rgb(visual::PATTERN_WIN_RGB),
 					visual::Z_HIGHLIGHT + 0.04,
 				);
+			} else if overlay.hold_sites.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_HOLD_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			} else if overlay.hold_breaks.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_BREAK_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
 			} else if overlay.legal_finishes.contains(&id) {
 				spawn_ring(
 					&mut commands,
