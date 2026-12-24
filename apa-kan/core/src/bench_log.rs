@@ -188,6 +188,7 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
 		EndReason::CleanCapture => "clean_capture",
+		EndReason::CleanBreakthrough => "clean_breakthrough",
 	}
 }
 
@@ -207,6 +208,7 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
 		"clean_capture" | "clean-capture" => Ok(EndReason::CleanCapture),
+		"clean_breakthrough" | "clean-breakthrough" => Ok(EndReason::CleanBreakthrough),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -1102,6 +1104,21 @@ pub struct ActionLog {
 	/// Clean-capture predicate on this action. Absent on Stage 1.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub clean: Option<bool>,
+	/// Sides whose home diamond is empty after this action (`"1"`, `"2"`, `"12"`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub empty_diamond: Option<String>,
+	/// Why a #130-clean action failed #131 (`spatial` / `attacker` / `kind`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub clean_fail: Option<String>,
+	/// First enemy removal node in the defender's home diamond.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub victim_node: Option<u8>,
+	/// Attacker tile id (ADD/MOVE/SWAP initiator).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub initiator: Option<u32>,
+	/// Player (1/2) who had a legal ADD onto an empty own diamond and declined.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub refuse_deploy: Option<u8>,
 	/// Friendly neighbors whose additive match would have counted as MOVE
 	/// support but [`crate::game::EdgeChannels::extremum_score`] drops
 	/// (tied or losing). Read-only; does not feed scoring or hashes.
@@ -1243,6 +1260,38 @@ fn two_phase_turn_id(game: &Game) -> Option<u32> {
 	})
 }
 
+fn breakthrough_empty_diamond(game: &Game) -> Option<String> {
+	if !game.rules().is_clean_breakthrough() {
+		return None;
+	}
+	let p1 = game.home_diamond_empty(Player::One);
+	let p2 = game.home_diamond_empty(Player::Two);
+	match (p1, p2) {
+		(false, false) => None,
+		(true, false) => Some("1".into()),
+		(false, true) => Some("2".into()),
+		(true, true) => Some("12".into()),
+	}
+}
+
+fn breakthrough_clean_fail(game: &Game) -> Option<String> {
+	if !game.rules().is_clean_breakthrough() {
+		return None;
+	}
+	let res = game.last_resolution()?;
+	let home = game.team_spawn_zone(res.player.other());
+	crate::breakthrough::clean_breakthrough_fail(res, home).map(str::to_string)
+}
+
+fn breakthrough_victim_node(game: &Game) -> Option<u8> {
+	if !game.rules().is_clean_breakthrough() {
+		return None;
+	}
+	let res = game.last_resolution()?;
+	let home = game.team_spawn_zone(res.player.other());
+	crate::breakthrough::first_diamond_victim(res, home)
+}
+
 impl ActionLog {
 	pub fn record(
 		action: Action,
@@ -1353,11 +1402,22 @@ impl ActionLog {
 			turn_id: two_phase_turn_id(game_after),
 			missing_marks: None,
 			restoration: None,
-			clean: if game_after.rules().is_clean_capture() {
+			clean: if game_after.rules().objective.logs_clean_predicate() {
 				game_after.last_resolution().map(crate::clean::is_clean_action)
 			} else {
 				None
 			},
+			empty_diamond: breakthrough_empty_diamond(game_after),
+			clean_fail: breakthrough_clean_fail(game_after),
+			victim_node: breakthrough_victim_node(game_after),
+			initiator: game_after
+				.last_resolution()
+				.and_then(|r| r.attacker_tile_id)
+				.filter(|_| game_after.rules().is_clean_breakthrough()),
+			refuse_deploy: game_after
+				.last_refuse_deploy()
+				.map(player_num)
+				.filter(|_| game_after.rules().is_clean_breakthrough()),
 			dropped_support,
 			neutral_edges,
 			positive_ties,

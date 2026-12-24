@@ -24,6 +24,7 @@
 pub mod ai;
 pub mod bench_log;
 pub mod board;
+pub mod breakthrough;
 pub mod canonical;
 pub mod character_pass;
 pub mod characters;
@@ -37,6 +38,10 @@ pub mod scenario;
 pub mod vocabulary;
 
 pub use board::{Board, NodeId};
+pub use breakthrough::{
+	acting_side_wins_breakthrough, attacker_still_owned, clean_breakthrough_fail,
+	enemy_diamond_removals, first_diamond_victim, is_breakthrough_kind,
+};
 pub use clean::{
 	acting_side_wins_clean, clean_action, is_clean_action, unique_action_removals, CleanAction,
 };
