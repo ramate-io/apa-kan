@@ -80,7 +80,7 @@ pub fn color_drift_zero() -> ColorDrift {
 	[[0; 6]; 6]
 }
 
-/// Live playtest ColorPass.drift (rarer multicolor). JSONL missing-field
+/// Legacy Control ColorPass.drift (rarer multicolor). JSONL missing-field
 /// default stays 0 via [`color_drift_zero`].
 pub const COLOR_DRIFT_DEFAULT: i32 = 160;
 
@@ -124,7 +124,7 @@ pub const RING_SAME_WEIGHT: u32 = 7;
 pub const RING_ANY_WEIGHT: u32 = 1;
 pub const RING_EXIST_TOTAL: u32 = RING_SAME_WEIGHT + RING_ANY_WEIGHT;
 /// Historical JSONL / [`RingCountWeights::default`] mix (7 : 5 : 4).
-/// Live playtest generation uses [`LIVE_RING_COUNT_WEIGHTS`] (4 : 3 : 1).
+/// Legacy Control generation uses [`LIVE_RING_COUNT_WEIGHTS`] (4 : 3 : 1).
 pub const RING_COUNT_1_WEIGHT: u16 = 7;
 pub const RING_COUNT_2_WEIGHT: u16 = 5;
 pub const RING_COUNT_3_WEIGHT: u16 = 4;
@@ -367,7 +367,7 @@ impl RingCountWeights {
 	}
 }
 
-/// Live ring-count mix (more singles). Distinct from [`RingCountWeights::default`],
+/// Legacy Control ring-count mix. Distinct from [`RingCountWeights::default`],
 /// which stays 7:5:4 so JSONL missing fields replay the historical mix.
 pub const LIVE_RING_COUNT_WEIGHTS: RingCountWeights =
 	RingCountWeights { singles: 4, doubles: 3, triples: 1 };
@@ -703,7 +703,7 @@ pub fn sample_rings_with(
 /// Color sampling under RFC ColorPass.drift.
 ///
 /// Drift all zeros: independent draws, reject duplicate colors on the tile
-/// (`--color-drift 0`). Live default is diagonal [`COLOR_DRIFT_DEFAULT`]:
+/// (`--color-drift 0`). Legacy Control uses diagonal [`COLOR_DRIFT_DEFAULT`]:
 /// allow repeats and add `drift[i]` to the running weights after drawing
 /// color *i*. `color_w` is the running chart;
 /// collection generation keeps it across tiles so a deck can lean toward
@@ -751,11 +751,10 @@ pub fn sample_rings_colored(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[repr(u8)]
 pub enum CaptureMark {
-	/// Captures on a move/ADD made with this tile become spawn tokens (+1
-	/// each). Today's pre-modifier behavior.
+	/// In Developed C discard enemy casualties and queue friendly casualties.
 	#[default]
 	Triangle = 0,
-	/// Captures join the mover's bench as unplaced tiles they now own.
+	/// In Developed C discard friendly casualties and queue enemy casualties.
 	Dot = 1,
 }
 
@@ -768,6 +767,7 @@ impl CaptureMark {
 		matches!(self, Self::Triangle)
 	}
 
+	/// Legacy routing only. Developed C also depends on casualty ownership.
 	pub fn dest(self) -> CaptureDest {
 		match self {
 			Self::Dot => CaptureDest::Bench,
@@ -1164,7 +1164,7 @@ impl Tile {
 		}
 	}
 
-	/// Fixtures and constructors default to triangle (spawn-token captures).
+	/// Fixtures and constructors default to triangle.
 	pub fn with_capture(mut self, capture: CaptureMark) -> Self {
 		self.capture = capture;
 		self
@@ -1478,7 +1478,7 @@ impl Tile {
 	/// Zag rings never count. Each non-zag ring counts as 1. Size is the
 	/// braid's slot count (2 or 3 under live coverage scoring). An
 	/// orange+orange braid needs two orange non-zag rings on the neighbor.
-	/// Live default is coverage (`have >= need`) and size ≥ 2; see
+	/// Legacy coverage uses `have >= need` and size ≥ 2. See
 	/// [`Self::braid_fulfilled_by_with`] for exact / 1-slot modes.
 	pub fn braid_fulfilled_by(self, other: Tile) -> Option<u8> {
 		self.braid_fulfilled_by_with(other, BraidScoring::Current)
@@ -1593,7 +1593,7 @@ impl Tile {
 	}
 }
 
-/// Largest fulfilled braid on the edge `a`–`b` under live coverage scoring.
+/// Largest fulfilled braid on the edge `a`–`b` under legacy coverage scoring.
 /// Equal sizes pick the lexicographically smaller braid color-count vector,
 /// then the lower tile id.
 pub fn selected_braid(a: Tile, b: Tile) -> Option<(Tile, u8)> {
@@ -1786,7 +1786,7 @@ pub enum EndReason {
 	Elimination,
 	TurnLimit,
 	DoublePass,
-	/// Player to move had no legal ADD, MOVE, SWAP, or CLAIM (`no_moves_loses`).
+	/// The next player had no legal action, including RECOVER where available.
 	LockedOut,
 	/// Occupied the center for N consecutive own turns (`center_hold_win`).
 	CenterHold,
@@ -2748,19 +2748,11 @@ impl GameStatus {
 	}
 }
 
-/// Configurable rules. Live defaults are the locked base package: 4:3:1
-/// Additive braid-only-exact, single braids on, normal-only SWAP, color-drift
-/// 160, per-arc double-count, next-move ratchet reward (flips anywhere after
-/// the second ratchet), and a 2-2-1-1 opening. Each field is listed in
-/// `rfc/rfc-001-001-001-rosette-redesign`.
+/// New head-to-head games use Developed C. Legacy settings below describe
+/// the inputs needed by v1 Control games and shared solo puzzle mechanics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RuleSet {
-	/// Opening spawn-token stack (that many blank tokens). Default 7.
-	/// Independent of [`Self::bag_size`] (the public 11-tile bench). CLI:
-	/// `--starting-tokens` / `--starting-bench`. ADD spends 1 token. Triangle
-	/// captures earn 1 (own-tile iff [`Self::self_capture_budget`]); dot
-	/// captures join the bench. Usable budget is min(tokens, unplaced bench
-	/// tiles).
+	/// Legacy opening spawn tokens. Developed C can ADD any remaining bench tile.
 	pub starting_bench_size: u8,
 	/// Public in-game bench size (unplaced tiles that can be ADDed). Default
 	/// [`BAG_SIZE_DEFAULT`] (11): the 7+4 draft. Reserves are not this field.
@@ -2788,9 +2780,8 @@ pub struct RuleSet {
 	/// generation used `zag_numer / 7` per ring; live generation always
 	/// elects light slots.
 	pub zag_numer: u8,
-	/// Singles : doubles : triples generation weights. Live default
-	/// [`LIVE_RING_COUNT_WEIGHTS`] (4 : 3 : 1). CLI `--ring-count-weights`.
-	/// [`RingCountWeights::default`] stays 7:5:4 for JSONL missing fields.
+	/// Singles, doubles and triples are sampled in a 10:3:1 ratio for Developed C.
+	/// Legacy Control uses [`LIVE_RING_COUNT_WEIGHTS`] (4:3:1).
 	pub ring_count_weights: RingCountWeights,
 	/// Default `1` is the 5:3 light:heavy per-slot coin (~10% of tiles
 	/// braid). `0` disables; `7` always-heavy. `--braid-chance 2..6` keeps
@@ -2828,10 +2819,7 @@ pub struct RuleSet {
 	/// Hopped tiles must have ring count >= the mover. Default true.
 	/// Ignored when [`Self::color_restricted_hops`] is on.
 	pub hop_requires_ge_weight: bool,
-	/// If the player to move has no legal ADD, MOVE, SWAP, or (under
-	/// [`CaptureMode::LocalClaim`]) CLAIM, they lose immediately instead of
-	/// passing. Default true. Double-pass draws are disabled while this is
-	/// on (a pass is never legal).
+	/// No legal action loses. Passing is never legal in Developed C.
 	pub no_moves_loses: bool,
 	/// Win by occupying the center at the end of `center_hold_n` consecutive
 	/// own turns. Default false (optional; N = [`Self::center_hold_n`]).
@@ -2855,10 +2843,7 @@ pub struct RuleSet {
 	pub petal_majority_win: bool,
 	/// Consecutive own turns holding a petal majority required to win. Default 1.
 	pub petal_majority_n: u8,
-	/// Win by occupying at least [`Self::control_n`] nodes of the control set
-	/// (center + 8 inner-ring = 9) for [`Self::control_hold_turns`] consecutive
-	/// own turns. Default true (k = 5, t = 1). Intended as a center-hold
-	/// replacement so grabbing the center alone is not a rush to victory.
+	/// Legacy Control objective. Always disabled in Developed C and puzzles.
 	pub control_win: bool,
 	/// Control-set occupancy needed to start the hold. Default 5 of 9.
 	pub control_n: u8,
@@ -2918,20 +2903,12 @@ pub struct RuleSet {
 	/// inner-ring node collapse to one scoring edge. Default false (each
 	/// petal is a scoring edge). The `--link-once` CLI flag was removed.
 	pub score_unique_neighbors: bool,
-	/// RFC 000 ColorPass.drift. After drawing color *i*, add `color_drift[i][j]`
-	/// to color *j*'s running weight. Live default diagonal
-	/// [`COLOR_DRIFT_DEFAULT`] (160). `--color-drift 0` restores uniqueness.
+	/// Developed C uses independent colors (zero drift). Control uses diagonal drift.
 	pub color_drift: ColorDrift,
-	/// How overwhelmed tiles leave the board. Default
-	/// [`CaptureMode::LocalClaim`]: ADD/MOVE/SWAP capture only the
-	/// placed/moved/swapped tiles and their destination neighbors; leftover
-	/// overwhelmed tiles stay until healed or [`Action::Claim`]ed.
-	/// `--capture-mode cascade` restores PR #70's full-board simultaneous sweep.
+	/// Developed C uses [`CaptureMode::Local`] for both placement and preview.
 	pub capture_mode: CaptureMode,
-	/// Single-ring tiles swapping with an adjacent occupied tile. Live
-	/// default [`SwapMode::NormalOnly`]. `--singles-swap off` disables;
-	/// `--singles-swap on` restores any-1-ring initiators. Echoing either
-	/// player's last SWAP pair is illegal for one action.
+	/// In Developed C only a single normal ring can initiate an adjacent SWAP.
+	/// Both participants are subject to the same two-action return rule.
 	pub swap_mode: SwapMode,
 	/// After a ratchet (center-occupant capture and, by default, a
 	/// non-winning control-cascade drop), the next move goes to the ratchet
@@ -2951,13 +2928,7 @@ pub struct RuleSet {
 	/// keeps live [`Self::cascade_turn_gain`] extras for drops and only
 	/// treats center fights as ratchets. Missing JSONL replays as on.
 	pub ratchet_cascade: bool,
-	/// 2-2-1-1 opening: each player's first seating is two consecutive
-	/// 1-action turns, then play alternates singly. Default true.
-	/// `--opening-double off` / `--opening 1-1-1-1` restores singles.
-	/// Missing JSONL replays as off. Independent of [`Self::actions_per_turn`]
-	/// (each opening action is still one `finish_turn`). Ratchet / extra-turn
-	/// seating has priority and consumes or forfeits the leftover opening
-	/// stay; see [`Game::finish_turn`].
+	/// Legacy Control's 2-2-1-1 opening. Developed C alternates from the first ADD.
 	pub opening_double: bool,
 
 	/// Draft cost limit in Developed C (legacy total rings, 0 disables the limit).
@@ -3503,7 +3474,14 @@ impl Game {
 	}
 
 	/// Install a completed 7+4 draft. Reserves stay in `bags` and are never usable.
-	pub fn from_setup_record(rules: RuleSet, seed: u64, record: crate::deck::SetupRecord) -> Self {
+	pub fn from_setup_record(
+		rules: RuleSet,
+		seed: u64,
+		mut record: crate::deck::SetupRecord,
+	) -> Self {
+		if rules.is_pattern() {
+			record.refresh_bench_stats(&rules);
+		}
 		let next_id =
 			record.decks.iter().flatten().map(|t| t.id).max().unwrap_or(0).saturating_add(1);
 		Self::install_setup(Arc::new(Board::rosette_8()), rules, seed, record, next_id)
@@ -4918,7 +4896,7 @@ impl Game {
 	/// petal counts. Unique-neighbor: [`Board::neighbors`] so an edge between
 	/// two nodes contributes once.
 	fn scoring_neighbors(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-		let unique = self.rules.score_unique_neighbors;
+		let unique = !self.rules.is_pattern() && self.rules.score_unique_neighbors;
 		let neighbors = unique.then(|| self.board.neighbors(node).iter().copied());
 		let arcs = (!unique).then(|| self.board.incident_others(node));
 		neighbors.into_iter().flatten().chain(arcs.into_iter().flatten())
@@ -4935,6 +4913,16 @@ impl Game {
 		tile: Tile,
 		extra: Option<(NodeId, Tile)>,
 	) -> i32 {
+		let (m, x) = self.contact_totals(node, tile, extra);
+		self.pressure(m, x, tile.n_rings)
+	}
+
+	fn contact_totals(
+		&self,
+		node: NodeId,
+		tile: Tile,
+		extra: Option<(NodeId, Tile)>,
+	) -> (i32, i32) {
 		let at = |nb: NodeId| match extra {
 			Some((n, t)) if n == nb => Some(t),
 			_ => self.tile_at(nb),
@@ -4949,16 +4937,21 @@ impl Game {
 				x += ex;
 			}
 		}
-		self.pressure(m, x, tile.n_rings)
+		(m, x)
 	}
-	/// Comparing this pressure against the ring count is equivalent in Developed C
-	/// to comparing mismatches against max(matches, physical rings).
-	fn pressure(&self, m: i32, x: i32, weight: u8) -> i32 {
+
+	fn defense(&self, matches: i32, rings: u8) -> i32 {
 		if self.rules.is_pattern() {
-			x - (m - i32::from(weight)).max(0)
+			matches.max(i32::from(rings))
 		} else {
-			x - m
+			matches + i32::from(rings)
 		}
+	}
+
+	/// Overwhelm compares this to the physical ring count. Crescent changes
+	/// equality at exactly one occupied neighbor, including in ADD previews.
+	fn pressure(&self, m: i32, x: i32, rings: u8) -> i32 {
+		x - self.defense(m, rings) + i32::from(rings)
 	}
 
 	pub fn add_spawns(&self, player: Player) -> &[NodeId] {
@@ -5145,21 +5138,8 @@ impl Game {
 	/// is a floor for defense. The legacy rules add it to emitted matches.
 	pub fn tile_score(&self, node: NodeId) -> Option<(i32, i32)> {
 		let tile = self.tile_at(node)?;
-		let mut matches = 0;
-		let mut mismatches = 0i32;
-		for nb in self.scoring_neighbors(node) {
-			if let Some(other) = self.tile_at(nb) {
-				let (m, x) = self.edge_score(tile, other);
-				matches += m;
-				mismatches += x;
-			}
-		}
-		let defense = if self.rules.is_pattern() {
-			matches.max(i32::from(tile.n_rings))
-		} else {
-			matches + i32::from(tile.weight)
-		};
-		Some((defense, mismatches))
+		let (m, x) = self.contact_totals(node, tile, None);
+		Some((self.defense(m, tile.n_rings), x))
 	}
 
 	pub fn is_overwhelmed(&self, node: NodeId) -> bool {
@@ -5385,8 +5365,7 @@ impl Game {
 		acts
 	}
 
-	/// Claim any one currently overwhelmed tile. Own and opponent tiles are
-	/// both legal. Empty under [`CaptureMode::Cascade`].
+	/// Only v1 Control and solo games using local-claim can claim a tile.
 	pub fn legal_claims(&self) -> Vec<Action> {
 		if self.status.is_over() || !self.claims_allowed() {
 			return Vec::new();
@@ -5443,7 +5422,7 @@ impl Game {
 			return false;
 		}
 		let extra = Some((node, tile));
-		return !self.board.neighbors(node).iter().any(|&nb| {
+		!self.board.neighbors(node).iter().any(|&nb| {
 			self.tile_at(nb).is_some_and(|t| {
 				t.owner != me
 					&& Self::overwhelms(
@@ -5452,7 +5431,7 @@ impl Game {
 						self.effective_for_tile_with(nb, t, extra),
 					)
 			})
-		});
+		})
 	}
 
 	pub fn legal_moves(&self) -> Vec<Action> {
@@ -14637,6 +14616,11 @@ mod tests {
 		assert_eq!(game.rules().pattern_book, Some(PatternBook::Developed));
 		assert_eq!(game.rules().bench_color_ring_cap, 5);
 		let rec = game.setup_record().unwrap();
+		let mut manual = rec.clone();
+		manual.diagnostics.p1 = Default::default();
+		manual.diagnostics.p2 = Default::default();
+		let installed = Game::from_setup_record(rules, 300, manual);
+		assert_eq!(installed.setup_record(), Some(rec));
 		let _g = crate::deck::BenchCapGuard::install(game.rules());
 		for p in [Player::One, Player::Two] {
 			let bench = game.bench(p);
