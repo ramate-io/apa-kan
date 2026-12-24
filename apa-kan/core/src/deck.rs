@@ -1656,19 +1656,15 @@ fn rollout_bonus(
 	}
 	let mut sum = 0i32;
 	let _ = me;
+	// Every sample starts with exactly these benches. Reuse the compiled
+	// geometry and mask set while keeping each rollout's RNG stream unchanged.
+	let mut start = Game::empty(rules);
+	for (owner, tiles) in [(Player::One, own), (Player::Two, opp)] {
+		let bench = tiles.iter().map(|&tile| Tile { owner, ..tile }).collect();
+		start.set_bench(owner, bench);
+	}
 	for i in 0..iters {
-		let mut game = Game::empty(rules);
-		let mut mine = own.to_vec();
-		let mut theirs = opp.to_vec();
-		for t in mine.iter_mut() {
-			t.owner = Player::One;
-		}
-		for t in theirs.iter_mut() {
-			t.owner = Player::Two;
-		}
-		game.set_bench(Player::One, mine);
-		game.set_bench(Player::Two, theirs);
-		game.set_current(Player::One);
+		let mut game = start.clone();
 		let mut rng = StdRng::seed_from_u64(seed ^ (u64::from(i) + 1).wrapping_mul(0x9E37));
 		for _ in 0..4 {
 			if game.status().is_over() {
@@ -1679,7 +1675,7 @@ fn rollout_bonus(
 				break;
 			}
 			let action = legal[rng.gen_range(0..legal.len())];
-			if game.apply(action).is_err() {
+			if game.apply_search(action).is_err() {
 				break;
 			}
 		}

@@ -4886,19 +4886,11 @@ impl Game {
 	}
 
 	fn occupied_adjacency_count_with(&self, node: NodeId, extra: Option<NodeId>) -> u8 {
-		let mut seen = [false; 32];
-		let mut n = 0u8;
-		for nb in self.board.incident_others(node) {
-			let i = nb as usize;
-			if i >= seen.len() || seen[i] {
-				continue;
-			}
-			if self.tile_at(nb).is_some() || extra == Some(nb) {
-				seen[i] = true;
-				n = n.saturating_add(1);
-			}
-		}
-		n
+		self.board
+			.neighbors(node)
+			.iter()
+			.filter(|&&nb| self.tile_at(nb).is_some() || extra == Some(nb))
+			.count() as u8
 	}
 
 	/// Neighbor endpoints used for match/mismatch scoring.
@@ -4906,12 +4898,11 @@ impl Game {
 	/// Per-arc (default): [`Board::incident_others`] so each generating-circle
 	/// petal counts. Unique-neighbor: [`Board::neighbors`] so an edge between
 	/// two nodes contributes once.
-	fn scoring_neighbors(&self, node: NodeId) -> Vec<NodeId> {
-		if self.rules.score_unique_neighbors {
-			self.board.neighbors(node).to_vec()
-		} else {
-			self.board.incident_others(node).collect()
-		}
+	fn scoring_neighbors(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+		let unique = self.rules.score_unique_neighbors;
+		let neighbors = unique.then(|| self.board.neighbors(node).iter().copied());
+		let arcs = (!unique).then(|| self.board.incident_others(node));
+		neighbors.into_iter().flatten().chain(arcs.into_iter().flatten())
 	}
 
 	fn effective_for_tile(&self, node: NodeId, tile: Tile) -> i32 {
