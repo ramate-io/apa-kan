@@ -277,7 +277,7 @@ mod tests {
 		let html = render(Page {
 			title: "Issued tiles".into(),
 			active: "tiles".into(),
-			signed_in: true,
+			access: Some(apa_kan_tx::admin::Access { tiles: true, ..Default::default() }),
 			flash: None,
 			body: Body::Tiles {
 				rows: json!({

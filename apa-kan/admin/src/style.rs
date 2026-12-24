@@ -24,6 +24,7 @@ pub async fn asset(Path(name): Path<String>) -> Response {
 		"magrenedl.png" => portrait!("magrenedl"),
 		"nocunist.png" => portrait!("nocunist"),
 		"admin.js" => ("text/javascript", include_bytes!("ui/admin.js")),
+		"access.js" => ("text/javascript", include_bytes!("ui/access.js")),
 		"pass.js" => ("text/javascript", include_bytes!("ui/pass.js")),
 		"ledger.js" => ("text/javascript", include_bytes!("ui/ledger.js")),
 		"catalog.js" => ("text/javascript", include_bytes!("ui/catalog.js")),

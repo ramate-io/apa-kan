@@ -15,7 +15,7 @@
 //!   and revoke keys, recovery email, email recovery). The fold is the
 //!   authority on which keys an account has.
 //! - [`admin`]: [`RolesState`] for the `admin/roles` stream, signed by the
-//!   operator account or an `admin`.
+//!   operator or an account holding a delegable grant.
 //!
 //! Account authority uses the account crate's indirection: a transaction is
 //! signed by one of the account's keys, the key travels in the body, and the

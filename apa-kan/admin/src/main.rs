@@ -1,3 +1,4 @@
+mod access;
 mod client;
 mod style;
 mod ui;
@@ -25,9 +26,27 @@ struct AppState {
 	sessions: Arc<Mutex<HashMap<String, UserSession>>>,
 }
 
+#[derive(Clone)]
 struct UserSession {
 	token: String,
 	account_id: String,
+	key_id: apa_kan_account::AccountId,
+	csrf: String,
+	message: Arc<Mutex<Option<String>>>,
+	pending: Arc<Mutex<Option<access::Pending>>>,
+}
+
+impl UserSession {
+	fn new(token: String, account_id: String, key_id: apa_kan_account::AccountId) -> Self {
+		Self {
+			token,
+			account_id,
+			key_id,
+			csrf: uuid::Uuid::new_v4().to_string(),
+			message: Default::default(),
+			pending: Default::default(),
+		}
+	}
 }
 
 #[tokio::main]
@@ -45,6 +64,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.route("/characters/{id}/embedding", post(save_embedding))
 		.route("/characters/{id}/image", post(upload_image))
 		.route("/proxy/characters/{id}/image", get(proxy_image))
+		.route("/access", get(access::panel))
+		.route("/access/review", post(access::review))
+		.route("/access/sign", post(access::sign))
 		.route("/tiles", get(tiles))
 		.route("/pass", get(pass))
 		.route("/pass/config", post(save_tau))
@@ -105,8 +127,7 @@ fn cookie_token(headers: &HeaderMap) -> Option<String> {
 fn session_of(state: &AppState, headers: &HeaderMap) -> Option<UserSession> {
 	let token = cookie_token(headers)?;
 	let map = state.sessions.lock().ok()?;
-	map.get(&token)
-		.map(|s| UserSession { token: s.token.clone(), account_id: s.account_id.clone() })
+	map.get(&token).cloned()
 }
 
 fn html(page: Page) -> Html<String> {
@@ -120,7 +141,7 @@ async fn home(State(state): State<AppState>, headers: HeaderMap) -> impl IntoRes
 	html(Page {
 		title: "Sign in".into(),
 		active: "login".into(),
-		signed_in: false,
+		access: None,
 		flash: None,
 		body: Body::Login { error: None },
 	})
@@ -129,33 +150,40 @@ async fn home(State(state): State<AppState>, headers: HeaderMap) -> impl IntoRes
 
 #[derive(Deserialize)]
 struct LoginForm {
+	account_id: Option<String>,
 	seed_hex: String,
 }
 
-async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> impl IntoResponse {
+fn decode_seed(input: String) -> Result<Seed, String> {
+	let key = zeroize::Zeroizing::new(input);
 	let mut seed = Seed::from_bytes([0; 32]);
-	if hex::decode_to_slice(form.seed_hex.trim(), &mut seed.0).is_err() {
+	hex::decode_to_slice(key.trim(), &mut seed.0).map_err(|_| "Invalid signing key.".to_owned())?;
+	Ok(seed)
+}
+
+async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> impl IntoResponse {
+	let Ok(seed) = decode_seed(form.seed_hex) else {
 		return html(Page {
 			title: "Sign in".into(),
 			active: "login".into(),
-			signed_in: false,
+			access: None,
 			flash: None,
 			body: Body::Login {
 				error: Some("Enter a signing key with 64 hexadecimal characters.".into()),
 			},
 		})
 		.into_response();
-	}
-	match state.api.sign_in(&seed).await {
-		Ok((account_id, token, is_admin)) => {
-			if !is_admin {
+	};
+	match state.api.sign_in(&seed, form.account_id.as_deref()).await {
+		Ok((account_id, token, key_id, elevated)) => {
+			if !elevated {
 				return html(Page {
 					title: "Sign in".into(),
 					active: "login".into(),
-					signed_in: false,
+					access: None,
 					flash: None,
 					body: Body::Login {
-						error: Some("Signed in, but this account is not an admin.".into()),
+						error: Some(format!("Account {account_id} has no admin access.")),
 					},
 				})
 				.into_response();
@@ -165,14 +193,14 @@ async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> im
 				.sessions
 				.lock()
 				.expect("sessions")
-				.insert(sid.clone(), UserSession { token, account_id });
+				.insert(sid.clone(), UserSession::new(token, account_id, key_id));
 			([(header::SET_COOKIE, session_cookie(&sid, cloud_run()))], Redirect::to("/characters"))
 				.into_response()
 		}
 		Err(err) => html(Page {
 			title: "Sign in".into(),
 			active: "login".into(),
-			signed_in: false,
+			access: None,
 			flash: None,
 			body: Body::Login { error: Some(err) },
 		})
@@ -199,11 +227,14 @@ async fn characters(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
+	let Some(access) = access::permissions(&state, &sess).await else {
+		return Redirect::to("/logout").into_response();
+	};
 	match state.api.get(&sess.token, "/v1/admin/characters").await {
 		Ok(rows) => html(Page {
 			title: "Characters".into(),
 			active: "characters".into(),
-			signed_in: true,
+			access: Some(access),
 			flash: q.flash,
 			body: Body::Characters { rows },
 		})
@@ -279,6 +310,9 @@ async fn character(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
+	let Some(access) = access::permissions(&state, &sess).await else {
+		return Redirect::to("/logout").into_response();
+	};
 	let path = format!("/v1/admin/characters/{id}");
 	let (detail, vocab, pass, catalog) = tokio::join!(
 		state.api.get(&sess.token, &path),
@@ -319,7 +353,7 @@ async fn character(
 	html(Page {
 		title: id.clone(),
 		active: "characters".into(),
-		signed_in: true,
+		access: Some(access),
 		flash: q.flash,
 		body: Body::Character { id, detail, vocab, preview },
 	})
@@ -471,6 +505,12 @@ async fn tiles(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
+	let Some(access) = access::permissions(&state, &sess).await else {
+		return Redirect::to("/logout").into_response();
+	};
+	if !access.tiles {
+		return Redirect::to("/characters").into_response();
+	}
 	let page = q.page.unwrap_or(1).max(1);
 	let newest = q.order.as_deref() != Some("oldest");
 	// Fetch one extra row to decide whether there is another page.
@@ -494,7 +534,7 @@ async fn tiles(
 		Ok(items) => html(Page {
 			title: "Issued tiles".into(),
 			active: "tiles".into(),
-			signed_in: true,
+			access: Some(access),
 			flash: None,
 			body: Body::Tiles {
 				rows: serde_json::json!({
@@ -518,6 +558,9 @@ async fn pass(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
+	let Some(access) = access::permissions(&state, &sess).await else {
+		return Redirect::to("/logout").into_response();
+	};
 	let (pass, catalog) =
 		tokio::join!(state.api.get(&sess.token, "/v1/admin/pass"), catalog(&state, &sess.token));
 	match pass {
@@ -526,7 +569,7 @@ async fn pass(
 			html(Page {
 				title: "Pass version".into(),
 				active: "pass".into(),
-				signed_in: true,
+				access: Some(access),
 				flash: q.flash,
 				body: Body::Pass { pass },
 			})
@@ -631,7 +674,7 @@ mod security_tests {
 			AppState { api: Api::new("http://127.0.0.1".to_owned()), sessions: Default::default() };
 		state.sessions.lock().unwrap().insert(
 			"test".into(),
-			UserSession { token: "test".into(), account_id: "admin".into() },
+			UserSession::new("test".into(), "admin".into(), apa_kan_account::AccountId([0; 32])),
 		);
 		let mut headers = HeaderMap::new();
 		headers.insert(

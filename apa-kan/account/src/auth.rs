@@ -1,8 +1,8 @@
 //! Challenge-response sign-in. No passwords or SSO.
 //!
 //! The client signs a server-issued nonce under `apa-kan/auth-challenge/v1`
-//! with an active ML-DSA key. The account is unchanged; admin is a role on
-//! that account (see the store).
+//! with an active ML-DSA key. Admin capabilities are resolved from
+//! the current grants on the admin/roles ledger stream.
 
 use crate::canonical::to_canonical_json;
 use crate::crypto::{message_id, verify_bytes, CryptoError, SignatureBytes, VerifyingKeyBytes};

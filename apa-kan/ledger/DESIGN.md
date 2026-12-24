@@ -94,6 +94,7 @@ the events, authority, 72-hour delay, expiry and migration. The host rejects
 direct submissions of private intents and attestations. The short-lived
 `/v1/link` rendezvous submits the approved `account.link_key` after checking
 both parties. Account reads use `GET /v1/accounts/{id}` and its `/keys` view.
+Administrators and delegates can inspect authorized grants through `GET /v1/admin/access`.
 
 | Payload (`account/<id>`) | Signed by | Rule |
 |---|---|---|
@@ -153,12 +154,14 @@ it is spent.
 `[a-z][a-z0-9_-]{0,31}`), all submitted through the normal `POST /v1/tx`.
 Every `admin.*` payload names its topic (`TxPayload::admin_topic`) and is
 refused on any other stream; the host routes by topic and refuses topics it
-has no fold for. Authorization is shared (`require_admin`): the operator, or
-an account holding `admin` in `admin/roles` (key checked against that
-account's fold). Today's topic is `admin/roles` (`admin.grant_role { account,
-role }`, `admin.revoke_role`); further admin actions (catalog, character-pass
-publishing from #97) add payloads mapped to their topic plus a fold, without
-new routes.
+has no fold for.
+
+The `admin/roles` stream accepts two signed payloads.
+
+- `admin.grant_privilege { account, privilege, character, delegable, expires_at, parent, at_unix }` grants a registered account a preset. Only a character editor can specify a single character. A parentless grant requires the chain operator. Otherwise one active, delegable grant of the signer must cover the entire child grant. The transaction ID identifies the grant.
+- `admin.revoke_privilege { grant_id, at_unix }` ends a specific grant and all dependent grants. The operator, a delegable administrator or the holder of a delegable ancestor can revoke it. Independent grants remain effective.
+
+The host checks the signing key and authority at admission. Replay uses the signed UTC seconds and verifies parent relationships in stream order. Authorization for requests uses the current time so expiration requires no background job. Old `admin.grant_role` and `admin.revoke_role` transactions are replay-only. See the [rollout guide](../../deploy/README.md#access-in-ododo-admin) for capabilities, bootstrap and recovery.
 
 Historical account streams can contain private addresses. Do not serve
 raw account transactions or replicate them publicly. New events use opaque
@@ -304,7 +307,9 @@ rebuild that state from the record when reconnecting.
 | `GET /v1/games/{id}/live` | WebSocket upgrade for ordered commits and authenticated signaling |
 | `GET /v1/accounts/{id}` | `AccountView` (keys with status, label, `email_set`, recovery switches and stage) + `tiles`, `elo_milli` from the store projection |
 | `GET /v1/accounts/{id}/keys` | the account's keys |
-| `GET /v1/admin/roles` | `RolesView`: account → roles |
+| `GET /v1/admin/roles` | Administrator-only compatibility view of roles |
+| `GET /v1/admin/access` | Administrators and delegators can read visible grants and the current signing head, with optional `?account=<id>` lookup |
+| `GET /v1/auth/me` | Current capabilities for an authenticated account |
 
 The only write route is `POST /v1/tx`; it routes by stream prefix (`game/`,
 `account/`, `admin/`) and replies `{ receipt, view }` with that stream's view.

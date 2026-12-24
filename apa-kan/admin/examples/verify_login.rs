@@ -16,8 +16,8 @@ async fn main() {
 	};
 	let api = client::Api::new(root.into());
 	let seed = Seed::random();
-	let (id, token, is_admin) = api.sign_in(&seed).await.expect("sign in");
-	assert!(!is_admin, "a new player was given admin rights");
+	let (id, token, _, elevated) = api.sign_in(&seed, None).await.expect("sign in");
+	assert!(!elevated, "a new player was given admin rights");
 	let http = reqwest::Client::new();
 	let me = || http.get(format!("{root}/v1/auth/me")).bearer_auth(&token);
 	assert_eq!(me().send().await.unwrap().status(), 200);
@@ -35,7 +35,7 @@ async fn main() {
 			if me().send().await.is_ok_and(|response| response.status() == 401) {
 				let profile = http.get(format!("{root}/v1/accounts/{id}")).send().await.unwrap();
 				assert_eq!(profile.status(), 200);
-				let (after, _, privileged) = api.sign_in(&seed).await.expect("sign in again");
+				let (after, _, _, privileged) = api.sign_in(&seed, None).await.expect("sign in again");
 				assert_eq!(after, id);
 				assert!(!privileged);
 				println!(
