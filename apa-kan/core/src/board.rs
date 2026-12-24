@@ -333,7 +333,8 @@ impl Board {
 			circles
 				.push(CircleSpec { center: [radius * theta.cos(), radius * theta.sin()], radius });
 		}
-		Self::from_circles(name, &circles, radius * 1e-8_f64.max(1e-12))
+		let standard = n == 8 && radius == 1.0 && offset == 67.5_f64.to_radians();
+		Self::build_circles(name, &circles, radius * 1e-8_f64.max(1e-12), standard)
 	}
 
 	/// Build a board from a [`BoardSpec`], validating the spawn zones.
@@ -534,6 +535,10 @@ impl Board {
 	/// 8-petal rosette). Other geometries may set spawns after construction
 	/// via [`Board::with_spawns`].
 	pub fn from_circles(name: &str, circles: &[CircleSpec], tolerance: f64) -> Self {
+		Self::build_circles(name, circles, tolerance, false)
+	}
+
+	fn build_circles(name: &str, circles: &[CircleSpec], tolerance: f64, standard: bool) -> Self {
 		let tolerance = tolerance.max(1e-12);
 		let mut positions: Vec<[f64; 2]> = Vec::new();
 		push_dedup(&mut positions, [0.0, 0.0], tolerance);
@@ -546,23 +551,25 @@ impl Board {
 			}
 		}
 
-		// Canonical order: center first, then angle, then radius. This makes
-		// 8-fold rotation a simple permutation of ids.
+		// Center first. The standard board has fixed node IDs. Custom circle
+		// boards keep their existing sort by angle and then by radius.
 		let center_idx = nearest(&positions, [0.0, 0.0]);
-		let center_pos = positions[center_idx];
 		positions.swap(0, center_idx);
 		let rest = &mut positions[1..];
-		rest.sort_by(|a, b| {
-			let aa = atan2_pos(*a);
-			let ba = atan2_pos(*b);
-			match aa.partial_cmp(&ba).unwrap_or(std::cmp::Ordering::Equal) {
-				std::cmp::Ordering::Equal => {
-					norm(*a).partial_cmp(&norm(*b)).unwrap_or(std::cmp::Ordering::Equal)
+		if standard {
+			rest.sort_by_key(|&p| rosette_id(p));
+		} else {
+			rest.sort_by(|a, b| {
+				let aa = atan2_pos(*a);
+				let ba = atan2_pos(*b);
+				match aa.partial_cmp(&ba).unwrap_or(std::cmp::Ordering::Equal) {
+					std::cmp::Ordering::Equal => {
+						norm(*a).partial_cmp(&norm(*b)).unwrap_or(std::cmp::Ordering::Equal)
+					}
+					o => o,
 				}
-				o => o,
-			}
-		});
-		let _ = center_pos;
+			});
+		}
 
 		let n = positions.len();
 		let mut circle_cycles = Vec::with_capacity(circles.len());
@@ -1044,6 +1051,24 @@ fn norm(p: [f64; 2]) -> f64 {
 	(p[0] * p[0] + p[1] * p[1]).sqrt()
 }
 
+// The shipped rosette's IDs are part of the signed action format. Two points
+// on the same ray can differ by an ulp in atan2 across libm implementations,
+// swapping inner/outer nodes (e.g. 6 and 7 in WASM). Assign the historical
+// IDs in boards/rosette-8.toml by ring and nearest 22.5-degree sector.
+fn rosette_id(p: [f64; 2]) -> NodeId {
+	const INNER: [NodeId; 8] = [1, 3, 6, 9, 12, 16, 18, 21];
+	const OUTER: [NodeId; 8] = [24, 4, 7, 10, 13, 15, 19, 22];
+	let sector = (atan2_pos(p) * 8.0 / PI).round() as usize % 16;
+	let ray = sector / 2;
+	if sector % 2 == 1 {
+		(2 + 3 * ray) as NodeId
+	} else if norm(p) < 1.0 {
+		INNER[ray]
+	} else {
+		OUTER[ray]
+	}
+}
+
 fn atan2_pos(p: [f64; 2]) -> f64 {
 	let a = p[1].atan2(p[0]);
 	if a < 0.0 {
@@ -1092,6 +1117,25 @@ mod tests {
 		assert_eq!(b.team_spawn_owner(19), Some(0));
 		assert_eq!(b.team_spawn_owner(7), Some(1));
 		assert_eq!(b.team_spawn_owner(0), None);
+	}
+
+	#[test]
+	fn default_rosette_preserves_hosted_node_ids_across_angle_rounding() {
+		let b = board();
+		let rays = [(1, 24), (3, 4), (6, 7), (9, 10), (12, 13), (16, 15), (18, 19), (21, 22)];
+		for (ray, (inner, outer)) in rays.into_iter().enumerate() {
+			let angle = ray as f64 * PI / 4.0;
+			for (node, radius) in [(inner, 0.76536686473018), (outer, 1.84775906502257)] {
+				let expected = [radius * angle.cos(), radius * angle.sin()];
+				assert!(dist(b.position(node), expected) < 1e-10);
+				for delta in [-1e-13, 1e-13] {
+					assert_eq!(rosette_id(rotate(expected, delta)), node);
+				}
+			}
+		}
+		assert_eq!(b.neighbors(0), &[9, 1, 12, 3, 16, 6, 18, 21]);
+		assert_eq!(b.neighbors(6), &[8, 0, 5]);
+		assert_eq!(b.neighbors(7), &[4, 8, 5, 10]);
 	}
 
 	#[test]
