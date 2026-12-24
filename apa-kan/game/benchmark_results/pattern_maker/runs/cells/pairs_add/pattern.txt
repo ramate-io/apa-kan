@@ -1,0 +1,28 @@
+# pattern-diagnostics cell=pairs_add n=150 pattern_games=150
+# pattern present=true logged_fields=true wins=134 simultaneous=0 books={} catalogs={} finish={} must_add={"soft"}
+# pattern_families {"crescent": 110, "twins": 24}
+# pattern_circles {0: 4, 1: 10, 2: 2, 3: 24, 4: 39, 5: 37, 6: 13, 7: 5}
+# pattern_phases {"start": 134}
+# fortress home_ADD_wins=11 two_home_site_wins=129 center_in_win=0 full_diamond_end_p1=9 p2=60  (denom: games; reconstructed end-state, replay adds departure time)
+# hold present=false converted=0 broken=0  (absent on instant / Stage 1 / pairs)
+# double single_circle=0 multi_circle=0 logged=0  (denom: pattern wins with ≥2 masks, or logged double_circles)
+# must_add logged=true binds=799 would_bind=799 unique_replies=247 full_diamond=402 holes=92 ADD_forced_wins=11
+# defense logged_threat_plies=0 saving_replies=0 forced_loss=0 threats_broken=0 counters=0  (replay in `apa-kan-h2h pattern` when absent)
+# quiet idle=480 threat_building=1947 total_turns=2595  (quiet = 0 enemy removals; threat_building = quiet with 1-away or 2-gap)
+# fortress first_depart_p1 mean=9.69 n=134 first_depart_p2 mean=11.30 n=110 full_diamond_turn_snaps=956
+# defense first_threats=149 distinct_legal_mean=2.00 saving_replies=1581 forced_losses=11 threats_broken=0 counters=0
+# must_add reconstructed full_diamond_entries=402 holes_opened=18 (binds from logs only unless #138 fields present)
+# forks inspected=10 found=10 two_geometric_gaps=10 legal_double=0 unavoidable=1 single=0 none=0 unknown=0 coverage=1.000
+# forks: two geometric gaps = ≥2 distinct 1-away missing sites (#133 two-way); legal double = some complete reply leaves ≥2 legal finishes; unavoidable = 0 saving complete replies.
+# seed	block	turn	attacker	class	threats	gaps	two_gap_masks	replies	saving	legal_double	two_geo	unknown
+300	0	9	1	two_geometric_gaps	2	2	13	13	13	false	true	
+10300	1	9	1	two_geometric_gaps	2	2	9	23	23	false	true	
+301	0	11	1	two_geometric_gaps	2	2	5	14	14	false	true	
+10301	1	10	2	two_geometric_gaps	2	2	12	1	1	false	true	
+302	0	13	1	two_geometric_gaps	2	2	17	22	1	false	true	
+10302	1	7	1	two_geometric_gaps	2	2	5	11	11	false	true	
+303	0	9	1	two_geometric_gaps	2	2	9	13	2	false	true	
+10303	1	9	1	unavoidable_fork	2	2	12	2	0	false	true	
+304	0	9	1	two_geometric_gaps	2	2	12	24	24	false	true	
+10304	1	10	2	two_geometric_gaps	2	2	12	20	1	false	true	
+
