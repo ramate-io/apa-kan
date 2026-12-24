@@ -1,13 +1,14 @@
 //! Reproducible, headless Developed match with a search draft and exactplay bots.
-use apa_kan::ai::SearchLimit;
 use apa_kan::ai::{Actor, SearchConfig, Searcher};
+use apa_kan::ai::{SearchLimit, LIGHT_ITERS_PER_MOVE, LIGHT_NODES_PER_MOVE};
 use apa_kan::bench_log::{self, GameLog};
 use apa_kan::deck::{PickStrategy, SetupConfig};
 use apa_kan::game::Game;
 use apa_kan::game::RuleSet;
 use rand::{rngs::StdRng, SeedableRng};
 
-const LIMIT: SearchLimit = SearchLimit::Work { nodes: 33_000, iters: 650 };
+const LIMIT: SearchLimit =
+	SearchLimit::Work { nodes: LIGHT_NODES_PER_MOVE, iters: LIGHT_ITERS_PER_MOVE };
 
 fn main() -> Result<(), String> {
 	let mut args = std::env::args().skip(1);
@@ -53,8 +54,8 @@ fn play(rules: RuleSet, seed: u64) -> Result<GameLog, String> {
 	let mut game = Game::new_with_setup(rules, seed, setup);
 	let mut log =
 		GameLog::begin(1, "minimax vs minimax", "minimax", "minimax", 0, "default", &game);
-	log.budget_nodes = LIMIT.nodes();
-	log.budget_iters = LIMIT.iters();
+	log.budget_nodes = Some(LIGHT_NODES_PER_MOVE);
+	log.budget_iters = Some(LIGHT_ITERS_PER_MOVE);
 	log.p1_search = SearchConfig::exactplay().label();
 	log.p2_search = log.p1_search.clone();
 	let mut searchers = [(); 2].map(|_| Searcher::with_config(SearchConfig::exactplay()));
@@ -74,7 +75,7 @@ fn play(rules: RuleSet, seed: u64) -> Result<GameLog, String> {
 		}
 		log.push_action_with_search_partner(action, piece, partner, &outcome, &game, stats);
 		if let Some(a) = log.actions.last_mut() {
-			a.search_truncated = LIMIT.nodes().is_some_and(|n| stats.nodes >= n);
+			a.search_truncated = stats.nodes >= LIGHT_NODES_PER_MOVE;
 		}
 	}
 	log.finish(&game, None);
