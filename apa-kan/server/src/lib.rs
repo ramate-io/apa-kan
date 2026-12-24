@@ -3,6 +3,7 @@ pub mod admin;
 pub mod api;
 pub mod email;
 pub mod games;
+mod live;
 pub mod mailer;
 #[cfg(feature = "postgres")]
 pub mod migrations;

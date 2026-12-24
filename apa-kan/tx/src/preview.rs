@@ -1,4 +1,4 @@
-//! Encrypted UDP move previews (helpers only; no transport is built).
+//! Encrypted move previews for disposable DataChannel messages.
 //!
 //! Previews are an early read of the opponent's move; the signed `game.move`
 //! over HTTP stays authoritative. Each seat puts an ephemeral X25519 public
@@ -166,6 +166,147 @@ impl PreviewSession {
 	}
 }
 
+/// One-shot capability created with the signed seat claim. It is never
+/// serialized, derived from an account seed, cloned, or reopened after loss.
+pub struct PreviewKey(apa_kan_account::Seed);
+
+impl PreviewKey {
+	pub fn fresh() -> Self {
+		Self(apa_kan_account::Seed::random())
+	}
+	pub fn public(&self) -> String {
+		preview_public(&self.0 .0)
+	}
+
+	/// Bind the key to both signed setup entries from the host's history.
+	/// A lost capability (reload, another tab) must fall back to the host.
+	pub fn establish(
+		self,
+		view: &apa_kan_view::HostedGameView,
+		seat: Seat,
+		setup: &[crate::live::CommittedTx],
+	) -> Option<PreviewSession> {
+		use crate::TxPayload::*;
+		let [create, join, ..] = setup else { return None };
+		let chain = &view.ledger.chain;
+		let stream = &view.ledger.stream;
+		let check = |e: &crate::live::CommittedTx, seq: u64, player: Seat, pk: &str| {
+			let claim = view.seats.get(player.checked_sub(1)? as usize)?.as_ref()?;
+			let id = crate::verify_self_contained(&e.tx, chain).ok()?;
+			(e.seq == seq
+				&& e.tx.body.seq == seq
+				&& e.hash == hex::encode(id)
+				&& e.tx.body.stream == *stream
+				&& claim.account == e.tx.body.signer.to_hex()
+				&& claim.seat == player
+				&& claim.preview_pk.as_deref() == Some(pk))
+			.then_some(id)
+		};
+		let (GameCreate { seat: creator, preview_pk: Some(a), seed_commit, .. }
+		| GameCreateDraft { seat: creator, preview_pk: Some(a), seed_commit, .. }) =
+			&create.tx.body.payload
+		else {
+			return None;
+		};
+		let GameJoin { preview_pk: Some(b), .. } = &join.tx.body.payload else { return None };
+		if !matches!(seat, 1 | 2)
+			|| !matches!(creator, 1 | 2)
+			|| create.hash != join.tx.body.prev
+			|| seed_commit != &view.seed_commit
+			|| stream != &crate::game_stream(&view.id)
+		{
+			return None;
+		}
+		let create_id = check(create, 0, *creator, a)?;
+		let join_id = check(join, 1, 3 - creator, b)?;
+		let (mine, other) = if seat == *creator { (a, b) } else { (b, a) };
+		if *mine != self.public() {
+			return None;
+		}
+		let pk = parse_preview_pk(other).ok()?;
+		if !StaticSecret::from(self.0 .0)
+			.diffie_hellman(&PublicKey::from(pk))
+			.was_contributory()
+		{
+			return None;
+		}
+		Some(PreviewSession::new(stream, seat, &self.0 .0, &pk, &create_id, &join_id))
+	}
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Preview {
+	pub generation: u64,
+	pub seq: u64,
+	pub prev: [u8; 32],
+	pub id: [u8; 32],
+	pub action: apa_kan_view::ActionWire,
+}
+
+impl PreviewSession {
+	/// Version 1. All integers are big endian. The implicit stream and
+	/// direction are authenticated by the underlying PreviewSession.
+	pub fn seal_move(&mut self, generation: u64, tx: &crate::PreparedTx) -> Option<Vec<u8>> {
+		use apa_kan_view::ActionWire::*;
+		let body = tx.body();
+		if body.stream != self.stream {
+			return None;
+		}
+		let crate::TxPayload::GameMove { action } = body.payload else { return None };
+		let mut bytes = Vec::with_capacity(91);
+		bytes.push(1);
+		bytes.extend(generation.to_be_bytes());
+		bytes.extend(body.seq.to_be_bytes());
+		bytes.extend(parse_preview_pk(&body.prev).ok()?);
+		bytes.extend(tx.id());
+		match action {
+			Add { bench_index, node } => {
+				bytes.push(0);
+				bytes.extend(u64::try_from(bench_index).ok()?.to_be_bytes());
+				bytes.push(node);
+			}
+			Move { from, to } => bytes.extend([1, from, to]),
+			Claim { node } => bytes.extend([2, node]),
+			Swap { from, to } => bytes.extend([3, from, to]),
+			Convert { node } => bytes.extend([4, node]),
+			Pass => bytes.push(5),
+			Recover => bytes.push(6),
+		}
+		self.seal(&bytes).ok()
+	}
+
+	pub fn open_move(&mut self, generation: u64, packet: &[u8]) -> Option<Preview> {
+		use apa_kan_view::ActionWire::*;
+		if !(110..=119).contains(&packet.len()) {
+			return None;
+		}
+		let msg = self.open(packet).ok()?;
+		if msg[0] != 1 || msg[1..9] != generation.to_be_bytes() {
+			return None;
+		}
+		let action = match msg[81..] {
+			[0, ref index @ .., node] => Add {
+				bench_index: usize::try_from(u64::from_be_bytes(index.try_into().ok()?)).ok()?,
+				node,
+			},
+			[1, from, to] => Move { from, to },
+			[2, node] => Claim { node },
+			[3, from, to] => Swap { from, to },
+			[4, node] => Convert { node },
+			[5] => Pass,
+			[6] => Recover,
+			_ => return None,
+		};
+		Some(Preview {
+			generation,
+			seq: u64::from_be_bytes(msg[9..17].try_into().ok()?),
+			prev: msg[17..49].try_into().ok()?,
+			id: msg[49..81].try_into().ok()?,
+			action,
+		})
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	#![allow(clippy::unwrap_used)]
@@ -180,6 +321,37 @@ mod tests {
 			PreviewSession::new("game/x", 1, &a, &pk(&b), &c, &j),
 			PreviewSession::new("game/x", 2, &b, &pk(&a), &c, &j),
 		)
+	}
+
+	#[test]
+	fn compact_moves_only() {
+		use apa_kan_view::ActionWire::*;
+		let (mut a, mut b) = pair();
+		let signer = crate::TxSigner::from_seed(&apa_kan_account::Seed::from_bytes([9; 32]));
+		let prepare =
+			|payload| signer.prepare("test", "game/x", 3, &"ab".repeat(32), payload).unwrap();
+		for (action, size) in [
+			(Add { bench_index: usize::MAX, node: 2 }, 119),
+			(Move { from: 1, to: 3 }, 112),
+			(Claim { node: 4 }, 111),
+			(Swap { from: 3, to: 2 }, 112),
+			(Convert { node: 1 }, 111),
+			(Pass, 110),
+			(Recover, 110),
+		] {
+			let job = prepare(crate::TxPayload::GameMove { action });
+			let packet = a.seal_move(7, &job).unwrap();
+			assert_eq!(packet.len(), size);
+			assert_eq!(
+				b.open_move(7, &packet),
+				Some(Preview { generation: 7, seq: 3, prev: [0xab; 32], id: job.id(), action })
+			);
+			assert!(b.open_move(7, &packet).is_none());
+			assert!(b.open_move(8, &a.seal_move(7, &job).unwrap()).is_none());
+		}
+		assert!(a.seal_move(7, &prepare(crate::TxPayload::GameResign)).is_none());
+		assert!(b.open_move(7, &[0; 129]).is_none());
+		assert!(b.open_move(7, &a.seal(&[1; 90]).unwrap()).is_none());
 	}
 
 	#[test]
