@@ -14809,3 +14809,344 @@ mod display_route_tests {
 		assert!(game.half_position(Action::Move { from: 0, to: 0 }).is_none());
 	}
 }
+
+#[cfg(test)]
+mod pattern_turns {
+	#![allow(clippy::unwrap_used, clippy::expect_used)]
+	use super::*;
+	use crate::game::Player::{One, Two};
+	use crate::game::TileColor::{Blue, Green};
+
+	fn position(capture: CaptureRule) -> Game {
+		let mut game = Game::empty(RuleSet::pattern_maker(PatternBook::Classic, capture));
+		game.force_post_opening();
+		game
+	}
+
+	fn singles(g: &mut Game, player: Player, nodes: &[NodeId]) {
+		for &node in nodes {
+			let t = g.alloc_tile(player, Green, 1, 1);
+			g.place_tile(node, t);
+		}
+	}
+
+	fn pile(g: &mut Game, n: usize) {
+		for _ in 0..n {
+			let t = g.alloc_tile(Two, Green, 1, 1);
+			g.graveyard.push(t);
+		}
+	}
+
+	#[test]
+	fn each_book_and_capture_use_the_same_draft_and_alternating_opening() {
+		for book in [PatternBook::Classic, PatternBook::Developed] {
+			for capture in CaptureRule::ALL {
+				let rules = RuleSet::pattern_maker(book, capture);
+				assert_eq!(rules.color_drift, color_drift_zero());
+				assert_eq!(
+					rules.ring_count_weights,
+					RingCountWeights { singles: 10, doubles: 3, triples: 1 }
+				);
+				let game = Game::new(rules, 300);
+				let rec = game.setup_record().unwrap();
+				for i in 0..2 {
+					assert_eq!(
+						(rec.decks[i].len(), rec.pick7[i].len(), rec.extend[i].len()),
+						(27, 7, 4)
+					);
+				}
+				for (a, b) in rec.decks[0].iter().zip(&rec.decks[1]) {
+					assert_eq!(a.collection_kind(), b.collection_kind());
+				}
+				let mut g = Game::empty(rules);
+				for p in [One, Two] {
+					let bench = (0..4).map(|_| g.alloc_tile(p, Green, 1, 1)).collect();
+					g.set_bench(p, bench);
+					g.set_budget_tokens(p, vec![]);
+				}
+				pile(&mut g, 1);
+				for (i, node) in [17, 5, 18, 6, 19, 7].into_iter().enumerate() {
+					let p = if i % 2 == 0 { One } else { Two };
+					assert_eq!(g.current_player(), p);
+					assert_eq!(g.team_opening_adds_owed(p), 3 - (i / 2) as u8);
+					assert!(g.legal_actions().iter().all(
+						|a| matches!(a, Action::Add { node, .. } if g.team_spawn_zone(p).contains(node))
+					));
+					assert!(g.apply(Action::Recover).is_err());
+					g.apply(Action::Add { bench_index: 0, node }).unwrap();
+					assert!(g.last_turn_completed());
+					assert_eq!(g.turn_count(), i as u32 + 1);
+				}
+				assert!(!g.team_opening_forces_add());
+				assert!(g.legal_actions().contains(&Action::Move { from: 18, to: 0 }));
+				assert!(g.apply(Action::Pass).is_err());
+				g.apply(Action::Recover).unwrap();
+				assert_eq!(g.current_player(), Two);
+			}
+		}
+	}
+
+	#[test]
+	fn strict_add_requires_an_enemy_casualty_and_routes_both_marks() {
+		for capture in CaptureRule::ALL {
+			for mark in [CaptureMark::Dot, CaptureMark::Triangle] {
+				let mut g = position(capture);
+				let incoming =
+					g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1).with_capture(mark);
+				let other = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+				g.set_bench(One, vec![incoming]);
+				g.place_tile(17, other);
+				let action = Action::Add { bench_index: 0, node: 18 };
+				assert!(!g.legal_actions().contains(&action));
+				assert!(g.apply(action).is_err());
+				g.place_tile(17, Tile { owner: Two, ..other });
+				assert!(g.legal_actions().contains(&action));
+				let r = g.apply(action).unwrap();
+				assert_eq!(r.removals.len(), 2);
+				let saved = if mark.is_triangle() { incoming.id } else { other.id };
+				assert_eq!(g.graveyard(One), g.graveyard(Two));
+				assert_eq!(g.graveyard(One).len(), 1);
+				assert_eq!(g.graveyard(One)[0].id, saved);
+				assert_eq!(g.status(), GameStatus::InProgress);
+				assert_eq!(g.legal_actions(), vec![Action::Recover]);
+				g.apply(Action::Recover).unwrap();
+				assert_eq!(g.bench(Two)[0].owner, Two);
+				assert_eq!(g.bench(Two)[0].id, saved);
+				assert_eq!(
+					g.status(),
+					GameStatus::Won { winner: Two, reason: EndReason::Elimination }
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn claim_is_a_triangle_and_prevents_lockout_even_if_no_add_or_move_exists() {
+		for capture in CaptureRule::ALL {
+			let mut g = position(capture);
+			let a = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+			let b = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+			g.place_tile(5, a);
+			g.place_tile(6, b);
+			let blocked = g.alloc_rings(Two, &[Green, Blue], 2, 1);
+			g.place_tile(12, blocked);
+			pile(&mut g, 1);
+			g.apply(Action::Recover).unwrap();
+			assert_eq!(
+				g.legal_actions(),
+				vec![Action::Claim { node: 5 }, Action::Claim { node: 6 }]
+			);
+			let outcome = g.apply(Action::Claim { node: 5 }).unwrap();
+			assert_eq!(outcome.removals[0].dest, CaptureDest::Discard);
+			assert!(g.graveyard(Two).is_empty());
+		}
+	}
+
+	#[test]
+	fn opening_without_any_legal_add_can_recover_the_oldest_shared_tile() {
+		let mut g =
+			Game::empty(RuleSet::pattern_maker(PatternBook::Classic, CaptureRule::Additive));
+		pile(&mut g, 2);
+		let first = g.graveyard[0].id;
+		let second = g.graveyard[1].id;
+		g.apply(Action::Recover).unwrap();
+		assert_eq!(g.bench(One)[0].id, first);
+		assert_eq!(g.bench(One)[0].owner, One);
+		assert_eq!(g.team_opening_adds_owed(One), 3);
+		g.apply(Action::Recover).unwrap();
+		assert_eq!(g.bench(Two)[0].id, second);
+		assert!(g.team_opening_forces_add());
+	}
+
+	#[test]
+	fn swap_echo_and_both_origin_bans_age_once_per_action() {
+		for capture in CaptureRule::ALL {
+			let mut g = position(capture);
+			singles(&mut g, One, &[18]);
+			singles(&mut g, Two, &[0]);
+			pile(&mut g, 2);
+			let a = g.tile_at(18).unwrap().id;
+			let b = g.tile_at(0).unwrap().id;
+			let swap = Action::Swap { from: 18, to: 0 };
+			g.apply(swap).unwrap();
+			assert!(g.no_return_blocks(a, 18) && g.no_return_blocks(b, 0));
+			assert!(!g.legal_actions().contains(&swap));
+			assert!(g.apply(swap).is_err());
+			assert_eq!(g.turn_count(), 1);
+			g.apply(Action::Recover).unwrap();
+			assert!(g.no_return_blocks(a, 18) && g.no_return_blocks(b, 0));
+			assert_eq!(g.return_blocked_node(a), Some(18));
+			g.apply(Action::Recover).unwrap();
+			assert!(g.left_node_records().next().is_none());
+			assert!(g.legal_swaps().contains(&swap));
+		}
+	}
+
+	#[test]
+	fn surround_flip_resolves_before_material() {
+		let mut g = position(CaptureRule::Extremum);
+		singles(&mut g, One, &[18]);
+		singles(&mut g, Two, &[0, 17]);
+		let t = g.alloc_tile(Two, Green, 1, 1);
+		g.set_bench(Two, vec![t]);
+		g.set_current(Two);
+		singles(&mut g, Two, &[19]);
+		let action = Action::Move { from: 19, to: 20 };
+		let r = g.apply(action).unwrap();
+		assert_eq!(r.flips.len(), 1);
+		assert_eq!(r.flips[0].node, 18);
+		assert_eq!(g.tile_at(18).unwrap().owner, Two);
+		assert_eq!(g.status(), GameStatus::Won { winner: Two, reason: EndReason::Elimination });
+	}
+
+	#[test]
+	fn survivor_wins_before_elimination_on_the_last_reply() {
+		let mut g = position(CaptureRule::Additive);
+		singles(&mut g, One, &[1, 3, 6, 9]);
+		let blocker = g.alloc_typed_rings(One, &[(Green, RingType::Normal); 3], 3, 1);
+		g.place_tile(20, blocker);
+		let mover = g
+			.alloc_typed_rings(Two, &[(Green, RingType::Zag)], 1, 1)
+			.with_capture(CaptureMark::Dot);
+		g.place_tile(17, mover);
+		pile(&mut g, 1);
+		g.set_turn_count_for_test(198);
+		g.apply(Action::Recover).unwrap();
+		let pending = g.pattern_hold().unwrap().clone();
+		let before = g.clone();
+		let reply = Action::Move { from: 17, to: 18 };
+		g.apply(reply).unwrap();
+		assert_eq!(g.turn_count(), 200);
+		assert!(!g.is_alive(Two));
+		assert_eq!(g.status(), GameStatus::Won { winner: One, reason: EndReason::PatternHold });
+		assert_eq!(g.pattern_report().unwrap().hits[0].mask, pending.masks[0]);
+		let mut restored = before;
+		assert_eq!(restored.pattern_hold(), Some(&pending));
+		restored.apply(reply).unwrap();
+		assert_eq!(restored.pattern_report(), g.pattern_report());
+		assert_eq!(restored.status(), g.status());
+	}
+
+	#[test]
+	fn new_hold_cannot_extend_turn_cap_and_lockout_beats_it() {
+		let mut g = position(CaptureRule::Extremum);
+		singles(&mut g, One, &[1, 3, 6, 9]);
+		singles(&mut g, Two, &[18]);
+		pile(&mut g, 1);
+		g.set_turn_count_for_test(199);
+		let mut locked = g.clone();
+		g.apply(Action::Recover).unwrap();
+		assert!(g.pattern_hold().is_some());
+		assert_eq!(g.status(), GameStatus::Draw { reason: EndReason::TurnLimit });
+		let t = locked.alloc_rings(Two, &[Green, Blue], 2, 1);
+		locked.place_tile(18, t);
+		locked.apply(Action::Recover).unwrap();
+		assert_eq!(locked.status(), GameStatus::Won { winner: One, reason: EndReason::LockedOut });
+	}
+
+	#[test]
+	fn same_visible_board_with_different_pending_or_temporary_state_is_distinct() {
+		let mut g = position(CaptureRule::ReducedExtremum);
+		singles(&mut g, One, &[1, 3, 6, 9]);
+		singles(&mut g, Two, &[18]);
+		pile(&mut g, 2);
+		let bare = g.repetition_hash();
+		g.refresh_pattern_from_board();
+		let key = g.repetition_hash();
+		assert_ne!(bare, key);
+		g.set_turn_count_for_test(123);
+		g.adds_made = [8, 10];
+		assert_eq!(g.repetition_hash(), key);
+		let mut changed = g.clone();
+		changed.graveyard.swap(0, 1);
+		assert_ne!(changed.repetition_hash(), key);
+		changed = g.clone();
+		changed.left_nodes.push((1, 0, 122));
+		assert_ne!(changed.repetition_hash(), key);
+		changed = g.clone();
+		changed.adds_made[1] = 2;
+		assert_ne!(changed.repetition_hash(), key);
+		changed = g.clone();
+		changed.pattern_hold.as_mut().unwrap().player = Two;
+		assert_ne!(changed.repetition_hash(), key);
+		changed = g.clone();
+		changed.current = Two;
+		assert_ne!(changed.repetition_hash(), key);
+	}
+
+	#[test]
+	fn third_occurrence_counts_playable_starts_and_precedes_turn_cap() {
+		let mut g = position(CaptureRule::ReducedExtremum);
+		singles(&mut g, One, &[17]);
+		singles(&mut g, Two, &[5]);
+		g.set_turn_count_for_test(182);
+		let paths = [[17, 18, 20, 19], [5, 6, 8, 7]];
+		for i in 0..18 {
+			let path = paths[i % 2];
+			let from = path[(i / 2) % 4];
+			let to = path[(i / 2 + 1) % 4];
+			assert_eq!(g.status(), GameStatus::InProgress);
+			g.apply(Action::Move { from, to }).unwrap();
+		}
+		assert_eq!(g.turn_count(), 200);
+		assert_eq!(g.status(), GameStatus::Draw { reason: EndReason::Repetition });
+	}
+
+	#[test]
+	fn material_is_independent_of_unused_reserves() {
+		let mut g = position(CaptureRule::Additive);
+		let reserve = g.alloc_tile(Two, Green, 1, 1);
+		g.set_bag(Two, vec![reserve]);
+		g.check_elimination();
+		assert_eq!(g.status(), GameStatus::Draw { reason: EndReason::Elimination });
+	}
+
+	#[test]
+	fn enemyless_suicide_is_banned_even_when_an_opening_add_is_owed() {
+		for capture in CaptureRule::ALL {
+			let mut g = position(capture);
+			g.adds_made = [0, 0];
+			let base = g.alloc_typed_rings(Two, &[(Green, RingType::Normal); 3], 3, 1);
+			g.place_tile(17, base);
+			let incoming = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+			g.set_bench(One, vec![incoming]);
+			let suicide = Action::Add { bench_index: 0, node: 18 };
+			assert!(g.team_opening_forces_add());
+			assert!(g.add_is_banned_suicide(0, 18));
+			assert!(!g.legal_actions().contains(&suicide));
+			assert!(g.apply(suicide).is_err());
+			assert_eq!(g.bench(One), &[incoming]);
+		}
+	}
+
+	#[test]
+	fn moving_a_double_needs_support_at_the_origin() {
+		for capture in CaptureRule::ALL {
+			let mut g = position(capture);
+			let mover = g.alloc_rings(One, &[Blue, Green], 2, 1);
+			g.place_tile(18, mover);
+			singles(&mut g, Two, &[17]);
+			let step = Action::Move { from: 18, to: 0 };
+			assert!(g.destinations(18).contains(&0));
+			assert!(!g.legal_moves().contains(&step));
+			assert!(g.apply(step).is_err());
+			singles(&mut g, One, &[20]);
+			assert!(g.legal_moves().contains(&step));
+			g.apply(step).unwrap();
+			assert_eq!(g.tile_at(0).unwrap().id, mover.id);
+		}
+	}
+
+	#[test]
+	fn a_reply_that_completes_a_counterpattern_still_loses_to_the_existing_hold() {
+		let mut g = position(CaptureRule::Extremum);
+		singles(&mut g, One, &[1, 3, 6, 9]);
+		singles(&mut g, Two, &[12, 16, 21, 17]);
+		pile(&mut g, 1);
+		g.apply(Action::Recover).unwrap();
+		assert_eq!(g.pattern_hold().unwrap().player, One);
+		g.apply(Action::Move { from: 17, to: 18 }).unwrap();
+		assert!(!g.pattern_complete_masks(Two).is_empty());
+		assert_eq!(g.status(), GameStatus::Won { winner: One, reason: EndReason::PatternHold });
+	}
+}
