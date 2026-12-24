@@ -1,0 +1,17 @@
+book n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+book_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+challenger n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+challenger_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+double n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+double_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+hold n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+hold_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs_add n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs_add_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs_add_two n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs_add_two_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs_two n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+pairs_two_perm n=150/150 unique_seeds=150 missing=0 extra=0 dup=0 schema=0 replay=0 PASS
+CELLS_PASS=16 FAIL=0

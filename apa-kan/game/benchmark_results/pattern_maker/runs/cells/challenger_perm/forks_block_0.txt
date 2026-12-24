@@ -1,0 +1,9 @@
+# forks inspected=5 found=3 two_geometric_gaps=1 legal_double=0 unavoidable=0 single=2 none=2 unknown=0 coverage=1.000
+# forks: two geometric gaps = ≥2 distinct 1-away missing sites (#133 two-way); legal double = some complete reply leaves ≥2 legal finishes; unavoidable = 0 saving complete replies.
+# seed	block	turn	attacker	class	threats	gaps	two_gap_masks	replies	saving	legal_double	two_geo	unknown
+300	0	17	1	two_geometric_gaps	2	2	4	5	5	false	true	
+301	0	17	0	no_threat	0	0	0	0	0	false	false	
+302	0	13	1	single_threat	1	1	0	20	2	false	false	
+303	0	17	1	single_threat	1	1	5	13	1	false	false	
+304	0	55	0	no_threat	0	0	0	0	0	false	false	
+

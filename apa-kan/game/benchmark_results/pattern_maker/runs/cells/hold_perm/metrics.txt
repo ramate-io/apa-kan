@@ -1,0 +1,35 @@
+# cell hold_perm
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 89-0-61
+# ends objective=110 lockout=40 elimination=0 repetition=0 limit=0  (denom: games)
+# end_reasons {"locked_out": 40, "pattern_hold": 110}
+# turns median=28.0 p90=69.0 mean=33.51  (denom: games; completed player turns)
+# actions_per_turn mean=1.035  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=8 ended_by_turn20=55  (denom: games)
+# removals enemy/g=4.25 self/g=4.13 mutual_trades=494  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=100 mutual_actions=494  (denom: actions with a capture)
+# repeated_SWAP_pairs=14  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=11.96 quiet_turns=4433 total_turns=5027  (quiet = completed player turn with 0 enemy removals)
+# recover/g=3.03  (denom: games)
+# occupancy center_end=0.147 diamond_end=0.557  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=905 ring_cap_skips=0 type_cap_skips=221  (denom: games; from SetupLog.draft)
+# cap_saturation=296 color_tight=296 ring_tight=213  (denom: benches=300)
+# bench_shares singles=6.61 doubles=3.23 triples=1.15 colors=4.60  (denom: benches)
+# ties=0  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=9292 (tie_freq) neutral_edges=9406 dropped_support=387  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=164286208 truncated=4971 fallback=0 mm_depth_mean=5.74  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0 actions_per_turn=1.035
+# must_add present=true bind=0 would_bind=3150 safe_sum=14330 full_diamond=203 one_reply=666 holes=247 forced_wins=0 stalls=823
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
+# pattern present=true logged_fields=true wins=110 simultaneous=0 books={} catalogs={} finish={"hold"} must_add={}
+# pattern_families {"crescent": 101, "twins": 17}
+# pattern_circles {0: 9, 1: 9, 2: 14, 3: 20, 4: 29, 5: 15, 6: 6, 7: 16}
+# pattern_phases {"start": 118}
+# fortress home_ADD_wins=13 two_home_site_wins=106 center_in_win=0 full_diamond_end_p1=7 p2=3  (denom: games; reconstructed end-state, replay adds departure time)
+# hold present=true converted=220 broken=139  (absent on instant / Stage 1 / pairs)
+# double single_circle=4 multi_circle=0 logged=0  (denom: pattern wins with ≥2 masks, or logged double_circles)
+# must_add logged=true binds=0 would_bind=3150 unique_replies=666 full_diamond=203 holes=247 ADD_forced_wins=0
+# defense logged_threat_plies=0 saving_replies=0 forced_loss=0 threats_broken=0 counters=0  (replay in `apa-kan-h2h pattern` when absent)

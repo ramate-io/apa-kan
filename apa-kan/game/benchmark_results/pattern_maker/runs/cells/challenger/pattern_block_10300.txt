@@ -1,0 +1,23 @@
+# pattern-diagnostics cell=challenger n=75 pattern_games=75
+# pattern present=true logged_fields=true wins=42 simultaneous=0 books={"bridge,constellation,wheel"} catalogs={"pattern-book-134-v1"} finish={} must_add={}
+# pattern_families {"bridge": 2, "constellation": 3, "wheel": 37}
+# pattern_circles {0: 4, 1: 7, 2: 4, 3: 1, 4: 10, 5: 12, 6: 1, 7: 3}
+# pattern_phases {"start": 42}
+# fortress home_ADD_wins=11 two_home_site_wins=1 center_in_win=0 full_diamond_end_p1=2 p2=3  (denom: games; reconstructed end-state, replay adds departure time)
+# hold present=false converted=0 broken=0  (absent on instant / Stage 1 / pairs)
+# double single_circle=0 multi_circle=0 logged=0  (denom: pattern wins with ≥2 masks, or logged double_circles)
+# must_add logged=true binds=0 would_bind=2352 unique_replies=472 full_diamond=135 holes=126 ADD_forced_wins=0
+# defense logged_threat_plies=0 saving_replies=0 forced_loss=0 threats_broken=0 counters=0  (replay in `apa-kan-h2h pattern` when absent)
+# quiet idle=745 threat_building=2508 total_turns=3584  (quiet = 0 enemy removals; threat_building = quiet with 1-away or 2-gap)
+# fortress first_depart_p1 mean=22.12 n=33 first_depart_p2 mean=14.36 n=33 full_diamond_turn_snaps=281
+# defense first_threats=73 distinct_legal_mean=1.64 saving_replies=1091 forced_losses=3 threats_broken=0 counters=0
+# must_add reconstructed full_diamond_entries=135 holes_opened=14 (binds from logs only unless #138 fields present)
+# forks inspected=5 found=4 two_geometric_gaps=2 legal_double=0 unavoidable=0 single=2 none=1 unknown=0 coverage=1.000
+# forks: two geometric gaps = ≥2 distinct 1-away missing sites (#133 two-way); legal double = some complete reply leaves ≥2 legal finishes; unavoidable = 0 saving complete replies.
+# seed	block	turn	attacker	class	threats	gaps	two_gap_masks	replies	saving	legal_double	two_geo	unknown
+10300	1	22	2	single_threat	1	1	1	16	16	false	false	
+10301	1	9	1	two_geometric_gaps	2	2	3	13	13	false	true	
+10302	1	19	1	two_geometric_gaps	2	2	4	10	10	false	true	
+10303	1	35	0	no_threat	0	0	0	0	0	false	false	
+10304	1	17	1	single_threat	1	1	5	17	17	false	false	
+
