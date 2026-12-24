@@ -1908,7 +1908,7 @@ mod tests {
 	fn budget_stack_is_left_and_empty_slots_are_opaque_blank() {
 		use crate::game::Player;
 		use crate::visual::{self, ViewLayout};
-		let game = visual::demo_midgame();
+		let game = visual::demo_midgame_with(RuleSet::legacy_control());
 		let w = 1280u32;
 		let h = 800u32;
 		let path = std::env::temp_dir().join("apa-kan-budget-stack-left.png");
@@ -1958,7 +1958,7 @@ mod tests {
 	fn budget_stack_front_disc_occludes_rear_rims() {
 		use crate::game::Player;
 		use crate::visual::{self, ViewLayout};
-		let game = Game::new(RuleSet::default(), 1);
+		let game = Game::new(RuleSet::legacy_control(), 1);
 		let w = 1280u32;
 		let h = 800u32;
 		let path = std::env::temp_dir().join("apa-kan-budget-stack-occlude.png");

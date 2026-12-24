@@ -3601,6 +3601,12 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					extra.push_str(&format!("{HUD_SEP}bank {}+{n}", player.label()));
 				}
 			}
+			if game.rules().is_pattern() {
+				return format!("Turn {}{HUD_SEP}{} ({}) to play{HUD_SEP}P1 light {}/{} bench{HUD_SEP}P2 dark {}/{} bench{extra}",
+                    game.turn_count()+1, game.current_player().label(), actor_name,
+                    game.bench(Player::One).len(), game.rules().bag_size,
+                    game.bench(Player::Two).len(), game.rules().bag_size);
+			}
 			let hold = extra;
 			let body = format!(
 				"Turn {}{HUD_SEP}{} ({}) to play{HUD_SEP}P1 light {}/{} bud {}{HUD_SEP}P2 dark {}/{} bud {}{hold}",
@@ -3679,7 +3685,11 @@ pub fn format_log_line(log: &str, last_removals: &str) -> String {
 /// tiles, a two-ended zag-only mismatch, a zag-on-zag edge, a grey no-effect
 /// edge (non-hitting zag), and one-ended potential zags.
 pub fn demo_midgame() -> Game {
-	let mut game = Game::empty(RuleSet::default());
+	demo_midgame_with(RuleSet::default())
+}
+
+pub(crate) fn demo_midgame_with(rules: RuleSet) -> Game {
+	let mut game = Game::empty(rules);
 	let board = game.board().clone();
 	let center = board.center();
 	let r = board.construction_radius();
@@ -3939,16 +3949,18 @@ pub fn demo_midgame() -> Game {
 	];
 	game.set_bench(Player::One, p1_bench);
 	game.set_bench(Player::Two, p2_bench);
-	let p1_cap = game.alloc_tile(Player::Two, TileColor::Orange, 2, 1);
-	let p1_cap2 = game.alloc_rings(Player::Two, &[TileColor::Blue, TileColor::Green], 2, 2);
-	let mut p1_tokens = game.budget_tokens(Player::One).to_vec();
-	p1_tokens.push(BudgetToken::Captured(p1_cap));
-	p1_tokens.push(BudgetToken::Captured(p1_cap2));
-	game.set_budget_tokens(Player::One, p1_tokens);
-	let p2_cap = game.alloc_tile(Player::One, TileColor::Green, 1, 3);
-	let mut p2_tokens = game.budget_tokens(Player::Two).to_vec();
-	p2_tokens.push(BudgetToken::Captured(p2_cap));
-	game.set_budget_tokens(Player::Two, p2_tokens);
+	if !rules.is_pattern() {
+		let p1_cap = game.alloc_tile(Player::Two, TileColor::Orange, 2, 1);
+		let p1_cap2 = game.alloc_rings(Player::Two, &[TileColor::Blue, TileColor::Green], 2, 2);
+		let mut p1_tokens = game.budget_tokens(Player::One).to_vec();
+		p1_tokens.push(BudgetToken::Captured(p1_cap));
+		p1_tokens.push(BudgetToken::Captured(p1_cap2));
+		game.set_budget_tokens(Player::One, p1_tokens);
+		let p2_cap = game.alloc_tile(Player::One, TileColor::Green, 1, 3);
+		let mut p2_tokens = game.budget_tokens(Player::Two).to_vec();
+		p2_tokens.push(BudgetToken::Captured(p2_cap));
+		game.set_budget_tokens(Player::Two, p2_tokens);
+	}
 	game.remember_full_decks();
 	game.set_current(Player::One);
 	game
@@ -3956,7 +3968,7 @@ pub fn demo_midgame() -> Game {
 
 /// Mid-game board plus a freeze-frame of captured tiles (visual fixture).
 pub fn demo_midgame_capture_flash(dest: CaptureDest) -> (Game, CaptureFlash) {
-	let game = demo_midgame();
+	let game = demo_midgame_with(RuleSet::legacy_control());
 	let tiles = match dest {
 		CaptureDest::Tokens => game
 			.budget_tokens(Player::One)
@@ -4650,10 +4662,7 @@ mod tests {
 		let a = Tile::with_rings(1, Player::One, &[TileColor::Orange], 1, 1);
 		let b = Tile::with_rings(2, Player::Two, &[TileColor::Orange], 1, 1);
 		let paint = arc_paint_for_rules(Some(a), Some(b), &rules);
-		assert!(
-			paint.has_normal_lane(),
-			"braid-only-exact still displays a normal match; it just scores 0"
-		);
+		assert!(paint.has_normal_lane(), "a normal match contributes one in Developed");
 		assert!(matches!(paint.body, ArcBody::Solid { color: TileColor::Orange, thick: true }));
 	}
 
@@ -4663,7 +4672,14 @@ mod tests {
 		assert_eq!(rules.braid_scoring, crate::game::BraidScoring::BraidOnlyExact);
 		let a =
 			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Braid)], 1, 1);
-		let b = Tile::with_rings(2, Player::Two, &[TileColor::Orange], 1, 1);
+		let normal = Tile::with_rings(2, Player::Two, &[TileColor::Orange], 1, 1);
+		let equal = arc_paint_for_rules(Some(a), Some(normal), &rules);
+		assert!(
+			equal.has_normal_lane() && !equal.has_braid_lane(),
+			"equal matches use one normal lane"
+		);
+		let b =
+			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Braid)], 1, 1);
 		let paint = arc_paint_for_rules(Some(a), Some(b), &rules);
 		assert!(
 			matches!(paint.braid, Some(BraidLane::Weave { .. })),
@@ -5552,8 +5568,8 @@ mod tests {
 		assert!(HELP_TEXT.contains("5 of 9"));
 		assert!(HELP_TEXT.contains("1-ring normal"), "{HELP_TEXT}");
 		assert!(HELP_TEXT.len() <= 150, "footer must fit one line: {}", HELP_TEXT.len());
-		assert!(SETUP_HELP_TEXT.contains("3-braid uses 3 of 6"), "{SETUP_HELP_TEXT}");
-		assert!(SETUP_HELP_TEXT.contains("1-slot braid uses 1"), "{SETUP_HELP_TEXT}");
+		assert!(SETUP_HELP_TEXT.contains("17 points"), "{SETUP_HELP_TEXT}");
+		assert!(SETUP_HELP_TEXT.contains("5 rings per color and 6 each"), "{SETUP_HELP_TEXT}");
 		let braid = Tile::with_typed_rings(
 			1,
 			Player::One,
@@ -5574,7 +5590,10 @@ mod tests {
 		assert!(!header.contains('·'));
 		assert!(!turn.contains('·'));
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
-		assert!(turn.contains("ctl"), "control-win HUD should show on default rules: {turn}");
+		assert!(
+			!turn.contains("ctl") && !turn.contains("bud") && turn.contains("One away"),
+			"{turn}"
+		);
 	}
 
 	#[test]
@@ -5675,14 +5694,14 @@ mod tests {
 		assert_eq!(game.bench(Player::One).len(), 11);
 		assert_eq!(game.bag_len(Player::One), 16);
 		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("P1 light 11/11 bud 7"), "{turn}");
-		assert!(turn.contains("P2 dark 11/11 bud 7"), "{turn}");
+		assert!(turn.contains("P1 light 11/11 bench"), "{turn}");
+		assert!(turn.contains("P2 dark 11/11 bench"), "{turn}");
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
 	}
 
 	#[test]
 	fn hud_shows_surplus_tokens_beside_usable_budget() {
-		let game = demo_midgame();
+		let game = demo_midgame_with(RuleSet::legacy_control());
 		assert_eq!(game.budget(Player::One), 5);
 		assert_eq!(game.budget_surplus(Player::One), 4);
 		assert_eq!(game.budget(Player::Two), 5);
@@ -6391,12 +6410,12 @@ mod tests {
 			.iter()
 			.find(|n| **n != spawn && !nbs.contains(n))
 			.unwrap_or(&nbs[2]);
-		let opp = game.alloc_tile(Player::Two, TileColor::Green, 2, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Green, 1, 1);
 		let opp_id = opp.id;
 		game.place_tile(spawn, opp);
 		let holder = game.alloc_tile(Player::One, TileColor::Orange, 1, 1);
 		game.place_tile(nbs[1], holder);
-		let mover = game.alloc_tile(Player::One, TileColor::Blue, 3, 1);
+		let mover = game.alloc_ring_kinds(Player::One, &[(TileColor::Green, true)], 1, 1);
 		game.place_tile(from, mover);
 		game.set_current(Player::One);
 		let action = Action::Move { from, to: land };
@@ -6409,10 +6428,7 @@ mod tests {
 		assert_eq!(light.cause, vec![land], "the moved tile caused it");
 		assert_eq!(light.cause_from, Some(from));
 		assert_eq!(light.cause_label, format!("{} MOVE", Player::One.label()));
-		let quiet = game.apply(Action::Pass);
-		if let Ok(o) = quiet {
-			assert!(CaptureLight::from_action(Action::Pass, &o).is_none());
-		}
+		assert!(game.apply(Action::Pass).is_err());
 	}
 
 	#[test]
@@ -6495,7 +6511,7 @@ mod tests {
 
 	#[test]
 	fn capture_flash_bench_dest_flips_opponent_tiles_to_mover() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let land = nbs[0];
@@ -6532,7 +6548,7 @@ mod tests {
 
 	#[test]
 	fn capture_flash_token_dest_keeps_original_owner_on_stored_tile() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let land = nbs[0];
