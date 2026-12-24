@@ -1,568 +1,388 @@
-//! Client side of `/game/<id>` for server-hosted games.
-//!
-//! The server (`apa-kan-server`) is a ledger host: every change to a game is
-//! a signed `apa-kan-tx` transaction posted to `POST /v1/tx`, and every read
-//! is a view (`GET /v1/games/<id>` returns a [`HostedGameView`]). The client
-//! holds an ML-DSA account key ([`identity`]), signs create / join / move
-//! transactions against the stream head from the last view, replays the
-//! view's record with core to get a real [`Game`], and polls while the other
-//! seat moves. A rejected transaction (stale seq, illegal) drops the
-//! optimistic move and reloads the authoritative view.
-//!
-//! HTTP goes through `ehttp` (browser `fetch` on web, a background thread on
-//! desktop). Android and iOS have no HTTP client wired yet, so there
-//! `/game/<id>` keeps the offline seeded stub.
+//! Adapter from the Bevy schedule to a single hosted client. Setup transactions
+//! and deliberate leave use the existing signed HTTP path. Gameplay signing is
+//! dispatched only after the position and optional preview are available.
+mod sign;
 
-use std::collections::VecDeque;
-use std::sync::Mutex;
-
-use apa_kan_tx::{game_stream, seed_commitment, SignedTx, TxPayload, GENESIS_PREV};
-use apa_kan_view::{GamePhase, HostedGameView, LedgerHead, Seat};
-
-use crate::game::{Action, Game};
-use crate::host::HostConfig;
-
-/// Seconds between view polls while waiting on the other seat.
-pub const POLL_SECS: f32 = 1.5;
-
-/// Whether this build can reach a server.
-pub const HTTP_AVAILABLE: bool =
-	cfg!(any(target_arch = "wasm32", not(any(target_os = "android", target_os = "ios"))));
-
-/// This device's account key (see [`crate::identity`]).
 pub use crate::identity;
+use crate::{
+	game::{Action, Game},
+	host::HostConfig,
+};
+use apa_kan_net::{Client, HostTransport, HttpWebSocketHost, Session, Update, WebRtcPeer};
+use apa_kan_tx::{
+	game_stream, preview::PreviewKey, seed_commitment, TxPayload, TxResponse, GENESIS_PREV,
+};
+use apa_kan_view::{GamePhase, Seat};
+use std::sync::{
+	atomic::{AtomicBool, Ordering},
+	Mutex, OnceLock,
+};
 
-/// One hosted game this client is attached to.
-#[derive(Clone, Debug, PartialEq)]
+pub const HTTP_AVAILABLE: bool = true;
+const PREF: &str = "apakan.direct.v1";
+fn preference() -> &'static AtomicBool {
+	static ON: OnceLock<AtomicBool> = OnceLock::new();
+	ON.get_or_init(|| {
+		AtomicBool::new(
+			identity::local_get(PREF).as_deref() == Some("true")
+				|| std::env::var("APAKAN_DIRECT").as_deref() == Ok("1"),
+		)
+	})
+}
+pub fn direct_enabled() -> bool {
+	preference().load(Ordering::Relaxed)
+}
+pub fn set_direct(enabled: bool) {
+	preference().store(enabled, Ordering::Relaxed);
+	identity::local_set(PREF, Some(if enabled { "true" } else { "false" }));
+}
+
+/// Optional process-relative timing only. Never collect an action or identity.
+pub fn stamp(event: &str) {
+	static START: OnceLock<web_time::Instant> = OnceLock::new();
+	static ENABLED: OnceLock<bool> = OnceLock::new();
+	if *ENABLED.get_or_init(|| {
+		std::env::var("APAKAN_NET_TIMING").as_deref() == Ok("1")
+			|| option_env!("APAKAN_NET_TIMING") == Some("1")
+	}) {
+		let us = START.get_or_init(web_time::Instant::now).elapsed().as_micros();
+		bevy::log::info!("hosted {event} {us}us");
+	}
+}
+
+pub fn game_link(host: &HostConfig, id: &str) -> String {
+	host.share_url(&crate::route::Route::Game { id: id.into() })
+}
+
+pub fn new_game_id() -> String {
+	hex::encode(rand::random::<[u8; 12]>())
+}
+
+// Only lobby creation predates a match. One slot transfers ownership of the
+// ephemeral key to the resulting game route, and never to another attachment.
+enum Creation {
+	Idle,
+	Creating,
+	Ready(Result<String, String>, Option<PreviewKey>),
+	Attach(String, PreviewKey),
+}
+static LOBBY: Mutex<Creation> = Mutex::new(Creation::Idle);
+
+pub fn created() -> Option<Result<String, String>> {
+	let mut lobby = LOBBY.lock().ok()?;
+	if !matches!(*lobby, Creation::Ready(..)) {
+		return None;
+	}
+	let Creation::Ready(result, key) = std::mem::replace(&mut *lobby, Creation::Idle) else {
+		return None;
+	};
+	if let (Ok(id), Some(key)) = (&result, key) {
+		*lobby = Creation::Attach(id.clone(), key);
+	}
+	Some(result)
+}
+
+fn claim_key(id: &str) -> Option<PreviewKey> {
+	let mut lobby = LOBBY.lock().ok()?;
+	if matches!(&*lobby,Creation::Attach(game,_) if game==id) {
+		if let Creation::Attach(_, key) = std::mem::replace(&mut *lobby, Creation::Idle) {
+			return Some(key);
+		}
+	}
+	None
+}
+
+#[derive(serde::Deserialize)]
+struct Info {
+	chain: String,
+}
+
+pub fn request_create(host: &HostConfig) -> bool {
+	let (Some(info), Some(post), Some(signer)) =
+		(host.api("/v1/ledger"), host.api("/v1/tx"), identity::signer())
+	else {
+		return false;
+	};
+	{
+		let Ok(mut lobby) = LOBBY.lock() else { return false };
+		if !matches!(*lobby, Creation::Idle) {
+			return false;
+		}
+		*lobby = Creation::Creating;
+	}
+	let id = new_game_id();
+	let stream = game_stream(&id);
+	let key = direct_enabled().then(PreviewKey::fresh);
+	let public = key.as_ref().map(PreviewKey::public);
+	let complete = move |result| {
+		if let Ok(mut lobby) = LOBBY.lock() {
+			*lobby = Creation::Ready(result, key);
+		}
+	};
+	// Keep the public key independent of the secret handed to the callback.
+
+	ehttp::fetch(ehttp::Request::get(info), move |res| {
+		let prepare = || {
+			let r = res.ok().filter(|r| r.ok)?;
+			let info: Info = serde_json::from_slice(&r.bytes).ok()?;
+			if !std::sync::Arc::ptr_eq(&identity::signer()?, &signer) {
+				return None;
+			}
+			let payload = TxPayload::GameCreate {
+				seat: 1,
+				label: String::new(),
+				seed_commit: seed_commitment(&stream, &identity::deal_salt(&stream)?),
+				preview_pk: public,
+			};
+			signer.sign(&info.chain, &stream, 0, GENESIS_PREV, payload).ok()
+		};
+		let Some(tx) = prepare() else {
+			return complete(Err("Cannot load the ledger or sign with this account.".into()));
+		};
+		let Ok(bytes) = serde_json::to_vec(&tx) else {
+			return complete(Err("Cannot encode game.".into()));
+		};
+		let mut req = ehttp::Request::post(post, bytes);
+		req.headers = ehttp::Headers::new(&[("Content-Type", "application/json")]);
+		ehttp::fetch(req, move |res| {
+			let result = res
+				.ok()
+				.filter(|r| r.ok)
+				.and_then(|r| serde_json::from_slice::<TxResponse>(&r.bytes).ok())
+				.filter(|r| r.view.id == id && Some(r.receipt.tx_id.clone()) == tx.id_hex().ok())
+				.map(|_| id)
+				.ok_or_else(|| "Host did not confirm game creation.".to_string());
+			complete(result);
+		});
+	});
+	true
+}
+
+type Live = Client<HttpWebSocketHost, WebRtcPeer>;
+
 pub struct RemoteSession {
 	pub id: String,
-	/// Hex account this client signs as.
-	pub account: String,
-	/// The seat this account holds, from the last view (`None` = spectating
-	/// or not joined yet).
-	pub seat: Option<Seat>,
-	pub phase: GamePhase,
-	/// Stream head from the last view or accepted transaction.
-	pub ledger: Option<LedgerHead>,
-	/// Engine record length of the position the client holds.
-	pub game_seq: Option<u64>,
-	pub loaded: bool,
-	/// A transaction or view request is in flight.
-	pub inflight: bool,
-	/// A join was already sent for this game.
-	pub join_sent: bool,
-	/// A reveal was already sent for this game.
-	pub reveal_sent: bool,
-	/// Creator's salt commitment from the last view.
-	pub seed_commit: String,
-	pub poll_wait: f32,
-	pub labels: [String; 2],
-	/// Invite link to show the creator while the seat is open.
 	pub invite: Option<String>,
+	pub phase: GamePhase,
+	pub seat: Option<Seat>,
+	pub labels: [String; 2],
+	pub loaded: bool,
+	pub inflight: bool,
+	account: String,
+	live: Live,
+	signing: Option<sign::Pending>,
+	reset_board: bool,
+	setup_attempt: Option<String>,
+}
+
+impl std::ops::Deref for RemoteSession {
+	type Target = Live;
+	fn deref(&self) -> &Live {
+		&self.live
+	}
+}
+impl std::ops::DerefMut for RemoteSession {
+	fn deref_mut(&mut self) -> &mut Live {
+		&mut self.live
+	}
 }
 
 impl RemoteSession {
-	pub fn new(id: impl Into<String>, account: impl Into<String>) -> Self {
+	pub fn connect(host: &HostConfig, id: &str) -> Self {
+		let account = identity::account_hex();
+		let stun = std::env::var("APAKAN_STUN_URL")
+			.ok()
+			.or_else(|| option_env!("APAKAN_STUN_URL").map(String::from));
+		let creation = claim_key(id);
+		let key = direct_enabled().then(|| creation.unwrap_or_else(PreviewKey::fresh));
+		let live = Client::new(
+			Session::new(id.into(), account.clone()),
+			HttpWebSocketHost::new(host.api_url.as_deref().unwrap_or_default(), id),
+			WebRtcPeer::new(stun),
+			key,
+		);
 		Self {
 			id: id.into(),
-			account: account.into(),
-			seat: None,
+			account,
+			invite: Some(game_link(host, id)),
+			live,
 			phase: GamePhase::Open,
-			ledger: None,
-			game_seq: None,
+			seat: None,
+			labels: ["P1".into(), "P2".into()],
 			loaded: false,
 			inflight: false,
-			join_sent: false,
-			reveal_sent: false,
-			seed_commit: String::new(),
-			poll_wait: 0.0,
-			labels: ["P1".into(), "P2".into()],
-			invite: None,
+			signing: None,
+			reset_board: false,
+			setup_attempt: None,
 		}
 	}
 
 	pub fn player(&self) -> Option<crate::game::Player> {
 		self.seat.and_then(apa_kan_view::player_of)
 	}
-
-	/// May the local user act on `game` right now?
+	pub fn status(&self) -> &'static str {
+		if !self.online {
+			"Reconnecting"
+		} else if self.session.queued().is_some() {
+			"Reply queued privately"
+		} else if self.session.incoming() {
+			"Provisional"
+		} else if self.session.pending() {
+			"Confirming"
+		} else if !self.push {
+			"HTTP fallback"
+		} else if self.direct {
+			"Direct + host"
+		} else if direct_enabled() {
+			"Host · direct unavailable"
+		} else {
+			"Server only"
+		}
+	}
+	fn signer(&self) -> Option<std::sync::Arc<apa_kan_tx::TxSigner>> {
+		identity::signer().filter(|s| s.account().to_hex() == self.account)
+	}
 	pub fn can_act(&self, game: &Game) -> Result<(), &'static str> {
-		if !self.loaded {
-			return Err("Loading game from the server…");
+		if !self.online {
+			return Err("Waiting for the host…");
+		}
+		if self.phase != GamePhase::Playing {
+			return Err(match self.phase {
+				GamePhase::Open => "Waiting for the other seat…",
+				GamePhase::Revealing => "Dealing…",
+				_ => "Game over.",
+			});
 		}
 		if self.inflight {
-			return Err("Sending move…");
+			return Err("Confirming move…");
 		}
-		if self.seat.is_some() && identity::is_locked() {
-			return Err("Account locked: Settings → Unlock with passkey.");
+		if self.player().is_none() {
+			return Err("Spectating.");
 		}
-		match self.phase {
-			GamePhase::Open => return Err("Waiting for the other seat to join…"),
-			GamePhase::Revealing => return Err("Dealing…"),
-			GamePhase::Cancelled => return Err("This game was cancelled."),
-			GamePhase::Finished => return Err("Game over."),
-			GamePhase::Playing => {}
+		if self.signer().is_none() {
+			return Err("Unlock your playing account in Settings.");
 		}
-		let Some(me) = self.player() else {
-			return Err("Spectating: both seats are taken.");
-		};
-		if game.current_player() != me {
+		if self.player() != Some(game.current_player()) || game.status().is_over() {
 			return Err("Waiting for the other seat…");
 		}
 		Ok(())
 	}
 
-	/// Sign `payload` against the current stream head.
-	pub fn sign(&self, payload: TxPayload) -> Option<SignedTx> {
-		let head = self.ledger.as_ref()?;
-		identity::signer()?
-			.sign(&head.chain, &head.stream, head.seq, &head.head, payload)
-			.ok()
-	}
-
-	/// Signed move for an action just chosen locally.
-	pub fn transaction(&self, action: Action) -> Option<SignedTx> {
-		self.seat?;
-		self.sign(TxPayload::GameMove { action: action.into() })
-	}
-
-	/// Should this client take the open seat? (Opening an invite link joins.)
-	pub fn wants_join(&self) -> bool {
-		self.loaded
-			&& !self.inflight
-			&& !self.join_sent
-			&& self.phase == GamePhase::Open
-			&& self.seat.is_none()
-	}
-
-	/// Did this device make the game's seed commitment, and is the reveal due?
-	pub fn wants_reveal(&self) -> bool {
-		self.loaded
-			&& !self.inflight
-			&& !self.reveal_sent
-			&& self.phase == GamePhase::Revealing
-			&& self.seat.is_some()
-			&& !self.seed_commit.is_empty()
-			&& self.account == identity::account_hex()
-			&& self.ledger.as_ref().is_some_and(|h| {
-				identity::deal_salt(&h.stream)
-					.is_some_and(|salt| seed_commitment(&h.stream, &salt) == self.seed_commit)
-			})
-	}
-
-	/// Signed `game.reveal` of this device's salt.
-	/// `game.resign` for leaving a started, unfinished game (starting a game
-	/// and not finishing it is a loss). `None` for spectators and games that
-	/// are not in play.
-	pub fn leave_tx(&self, game: &Game) -> Option<SignedTx> {
-		if self.seat.is_none() || self.phase != GamePhase::Playing || game.status().is_over() {
-			return None;
+	pub fn act(&mut self, action: Action) -> Result<bool, String> {
+		self.can_act(self.session.game().ok_or("Loading game")?)?;
+		if self.session.incoming() {
+			self.session.queue(action.into())?;
+			return Ok(false);
 		}
-		self.sign(TxPayload::GameResign)
-	}
-
-	pub fn reveal_tx(&self) -> Option<SignedTx> {
-		let salt = identity::deal_salt(&self.ledger.as_ref()?.stream)?;
-		self.sign(TxPayload::GameReveal { salt: hex::encode(salt) })
-	}
-
-	/// Should we poll for the other seat?
-	pub fn wants_poll(&self, game: &Game) -> bool {
-		if !self.loaded || self.inflight {
-			return false;
-		}
-		match self.phase {
-			GamePhase::Open | GamePhase::Revealing => self.seat.is_some(),
-			GamePhase::Playing => {
-				!game.status().is_over() && self.player() != Some(game.current_player())
+		let key = self.signer().ok_or("Account locked")?;
+		let job = self.live.play(&key, action.into())?;
+		stamp("prepared");
+		match sign::start(job) {
+			Ok(worker) => {
+				self.signing = Some(worker);
+				self.inflight = true;
+				Ok(true)
 			}
-			GamePhase::Finished | GamePhase::Cancelled => false,
-		}
-	}
-
-	/// Adopt an authoritative view. Returns the replayed game when the
-	/// position changed (new engine seq or first load with a position).
-	pub fn adopt(&mut self, view: &HostedGameView) -> Result<Option<Game>, String> {
-		if view.id != self.id {
-			return Err(format!("view is for game {}, not {}", view.id, self.id));
-		}
-		self.seat = view.seat_of_account(&self.account);
-		self.phase = view.phase;
-		self.seed_commit = view.seed_commit.clone();
-		self.labels = [0, 1].map(|i| {
-			view.seats[i]
-				.as_ref()
-				.map(|c| c.label.clone())
-				.unwrap_or_else(|| format!("P{}", i + 1))
-		});
-		self.ledger = Some(view.ledger.clone());
-		self.loaded = true;
-		let Some(g) = view.game.as_ref() else {
-			return Ok(None);
-		};
-		if self.game_seq == Some(g.seq) {
-			return Ok(None);
-		}
-		let game = g.replay()?;
-		self.game_seq = Some(g.seq);
-		Ok(Some(game))
-	}
-}
-
-/// Shareable link to a game: opening it joins the open seat or spectates.
-pub fn game_link(host: &HostConfig, id: &str) -> String {
-	host.share_url(&crate::route::Route::Game { id: id.to_string() })
-}
-
-/// Fresh random game id (24 lowercase hex).
-pub fn new_game_id() -> String {
-	use rand::RngCore;
-	let mut b = [0u8; 12];
-	rand::thread_rng().fill_bytes(&mut b);
-	hex::encode(b)
-}
-
-/// Result of one HTTP call, drained by the Bevy client each frame.
-#[derive(Clone, Debug)]
-pub enum RemoteEvent {
-	View { id: String, view: Box<HostedGameView> },
-	Created { view: Box<HostedGameView> },
-	TxAccepted { id: String, view: Box<HostedGameView> },
-	TxRejected { id: String, message: String },
-	Failed { id: String, message: String },
-}
-
-#[derive(serde::Deserialize)]
-struct TxResponseWire {
-	view: HostedGameView,
-}
-
-#[derive(serde::Deserialize)]
-struct LedgerInfoWire {
-	chain: String,
-}
-
-fn events() -> &'static Mutex<VecDeque<RemoteEvent>> {
-	static Q: Mutex<VecDeque<RemoteEvent>> = Mutex::new(VecDeque::new());
-	&Q
-}
-
-fn push(ev: RemoteEvent) {
-	if let Ok(mut q) = events().lock() {
-		q.push_back(ev);
-	}
-}
-
-pub fn drain_events() -> Vec<RemoteEvent> {
-	events().lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
-}
-
-/// Typed error body from the server, flattened to one line.
-fn error_message(status: u16, body: &str) -> String {
-	match serde_json::from_str::<apa_kan_tx::TxError>(body) {
-		Ok(e) => e.to_string(),
-		Err(_) => format!("HTTP {status}"),
-	}
-}
-
-/// Signed `game.create` taking seat 1 of a fresh game on `chain`, committing
-/// to this device's deal salt for the game.
-pub fn create_tx(chain: &str, id: &str) -> Option<SignedTx> {
-	let stream = game_stream(id);
-	let seed_commit = seed_commitment(&stream, &identity::deal_salt(&stream)?);
-	identity::signer()?
-		.sign(
-			chain,
-			&stream,
-			0,
-			GENESIS_PREV,
-			TxPayload::GameCreate {
-				seat: 1,
-				label: String::new(),
-				seed_commit,
-				preview_pk: identity::preview_pk(&stream),
-			},
-		)
-		.ok()
-}
-
-#[cfg(any(target_arch = "wasm32", not(any(target_os = "android", target_os = "ios"))))]
-mod http {
-	use super::*;
-
-	fn json_request(url: String, body: Option<Vec<u8>>) -> ehttp::Request {
-		match body {
-			Some(b) => {
-				let mut req = ehttp::Request::post(url, b);
-				req.headers = ehttp::Headers::new(&[
-					("Content-Type", "application/json"),
-					("Accept", "application/json"),
-				]);
-				req
-			}
-			None => {
-				let mut req = ehttp::Request::get(url);
-				req.headers = ehttp::Headers::new(&[("Accept", "application/json")]);
-				req
+			Err(e) => {
+				self.session.interrupt();
+				Err(e)
 			}
 		}
 	}
 
-	pub fn get_view(host: &HostConfig, id: &str) -> bool {
-		let Some(url) = host.api(&format!("/v1/games/{id}")) else {
+	fn setup_or_leave(&mut self, payload: TxPayload) -> bool {
+		let (Some(signer), Some(view)) = (self.signer(), self.session.view()) else { return false };
+		let h = &view.ledger;
+		let Ok(tx) = signer.sign(&h.chain, &h.stream, h.seq, &h.head, payload) else {
 			return false;
 		};
-		let id = id.to_string();
-		ehttp::fetch(json_request(url, None), move |res| match res {
-			Ok(r) if r.ok => match serde_json::from_slice::<HostedGameView>(&r.bytes) {
-				Ok(view) => push(RemoteEvent::View { id, view: Box::new(view) }),
-				Err(e) => push(RemoteEvent::Failed { id, message: format!("bad view: {e}") }),
-			},
-			Ok(r) => push(RemoteEvent::Failed {
-				id,
-				message: error_message(r.status, r.text().unwrap_or_default()),
-			}),
-			Err(e) => push(RemoteEvent::Failed { id, message: e }),
-		});
-		true
+		self.live.submit(tx)
 	}
 
-	/// `POST /v1/tx`. `created` reports success as [`RemoteEvent::Created`].
-	pub fn post_tx(host: &HostConfig, tx: &SignedTx, created: bool) -> bool {
-		let Some(url) = host.api("/v1/tx") else {
-			return false;
-		};
-		let Ok(body) = serde_json::to_vec(tx) else {
-			return false;
-		};
-		let id = apa_kan_tx::game_id_of(&tx.body.stream).unwrap_or_default().to_string();
-		ehttp::fetch(json_request(url, Some(body)), move |res| match res {
-			Ok(r) if r.ok => match serde_json::from_slice::<TxResponseWire>(&r.bytes) {
-				Ok(t) if created => push(RemoteEvent::Created { view: Box::new(t.view) }),
-				Ok(t) => push(RemoteEvent::TxAccepted { id, view: Box::new(t.view) }),
-				Err(e) => push(RemoteEvent::TxRejected { id, message: format!("bad reply: {e}") }),
-			},
-			Ok(r) => {
-				let message = error_message(r.status, r.text().unwrap_or_default());
-				if created {
-					push(RemoteEvent::Failed { id: String::new(), message });
-				} else {
-					push(RemoteEvent::TxRejected { id, message });
+	pub fn leave(&mut self) {
+		if self.seat.is_some() && self.phase == GamePhase::Playing {
+			self.setup_or_leave(TxPayload::GameResign);
+		}
+	}
+	pub fn resume(&mut self) {
+		self.signing = None;
+		self.reset_board |= self.live.network_changed().present;
+	}
+	fn setup(&mut self) {
+		let Some(view) = self.session.view() else { return };
+		let h = &view.ledger;
+		if self.setup_attempt.as_ref() == Some(&h.head)
+			|| !self.online
+			|| self.live.pending()
+			|| self.signer().is_none()
+		{
+			return;
+		}
+		let payload = match (view.phase, self.seat) {
+			(GamePhase::Open, None) => {
+				TxPayload::GameJoin { label: String::new(), preview_pk: self.live.preview_public() }
+			}
+			(GamePhase::Revealing, Some(_)) => {
+				let Some(salt) = identity::deal_salt(&h.stream) else { return };
+				if seed_commitment(&h.stream, &salt) != view.seed_commit {
+					return;
 				}
+				TxPayload::GameReveal { salt: hex::encode(salt) }
 			}
-			Err(e) => push(RemoteEvent::Failed {
-				id: if created { String::new() } else { id },
-				message: e,
-			}),
-		});
-		true
-	}
-
-	/// Read the chain id (`GET /v1/ledger`), then sign and post `game.create`.
-	pub fn create_game(host: &HostConfig) -> bool {
-		let Some(url) = host.api("/v1/ledger") else {
-			return false;
+			_ => return,
 		};
-		let host = host.clone();
-		let fail = |message: String| push(RemoteEvent::Failed { id: String::new(), message });
-		ehttp::fetch(json_request(url, None), move |res| match res {
-			Ok(r) if r.ok => match serde_json::from_slice::<LedgerInfoWire>(&r.bytes) {
-				Ok(info) => match create_tx(&info.chain, &new_game_id()) {
-					Some(tx) => {
-						if !post_tx(&host, &tx, true) {
-							fail("no API configured".into());
-						}
-					}
-					None => fail(
-						"could not sign: account locked (Settings → Unlock with passkey)".into(),
-					),
-				},
-				Err(e) => fail(format!("bad ledger info: {e}")),
-			},
-			Ok(r) => fail(error_message(r.status, r.text().unwrap_or_default())),
-			Err(e) => fail(e),
-		});
-		true
-	}
-}
-
-#[cfg(not(any(target_arch = "wasm32", not(any(target_os = "android", target_os = "ios")))))]
-mod http {
-	use super::*;
-
-	pub fn get_view(_host: &HostConfig, _id: &str) -> bool {
-		false
-	}
-
-	pub fn post_tx(_host: &HostConfig, _tx: &SignedTx, _created: bool) -> bool {
-		false
-	}
-
-	pub fn create_game(_host: &HostConfig) -> bool {
-		false
-	}
-}
-
-/// Start a `GET /v1/games/<id>`. `false` when no API is configured.
-pub fn request_view(host: &HostConfig, id: &str) -> bool {
-	http::get_view(host, id)
-}
-
-/// Start a `POST /v1/tx`. `false` when offline.
-pub fn submit(host: &HostConfig, tx: &SignedTx) -> bool {
-	http::post_tx(host, tx, false)
-}
-
-/// Create a hosted game (`GET /v1/ledger`, then a signed `game.create`).
-/// `false` when offline.
-pub fn request_create(host: &HostConfig) -> bool {
-	http::create_game(host)
-}
-
-#[cfg(test)]
-mod tests {
-	#![allow(clippy::unwrap_used)]
-
-	use super::*;
-	use crate::host::HostOverrides;
-	use apa_kan_account::Seed;
-	use apa_kan_tx::{admit, GameState, KeyStatus, TxSigner};
-
-	/// Drive the real state machine with this device's key plus an opponent.
-	fn hosted(moves: usize) -> (GameState, TxSigner) {
-		let other = TxSigner::from_seed(&Seed::from_bytes([77; 32]));
-		let tx = create_tx("c", "g13").unwrap();
-		let id = admit(&tx, "c", KeyStatus::UnknownAccount).unwrap();
-		let (mut s, _) = GameState::apply(None, &tx, &id).unwrap();
-		let join = other
-			.sign(
-				"c",
-				"game/g13",
-				s.next_seq,
-				&s.head,
-				TxPayload::GameJoin { label: "opp".into(), preview_pk: None },
-			)
-			.unwrap();
-		let id = admit(&join, "c", KeyStatus::UnknownAccount).unwrap();
-		s = GameState::apply(Some(&s), &join, &id).unwrap().0;
-		// This device made the commitment, so it reveals; the joiner doesn't.
-		let mut me = RemoteSession::new("g13", identity::account_hex());
-		me.adopt(&s.view()).unwrap();
-		assert_eq!(me.phase, GamePhase::Revealing);
-		assert!(me.wants_reveal());
-		let mut opp = RemoteSession::new("g13", other.account().to_hex());
-		opp.adopt(&s.view()).unwrap();
-		assert!(!opp.wants_reveal());
-		assert!(opp.wants_poll(&Game::new(Default::default(), 0)));
-		let reveal = me.reveal_tx().unwrap();
-		let id = admit(&reveal, "c", KeyStatus::UnknownAccount).unwrap();
-		s = GameState::apply(Some(&s), &reveal, &id).unwrap().0;
-		for _ in 0..moves {
-			let g = s.game.as_ref().unwrap();
-			let action = g.legal_actions()[0];
-			let me_to_move = s.view().seat_of_account(&identity::account_hex())
-				== Some(apa_kan_view::seat_of(g.current_player()));
-			let payload = TxPayload::GameMove { action: action.into() };
-			let tx = if me_to_move {
-				identity::signer().unwrap().sign("c", "game/g13", s.next_seq, &s.head, payload)
-			} else {
-				other.sign("c", "game/g13", s.next_seq, &s.head, payload)
-			}
-			.unwrap();
-			let id = admit(&tx, "c", KeyStatus::UnknownAccount).unwrap();
-			s = GameState::apply(Some(&s), &tx, &id).unwrap().0;
+		let head = h.head.clone();
+		if self.setup_or_leave(payload) {
+			self.setup_attempt = Some(head);
 		}
-		(s, other)
 	}
-
-	#[test]
-	fn adopt_derives_seat_and_gates_turns() {
-		let (state, _) = hosted(0);
-		let view = state.view();
-		let mut s = RemoteSession::new("g13", identity::account_hex());
-		let got = s.adopt(&view).unwrap().unwrap();
-		assert_eq!(s.seat, Some(1));
-		assert_eq!(s.phase, GamePhase::Playing);
-		assert_eq!(s.labels[1], "opp");
-		assert_eq!(s.can_act(&got), Ok(()));
-		assert!(!s.wants_poll(&got));
-		assert!(!s.wants_join());
-		// Same view again is a no-op.
-		assert!(s.adopt(&view).unwrap().is_none());
-		let tx = s.transaction(got.legal_actions()[0]).unwrap();
-		assert_eq!(tx.body.seq, view.ledger.seq);
-		assert_eq!(tx.body.prev, view.ledger.head);
-		assert!(admit(&tx, "c", KeyStatus::UnknownAccount).is_ok());
-		assert!(GameState::apply(Some(&state), &tx, &tx.id().unwrap()).is_ok());
-		// Leaving a started game resigns it, which the view records as a loss.
-		let leave = s.leave_tx(&got).unwrap();
-		let (after, _) = GameState::apply(Some(&state), &leave, &leave.id().unwrap()).unwrap();
-		let result = after.view().result.unwrap();
-		assert_eq!((result.loser, result.reason.as_str()), (Some(1), "resign"));
-		// The creator's preview key rides its create.
-		assert_eq!(
-			view.seats[0].as_ref().unwrap().preview_pk.as_deref(),
-			identity::preview_pk("game/g13").as_deref()
-		);
-
-		// Another account spectates.
-		let mut spec = RemoteSession::new("g13", "ff".repeat(32));
-		let got = spec.adopt(&view).unwrap().unwrap();
-		assert!(spec.can_act(&got).is_err());
-		assert!(spec.leave_tx(&got).is_none());
-		assert!(spec.transaction(Action::Pass).is_none());
-		let mut other = RemoteSession::new("zzz", "aa");
-		assert!(other.adopt(&view).is_err());
-	}
-
-	#[test]
-	fn open_game_invites_a_join_and_newer_views_replace_the_game() {
-		let tx = create_tx("c", "g13").unwrap();
-		let id = admit(&tx, "c", KeyStatus::UnknownAccount).unwrap();
-		let (open, _) = GameState::apply(None, &tx, &id).unwrap();
-		let mut guest = RemoteSession::new("g13", "ee".repeat(32));
-		assert!(guest.adopt(&open.view()).unwrap().is_none());
-		assert!(guest.wants_join());
-		let mut creator = RemoteSession::new("g13", identity::account_hex());
-		creator.adopt(&open.view()).unwrap();
-		assert!(!creator.wants_join());
-		assert!(creator.wants_poll(&Game::new(crate::game::RuleSet::default(), 1)));
-
-		let (s0, _) = hosted(0);
-		let (s2, _) = hosted(2);
-		let mut s = RemoteSession::new("g13", identity::account_hex());
-		s.adopt(&s0.view()).unwrap();
-		let next = s.adopt(&s2.view()).unwrap().unwrap();
-		assert_eq!(next.turn_count(), s2.game.as_ref().unwrap().turn_count());
-	}
-
-	#[test]
-	fn links() {
-		let host = HostConfig::from_overrides(HostOverrides {
-			public_url: Some("https://play.example".into()),
-			..Default::default()
-		});
-		let link = game_link(&host, "g1");
-		assert_eq!(link, "https://play.example/#/game/g1");
-		let parsed = crate::route::DeepLink::parse(&link);
-		assert_eq!(parsed.route, crate::route::Route::Game { id: "g1".into() });
-		let id = new_game_id();
-		assert_eq!(id.len(), 24);
-		assert!(apa_kan_tx::game_id_of(&game_stream(&id)).is_some());
-	}
-
-	#[test]
-	fn offline_host_sends_nothing() {
-		let host = HostConfig::default();
-		assert!(!request_view(&host, "g"));
-		assert!(!request_create(&host));
-		assert!(drain_events().is_empty());
-	}
-
-	#[test]
-	fn error_bodies_flatten() {
-		let body = serde_json::to_string(&apa_kan_tx::TxError::GameOver).unwrap();
-		assert_eq!(error_message(409, &body), "game is over");
-		assert_eq!(error_message(502, "<html>"), "HTTP 502");
+	pub fn tick(&mut self, now: u64) -> Update {
+		let key = self.signer();
+		let incoming = self.session.incoming();
+		let mut out = self.live.tick(now, key.as_deref());
+		if out.committed.is_some() {
+			stamp("confirmed");
+		}
+		if !incoming && self.session.incoming() {
+			stamp("preview");
+		}
+		if std::mem::take(&mut self.reset_board) {
+			out.present = true;
+			out.corrected = true;
+		}
+		if let Some(view) = self.session.view() {
+			self.loaded = true;
+			self.seat = self.session.seat();
+			self.phase = view.phase;
+			self.labels = [0, 1].map(|i| {
+				view.seats[i]
+					.as_ref()
+					.map_or_else(|| format!("P{}", i + 1), |s| s.label.clone())
+			});
+		}
+		if !self.session.pending() {
+			self.signing = None;
+		}
+		if let Some(result) = self.signing.as_mut().and_then(sign::Pending::poll) {
+			self.signing = None;
+			if let Err(e) = result.and_then(|tx| {
+				self.live.submit(tx).then_some(()).ok_or("Could not submit move.".to_owned())
+			}) {
+				self.session.interrupt();
+				out.present = true;
+				out.corrected = true;
+				out.warning = Some(e);
+			}
+		}
+		self.setup();
+		self.inflight = self.session.pending() || self.live.pending();
+		if let Some(action) = out.reply.take() {
+			if self.act(action.into()).is_ok() {
+				out.present = true;
+			} else {
+				out.warning = Some("Queued reply cancelled.".into());
+			}
+		}
+		out
 	}
 }
