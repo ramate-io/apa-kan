@@ -21,15 +21,17 @@ fn event(tx: SignedTx) -> CommittedTx {
 	CommittedTx { seq: tx.body.seq, hash: tx.id_hex().unwrap(), committed_at_unix: 1234, tx }
 }
 
+#[derive(Clone)]
 struct Match {
-	players: [TxSigner; 2],
+	players: [std::sync::Arc<TxSigner>; 2],
 	log: Vec<SignedTx>,
 	state: GameState,
 }
 
 impl Match {
 	fn new() -> Self {
-		let players = [1, 2].map(|i| TxSigner::from_seed(&Seed::from_bytes([i; 32])));
+		let players =
+			[1, 2].map(|i| std::sync::Arc::new(TxSigner::from_seed(&Seed::from_bytes([i; 32]))));
 		let mut log = vec![];
 		let mut head = GENESIS_PREV.to_owned();
 		for (actor, payload) in [
@@ -143,7 +145,7 @@ fn complete_match_loss_duplicates_server_first_and_lost_receipts() {
 		}
 		let p = Preview { generation: GENERATION + u64::from(seq >= 13), ..p };
 		let commit = m.append(tx);
-		let first = seq % 3 == 0 || m.state.phase == GamePhase::Finished;
+		let first = seq.is_multiple_of(3) || m.state.phase == GamePhase::Finished;
 		let ready = !(8..13).contains(&seq);
 		if first {
 			assert_eq!(clients[j].preview(&p, seq * 100 + 1), ready);
@@ -154,7 +156,7 @@ fn complete_match_loss_duplicates_server_first_and_lost_receipts() {
 			assert!(client.view().unwrap().result.is_none());
 		}
 		// Alternate HTTP first vs push first. The HTTP response is lost on odd moves.
-		if seq % 2 == 0 {
+		if seq.is_multiple_of(2) {
 			let change = clients[i].snapshot(&m.state.view()).unwrap();
 			assert!(change.changed && !change.present);
 		}
@@ -221,11 +223,13 @@ fn edited_reply_is_released_once_only_for_exact_commit() {
 
 #[test]
 fn conflict_expiry_resign_or_connection_loss_cancels_reply() {
+	let setup = before_handoff();
+	let proposed = setup.proposed(setup.action(0));
 	for case in 0..7 {
-		let mut m = before_handoff();
+		let mut m = setup.clone();
 		let mut clients = [m.client(0), m.client(1)];
 		let j = 1 - m.actor();
-		let tx = m.proposed(m.action(0));
+		let tx = proposed.clone();
 		let mut p = preview(&tx);
 		match case {
 			0 => p.id[0] ^= 1,           // Same move and sequence, wrong ID.

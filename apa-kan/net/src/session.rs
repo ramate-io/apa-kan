@@ -2,7 +2,7 @@
 //! to expire before processing each batch of callbacks. Only trusted host events
 //! may enter commit or snapshot. Only decrypted opponent moves may enter preview.
 
-use apa_kan_core::Game;
+use apa_kan_core::{ActionOutcome, Game};
 use apa_kan_tx::{
 	game_stream, live::CommittedTx, preview::Preview, GameState, PreparedTx, TxPayload, TxSigner,
 	TX_DOMAIN,
@@ -22,7 +22,7 @@ pub struct Change {
 
 struct Tentative {
 	game: Game,
-	action: ActionWire,
+	outcome: ActionOutcome,
 	id: String,
 	incoming: bool,
 	expires: u64,
@@ -81,6 +81,12 @@ impl Session {
 		self.view()?.seat_of_account(&self.account)
 	}
 
+	/// Reversible animation data for this position. A matching commit never
+	/// issues it again.
+	pub fn provisional(&self) -> Option<&ActionOutcome> {
+		self.tentative.as_ref().map(|t| &t.outcome)
+	}
+
 	pub fn incoming(&self) -> bool {
 		self.tentative.as_ref().is_some_and(|t| t.incoming)
 	}
@@ -134,7 +140,11 @@ impl Session {
 		}
 	}
 
-	fn candidate(&self, action: ActionWire, incoming: bool) -> Result<Game, String> {
+	fn candidate(
+		&self,
+		action: ActionWire,
+		incoming: bool,
+	) -> Result<(Game, ActionOutcome), String> {
 		let v = self.view().ok_or("Loading game")?;
 		let g = v.game.as_ref().ok_or("No game")?;
 		let seat = self.seat().ok_or("Spectating")?;
@@ -145,8 +155,8 @@ impl Session {
 			return Err("Illegal move".into());
 		}
 		let mut game = self.confirmed.clone().ok_or("No position")?;
-		game.apply(action.into())?;
-		Ok(game)
+		let outcome = game.apply(action.into())?;
+		Ok((game, outcome))
 	}
 
 	pub fn play(
@@ -158,14 +168,14 @@ impl Session {
 		if self.tentative.is_some() || self.account != signer.account().to_hex() {
 			return Err("Pending move or changed identity".into());
 		}
-		let game = self.candidate(action, false)?;
+		let (game, outcome) = self.candidate(action, false)?;
 		let h = &self.view().ok_or("Loading game")?.ledger;
 		let tx = signer
 			.prepare(&h.chain, &h.stream, h.seq, &h.head, TxPayload::GameMove { action })
 			.map_err(|e| e.to_string())?;
 		self.tentative = Some(Tentative {
 			game,
-			action,
+			outcome,
 			id: hex::encode(tx.id()),
 			incoming: false,
 			expires: now_ms.saturating_add(15_000),
@@ -185,9 +195,9 @@ impl Session {
 		{
 			return false;
 		}
-		let Ok(game) = self.candidate(p.action, true) else { return false };
+		let Ok((game, outcome)) = self.candidate(p.action, true) else { return false };
 		if let Some(t) = &self.tentative {
-			if t.incoming && (t.action != p.action || t.id != hex::encode(p.id)) {
+			if t.incoming && (t.outcome.action != p.action.into() || t.id != hex::encode(p.id)) {
 				self.conflicts += 1;
 				return self.interrupt().present;
 			}
@@ -195,7 +205,7 @@ impl Session {
 		}
 		self.tentative = Some(Tentative {
 			game,
-			action: p.action,
+			outcome,
 			id: hex::encode(p.id),
 			incoming: true,
 			expires: now_ms.saturating_add(3_000),
@@ -315,7 +325,8 @@ impl Session {
 				== self.view().and_then(|v| v.ledger.seq.checked_add(1))
 				&& next.ledger.head == t.id
 				&& new_seq == old_seq.and_then(|n| n.checked_add(1))
-				&& next.game.as_ref().and_then(|g| g.record.actions.last()) == Some(&t.action);
+				&& next.game.as_ref().and_then(|g| g.record.actions.last())
+					== Some(&t.outcome.action.into());
 			change.present = !matched;
 			change.corrected = !matched;
 			if !matched && t.incoming {
