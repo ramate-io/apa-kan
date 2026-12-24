@@ -1,0 +1,30 @@
+{
+  "project": "ododo-production-970923",
+  "environment": "production",
+  "admin_account": "6798797872eb7a411b25117605f151649dd1e0ff2c59d5ffbcf3d62a10ebfb56",
+  "sha": "7f3ff2df42b51e262e48dc3f46f5b2a8e8781296",
+  "build": "92cd48fd-cfea-4436-879e-b3822cecc538",
+  "images": {
+    "web": "sha256:4c0edc9e13b9dcc63d594fcce1c48baa85571dfd7c2e75f1c0b37e114a80fe99",
+    "server": "sha256:ccda798e0ce88cb700a5bce7779f19c4ca8832124e122635c5ffa37bf9e871ee",
+    "admin": "sha256:361d1251b7a359e35da8cb4044c0e53c8005c19f0f87394749f12789425e37b7"
+  },
+  "sources": {
+    "web": {
+      "sha": "7de3b6c6cd7088a0364506811a4a9247773fff01",
+      "build": "b0254f7b-dde8-4ff5-becd-76df374688e0"
+    },
+    "server": {
+      "sha": "7f3ff2df42b51e262e48dc3f46f5b2a8e8781296",
+      "build": "92cd48fd-cfea-4436-879e-b3822cecc538"
+    },
+    "admin": {
+      "sha": "776f3ee5a045915cdc1afeb64cd724167306fe74",
+      "build": "494ae274-ea6e-43ef-a8ff-6cc066e8e371"
+    }
+  },
+  "restart": {
+    "server": "1",
+    "admin": "1"
+  }
+}
