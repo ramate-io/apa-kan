@@ -1,0 +1,9 @@
+nproc=4
+H2H_JOBS=4
+H2H_GAMES=75
+H2H_SEED=300
+start_utc=2026-12-24T16:58:48Z
+end_utc=2026-12-24T17:29:23Z
+wall_seconds=1835
+games_jsonl_gz_bytes=537938
+games_jsonl_gz_sha256=3121a05e2acd3c19b953af9960c1a1cd418ad55d689f5db9aad7fae5d7cdb260

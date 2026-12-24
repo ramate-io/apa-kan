@@ -1,0 +1,25 @@
+# cell clean-capture_single_perm
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 79-1-70
+# ends objective=89 lockout=60 elimination=0 repetition=0 limit=1  (denom: games)
+# end_reasons {"clean_capture": 89, "locked_out": 60, "turn_limit": 1}
+# turns median=42.0 p90=87.0 mean=49.91  (denom: games; completed player turns)
+# actions_per_turn mean=1.017  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=2 ended_by_turn20=13  (denom: games)
+# removals enemy/g=3.39 self/g=4.35 mutual_trades=348  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=89 mutual_actions=348  (denom: actions with a capture)
+# repeated_SWAP_pairs=108  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=29.90 quiet_turns=7139 total_turns=7487  (quiet = completed player turn with 0 enemy removals)
+# recover/g=3.11  (denom: games)
+# occupancy center_end=0.307 diamond_end=0.476  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=905 ring_cap_skips=0 type_cap_skips=221  (denom: games; from SetupLog.draft)
+# cap_saturation=297 color_tight=297 ring_tight=213  (denom: benches=300)
+# bench_shares singles=6.61 doubles=3.23 triples=1.15 colors=4.59  (denom: benches)
+# ties=1  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=20472 (tie_freq) neutral_edges=20584 dropped_support=852  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=246294601 truncated=7411 fallback=0 mm_depth_mean=5.73  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=true actions=89 trades=0 claim_wins=2 winning={"ADD": 14, "CLAIM": 2, "MOVE": 30, "SWAP": 43} empty_diamond=0 empty_turns=0 redeploy=0 survive_opp=0 spatial_fail=0 attacker_fail=0 kind_fail=0 refuse_deploy=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0 actions_per_turn=1.017
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
