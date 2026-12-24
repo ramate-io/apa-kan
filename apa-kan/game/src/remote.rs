@@ -18,7 +18,6 @@ use std::sync::{
 	Mutex, OnceLock,
 };
 
-pub const HTTP_AVAILABLE: bool = true;
 const PREF: &str = "apakan.direct.v1";
 fn preference() -> &'static AtomicBool {
 	static ON: OnceLock<AtomicBool> = OnceLock::new();
@@ -323,7 +322,9 @@ impl RemoteSession {
 	}
 
 	pub fn choose_bench(&mut self, indices: Vec<u8>) -> Result<(), String> {
-		let (_, round, _) = self.bench_prompt().ok_or("No selection due")?;
+		let (seed, round, _) = self.bench_prompt().ok_or("No selection due")?;
+		let seat = self.seat.ok_or("No seat")?;
+		let chain = &self.session.view().ok_or("No game")?.ledger.chain;
 		self.signer().ok_or("Unlock your playing account in Settings.")?;
 		// Separate namespaces from game/<id> and from each other. After a
 		// restart the original device can re-enter the same ordered choices.
@@ -331,8 +332,9 @@ impl RemoteSession {
 			DraftRound::Opening => "opening",
 			DraftRound::Extend => "extend",
 		};
-		let salt = identity::deal_salt(&format!("bench/v1/{stage}/{}", self.id))
-			.ok_or("Account locked")?;
+		let salt =
+			identity::deal_salt(&format!("bench/v1/{chain}/{}/{seed}/{seat}/{stage}", self.id))
+				.ok_or("Account locked")?;
 		self.session.choose_bench(indices, salt)
 	}
 

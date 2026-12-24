@@ -1816,10 +1816,7 @@ fn handle_game_deep_link(
 	if play.remote.as_ref().is_some_and(|r| r.id == id) {
 		return;
 	}
-	if host.0.api_url.is_none()
-		|| !remote::HTTP_AVAILABLE
-		|| apa_kan_tx::game_id_of(&apa_kan_tx::game_stream(&id)).is_none()
-	{
+	if host.0.api_url.is_none() || apa_kan_tx::game_id_of(&apa_kan_tx::game_stream(&id)).is_none() {
 		lobby.set_notice("Cannot open this invitation. Check the game link and server settings.");
 		return;
 	}

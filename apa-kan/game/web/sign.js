@@ -4,7 +4,7 @@ let worker;
 
 export function signMove(secret, body, id) {
 	return new Promise((resolve, reject) => {
-		const current = worker ??= new Worker(new URL("./sign-worker.js", location.href), {
+		const current = worker ??= new Worker(new URL("./sign-worker.js", document.baseURI), {
 			type: "module",
 		});
 		const {port1, port2} = new MessageChannel();

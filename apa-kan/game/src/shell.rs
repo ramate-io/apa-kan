@@ -489,7 +489,7 @@ const OFFLINE_NOTICE: &str =
 	"Online invitations need a connected server. Choose Local or Bot to play offline.";
 
 fn online_available(host: &HostConfig) -> bool {
-	host.api_url.is_some() && crate::remote::HTTP_AVAILABLE
+	host.api_url.is_some()
 }
 
 impl ShellState {

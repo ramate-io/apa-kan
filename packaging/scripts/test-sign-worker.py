@@ -45,6 +45,13 @@ async (wrongKey) => {
 def check(browser, url):
     page = browser.new_page()
     page.goto(url)
+    # A game link can have a path as well as a hash. Assets still live at root.
+    page.evaluate("""() => {
+        const base = document.createElement("base");
+        base.href = "/";
+        document.head.append(base);
+        history.replaceState(null, "", "/game/example");
+    }""")
     samples = [page.evaluate(RUN, False) for _ in range(21)]
     assert "does not match" in page.evaluate(RUN, True)
     page.close()

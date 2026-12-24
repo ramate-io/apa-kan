@@ -239,7 +239,7 @@ impl HostTransport for HttpWebSocketHost {
 				}
 				HostEvent::Accepted(ref reply) => self.completed(&reply.receipt.tx_id),
 				HostEvent::Rejected { ref id, .. } | HostEvent::Unknown { ref id } => {
-					self.completed(id)
+					self.completed(id);
 				}
 				_ => {}
 			}
