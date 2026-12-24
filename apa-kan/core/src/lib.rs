@@ -7,7 +7,7 @@
 //! # What this crate owns
 //!
 //! - Board geometry, tiles, `RuleSet`, `Action`, `Game::legal_actions` / `apply`
-//! - Live locked defaults (ratchet reward, 2-2-1-1 opening, additive braid-only-exact)
+//! - Developed Pattern Maker, one-reply Hold and symmetric Reduced Extremum
 //! - Deck / bench / reserves, beads, emblems, capture marks, JSONL replay
 //! - Bots (`ai`) for M0 — a later `apa-kan-ai` split can `git mv` this module
 //! - Optional Fischer clocks ([`TimeControl::FiveMin`] 5+0, [`TimeControl::TwoPlusOne`] 2+1)
@@ -29,10 +29,13 @@ pub mod canonical;
 pub mod character_pass;
 pub mod characters;
 pub mod clock;
+pub mod contact;
 pub mod core_pass;
 pub mod deck;
 pub mod game;
 pub mod grove_tree;
+pub mod pattern;
+pub mod pattern_catalog;
 pub mod puzzle;
 pub mod scenario;
 pub mod vocabulary;
@@ -40,5 +43,14 @@ pub mod vocabulary;
 pub use board::{Board, NodeId};
 pub use camera::{CameraConfig, CameraEase, CameraView};
 pub use clock::{Clock, ClockTick, TimeControl};
-pub use game::{Action, ActionOutcome, EndReason, Game, GameStatus, Player, RuleSet};
+pub use game::{
+	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
+	RuleSet,
+};
+pub use pattern::{
+	bits_to_nodes, nodes_to_bits, occupancy_bits, occupancy_from_board, Bits, Family,
+	PatternGeometryError, PatternHit, PatternHoldState, PatternMask, PatternReport, PatternSet,
+	PatternThreat, HOME_BOT, HOME_TOP,
+};
+pub use pattern_catalog::{PatternBook, CATALOG_VERSION, RING_I, RING_O, RING_S};
 pub use puzzle::PuzzleSpec;

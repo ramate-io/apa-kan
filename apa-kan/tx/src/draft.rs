@@ -1,6 +1,6 @@
 //! Signed 7+4 bench selection. Picks stay local until both commitments for
 //! their round are durable. The order of each player's picks is significant.
-use apa_kan_core::deck::{self, SetupConfig, SetupRecord, BENCH_EXTEND, BENCH_OPENING};
+use apa_kan_core::deck::{self, SetupRecord, BENCH_EXTEND, BENCH_OPENING};
 use apa_kan_core::game::Tile;
 use apa_kan_core::{Game, RuleSet};
 use apa_kan_view::{BenchDraft, DraftRound, Seat};
@@ -37,14 +37,9 @@ pub fn bench_commitment(
 }
 
 /// Core's unfiltered collections in absolute index order.
-pub fn bench_decks(seed: u64) -> [Vec<Tile>; 2] {
+pub fn bench_decks(rules: &RuleSet, seed: u64) -> [Vec<Tile>; 2] {
 	let mut next_id = 1;
-	deck::generate_both_collections(
-		&RuleSet::default(),
-		&SetupConfig::for_seed(seed),
-		seed,
-		&mut next_id,
-	)
+	deck::generate_both_collections(rules, seed, &mut next_id)
 }
 
 fn invalid(reason: &str) -> TxError {
@@ -53,6 +48,7 @@ fn invalid(reason: &str) -> TxError {
 
 /// Both the UI before sealing and the fold after opening use this check.
 pub fn validate_bench_pick(
+	rules: &RuleSet,
 	deck: &[Tile],
 	opening: &[u8],
 	round: DraftRound,
@@ -75,35 +71,16 @@ pub fn validate_bench_pick(
 		}
 		chosen.push(*tile);
 	}
-	if !deck::respects_type_cap(&chosen) {
-		return Err(invalid("bench exceeds ring type cap"));
-	}
-	if round == DraftRound::Opening {
-		let reserves: Vec<_> = deck.iter().filter(|t| !chosen.contains(t)).copied().collect();
-		if !can_complete(&mut chosen, &reserves) {
-			return Err(invalid("opening leaves no legal extension"));
-		}
-	}
-	Ok(())
-}
-
-// At most C(20,4) extensions, normally done on the first legal four.
-fn can_complete(chosen: &mut Vec<Tile>, rest: &[Tile]) -> bool {
-	if chosen.len() == deck::BENCH_SIZE {
-		return true;
-	}
-	for (i, tile) in rest.iter().enumerate() {
-		chosen.push(*tile);
-		let ok = deck::respects_type_cap(chosen) && can_complete(chosen, &rest[i + 1..]);
-		chosen.pop();
-		if ok {
-			return true;
-		}
-	}
-	false
+	let reserves = if round == DraftRound::Opening {
+		deck.iter().filter(|t| !chosen.contains(t)).copied().collect::<Vec<_>>()
+	} else {
+		Vec::new()
+	};
+	deck::validate_draft(rules, &chosen, &reserves).map_err(|reason| TxError::Illegal { reason })
 }
 
 pub(crate) fn apply(
+	rules: &RuleSet,
 	draft: &mut BenchDraft,
 	stream: &str,
 	seat: Seat,
@@ -130,8 +107,8 @@ pub(crate) fn apply(
 	if draft.commitments[i].as_ref() != Some(&commitment) {
 		return Err(invalid("bench commitment mismatch"));
 	}
-	let decks = bench_decks(seed);
-	validate_bench_pick(&decks[i], &draft.opening[i], draft.round, indices)?;
+	let decks = bench_decks(rules, seed);
+	validate_bench_pick(rules, &decks[i], &draft.opening[i], draft.round, indices)?;
 	draft.picks[i] = Some(indices.clone());
 	let [Some(a), Some(b)] = &draft.picks else { return Ok(None) };
 	if draft.round == DraftRound::Opening {
@@ -145,20 +122,23 @@ pub(crate) fn apply(
 	// Also validate the opposite pick when reconstructing from a snapshot.
 	let picks = [a, b];
 	let other = 1 - i;
-	validate_bench_pick(&decks[other], &draft.opening[other], DraftRound::Extend, picks[other])?;
+	validate_bench_pick(
+		rules,
+		&decks[other],
+		&draft.opening[other],
+		DraftRound::Extend,
+		picks[other],
+	)?;
 	let tiles = |i: usize, ids: &[u8]| ids.iter().map(|&j| decks[i][usize::from(j)]).collect();
-	let setup = SetupConfig::for_seed(seed);
 	let record = SetupRecord {
 		pick7: [0, 1].map(|i| tiles(i, &draft.opening[i])),
 		extend: [0, 1].map(|i| tiles(i, picks[i])),
 		decks,
-		strategy: setup.pick,
+		strategy: Default::default(),
 		deck_seed: seed,
-		deck_noise: setup.deck_noise,
-		p1_deck: setup.p1_deck,
-		p2_deck: setup.p2_deck,
+		diagnostics: Default::default(),
 	};
-	Ok(Some(Game::from_setup_record(RuleSet::default(), seed, record)))
+	Ok(Some(Game::from_setup_record(*rules, seed, record)))
 }
 
 #[cfg(test)]
@@ -185,11 +165,44 @@ mod tests {
 	}
 
 	#[test]
+	fn signed_pick_validation_counts_cost_and_preserves_v1_limits() {
+		use apa_kan_core::game::Emblem;
+		let rules = RuleSet::default();
+		let tiles = |i: usize, n: u8| {
+			let parts = vec![(TileColor::ALL[i % 6], RingType::Normal); n as usize];
+			Tile::with_typed_rings(i as u32 + 1, Player::One, &parts, n, 1)
+		};
+		let opening = [0, 1, 2, 3, 4, 5, 6];
+		let extension = [7, 8, 9, 10];
+		let mut deck: Vec<_> = (0..11).map(|i| tiles(i, if i < 7 { 2 } else { 1 })).collect();
+		let validate = |r: &RuleSet, d: &[Tile]| {
+			validate_bench_pick(r, d, &opening, DraftRound::Extend, &extension)
+		};
+		// Seven doubles can only complete with the zero-cost Rosette.
+		assert!(validate_bench_pick(&rules, &deck, &[], DraftRound::Opening, &opening).is_err());
+		deck[10].emblem = Emblem::Rosette;
+		assert_eq!((deck::ring_sum(&deck), deck::bench_cost(&deck)), (18, 17));
+		assert!(validate_bench_pick(&rules, &deck, &[], DraftRound::Opening, &opening).is_ok());
+		assert!(validate(&rules, &deck).is_ok());
+		deck[6] = tiles(6, 1);
+		deck[10].emblem = Emblem::Blocker;
+		assert_eq!((deck::ring_sum(&deck), deck::bench_cost(&deck)), (17, 18));
+		assert_eq!(validate(&rules, &deck), Err(invalid("cost 18/17")));
+		assert!(validate(&RuleSet::legacy_control(), &deck).is_ok());
+	}
+
+	#[test]
 	fn validates_sizes_distinct_indices_and_combined_ring_cap() {
 		let mut deck: Vec<_> = (0..12)
 			.map(|i| {
 				let kind = if i < 6 || i == 11 { RingType::Zag } else { RingType::Normal };
-				Tile::with_typed_rings(i + 1, Player::One, &[(TileColor::ALL[0], kind)], 1, 1)
+				Tile::with_typed_rings(
+					i + 1,
+					Player::One,
+					&[(TileColor::ALL[i as usize % TileColor::ALL.len()], kind)],
+					1,
+					1,
+				)
 			})
 			.collect();
 		let opening = [0, 1, 2, 3, 4, 5, 6];
@@ -199,14 +212,43 @@ mod tests {
 			&[0, 1, 2, 3, 4, 5, 12],
 			&[0, 1, 2, 3, 4, 5, 11],
 		] {
-			assert!(validate_bench_pick(&deck, &[], DraftRound::Opening, bad).is_err());
+			assert!(validate_bench_pick(&RuleSet::default(), &deck, &[], DraftRound::Opening, bad)
+				.is_err());
 		}
-		assert!(validate_bench_pick(&deck, &[], DraftRound::Opening, &opening).is_ok());
-		assert!(validate_bench_pick(&deck, &opening, DraftRound::Extend, &[7, 8, 9, 10]).is_ok());
+		assert!(validate_bench_pick(
+			&RuleSet::default(),
+			&deck,
+			&[],
+			DraftRound::Opening,
+			&opening
+		)
+		.is_ok());
+		assert!(validate_bench_pick(
+			&RuleSet::default(),
+			&deck,
+			&opening,
+			DraftRound::Extend,
+			&[7, 8, 9, 10]
+		)
+		.is_ok());
 		for bad in [&[7, 8, 9][..], &[7, 8, 9, 11], &[6, 7, 8, 9], &[7, 8, 9, 9], &[7, 8, 9, 255]] {
-			assert!(validate_bench_pick(&deck, &opening, DraftRound::Extend, bad).is_err());
+			assert!(validate_bench_pick(
+				&RuleSet::default(),
+				&deck,
+				&opening,
+				DraftRound::Extend,
+				bad
+			)
+			.is_err());
 		}
 		deck.remove(10);
-		assert!(validate_bench_pick(&deck, &[], DraftRound::Opening, &opening).is_err());
+		assert!(validate_bench_pick(
+			&RuleSet::default(),
+			&deck,
+			&[],
+			DraftRound::Opening,
+			&opening
+		)
+		.is_err());
 	}
 }

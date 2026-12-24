@@ -111,9 +111,12 @@ impl Machine for GameMachine {
 		state: Option<&GameState>,
 		tx: &SignedTx,
 		id: &[u8; 32],
-		_now: Option<i64>,
+		now: Option<i64>,
 	) -> Result<(GameState, TxReceipt), TxError> {
-		GameState::apply(state, tx, id)
+		match now {
+			Some(_) => GameState::apply(state, tx, id),
+			None => GameState::apply_committed(state, tx, id),
+		}
 	}
 }
 
@@ -261,7 +264,8 @@ mod tests {
 				&game_stream(id),
 				0,
 				GENESIS_PREV,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: "ana".into(),
 					seed_commit: commit(id),
@@ -327,6 +331,71 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn only_durable_legacy_games_can_resume() {
+		let host =
+			GameHost::new(Arc::new(MemoryLedger::default()), Arc::new(GenesisOnly), "test", 10);
+		let log: Vec<SignedTx> =
+			serde_json::from_str(include_str!("../tests/fixtures/game-v1.json")).unwrap();
+		// The historical signature still verifies. It cannot open a new stream.
+		assert!(matches!(host.submit(log[0].clone()).await, Err(TxError::Rejected { .. })));
+		let draft = signer(1)
+			.sign(
+				"test",
+				"game/t1",
+				0,
+				GENESIS_PREV,
+				TxPayload::GameCreateDraft {
+					seat: 1,
+					label: String::new(),
+					seed_commit: commit("t1"),
+					preview_pk: None,
+				},
+			)
+			.unwrap();
+		assert!(matches!(host.submit(draft).await, Err(TxError::Rejected { .. })));
+		assert_eq!(host.ledger().count_streams("game/").await.unwrap(), 0);
+
+		// Restore the original entries up to the last move. Then submit the
+		// original signed reply live against the reconstructed v1 game.
+		let (reply, history) = log.split_last().unwrap();
+		for tx in history {
+			host.ledger()
+				.append(&apa_kan_ledger::LedgerEntry {
+					stream: tx.body.stream.clone(),
+					seq: tx.body.seq,
+					hash: tx.id_hex().unwrap(),
+					prev: tx.body.prev.clone(),
+					signer: tx.body.signer.to_hex(),
+					kind: tx.body.payload.kind().into(),
+					tx_json: serde_json::to_string(tx).unwrap(),
+					committed_at_unix: 1,
+				})
+				.await
+				.unwrap();
+		}
+		let before = host.view("t1").await.unwrap();
+		assert_eq!(before.v, apa_kan_view::LEGACY_GAME_SCHEMA);
+		assert!(!before.rule_set().unwrap().is_pattern());
+		let resumed = host.submit(reply.clone()).await.unwrap().view;
+		assert_eq!(resumed, apa_kan_tx::game::replay("test", &log).unwrap().unwrap().view());
+		let game = resumed.game.as_ref().unwrap();
+		assert_eq!(game.replay().unwrap().turn_count(), 8);
+		// GameView produced by 329b205 for this fixture, including the
+		// original ordered picks, physical IDs, board and legal actions.
+		use sha3::{Digest, Sha3_256};
+		let json = apa_kan_account::canonical::to_canonical_json(game).unwrap();
+		assert_eq!(
+			hex::encode(Sha3_256::digest(json.as_bytes())),
+			"c7f3dbc799ffc92a9de2ac8c07e671f055c243c1ade627b30255ad48dff4f0e4"
+		);
+		host.clear_cache().await;
+		assert_eq!(host.view("t1").await.unwrap(), resumed);
+		let persisted: Vec<_> =
+			host.log("t1", 0).await.unwrap().into_iter().map(|e| e.tx).collect();
+		assert_eq!(persisted, log);
+	}
+
+	#[tokio::test]
 	async fn wrong_chain_bad_sig_and_foreign_account_are_refused() {
 		let host = GameHost::default();
 		let (a, b) = (signer(1), signer(2));
@@ -366,7 +435,8 @@ mod tests {
 				"game/r",
 				0,
 				GENESIS_PREV,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: "a".into(),
 					seed_commit: commit("r"),
@@ -442,7 +512,8 @@ mod tests {
 				&game_stream(id),
 				0,
 				GENESIS_PREV,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: "a".into(),
 					seed_commit: commit(id),

@@ -4,7 +4,7 @@
 use apa_kan_account::Seed;
 use apa_kan_net::{Client, HttpWebSocketHost, NoPeer, Session};
 use apa_kan_tx::{TxPayload, TxSigner};
-use apa_kan_view::{ActionWire, GamePhase};
+use apa_kan_view::GamePhase;
 use serde_json::json;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -89,8 +89,20 @@ impl Probe {
 			} else if phase == GamePhase::Playing {
 				let game = c.session.view().unwrap().game.as_ref().unwrap();
 				if game.to_move == self.seat {
-					let action = if game.seq >= 12 && game.legal.contains(&ActionWire::Pass) {
-						ActionWire::Pass
+					// One greedy native seat and a first-legal browser opponent.
+					// This exercises real formations without a timing budget.
+					let action = if self.seat == 1 {
+						let position = c.session.game().unwrap();
+						let player = position.current_player();
+						*game
+							.legal
+							.iter()
+							.max_by_key(|&&action| {
+								let mut next = position.clone();
+								next.apply(action.into()).unwrap();
+								apa_kan_core::ai::evaluate(&next, player, 0)
+							})
+							.unwrap()
 					} else {
 						game.legal[0]
 					};
@@ -112,20 +124,12 @@ fn main() {
 	let id = args.next().unwrap();
 	let mut probe = Probe::new(&base, &id, 1);
 	let stream = game_stream(&id);
-	let create = if args.next().as_deref() == Some("--draft") {
-		TxPayload::GameCreateDraft {
-			seat: 1,
-			label: String::new(),
-			seed_commit: seed_commitment(&stream, &SALT),
-			preview_pk: None,
-		}
-	} else {
-		TxPayload::GameCreate {
-			seat: 1,
-			label: String::new(),
-			seed_commit: seed_commitment(&stream, &SALT),
-			preview_pk: None,
-		}
+	let create = TxPayload::GameCreateV3 {
+		manual_bench: args.next().as_deref() == Some("--draft"),
+		seat: 1,
+		label: String::new(),
+		seed_commit: seed_commitment(&stream, &SALT),
+		preview_pk: None,
 	};
 	let tx = probe.key.sign("apa-kan-local", &stream, 0, GENESIS_PREV, create).unwrap();
 	let mut req = ehttp::Request::post(format!("{base}/v1/tx"), serde_json::to_vec(&tx).unwrap());
@@ -134,7 +138,11 @@ fn main() {
 	println!("created");
 	let start = std::time::Instant::now();
 	for command in std::io::stdin().lines().map_while(Result::ok) {
-		if command == "verify" {
+		if command == "view" {
+			println!("{}", probe.view());
+			continue;
+		}
+		if command == "verify" || command == "audit" {
 			let log = ehttp::fetch_blocking(&ehttp::Request::get(format!(
 				"{base}/v1/games/{id}/txs?from=0"
 			)))
@@ -145,7 +153,10 @@ fn main() {
 			let state = apa_kan_tx::game::replay("apa-kan-local", &txs).unwrap().unwrap();
 			assert_eq!(Some(&state.view()), probe.client.session.view());
 			println!("{}", probe.view());
-			break;
+			if command == "verify" {
+				break;
+			}
+			continue;
 		}
 		println!("{}", probe.step(start.elapsed().as_millis() as u32, command == "play"));
 	}

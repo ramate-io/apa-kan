@@ -24,12 +24,23 @@
 //! have yet.
 
 use apa_kan_core::bench_log::{RulesLog, SetupLog};
-use apa_kan_core::game::{Action, BudgetToken, EndReason, GameStatus, Player};
+use apa_kan_core::game::{Action, EndReason, GameStatus, Player};
 use apa_kan_core::{Game, NodeId, RuleSet};
 use serde::{Deserialize, Serialize};
 
-/// Wire schema version for [`GameRecord`] and [`GameView`].
+/// Accounts and role views keep their own v1 contract.
 pub const VIEW_SCHEMA: u32 = 1;
+/// Hosted schemas are pinned by the signed create, including before reveal.
+pub const LEGACY_GAME_SCHEMA: u32 = 1;
+pub const GAME_SCHEMA: u32 = 3;
+
+pub fn hosted_rules(version: u32) -> Result<RuleSet, String> {
+	match version {
+		LEGACY_GAME_SCHEMA => Ok(RuleSet::legacy_control()),
+		GAME_SCHEMA => Ok(RuleSet::pattern_maker()),
+		_ => Err(format!("unsupported hosted game version {version}")),
+	}
+}
 
 /// Seat number on the wire: 1 = P1 (light, moves first), 2 = P2.
 pub type Seat = u8;
@@ -128,9 +139,17 @@ impl GameRecord {
 		if game.turn_count() != 0 {
 			return Err("GameRecord::begin needs an opening position".into());
 		}
-		let setup = SetupLog::from_game(game).ok_or("game has no setup record")?;
+		let v = if game.rules().is_pattern() { GAME_SCHEMA } else { LEGACY_GAME_SCHEMA };
+		if game.rules() != &hosted_rules(v)? {
+			return Err("unsupported hosted rules".into());
+		}
+		let mut setup = SetupLog::from_game(game).ok_or("game has no setup record")?;
+		if v == LEGACY_GAME_SCHEMA {
+			// Preserve the v1 snapshot prefix across an upgrade during play.
+			setup.draft = None;
+		}
 		Ok(Self {
-			v: VIEW_SCHEMA,
+			v,
 			id: id.into(),
 			seed: game.seed(),
 			rules: RulesLog::from_rules(*game.rules()),
@@ -147,19 +166,26 @@ impl GameRecord {
 	}
 
 	pub fn rule_set(&self) -> Result<RuleSet, String> {
-		self.rules.to_rules()
+		let rules = hosted_rules(self.v)?;
+		if self.rules.to_rules()? != rules {
+			return Err(format!("rules do not match hosted game version {}", self.v));
+		}
+		Ok(rules)
 	}
 
 	/// The opening position, before any action.
 	pub fn opening(&self) -> Result<Game, String> {
-		if self.v != VIEW_SCHEMA {
-			return Err(format!("unsupported record schema v={}", self.v));
-		}
 		let rules = self.rule_set()?;
-		let mut game = Game::from_setup_record(rules, self.seed, self.setup.to_record()?);
-		game.set_budget_tokens(Player::One, vec![BudgetToken::Blank; self.p1_tokens]);
-		game.set_budget_tokens(Player::Two, vec![BudgetToken::Blank; self.p2_tokens]);
-		game.set_current(Player::One);
+		if self.setup.deck_seed != self.seed {
+			return Err("hosted deal and record seeds differ".into());
+		}
+		let setup = self.setup.to_validated_record(&rules)?;
+		let game = Game::from_setup_record(rules, self.seed, setup);
+		if game.budget_token_count(Player::One) != self.p1_tokens
+			|| game.budget_token_count(Player::Two) != self.p2_tokens
+		{
+			return Err("invalid opening token counts".into());
+		}
 		Ok(game)
 	}
 
@@ -184,7 +210,7 @@ pub struct SeatView {
 	pub seat: Seat,
 	pub label: String,
 	pub bench: usize,
-	/// Usable ADD permission: min(spawn tokens, remaining deck).
+	/// Usable ADD count. Only v1 limits it by spawn tokens.
 	pub budget: usize,
 	pub board_tiles: usize,
 }
@@ -226,6 +252,22 @@ pub struct PieceView {
 	pub kind: String,
 }
 
+/// All exact patterns that can win on the next reply, in canonical site order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldView {
+	pub claimant: Seat,
+	pub masks: Vec<Vec<NodeId>>,
+}
+
+impl HoldView {
+	pub fn from_game(game: &Game) -> Option<Self> {
+		game.pattern_hold().map(|hold| Self {
+			claimant: seat_of(hold.player),
+			masks: hold.masks.iter().map(|mask| mask.nodes()).collect(),
+		})
+	}
+}
+
 /// Snapshot of a hosted game.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameView {
@@ -237,6 +279,9 @@ pub struct GameView {
 	pub turn: u32,
 	pub seats: [SeatView; 2],
 	pub board: Vec<PieceView>,
+	/// The side to move must break every listed pattern in its reply.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hold: Option<HoldView>,
 	/// Legal actions for the side to move (empty once the game is over).
 	pub legal: Vec<ActionWire>,
 	pub record: GameRecord,
@@ -259,8 +304,9 @@ impl GameView {
 			game.legal_actions().into_iter().map(ActionWire::from).collect()
 		};
 		Self {
-			v: VIEW_SCHEMA,
+			v: record.v,
 			id: record.id.clone(),
+			hold: HoldView::from_game(game),
 			seq: record.seq(),
 			status,
 			to_move: seat_of(game.current_player()),
@@ -280,9 +326,37 @@ impl GameView {
 		}
 	}
 
+	/// Project a hosted position on both the server and reconnecting client.
+	/// Resignation ends the stream without adding an engine action.
+	pub fn hosted(
+		record: &GameRecord,
+		game: &Game,
+		seats: &[Option<SeatClaim>; 2],
+		resigned: Option<Player>,
+	) -> Self {
+		let labels = [
+			seats[0].as_ref().map_or("P1", |s| s.label.as_str()),
+			seats[1].as_ref().map_or("P2", |s| s.label.as_str()),
+		];
+		let mut view = Self::new(record, game, labels);
+		if let Some(loser) = resigned {
+			view.status =
+				StatusView::Won { winner: seat_of(loser.other()), reason: "Resign".into() };
+			view.legal.clear();
+		}
+		view
+	}
+
 	/// Replay the embedded record. Clients use this to get a playable `Game`.
 	pub fn replay(&self) -> Result<Game, String> {
-		self.record.replay()
+		if self.v != self.record.v {
+			return Err("view and record versions disagree".into());
+		}
+		let game = self.record.replay()?;
+		if self.hold != HoldView::from_game(&game) {
+			return Err("pending Hold differs from replay".into());
+		}
+		Ok(game)
 	}
 }
 
@@ -323,6 +397,26 @@ pub struct GameResultView {
 	/// `board` (engine win), `draw`, `resign` (includes leaving a started
 	/// game), or `no_reveal_forfeit` (the creator never revealed).
 	pub reason: String,
+}
+
+impl GameResultView {
+	pub fn decided(winner: Player, reason: &str) -> Self {
+		Self {
+			winner: Some(seat_of(winner)),
+			loser: Some(seat_of(winner.other())),
+			reason: reason.into(),
+		}
+	}
+
+	pub fn from_position(game: &Game, resigned: Option<Player>) -> Option<Self> {
+		match game.status() {
+			GameStatus::Won { winner, .. } => Some(Self::decided(winner, "board")),
+			GameStatus::Draw { .. } => {
+				Some(Self { winner: None, loser: None, reason: "draw".into() })
+			}
+			GameStatus::InProgress => resigned.map(|loser| Self::decided(loser.other(), "resign")),
+		}
+	}
 }
 
 /// Each round seals both choices before either seat can open its pick.
@@ -376,7 +470,7 @@ pub struct HostedGameView {
 	/// Why the game was cancelled, if it was.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cancel_reason: Option<String>,
-	/// Present from game.create_draft until the bench is finalized.
+	/// Present from manual creation until the bench is finalized.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub draft: Option<BenchDraft>,
 	/// Position after setup is complete.
@@ -387,6 +481,17 @@ pub struct HostedGameView {
 }
 
 impl HostedGameView {
+	/// Resolve the signed game version even while the deal is still sealed.
+	pub fn rule_set(&self) -> Result<RuleSet, String> {
+		let rules = hosted_rules(self.v)?;
+		if let Some(g) = &self.game {
+			if g.v != self.v || g.record.v != self.v || g.record.rule_set()? != rules {
+				return Err("inconsistent hosted game version".into());
+			}
+		}
+		Ok(rules)
+	}
+
 	/// Seat held by `account` (hex), if any.
 	pub fn seat_of_account(&self, account: &str) -> Option<Seat> {
 		self.seats.iter().flatten().find(|c| c.account == account).map(|c| c.seat)
@@ -524,6 +629,7 @@ mod tests {
 			Action::Swap { from: 3, to: 5 },
 			Action::Convert { node: 0 },
 			Action::Pass,
+			Action::Recover,
 		];
 		for a in all {
 			let w = ActionWire::from(a);
@@ -589,6 +695,35 @@ mod tests {
 		let mut rec = GameRecord::begin("y", &opening(3)).unwrap();
 		rec.v = 99;
 		assert!(rec.replay().is_err());
+	}
+
+	#[test]
+	fn replay_binds_the_record_version_and_rejects_tampered_deals() {
+		let legacy = GameRecord::begin("old", &Game::new(RuleSet::legacy_control(), 13)).unwrap();
+		assert_eq!(legacy.v, LEGACY_GAME_SCHEMA);
+		assert!(legacy.setup.draft.is_none());
+		assert_eq!(legacy.opening().unwrap().rules(), &RuleSet::legacy_control());
+		let rec = GameRecord::begin("new", &opening(13)).unwrap();
+		assert_eq!(rec.v, GAME_SCHEMA);
+		assert!(rec.setup.draft.is_some());
+		let mut bad = rec.clone();
+		bad.v = LEGACY_GAME_SCHEMA;
+		assert!(bad.opening().is_err());
+		bad.v = GAME_SCHEMA;
+		bad.rules = legacy.rules;
+		assert!(bad.opening().is_err());
+		let mut bad = rec.clone();
+		bad.seed += 1;
+		assert!(bad.opening().is_err());
+		let mut bad = rec.clone();
+		bad.setup.p1_extend[0] = bad.setup.p1_pick7[0].clone();
+		assert!(bad.opening().is_err());
+		let mut bad = rec.clone();
+		bad.setup.p1_extend[0] = bad.setup.p2_extend[0].clone();
+		assert!(bad.opening().is_err());
+		let mut bad = rec;
+		bad.actions.push(ActionWire::Claim { node: 0 });
+		assert!(bad.replay().is_err());
 	}
 
 	#[test]

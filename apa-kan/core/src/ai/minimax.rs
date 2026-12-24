@@ -7,10 +7,9 @@ use rand::Rng;
 
 use crate::game::{Action, Game, Player};
 
-use super::eval::{evaluate_legacy, evaluate_with, terminal_score, WIN};
-use super::search_move::{apply_move, cheap_order, is_tactical, legal_search_moves, SearchMove};
-use super::zobrist;
-use super::{count_repeats, HistoryTable, SearchConfig, SearchLimit, SearchStats, SearchTrace};
+use super::eval::{evaluate_with, terminal_score, WIN};
+use super::search_move::{apply_move, legal_search_moves, PatternOrder, SearchMove};
+use super::{count_repeats, search_hash, HistoryTable, SearchConfig, SearchLimit, SearchStats};
 
 enum Stop {
 	Time(Instant),
@@ -37,7 +36,7 @@ struct TTEntry {
 	b: u8,
 }
 
-pub struct TranspositionTable {
+struct TranspositionTable {
 	entries: Vec<TTEntry>,
 	mask: usize,
 }
@@ -47,10 +46,6 @@ impl TranspositionTable {
 		let bits = bits.clamp(12, 22);
 		let n = 1usize << bits;
 		Self { entries: vec![TTEntry::default(); n], mask: n - 1 }
-	}
-
-	pub fn new() -> Self {
-		Self::with_bits(18)
 	}
 
 	fn probe(&self, hash: u64) -> Option<&TTEntry> {
@@ -73,21 +68,12 @@ impl TranspositionTable {
 	}
 }
 
-impl Default for TranspositionTable {
-	fn default() -> Self {
-		Self::new()
-	}
-}
-
 pub struct MinimaxState {
-	pub tt: TranspositionTable,
-	pub killers: [[Option<SearchMove>; 2]; MAX_PLY],
-	pub history: HistoryTable,
-	pub last_move: Option<SearchMove>,
-	pub legacy: bool,
-	pub config: SearchConfig,
-	pub max_id_depth: u8,
-	/// Occupancy hash of an in-progress ID search so a later slice can resume.
+	tt: TranspositionTable,
+	killers: [[Option<SearchMove>; 2]; MAX_PLY],
+	history: HistoryTable,
+	config: SearchConfig,
+	/// Position key of an in-progress ID search so a later slice can resume.
 	ponder_hash: u64,
 	ponder_depth: u8,
 	ponder_best: Option<SearchMove>,
@@ -100,10 +86,7 @@ impl MinimaxState {
 			tt: TranspositionTable::with_bits(config.tt_bits),
 			killers: [[None; 2]; MAX_PLY],
 			history: HistoryTable::new(),
-			last_move: None,
-			legacy: false,
 			config,
-			max_id_depth: 16,
 			ponder_hash: 0,
 			ponder_depth: 0,
 			ponder_best: None,
@@ -129,13 +112,7 @@ struct Ctx<'a> {
 	tt: &'a mut TranspositionTable,
 	killers: &'a mut [[Option<SearchMove>; 2]; MAX_PLY],
 	history: &'a mut HistoryTable,
-	played: &'a [u64],
-	path: Vec<u64>,
-	path_occ: Vec<u64>,
-	last_move: Option<SearchMove>,
-	legacy: bool,
 	config: SearchConfig,
-	trace: SearchTrace,
 }
 
 impl Ctx<'_> {
@@ -176,21 +153,10 @@ impl Ctx<'_> {
 pub fn search(
 	state: &mut MinimaxState,
 	game: &Game,
-	played: &[u64],
-	rng: &mut impl Rng,
-	limit: SearchLimit,
-) -> (Action, SearchStats, SearchTrace, Vec<Action>) {
-	search_with_yield(state, game, played, rng, limit, None)
-}
-
-pub fn search_with_yield(
-	state: &mut MinimaxState,
-	game: &Game,
-	played: &[u64],
 	rng: &mut impl Rng,
 	limit: SearchLimit,
 	yield_at: Option<Instant>,
-) -> (Action, SearchStats, SearchTrace, Vec<Action>) {
+) -> (Action, SearchStats) {
 	let legal = legal_search_moves(game);
 	let fallback = legal
 		.first()
@@ -198,14 +164,14 @@ pub fn search_with_yield(
 		.or_else(|| game.legal_actions().into_iter().next())
 		.unwrap_or(Action::Pass);
 	if legal.is_empty() {
-		return (Action::Pass, SearchStats::default(), SearchTrace::default(), Vec::new());
+		return (Action::Pass, SearchStats::default());
 	}
 
 	let stop = match limit {
 		SearchLimit::Time(d) => Stop::Time(Instant::now() + d),
 		SearchLimit::Work { nodes, .. } => Stop::Nodes(nodes),
 	};
-	let hash = zobrist::occupancy_hash(game);
+	let hash = search_hash(game);
 	let resume = state.ponder_hash == hash && state.ponder_best.is_some();
 	let mut ctx = Ctx {
 		stop,
@@ -215,13 +181,7 @@ pub fn search_with_yield(
 		tt: &mut state.tt,
 		killers: &mut state.killers,
 		history: &mut state.history,
-		played,
-		path: Vec::with_capacity(16),
-		path_occ: Vec::with_capacity(16),
-		last_move: state.last_move,
-		legacy: state.legacy,
 		config: state.config,
-		trace: SearchTrace::default(),
 	};
 
 	let me = game.current_player();
@@ -232,9 +192,8 @@ pub fn search_with_yield(
 	let mut completed_depth = if resume { state.ponder_depth } else { 0u8 };
 	let mut completed_score = 0i32;
 	let start_depth = completed_depth.saturating_add(1).max(1);
-	let max_depth = state.max_id_depth.clamp(1, 16);
 
-	for depth in start_depth..=max_depth {
+	for depth in start_depth..=16 {
 		if ctx.over_budget() {
 			break;
 		}
@@ -260,9 +219,7 @@ pub fn search_with_yield(
 			let Some((mut child, capture)) = child_pos(game, mv) else {
 				continue;
 			};
-			ctx.path.push(zobrist::hash(&child));
-			ctx.path_occ.push(zobrist::occupancy_hash(&child));
-			let mut score = search_child(
+			let score = search_child(
 				&mut child,
 				me,
 				depth.saturating_sub(1),
@@ -273,11 +230,6 @@ pub fn search_with_yield(
 				capture,
 				&mut ctx,
 			);
-			ctx.path.pop();
-			ctx.path_occ.pop();
-			if is_reverse(mv, ctx.last_move) && !center_relevant(game, mv) {
-				score -= 6_000;
-			}
 			if ctx.abort {
 				completed = false;
 				break;
@@ -305,151 +257,31 @@ pub fn search_with_yield(
 	state.ponder_nodes = ctx.nodes;
 
 	let action = best_move.to_action(game).unwrap_or(fallback);
-	let pv = extract_pv(game, best_move, ctx.tt, 16);
 	let stats = SearchStats {
 		depth: completed_depth,
 		nodes: ctx.nodes,
 		score: completed_score,
 		..SearchStats::default()
 	};
-	(action, stats, ctx.trace, pv)
-}
-
-/// Fixed-depth root value from the side to move. No iterative deepening,
-/// reverse-move penalty, or node abort (the budget is effectively infinite).
-/// Used to check that TT / ordering / PVS / LMR match plain alpha-beta.
-#[cfg(test)]
-fn value_at_depth(game: &Game, depth: u8, played: &[u64], config: SearchConfig) -> Option<i32> {
-	let legal = legal_search_moves(game);
-	if legal.is_empty() {
-		return terminal_score(game, game.current_player()).or(Some(0));
-	}
-	let mut state = MinimaxState::with_config(config);
-	let mut ctx = Ctx {
-		stop: Stop::Nodes(u64::MAX / 4),
-		yield_at: None,
-		abort: false,
-		nodes: 0,
-		tt: &mut state.tt,
-		killers: &mut state.killers,
-		history: &mut state.history,
-		played,
-		path: Vec::with_capacity(16),
-		path_occ: Vec::with_capacity(16),
-		last_move: None,
-		legacy: false,
-		config,
-		trace: SearchTrace::default(),
-	};
-	let me = game.current_player();
-	let mut ordered = legal;
-	order_root(&mut ctx, game, &mut ordered, None);
-	let mut alpha = -WIN;
-	let beta = WIN;
-	let mut best = -WIN - 1;
-	for (i, &mv) in ordered.iter().enumerate() {
-		let Some((mut child, capture)) = child_pos(game, mv) else {
-			continue;
-		};
-		ctx.path.push(zobrist::hash(&child));
-		ctx.path_occ.push(zobrist::occupancy_hash(&child));
-		let score = search_child(
-			&mut child,
-			me,
-			depth.saturating_sub(1),
-			alpha,
-			beta,
-			1,
-			i,
-			capture,
-			&mut ctx,
-		);
-		ctx.path.pop();
-		ctx.path_occ.pop();
-		if ctx.abort {
-			return None;
-		}
-		if score > best {
-			best = score;
-		}
-		if best > alpha {
-			alpha = best;
-		}
-	}
-	if best < -WIN {
-		None
-	} else {
-		Some(best)
-	}
-}
-
-fn note_terminal(trace: &mut SearchTrace, term: i32, ply: usize) {
-	trace.terminals += 1;
-	let ply_u8 = ply.min(255) as u8;
-	if term > WIN / 2 {
-		trace.terminal_wins += 1;
-		if trace.first_win_ply == 0 {
-			trace.first_win_ply = ply_u8.max(1);
-		}
-	} else if term < -WIN / 2 {
-		trace.terminal_losses += 1;
-		if trace.first_loss_ply == 0 {
-			trace.first_loss_ply = ply_u8.max(1);
-		}
-	} else {
-		trace.terminal_draws += 1;
-	}
-}
-
-fn extract_pv(game: &Game, root: SearchMove, tt: &TranspositionTable, max: usize) -> Vec<Action> {
-	let mut out = Vec::new();
-	let Some(action) = root.to_action(game) else {
-		return out;
-	};
-	out.push(action);
-	let mut child = game.clone();
-	if apply_move(&mut child, root).is_err() {
-		return out;
-	}
-	let mut seen = std::collections::HashSet::new();
-	seen.insert(zobrist::hash(game));
-	for _ in 1..max {
-		let h = zobrist::hash(&child);
-		if !seen.insert(h) {
-			break;
-		}
-		if child.status().is_over() {
-			break;
-		}
-		let Some(e) = tt.probe(h) else {
-			break;
-		};
-		let Some(mv) = SearchMove::unpack(e.kind, e.a, e.b) else {
-			break;
-		};
-		let Some(action) = mv.to_action(&child) else {
-			break;
-		};
-		if apply_move(&mut child, mv).is_err() {
-			break;
-		}
-		out.push(action);
-	}
-	out
+	(action, stats)
 }
 
 fn child_pos(game: &Game, mv: SearchMove) -> Option<(Game, bool)> {
 	let mut child = game.clone();
 	let out = apply_move(&mut child, mv).ok()?;
-	let cap = is_tactical(game, mv, &out);
-	Some((child, cap))
+	let tactical = game.pattern_hold().is_some()
+		|| child.pattern_hold().is_some()
+		|| !out.removals.is_empty()
+		|| !out.flips.is_empty()
+		|| out.draws > 0;
+	Some((child, tactical))
 }
 
 fn order_root(ctx: &mut Ctx<'_>, game: &Game, moves: &mut [SearchMove], pv: Option<SearchMove>) {
 	if !ctx.config.move_ordering {
 		return;
 	}
-	order_moves(game, moves, pv, 0, ctx.killers, ctx.history, ctx.last_move, ctx.config);
+	order_moves(game, moves, pv, 0, ctx.killers, ctx.history, ctx.config);
 }
 
 fn negamax(
@@ -465,25 +297,11 @@ fn negamax(
 	}
 	let me = game.current_player();
 	if let Some(term) = terminal_score(game, me) {
-		note_terminal(&mut ctx.trace, term, ply);
 		return term;
 	}
 	if ply >= MAX_PLY - 1 {
 		return eval_now(game, ctx);
 	}
-	if ply as u8 > ctx.trace.max_ply {
-		ctx.trace.max_ply = ply as u8;
-	}
-
-	let vis = *ctx.path.last().unwrap_or(&zobrist::hash(game));
-	let occ = *ctx.path_occ.last().unwrap_or(&zobrist::occupancy_hash(game));
-	let repeats = count_repeats(ctx.played, &ctx.path_occ, occ);
-	let hash = vis ^ u64::from(repeats).wrapping_mul(0xD1B5_4A32_D192_ED03);
-
-	if repeats >= 3 && ply > 0 {
-		return eval_now(game, ctx);
-	}
-
 	if depth == 0 {
 		if ctx.config.quiescence {
 			return quiesce(game, alpha, beta, 0, ply, ctx);
@@ -491,24 +309,20 @@ fn negamax(
 		return eval_now(game, ctx);
 	}
 
+	let hash = search_hash(game);
 	let mut tt_move = None;
 	if ctx.config.transposition {
-		ctx.trace.tt_probes += 1;
 		if let Some(e) = ctx.tt.probe(hash) {
-			ctx.trace.tt_hits += 1;
 			if e.depth >= depth {
 				let sc = e.score;
 				match e.flag {
 					x if x == Bound::Exact as u8 => {
-						ctx.trace.tt_cuts += 1;
 						return sc;
 					}
 					x if x == Bound::Lower as u8 && sc >= beta => {
-						ctx.trace.tt_cuts += 1;
 						return sc;
 					}
 					x if x == Bound::Upper as u8 && sc <= alpha => {
-						ctx.trace.tt_cuts += 1;
 						return sc;
 					}
 					_ => {}
@@ -523,16 +337,7 @@ fn negamax(
 		return eval_now(game, ctx);
 	}
 	if ctx.config.move_ordering || tt_move.is_some() {
-		order_moves(
-			game,
-			&mut moves,
-			tt_move,
-			ply,
-			ctx.killers,
-			ctx.history,
-			ctx.last_move,
-			ctx.config,
-		);
+		order_moves(game, &mut moves, tt_move, ply, ctx.killers, ctx.history, ctx.config);
 	}
 
 	let mut best = -WIN;
@@ -545,8 +350,6 @@ fn negamax(
 		let Some((mut child, capture)) = child_pos(game, mv) else {
 			continue;
 		};
-		ctx.path.push(zobrist::hash(&child));
-		ctx.path_occ.push(zobrist::occupancy_hash(&child));
 		let score = search_child(
 			&mut child,
 			me,
@@ -558,8 +361,6 @@ fn negamax(
 			capture,
 			ctx,
 		);
-		ctx.path.pop();
-		ctx.path_occ.pop();
 		if ctx.abort {
 			break;
 		}
@@ -571,10 +372,6 @@ fn negamax(
 			alpha = best;
 		}
 		if alpha >= beta {
-			ctx.trace.beta_cuts += 1;
-			if i == 0 {
-				ctx.trace.first_move_cuts += 1;
-			}
 			if ctx.config.move_ordering {
 				store_killer(ctx.killers, ply, mv);
 				ctx.history.bump(mv, depth);
@@ -610,7 +407,6 @@ fn search_child(
 	ctx: &mut Ctx<'_>,
 ) -> i32 {
 	if let Some(term) = terminal_score(child, mover) {
-		note_terminal(&mut ctx.trace, term, ply);
 		return term;
 	}
 
@@ -626,7 +422,6 @@ fn search_child(
 		&& child_depth >= ctx.config.lmr_min_depth
 		&& move_index >= usize::from(ctx.config.lmr_move_skip);
 	if reduce {
-		ctx.trace.lmr_reductions += 1;
 		depth = child_depth.saturating_sub(ctx.config.lmr_reduce.max(1));
 		if move_index >= usize::from(ctx.config.lmr_late_move)
 			&& child_depth >= ctx.config.lmr_late_depth
@@ -635,66 +430,16 @@ fn search_child(
 		}
 	}
 
-	// Extra turns keep `child.current_player() == mover`. Negamax scores
-	// are from the side to move, so those children must keep the parent's
-	// window instead of `(-beta, -alpha)`.
-	let same_side = child.current_player() == mover;
-	if same_side {
-		ctx.trace.same_side_children += 1;
-		if child.last_played_as_opening() {
-			ctx.trace.opening_children += 1;
-		}
-		if child.last_played_as_ratchet_reward() {
-			ctx.trace.ratchet_children += 1;
-		}
-	}
-	let pvs_null = ctx.config.pvs && !in_pv;
-	if pvs_null {
-		ctx.trace.pvs_nulls += 1;
-	}
-	let (search_alpha, search_beta) = child_window(same_side, alpha, beta, pvs_null);
-	let mut score =
-		child_score(same_side, negamax(child, depth, search_alpha, search_beta, ply, ctx));
-	if ctx.abort {
-		return score;
-	}
-
+	// Game::apply handles terminal replies above. Every other Developed
+	// action passes play to the opponent, including opening ADDs and RECOVER.
+	let null_window = ctx.config.pvs && !in_pv;
+	let search_alpha = if null_window { -alpha - 1 } else { -beta };
+	let mut score = -negamax(child, depth, search_alpha, -alpha, ply, ctx);
 	let reduced = depth < child_depth;
-	let needs_full =
-		(reduced && score > alpha) || (ctx.config.pvs && !in_pv && score > alpha && score < beta);
-	let full_a = if same_side { alpha } else { -beta };
-	let full_b = if same_side { beta } else { -alpha };
-	if needs_full && (reduced || search_alpha != full_a || search_beta != full_b) {
-		if reduced {
-			ctx.trace.lmr_researches += 1;
-		} else {
-			ctx.trace.pvs_researches += 1;
-		}
-		score = child_score(same_side, negamax(child, child_depth, full_a, full_b, ply, ctx));
+	if !ctx.abort && score > alpha && (reduced || (null_window && score < beta)) {
+		score = -negamax(child, child_depth, -beta, -alpha, ply, ctx);
 	}
 	score
-}
-
-fn child_window(same_side: bool, alpha: i32, beta: i32, pvs_null: bool) -> (i32, i32) {
-	if same_side {
-		if pvs_null {
-			(alpha, alpha.saturating_add(1))
-		} else {
-			(alpha, beta)
-		}
-	} else if pvs_null {
-		(-alpha - 1, -alpha)
-	} else {
-		(-beta, -alpha)
-	}
-}
-
-fn child_score(same_side: bool, child: i32) -> i32 {
-	if same_side {
-		child
-	} else {
-		-child
-	}
 }
 
 fn quiesce(
@@ -708,66 +453,45 @@ fn quiesce(
 	if ctx.exhausted() || ply >= MAX_PLY - 1 {
 		return eval_now(game, ctx);
 	}
-	ctx.trace.q_nodes += 1;
 	let me = game.current_player();
 	if let Some(term) = terminal_score(game, me) {
-		note_terminal(&mut ctx.trace, term, ply);
 		return term;
 	}
-	let stand = eval_now(game, ctx);
-	if qply >= ctx.config.q_depth {
-		return stand;
+	// A pending Hold forces one complete reply. No stand-pat cutoff,
+	// capture cap, or target-square filter is valid for the defender.
+	// Extend once at the horizon so the last searched claim gets a reply.
+	let pending = game.pattern_hold().is_some();
+	if qply > ctx.config.q_depth {
+		return eval_now(game, ctx);
 	}
-	if stand >= beta {
-		return stand;
-	}
-	if stand > alpha {
-		alpha = stand;
+	if !pending {
+		let stand = eval_now(game, ctx);
+		if qply == ctx.config.q_depth || stand >= beta {
+			return stand;
+		}
+		alpha = alpha.max(stand);
 	}
 
-	let moves = legal_search_moves(game);
-	let mut captures: Vec<(i32, SearchMove, Game)> = Vec::new();
-	for mv in moves {
-		let mut child = game.clone();
-		let Ok(out) = apply_move(&mut child, mv) else {
-			continue;
-		};
-		if !is_tactical(game, mv, &out) {
-			continue;
-		}
-		let mut gain = out.removals.iter().filter(|r| r.tile.owner != me).count() as i32;
-		if matches!(mv, SearchMove::Swap { from, to } if from == game.board().center() || to == game.board().center())
-		{
-			gain = gain.saturating_add(2);
-		}
-		if matches!(mv, SearchMove::Convert { node } if node == game.board().center()) {
-			gain = gain.saturating_add(4);
-		} else if matches!(mv, SearchMove::Convert { .. }) {
-			gain = gain.saturating_add(3);
-		}
-		captures.push((gain, mv, child));
-	}
-	captures.sort_by(|a, b| b.0.cmp(&a.0));
-	let cap = usize::from(ctx.config.q_capture_cap).max(1);
-	if captures.len() > cap {
-		captures.truncate(cap);
-	}
-	for (_, _, mut child) in captures {
+	let cap = if pending { usize::MAX } else { usize::from(ctx.config.q_capture_cap).max(1) };
+	// Resolve lazily so cutoffs stop speculative applications. Only
+	// accepted tactical children count against the work budget.
+	let hints = PatternOrder::new(game);
+	let mut moves = legal_search_moves(game);
+	moves.retain(|&mv| hints.may_be_tactical(game, mv));
+	moves.sort_by_cached_key(|&mv| -hints.score(game, mv));
+	let children = moves.into_iter().filter_map(|mv| {
+		let (child, tactical) = child_pos(game, mv)?;
+		(tactical || child.status().is_over()).then_some(child)
+	});
+	for mut child in children.take(cap) {
 		if ctx.exhausted() {
 			break;
 		}
-		ctx.path.push(zobrist::hash(&child));
-		ctx.path_occ.push(zobrist::occupancy_hash(&child));
 		let score = if let Some(term) = terminal_score(&child, me) {
-			note_terminal(&mut ctx.trace, term, ply + 1);
 			term
-		} else if child.current_player() == me {
-			quiesce(&mut child, alpha, beta, qply + 1, ply + 1, ctx)
 		} else {
 			-quiesce(&mut child, -beta, -alpha, qply + 1, ply + 1, ctx)
 		};
-		ctx.path.pop();
-		ctx.path_occ.pop();
 		if ctx.abort {
 			break;
 		}
@@ -782,29 +506,9 @@ fn quiesce(
 }
 
 fn eval_now(game: &Game, ctx: &Ctx<'_>) -> i32 {
-	let h = zobrist::occupancy_hash(game);
-	let repeats = count_repeats(ctx.played, &ctx.path_occ, h);
-	let me = game.current_player();
-	if ctx.legacy {
-		evaluate_legacy(game, me, repeats)
-	} else {
-		evaluate_with(game, me, repeats, ctx.config)
-	}
-}
-
-fn center_relevant(game: &Game, mv: SearchMove) -> bool {
-	let center = game.board().center();
-	let inner = game.board().inner_ring();
-	match mv {
-		SearchMove::Move { to, .. } => to == center || inner.contains(&to),
-		SearchMove::Swap { from, to } => {
-			from == center || to == center || inner.contains(&from) || inner.contains(&to)
-		}
-		SearchMove::Add { node, .. }
-		| SearchMove::Claim { node }
-		| SearchMove::Convert { node } => node == center || inner.contains(&node),
-		SearchMove::Recover | SearchMove::Pass => false,
-	}
+	let history = game.position_history();
+	let repeats = history.last().map_or(0, |&key| count_repeats(history, &[], key));
+	evaluate_with(game, game.current_player(), repeats, ctx.config)
 }
 
 fn store_killer(killers: &mut [[Option<SearchMove>; 2]; MAX_PLY], ply: usize, mv: SearchMove) {
@@ -820,100 +524,6 @@ fn store_killer(killers: &mut [[Option<SearchMove>; 2]; MAX_PLY], ply: usize, mv
 	}
 }
 
-fn is_reverse(mv: SearchMove, last: Option<SearchMove>) -> bool {
-	match (mv, last) {
-		(
-			SearchMove::Move { from, to },
-			Some(SearchMove::Move { from: prev_from, to: prev_to }),
-		) => from == prev_to && to == prev_from,
-		(
-			SearchMove::Swap { from, to },
-			Some(SearchMove::Swap { from: prev_from, to: prev_to }),
-		) => (from == prev_from && to == prev_to) || (from == prev_to && to == prev_from),
-		_ => false,
-	}
-}
-
-/// Cheap capture-first hint: adjacent enemy with a mismatch lead.
-fn capture_hint(game: &Game, mv: SearchMove) -> i32 {
-	match mv {
-		SearchMove::Move { from, to } => {
-			let Some(tile) = game.tile_at(from) else {
-				return 0;
-			};
-			let mut adj = false;
-			for nb in game.board().incident_others(to) {
-				let Some(other) = game.tile_at(nb) else {
-					continue;
-				};
-				if other.owner == tile.owner {
-					continue;
-				}
-				adj = true;
-				let (matched, mismatches) = game.edge_score(tile, other);
-				if mismatches > matched {
-					return 250_000;
-				}
-			}
-			if adj {
-				120_000
-			} else {
-				0
-			}
-		}
-		SearchMove::Add { kind, node } => {
-			let me = game.current_player();
-			let mut adj = false;
-			for nb in game.board().incident_others(node) {
-				let Some(other) = game.tile_at(nb) else {
-					continue;
-				};
-				if other.owner == me {
-					continue;
-				}
-				adj = true;
-				let _ = kind;
-			}
-			if adj {
-				80_000
-			} else {
-				0
-			}
-		}
-		SearchMove::Claim { node } => {
-			if game.tile_at(node).is_some_and(|t| t.owner != game.current_player()) {
-				200_000
-			} else {
-				90_000
-			}
-		}
-		SearchMove::Swap { from, to } => {
-			let center = game.board().center();
-			let partner_opp = game.tile_at(to).is_some_and(|t| t.owner != game.current_player());
-			if to == center && partner_opp {
-				280_000
-			} else if from == center || to == center {
-				220_000
-			} else if partner_opp {
-				160_000
-			} else {
-				40_000
-			}
-		}
-		SearchMove::Convert { node } => {
-			let center = game.board().center();
-			if node == center {
-				320_000
-			} else if game.board().inner_ring().contains(&node) {
-				220_000
-			} else {
-				180_000
-			}
-		}
-		SearchMove::Recover | SearchMove::Pass => 0,
-	}
-}
-
 fn order_moves(
 	game: &Game,
 	moves: &mut [SearchMove],
@@ -921,7 +531,6 @@ fn order_moves(
 	ply: usize,
 	killers: &[[Option<SearchMove>; 2]; MAX_PLY],
 	history: &HistoryTable,
-	last_move: Option<SearchMove>,
 	config: SearchConfig,
 ) {
 	if !config.move_ordering {
@@ -932,10 +541,9 @@ fn order_moves(
 		}
 		return;
 	}
+	let hints = PatternOrder::new(game);
 	moves.sort_by_cached_key(|mv| {
-		let mut s = cheap_order(game, *mv, config);
-		let hint = capture_hint(game, *mv);
-		s += hint.saturating_mul(config.order_capture_scale) / 100;
+		let mut s = hints.score(game, *mv);
 		if Some(*mv) == tt_move {
 			s += config.order_tt_bonus;
 		}
@@ -945,12 +553,6 @@ fn order_moves(
 			} else if killers[ply][1] == Some(*mv) {
 				s += config.order_killer_bonus.saturating_sub(10_000);
 			}
-		}
-		if ply == 0 && is_reverse(*mv, last_move) && !center_relevant(game, *mv) {
-			s -= 400_000;
-		}
-		if center_relevant(game, *mv) {
-			s += config.order_center_bonus;
 		}
 		s += history.get(*mv);
 		-s
@@ -962,120 +564,54 @@ mod tests {
 	#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 	use super::*;
-	use crate::game::{Player, RuleSet, TileColor};
-	use rand::rngs::StdRng;
-	use rand::SeedableRng;
+	use crate::ai::pattern_tests::fixture;
 
-	fn sample_positions() -> Vec<Game> {
-		let mut out = vec![Game::new(RuleSet::default(), 1), Game::new(RuleSet::default(), 11)];
-		let mut rules = RuleSet::default();
-		rules.center_hold_win = true;
-		rules.center_hold_n = 3;
-		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
-		let mut tactic = Game::empty(rules);
-		let center = tactic.board().center();
-		let from = tactic.board().neighbors(center)[0];
-		let mover = tactic.alloc_tile(Player::One, TileColor::Blue, 3, 1);
-		tactic.place_tile(from, mover);
-		let extra = tactic.alloc_tile(Player::One, TileColor::Green, 2, 1);
-		tactic.set_bench(Player::One, vec![extra]);
-		let opp = tactic.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
-		tactic.set_bench(Player::Two, vec![opp]);
-		tactic.pad_above_low_value();
-		tactic.set_current(Player::One);
-		out.push(tactic);
-
-		let mut mid = Game::new(RuleSet::default(), 4);
-		let mut rng = StdRng::seed_from_u64(4);
-		for _ in 0..6 {
-			if mid.status().is_over() {
-				break;
-			}
-			let moves = legal_search_moves(&mid);
-			if moves.is_empty() {
-				break;
-			}
-			let mv = moves[rng.gen_range(0..moves.len())];
-			let _ = apply_move(&mut mid, mv);
+	/// Exhaust all public actions, including every possible Hold reply.
+	/// This reference has no move ordering, pruning or search move encoding.
+	fn exhaustive(game: &Game, me: Player, depth: u8, config: SearchConfig) -> i32 {
+		if depth == 0 || game.status().is_over() {
+			let history = game.position_history();
+			let repeats = history.iter().filter(|&&h| h == game.repetition_hash()).count();
+			return evaluate_with(game, me, repeats as u16, config);
 		}
-		out.push(mid);
-		out
-	}
-
-	fn assert_same_value(game: &Game, depth: u8, cfg: SearchConfig) {
-		let plain = value_at_depth(game, depth, &[], SearchConfig::plain())
-			.expect("plain alpha-beta completed");
-		let got = value_at_depth(game, depth, &[], cfg).expect("pruned search completed");
-		assert_eq!(
-			got,
-			plain,
-			"depth={depth} cfg={} plain={plain} got={got} legal={}",
-			cfg.label(),
-			legal_search_moves(game).len()
-		);
-	}
-
-	#[test]
-	fn tt_ordering_pvs_lmr_match_plain_alpha_beta() {
-		let tt_ord =
-			SearchConfig { move_ordering: true, transposition: true, ..SearchConfig::plain() };
-		let with_pvs = SearchConfig { pvs: true, ..tt_ord };
-		let with_lmr = SearchConfig { lmr: true, pvs: true, ..tt_ord };
-		for game in sample_positions() {
-			for depth in 1..=3u8 {
-				assert_same_value(&game, depth, tt_ord);
-				assert_same_value(&game, depth, with_pvs);
-				assert_same_value(&game, depth, with_lmr);
-			}
+		let scores = game.legal_actions().into_iter().map(|action| {
+			let mut child = game.clone();
+			child.apply(action).unwrap();
+			exhaustive(&child, me, depth - 1, config)
+		});
+		if game.current_player() == me {
+			scores.max().unwrap()
+		} else {
+			scores.min().unwrap()
 		}
 	}
 
 	#[test]
-	fn enhanced_without_quiescence_matches_plain_at_depth_two() {
-		let mut cfg = SearchConfig::enhanced();
-		cfg.quiescence = false;
-		let game = Game::new(RuleSet::default(), 2);
-		assert_same_value(&game, 2, cfg);
-	}
-
-	#[test]
-	fn extra_turn_value_is_not_sign_flipped() {
-		use crate::game::Game;
-
-		let (game, extra, from, land) = Game::cascade_turn_gain_forced_extra_win();
-		assert_eq!(game.current_player(), Player::One);
-		let score = value_at_depth(&game, 2, &[], SearchConfig::plain()).expect("depth 2");
-		assert!(
-			score > WIN / 2,
-			"ADD then extra-turn MOVE should be a win for the mover, got {score} (add {extra}, move {from}->{land})"
-		);
-		let tt_ord =
-			SearchConfig { move_ordering: true, transposition: true, ..SearchConfig::plain() };
-		let with_pvs = SearchConfig { pvs: true, ..tt_ord };
-		let with_q = SearchConfig { quiescence: true, q_depth: 2, ..tt_ord };
-		assert_same_value(&game, 2, tt_ord);
-		assert_same_value(&game, 2, with_pvs);
-		assert_same_value(&game, 2, with_q);
-		assert_same_value(&game, 2, SearchConfig { lmr: true, pvs: true, ..tt_ord });
-	}
-
-	#[test]
-	fn extra_turn_banked_value_is_not_sign_flipped() {
-		use crate::game::{Action, Game};
-
-		let (mut game, extra) = Game::cascade_turn_gain_drop_position(3, 5);
-		game.apply(Action::Claim { node: extra }).unwrap();
-		assert_eq!(game.current_player(), Player::Two);
-		assert_eq!(game.extra_turns(Player::Two), 1);
-		let score = value_at_depth(&game, 2, &[], SearchConfig::plain()).expect("depth 2");
-		let flipped = value_at_depth(&game, 2, &[], SearchConfig::plain()).expect("depth 2 again");
-		assert_eq!(score, flipped, "same-side extra turn must be stable");
-		let tt_ord = SearchConfig {
-			move_ordering: true,
-			transposition: true,
-			pvs: true,
-			..SearchConfig::plain()
-		};
-		assert_same_value(&game, 2, tt_ord);
+	fn developed_alpha_beta_matches_exhaustive_replies() {
+		// Same leaf weights and fixed horizon for both trees. The normal
+		// quiescence extension is covered by the fixed-budget tactics tests.
+		let cfg = SearchConfig { quiescence: false, ..SearchConfig::exactplay() };
+		for game in [
+			fixture(&[1, 3, 7], &[2, 6, 12]),
+			fixture(&[0, 1, 3, 6, 9], &[2]),
+			fixture(&[1, 3, 6, 9], &[12, 16, 18, 21]),
+		] {
+			let mut state = MinimaxState::with_config(cfg);
+			let mut ctx = Ctx {
+				stop: Stop::Nodes(u64::MAX),
+				yield_at: None,
+				abort: false,
+				nodes: 0,
+				tt: &mut state.tt,
+				killers: &mut state.killers,
+				history: &mut state.history,
+				config: cfg,
+			};
+			for depth in 1..=3 {
+				let expected = exhaustive(&game, game.current_player(), depth, cfg);
+				let actual = negamax(&mut game.clone(), depth, -WIN, WIN, 0, &mut ctx);
+				assert_eq!(actual, expected, "depth {depth}");
+			}
+		}
 	}
 }

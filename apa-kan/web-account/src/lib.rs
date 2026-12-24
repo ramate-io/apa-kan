@@ -115,7 +115,8 @@ pub fn game_tx(
 	use apa_kan_tx::{deal_salt, seed_commitment, TxPayload};
 	let salt = deal_salt(&bytes(seed)?, stream);
 	let payload = match action {
-		"create" => TxPayload::GameCreate {
+		"create" => TxPayload::GameCreateV3 {
+			manual_bench: false,
 			seat: 1,
 			label: "Test".into(),
 			seed_commit: seed_commitment(stream, &salt),

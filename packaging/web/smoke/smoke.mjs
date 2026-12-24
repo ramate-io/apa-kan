@@ -5,6 +5,7 @@
 // hosted), waits for readiness, runs this script, then tears everything down.
 //
 // Env:
+//   SMOKE_HOLD    "1" adds a deterministic hot-seat game through a confirmed Hold
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
 //   SMOKE_HOSTED  "1" to also run the hosted create/join/move flow (needs the
@@ -205,6 +206,76 @@ async function humanAction(page, name, timeout = 90_000) {
 	return true;
 }
 
+// No injected positions. These canonical sites use the default seed and
+// the legal high-cost-first choices suggested by the offline smoke hook.
+async function localHold(browser) {
+	const desktop = { width: 1280, height: 800 };
+	const phone = { width: 390, height: 844 };
+	const ctx = await browser.newContext({ viewport: desktop });
+	const page = await ctx.newPage();
+	watch(page, "hold");
+	const resize = async (size) => {
+		const before = (await snap(page)).frame;
+		await page.setViewportSize(size);
+		await waitSnap(page, s => s.viewport?.[0] === size.width && s.frame > before + 4, "board resize");
+	};
+	const pair = async (name) => {
+		await resize(desktop);
+		await shot(page, name + "-desktop");
+		await resize(phone);
+		await shot(page, name + "-phone");
+		await resize(desktop);
+	};
+	await load(page, "/", "hold");
+	await clickButton(page, "Head-to-Head");
+	await clickButton(page, "Local");
+	// At low frame rates, two presses in one frame can start a bot game.
+	const lobby = await waitSnap(page, s => s.buttons.some(b => b.label === "Play") &&
+		!s.buttons.some(b => b.label === "Greedy"), "local seats");
+	await clickButton(page, "Unclocked");
+	await waitSnap(page, s => s.frame > lobby.frame + 4, "clock selection");
+	await clickButton(page, "Play");
+	await waitSnap(page, s => s.match?.setup && s.match.clicks.length, "local draft");
+	await clickButton(page, "Patterns");
+	await waitSnap(page, s => s.buttons.some(b => b.label === "Close"), "guide open");
+	await pair("developed-guide");
+	await clickButton(page, "Close");
+	await waitSnap(page, s => !s.buttons.some(b => b.label === "Close"), "guide closed");
+	// Two 7+4 drafts with four confirmations. Reveal also advances on a
+	// timer, so it may already be complete when the next snapshot arrives.
+	let step = 0;
+	while ((await snap(page)).match?.setup) {
+		if (step >= 27) throw new Error("local draft did not complete");
+		if (step === 21) await pair("developed-draft");
+		await humanAction(page, "hot seat draft " + step++);
+	}
+	if (step < 26) throw new Error("draft ended early at " + step);
+	const route = JSON.parse(fs.readFileSync(new URL("./crown.json", import.meta.url), "utf8"));
+	for (const [i, [kind, source, dest]] of route.entries()) {
+		log("local action " + (i + 1) + " " + kind);
+		const { match: m } = await waitSnap(page, s => s.match?.turn === i && !s.match.setup &&
+			!s.match.intro && s.match.selection === "None", "action " + i);
+		await page.mouse.click(...(kind === "ADD" ? m.hand[source] : m.nodes[source]));
+		const selected = await waitSnap(page, s => s.match?.selection?.startsWith(
+			kind === "ADD" ? "Bench" : "Piece"), "select source " + i);
+		await page.mouse.click(...selected.match.nodes[dest]);
+		const next = await waitSnap(page, s => s.match?.turn === i + 1 || s.match?.over, "apply action " + i);
+		if (i === 15) await pair("developed-play");
+		if (i === 21) {
+			const sites = next.match.hold?.[0]?.slice().sort((a, b) => a - b);
+			if (JSON.stringify(sites) !== "[10,12,13,15]" || next.match.player !== "P1") {
+				throw new Error("wrong Crown or responder: " + JSON.stringify(next.match));
+			}
+			await pair("developed-hold");
+		}
+	}
+	const final = await waitSnap(page, s => s.match?.over, "surviving Hold");
+	if (!final.match.status.includes("PatternHold") || !final.match.status.includes("Two")) throw new Error(final.match.status);
+	await pair("developed-result");
+	log("local P2 Crown survived P1 reply on action 23");
+	await ctx.close();
+}
+
 async function offlineBotGame(browser) {
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const page = await ctx.newPage();
@@ -238,7 +309,7 @@ async function offlineBotGame(browser) {
 	const inPlay = await waitSnap(page, (s) => s.screen === "match" && !s.match.setup, "setup finished", 60_000);
 	log(`setup done after ${setupClicks} clicks; turn ${inPlay.match.turn}`);
 	await shot(page, "03-setup-done");
-	// A long press must never spend a pick, claim, placement or swap.
+	// A long press must never spend a pick, placement or swap.
 	const ready = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first human action");
 	const [x, y] = ready.match.clicks[0];
 	await page.mouse.move(x, y);
@@ -494,6 +565,7 @@ const browser = await chromium.launch({
 });
 let code = 0;
 try {
+	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
 	if (process.env.SMOKE_ONLY_HOSTED !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);

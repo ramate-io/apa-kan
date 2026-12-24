@@ -1,13 +1,13 @@
 //! State machine for `game/<id>` streams.
 //!
 //! ```text
-//!   game.create (seq 0) ──► Open ──game.join──► Revealing ──game.reveal──► Playing ──game.move*──► Finished
+//!   game.create_v3 (seq 0) ──► Open ──game.join──► Revealing ──game.reveal──► Playing ──game.move*──► Finished
 //!                             │                    │                         └──game.resign──────► Finished
 //!                             │                    └──game.cancel (joiner)──► Cancelled (no_reveal)
 //!                             └──game.cancel (creator)──────────────────────► Cancelled
 //! ```
 //!
-//! game.create_draft follows the same path through reveal, then Drafting
+//! With manual_bench enabled, setup follows the same path through reveal, then Drafting
 //! (commit ×2, reveal ×2 for each of 7 and 4) before Playing.
 //!
 //! [`GameState::apply`] is pure and deterministic: same state + same
@@ -17,11 +17,11 @@
 //! [`crate::admit`] (hosts) or [`crate::verify_self_contained`] (replay) first
 //! and pass the resulting id.
 
-use apa_kan_core::game::{Action, GameStatus};
+use apa_kan_core::game::Action;
 use apa_kan_core::{Game, RuleSet};
 use apa_kan_view::{
 	player_of, seat_of, BenchDraft, GamePhase, GameRecord, GameResultView, GameView,
-	HostedGameView, LedgerHead, Seat, SeatClaim, StatusView, VIEW_SCHEMA,
+	HostedGameView, LedgerHead, Seat, SeatClaim, GAME_SCHEMA, LEGACY_GAME_SCHEMA,
 };
 use sha3::{Digest, Sha3_256};
 
@@ -127,6 +127,8 @@ pub struct GameState {
 	/// Hex id of the last applied transaction.
 	pub head: String,
 	join_id: Option<[u8; 32]>,
+	/// Pinned by the signed create. Snapshots carry this even during setup.
+	rules: RuleSet,
 }
 
 fn check_preview_pk(pk: Option<&str>) -> Result<(), TxError> {
@@ -153,6 +155,25 @@ impl GameState {
 		tx: &SignedTx,
 		tx_id: &[u8; 32],
 	) -> Result<(GameState, TxReceipt), TxError> {
+		if state.is_none()
+			&& matches!(
+				tx.body.payload,
+				TxPayload::GameCreate { .. } | TxPayload::GameCreateDraft { .. }
+			) {
+			return Err(TxError::Rejected {
+				reason: "legacy game creation retired; use game.create_v3".into(),
+			});
+		}
+		Self::apply_committed(state, tx, tx_id)
+	}
+
+	/// Fold an already committed entry, including historical v1 creation.
+	/// Never use for admission. New entries go through [`Self::apply`].
+	pub fn apply_committed(
+		state: Option<&GameState>,
+		tx: &SignedTx,
+		tx_id: &[u8; 32],
+	) -> Result<(GameState, TxReceipt), TxError> {
 		let b = &tx.body;
 		let id = game_id_of(&b.stream)
 			.ok_or_else(|| TxError::UnsupportedStream { stream: b.stream.clone() })?;
@@ -166,10 +187,31 @@ impl GameState {
 				if b.prev != GENESIS_PREV {
 					return Err(TxError::PrevMismatch { expected: GENESIS_PREV.into() });
 				}
-				let (TxPayload::GameCreate { seat, label, seed_commit, preview_pk }
-				| TxPayload::GameCreateDraft { seat, label, seed_commit, preview_pk }) = &b.payload
-				else {
-					return Err(TxError::NotFound);
+				let (seat, label, seed_commit, preview_pk, manual, rules) = match &b.payload {
+					TxPayload::GameCreateV3 {
+						seat,
+						label,
+						seed_commit,
+						preview_pk,
+						manual_bench,
+					} => (
+						seat,
+						label,
+						seed_commit,
+						preview_pk,
+						*manual_bench,
+						RuleSet::pattern_maker(),
+					),
+					TxPayload::GameCreate { seat, label, seed_commit, preview_pk }
+					| TxPayload::GameCreateDraft { seat, label, seed_commit, preview_pk } => (
+						seat,
+						label,
+						seed_commit,
+						preview_pk,
+						matches!(b.payload, TxPayload::GameCreateDraft { .. }),
+						RuleSet::legacy_control(),
+					),
+					_ => return Err(TxError::NotFound),
 				};
 				if parse_hash(seed_commit).is_none() {
 					return Err(TxError::BadEnvelope {
@@ -192,8 +234,8 @@ impl GameState {
 					creator: signer.clone(),
 					record: None,
 					game: None,
-					draft: matches!(b.payload, TxPayload::GameCreateDraft { .. })
-						.then(BenchDraft::default),
+					rules,
+					draft: manual.then(BenchDraft::default),
 					resigned: None,
 					cancel_reason: None,
 					seed_commit: seed_commit.clone(),
@@ -214,7 +256,9 @@ impl GameState {
 				}
 				let mut n = s.clone();
 				match &b.payload {
-					TxPayload::GameCreate { .. } | TxPayload::GameCreateDraft { .. } => {
+					TxPayload::GameCreateV3 { .. }
+					| TxPayload::GameCreate { .. }
+					| TxPayload::GameCreateDraft { .. } => {
 						return Err(TxError::StaleSeq { current: s.next_seq, got: 0 });
 					}
 					TxPayload::GameJoin { label, preview_pk } => {
@@ -259,7 +303,7 @@ impl GameState {
 							draft.seed = Some(seed);
 							n.phase = GamePhase::Drafting;
 						} else {
-							n.begin(Game::new(RuleSet::default(), seed))?;
+							n.begin(Game::new(s.rules, seed))?;
 						}
 					}
 					TxPayload::GameBenchCommit { .. } | TxPayload::GameBenchReveal { .. } => {
@@ -270,7 +314,8 @@ impl GameState {
 						let draft = n.draft.as_mut().ok_or_else(|| TxError::Host {
 							reason: "draft without setup".into(),
 						})?;
-						if let Some(game) = crate::draft::apply(draft, &b.stream, seat, &b.payload)?
+						if let Some(game) =
+							crate::draft::apply(&s.rules, draft, &b.stream, seat, &b.payload)?
 						{
 							n.begin(game)?;
 							n.draft = None;
@@ -377,7 +422,7 @@ impl GameState {
 
 	/// Advance a *trusted host* snapshot and its already replayed position by one
 	/// committed transaction. Never use this for admission or for peer messages.
-	/// The v1 view omits creator and join id. During reveal the head is the join
+	/// The view omits creator and join id. During reveal the head is the join
 	/// id and the host-authorized reveal names the creator (a cancel names the
 	/// other player). Neither field affects moves once the deal is complete.
 	pub fn apply_after_view(
@@ -386,6 +431,10 @@ impl GameState {
 		committed: &SignedTx,
 		id: &[u8; 32],
 	) -> Result<Self, TxError> {
+		let rules = view.rule_set().map_err(|reason| TxError::Rejected { reason })?;
+		if game.map(Game::rules) != view.game.as_ref().map(|_| &rules) {
+			return Err(TxError::Rejected { reason: "position and snapshot rules differ".into() });
+		}
 		let signer = committed.body.signer.to_hex();
 		let creator = view
 			.seats
@@ -398,6 +447,7 @@ impl GameState {
 			})
 			.ok_or(TxError::Unauthorized)?;
 		let current = Self {
+			rules,
 			id: view.id.clone(),
 			chain: view.ledger.chain.clone(),
 			phase: view.phase,
@@ -420,26 +470,11 @@ impl GameState {
 
 	/// Derived read model.
 	pub fn view(&self) -> HostedGameView {
-		let label = |i: usize| {
-			self.seats[i]
-				.as_ref()
-				.map(|c| c.label.clone())
-				.unwrap_or_else(|| format!("P{}", i + 1))
-		};
-		let game = match (&self.record, &self.game) {
-			(Some(record), Some(game)) => {
-				let (l1, l2) = (label(0), label(1));
-				let mut v = GameView::new(record, game, [&l1, &l2]);
-				if let Some(loser) = self.resigned {
-					v.status = StatusView::Won { winner: 3 - loser, reason: "Resign".into() };
-					v.legal.clear();
-				}
-				Some(v)
-			}
-			_ => None,
-		};
+		let game = self.record.as_ref().zip(self.game.as_ref()).map(|(record, game)| {
+			GameView::hosted(record, game, &self.seats, self.resigned.and_then(player_of))
+		});
 		HostedGameView {
-			v: VIEW_SCHEMA,
+			v: if self.rules.is_pattern() { GAME_SCHEMA } else { LEGACY_GAME_SCHEMA },
 			id: self.id.clone(),
 			phase: self.phase,
 			ledger: LedgerHead {
@@ -463,27 +498,19 @@ impl GameState {
 	/// (`no_reveal_forfeit`). A creator withdrawing an unjoined game has no
 	/// result.
 	pub fn result(&self) -> Option<GameResultView> {
-		let decided = |winner: Seat, reason: &str| GameResultView {
-			winner: Some(winner),
-			loser: Some(3 - winner),
-			reason: reason.into(),
-		};
 		match self.phase {
 			GamePhase::Finished => {
-				if let Some(loser) = self.resigned {
-					return Some(decided(3 - loser, "resign"));
-				}
-				match self.game.as_ref()?.status() {
-					GameStatus::Won { winner, .. } => Some(decided(seat_of(winner), "board")),
-					GameStatus::Draw { .. } => {
-						Some(GameResultView { winner: None, loser: None, reason: "draw".into() })
-					}
-					GameStatus::InProgress => None,
+				let resigned = self.resigned.and_then(player_of);
+				if let Some(game) = &self.game {
+					GameResultView::from_position(game, resigned)
+				} else {
+					// A player can resign before the signed draft finishes.
+					resigned.map(|loser| GameResultView::decided(loser.other(), "resign"))
 				}
 			}
 			GamePhase::Cancelled if self.cancel_reason.as_deref() == Some("no_reveal") => {
 				let creator = self.seats.iter().flatten().find(|c| c.account == self.creator)?.seat;
-				Some(decided(3 - creator, "no_reveal_forfeit"))
+				Some(GameResultView::decided(player_of(creator)?.other(), "no_reveal_forfeit"))
 			}
 			_ => None,
 		}
@@ -496,7 +523,7 @@ pub fn replay(chain: &str, txs: &[SignedTx]) -> Result<Option<GameState>, TxErro
 	let mut state: Option<GameState> = None;
 	for tx in txs {
 		let id = verify_self_contained(tx, chain)?;
-		let (next, _) = GameState::apply(state.as_ref(), tx, &id)?;
+		let (next, _) = GameState::apply_committed(state.as_ref(), tx, &id)?;
 		state = Some(next);
 	}
 	Ok(state)
@@ -509,7 +536,7 @@ mod tests {
 	use super::*;
 	use crate::envelope::{admit, KeyStatus, TxSigner};
 	use apa_kan_account::Seed;
-	use apa_kan_view::ActionWire;
+	use apa_kan_view::{ActionWire, StatusView};
 
 	const CHAIN: &str = "test";
 	const SALT: [u8; 32] = [5; 32];
@@ -557,7 +584,13 @@ mod tests {
 			let seed_commit = seed_commitment("game/t1", &SALT);
 			self.send(
 				who,
-				TxPayload::GameCreate { seat, label: label.into(), seed_commit, preview_pk: None },
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
+					seat,
+					label: label.into(),
+					seed_commit,
+					preview_pk: None,
+				},
 			)
 		}
 
@@ -577,7 +610,8 @@ mod tests {
 		let mut t = Table::new();
 		t.send(
 			1,
-			TxPayload::GameCreateDraft {
+			TxPayload::GameCreateV3 {
+				manual_bench: true,
 				seat: 2,
 				label: String::new(),
 				seed_commit: seed_commitment("game/t1", &SALT),
@@ -688,6 +722,28 @@ mod tests {
 	}
 
 	#[test]
+	fn signed_setup_mode_and_rules_cannot_be_changed() {
+		let mut t = Table::new();
+		t.create(1, 1, "a").unwrap();
+		let mut forged = t.log.clone();
+		let TxPayload::GameCreateV3 { manual_bench, .. } = &mut forged[0].body.payload else {
+			panic!("expected a v3 create");
+		};
+		*manual_bench = true;
+		assert_eq!(replay(CHAIN, &forged).unwrap_err(), TxError::BadSignature);
+		forged[0].body.payload = TxPayload::GameCreate {
+			seat: 1,
+			label: "a".into(),
+			seed_commit: seed_commitment("game/t1", &SALT),
+			preview_pk: None,
+		};
+		assert_eq!(replay(CHAIN, &forged).unwrap_err(), TxError::BadSignature);
+		let mut raw = serde_json::to_value(&t.log[0]).unwrap();
+		raw["body"]["payload"]["type"] = "game.create_v4".into();
+		assert!(serde_json::from_value::<SignedTx>(raw).is_err());
+	}
+
+	#[test]
 	fn replay_and_fork_protection() {
 		let mut t = Table::new();
 		t.create(1, 1, "a").unwrap();
@@ -769,7 +825,8 @@ mod tests {
 		assert!(matches!(
 			t.send(
 				1,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: "a".into(),
 					seed_commit: "x".into(),
@@ -823,7 +880,8 @@ mod tests {
 	fn preview_keys_ride_create_and_join() {
 		use crate::preview::{parse_preview_pk, preview_public, PreviewSession};
 		let mut t = Table::new();
-		let bad = TxPayload::GameCreate {
+		let bad = TxPayload::GameCreateV3 {
+			manual_bench: false,
 			seat: 1,
 			label: "a".into(),
 			seed_commit: seed_commitment("game/t1", &SALT),
@@ -833,7 +891,8 @@ mod tests {
 		let (sa, sb) = ([3u8; 32], [4u8; 32]);
 		t.send(
 			1,
-			TxPayload::GameCreate {
+			TxPayload::GameCreateV3 {
+				manual_bench: false,
 				seat: 1,
 				label: "a".into(),
 				seed_commit: seed_commitment("game/t1", &SALT),

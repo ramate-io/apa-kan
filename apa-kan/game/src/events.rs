@@ -34,19 +34,12 @@ impl Notice {
 	}
 }
 
-/// Notices for one applied action. `score_before` is each player's
-/// capture-score (index = [`Player::index`]) before the action; `game` is the
-/// position after it.
-pub fn for_outcome(outcome: &ActionOutcome, game: &Game, score_before: [u8; 2]) -> Vec<Notice> {
+pub fn for_outcome(outcome: &ActionOutcome, game: &Game) -> Vec<Notice> {
 	let mover = outcome.player;
 	let p = mover.label();
 	let mut out = Vec::new();
 	let theirs = outcome.removals.iter().filter(|r| r.tile.owner != mover).count();
 	let own = outcome.removals.iter().filter(|r| r.tile.owner == mover).count();
-	let scoring = game.rules().is_capture_score();
-	let target = game.rules().score_target;
-	let now = game.capture_score(mover);
-	let before = score_before[mover.index()];
 
 	match outcome.action {
 		Action::Claim { .. } => {
@@ -73,11 +66,7 @@ pub fn for_outcome(outcome: &ActionOutcome, game: &Game, score_before: [u8; 2]) 
 			3 => format!("Triple capture by {p}!"),
 			n => format!("{n} captures by {p}!"),
 		};
-		let mut spec = Notice::new(title, Tone::Player(mover));
-		if scoring && now > before {
-			spec = spec.with_sub(format!("Score {now} / {target}"));
-		}
-		out.push(spec);
+		out.push(Notice::new(title, Tone::Player(mover)));
 	}
 	if own > 0 && !matches!(outcome.action, Action::Claim { .. }) {
 		let title =
@@ -89,10 +78,10 @@ pub fn for_outcome(outcome: &ActionOutcome, game: &Game, score_before: [u8; 2]) 
 		};
 		out.push(Notice::new(title, Tone::Warn).with_sub(sub));
 	}
-	if scoring && now > before && target >= 2 && now + 1 == target && !game.status().is_over() {
+	if let Some(hold) = game.pattern_hold().filter(|_| !game.status().is_over()) {
 		out.push(
-			Notice::new(format!("Match point: {p}!"), Tone::Player(mover))
-				.with_sub("One more capture wins"),
+			Notice::new(format!("Hold by {p}"), Tone::Player(mover))
+				.with_sub(hold.masks.iter().map(|m| m.family.id()).collect::<Vec<_>>().join(", ")),
 		);
 	}
 	if let Some(end) = end_notice(game) {
@@ -108,11 +97,9 @@ pub fn end_notice(game: &Game) -> Option<Notice> {
 		GameStatus::Won { winner, reason } => {
 			let loser = winner.other().label();
 			let sub = match reason {
-				EndReason::Score => format!("First to {} captures", game.rules().score_target),
+				EndReason::PatternHold => "Held a formation through the reply".into(),
 				EndReason::LockedOut => format!("{loser} had no legal move"),
 				EndReason::Elimination => format!("{loser} has no tiles left"),
-				EndReason::Repetition => "Ahead on captures when the position repeated".to_string(),
-				EndReason::TurnLimit => "Ahead on captures at the turn limit".to_string(),
 				EndReason::Flag => format!("{loser} ran out of time"),
 				EndReason::Control | EndReason::CenterHold | EndReason::PetalMajority => {
 					"Took control of the board".to_string()
@@ -256,6 +243,7 @@ mod tests {
 			draws: 0,
 			log_line: String::new(),
 			emblem: EmblemTrigger::default(),
+			flips: Vec::new(),
 		}
 	}
 
@@ -266,39 +254,39 @@ mod tests {
 	#[test]
 	fn captures_and_own_losses_get_short_player_phrases() {
 		use crate::game::RuleSet;
-		let mut game = Game::empty(RuleSet::capture_e());
+		let mut game = Game::empty(RuleSet::pattern_maker());
 		let add = Action::Add { bench_index: 0, node: 0 };
 		let o = synthetic(&mut game, Player::One, add, &[Player::Two]);
-		let t = for_outcome(&o, &game, [0, 0]);
+		let t = for_outcome(&o, &game);
 		assert_eq!(titles(&t), ["Capture by P1!"]);
 		assert_eq!(t[0].tone, Tone::Player(Player::One));
 
 		let o = synthetic(&mut game, Player::Two, add, &[Player::One, Player::One]);
-		assert_eq!(titles(&for_outcome(&o, &game, [0, 0])), ["Double capture by P2!"]);
+		assert_eq!(titles(&for_outcome(&o, &game)), ["Double capture by P2!"]);
 
 		let o = synthetic(&mut game, Player::One, add, &[Player::One]);
-		let t = for_outcome(&o, &game, [0, 0]);
+		let t = for_outcome(&o, &game);
 		assert_eq!(titles(&t), ["Own tile lost!"]);
 		assert_eq!(t[0].tone, Tone::Warn);
 
 		let o = synthetic(&mut game, Player::One, add, &[Player::Two, Player::One]);
-		assert_eq!(titles(&for_outcome(&o, &game, [0, 0])), ["Capture by P1!", "Own tile lost!"]);
+		assert_eq!(titles(&for_outcome(&o, &game)), ["Capture by P1!", "Own tile lost!"]);
 
 		let quiet = synthetic(&mut game, Player::One, add, &[]);
-		assert!(for_outcome(&quiet, &game, [0, 0]).is_empty(), "plain ADDs stay quiet");
+		assert!(for_outcome(&quiet, &game).is_empty(), "plain ADDs stay quiet");
 		let rec = synthetic(&mut game, Player::Two, Action::Recover, &[]);
-		assert_eq!(titles(&for_outcome(&rec, &game, [0, 0])), ["P2 recovers a tile"]);
+		assert_eq!(titles(&for_outcome(&rec, &game)), ["P2 recovers a tile"]);
 		let claim = synthetic(&mut game, Player::Two, Action::Claim { node: 0 }, &[Player::One]);
-		assert_eq!(titles(&for_outcome(&claim, &game, [0, 0])), ["Claim by P2!"]);
+		assert_eq!(titles(&for_outcome(&claim, &game)), ["Claim by P2!"]);
 	}
 
 	#[test]
 	fn every_notice_text_is_hud_safe_ascii() {
 		use crate::game::RuleSet;
-		let mut game = Game::empty(RuleSet::capture_e());
+		let mut game = Game::empty(RuleSet::pattern_maker());
 		let add = Action::Add { bench_index: 0, node: 0 };
 		let o = synthetic(&mut game, Player::One, add, &[Player::Two, Player::One, Player::Two]);
-		for t in for_outcome(&o, &game, [0, 0]) {
+		for t in for_outcome(&o, &game) {
 			assert!(crate::visual::is_hud_safe(&t.title), "{}", t.title);
 			assert!(t.subtitle.as_deref().is_none_or(crate::visual::is_hud_safe));
 		}
@@ -307,14 +295,14 @@ mod tests {
 	#[test]
 	fn status_line_is_mode_and_scores() {
 		use crate::game::RuleSet;
-		let game = Game::empty(RuleSet::capture_e());
+		let game = Game::empty(RuleSet::pattern_maker());
 		let st = crate::visual::status_line(&game);
-		assert_eq!(st.mode, "Capture");
-		assert_eq!(st.scores, ["0/5".to_string(), "0/5".to_string()]);
+		assert_eq!(st.mode, "Pattern Maker");
+		assert_eq!(st.scores, ["0".to_string(), "0".to_string()]);
 		assert_eq!(st.active, Some(Player::One));
-		let ctl = crate::visual::status_line(&Game::empty(RuleSet::default()));
+		let ctl = crate::visual::status_line(&Game::empty(RuleSet::legacy_control()));
 		assert_eq!(ctl.mode, "Control");
-		assert_eq!(crate::visual::game_mode_name(&RuleSet::capture_e()), "Capture");
-		assert_eq!(crate::visual::game_mode_name(&RuleSet::default()), "Control");
+		assert_eq!(crate::visual::game_mode_name(&RuleSet::pattern_maker()), "Pattern Maker");
+		assert_eq!(crate::visual::game_mode_name(&RuleSet::legacy_control()), "Control");
 	}
 }

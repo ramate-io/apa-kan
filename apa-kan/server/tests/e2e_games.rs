@@ -76,7 +76,8 @@ async fn open_game(
 			&game_stream(id),
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreate {
+			TxPayload::GameCreateV3 {
+				manual_bench: false,
 				seat: 1,
 				label: "ana".into(),
 				seed_commit: seed_commitment(&game_stream(id), &SALT),
@@ -110,6 +111,16 @@ async fn e2e_signed_create_join_move_resign() {
 
 	let mut v = open_game(&client, &root, "e2e1", &a, &b).await;
 	assert_eq!(v.phase, GamePhase::Playing);
+	assert_eq!(v.v, apa_kan_view::GAME_SCHEMA);
+	assert!(v.rule_set().expect("rules").is_pattern());
+	for action in [
+		apa_kan_view::ActionWire::Claim { node: 1 },
+		apa_kan_view::ActionWire::Pass,
+		apa_kan_view::ActionWire::Convert { node: 1 },
+	] {
+		let tx = next(&a, &v, TxPayload::GameMove { action });
+		assert_eq!(post(&client, &root, &tx).await.status(), 422);
+	}
 	for _ in 0..4 {
 		v = accept(&client, &root, &play_first(&v, &a, &b)).await;
 	}
@@ -207,7 +218,8 @@ async fn e2e_registered_account_key_indirection() {
 			&game_stream(id),
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreate {
+			TxPayload::GameCreateV3 {
+				manual_bench: false,
 				seat: 1,
 				label: "x".into(),
 				seed_commit: seed_commitment(&game_stream(id), &SALT),
@@ -288,7 +300,7 @@ async fn e2e_game_survives_server_restart() {
 #[tokio::test]
 #[allow(clippy::unwrap_used)]
 async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
-	use apa_kan_core::deck::{find_legal_subset, BENCH_SIZE};
+	use apa_kan_core::deck::{find_legal_subset, with_bench_caps, BENCH_SIZE};
 	use apa_kan_tx::{bench_commitment, bench_decks, game::replay, live::CommittedTx, GameState};
 	use apa_kan_view::DraftRound;
 	let (addr, server) =
@@ -304,7 +316,8 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 			stream,
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreateDraft {
+			TxPayload::GameCreateV3 {
+				manual_bench: true,
 				seat: 1,
 				label: "a".into(),
 				seed_commit: seed_commitment(stream, &SALT),
@@ -322,9 +335,11 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 	v = accept(&client, &root, &next(&a, &v, TxPayload::GameReveal { salt: hex::encode(SALT) }))
 		.await;
 	let seed = v.draft.as_ref().unwrap().seed.unwrap();
-	let decks = bench_decks(seed);
+	let rules = v.rule_set().unwrap();
+	assert!(rules.is_pattern());
+	let decks = bench_decks(&rules, seed);
 	let picks = decks.each_ref().map(|deck| {
-		find_legal_subset(deck, BENCH_SIZE)
+		with_bench_caps(&rules, || find_legal_subset(deck, BENCH_SIZE))
 			.unwrap()
 			.into_iter()
 			.rev()
@@ -355,6 +370,11 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 		assert_eq!(post(&client, &root, &next(&a, &v, reveal(0))).await.status(), 422);
 		v = accept(&client, &root, &next(&b, &v, commitment(1))).await;
 		assert_eq!(v.draft.as_ref().unwrap().picks, [None, None]);
+		let mut forged = reveal(1);
+		if let TxPayload::GameBenchReveal { indices, .. } = &mut forged {
+			indices.swap(0, 1);
+		}
+		assert_eq!(post(&client, &root, &next(&b, &v, forged)).await.status(), 422);
 		v = accept(&client, &root, &next(&b, &v, reveal(1))).await;
 		assert_eq!(v.draft.as_ref().unwrap().picks[0], None);
 		assert_eq!(post(&client, &root, &next(&b, &v, reveal(1))).await.status(), 422);
@@ -389,4 +409,144 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 	assert_eq!(state.view(), v);
 	assert_eq!(replay(&chain, &txs).unwrap().unwrap().view(), v);
 	server.abort();
+}
+
+/// An illegal transaction must fail for the same reason at admission and
+/// during independent replay, without advancing the public or durable head.
+#[allow(clippy::unwrap_used)]
+async fn assert_illegal(
+	client: &reqwest::Client,
+	root: &str,
+	v: &HostedGameView,
+	tx: SignedTx,
+	reason: &str,
+) {
+	use apa_kan_tx::{game::replay, live::CommittedTx, TxError};
+	let response = post(client, root, &tx).await;
+	assert_eq!(response.status(), 422);
+	let expected = TxError::Illegal { reason: reason.into() };
+	assert_eq!(response.json::<TxError>().await.unwrap(), expected);
+	let url = format!("{root}/v1/games/{}", v.id);
+	let current: HostedGameView = client.get(&url).send().await.unwrap().json().await.unwrap();
+	assert_eq!(&current, v);
+	let log: Vec<CommittedTx> =
+		client.get(format!("{url}/txs")).send().await.unwrap().json().await.unwrap();
+	assert_eq!(log.len() as u64, v.ledger.seq);
+	assert_eq!(log.last().unwrap().hash, v.ledger.head);
+	let mut txs: Vec<_> = log.into_iter().map(|e| e.tx).collect();
+	assert_eq!(replay(&v.ledger.chain, &txs).unwrap().unwrap().view(), *v);
+	txs.push(tx);
+	assert_eq!(replay(&v.ledger.chain, &txs).unwrap_err(), expected);
+}
+
+#[tokio::test]
+#[allow(clippy::unwrap_used)]
+async fn signed_extensions_enforce_emblem_costs_and_reject_a_suicidal_add() {
+	use apa_kan_core::deck::{bench_cost, ring_sum};
+	use apa_kan_tx::{bench_commitment, bench_decks};
+	use apa_kan_view::{
+		ActionWire,
+		DraftRound::{Extend, Opening},
+	};
+
+	// Two independent histories of the same generated deal. The last pick
+	// is a free Rosette or a Blocker. Both benches meet the physical caps.
+	let stream = "game/t1";
+	let client = reqwest::Client::new();
+	let players = [signer(1), signer(2)];
+	let seven = [3, 21, 13, 0, 16, 8, 5];
+	let legal = [1, 22, 26, 24];
+	let over = [1, 22, 7, 14];
+	for last in [legal, over] {
+		let (addr, server) = Box::pin(spawn_test_server_with_ledger(
+			Arc::new(SystemClock),
+			Arc::new(NoopMailer),
+			Arc::new(apa_kan_ledger::memory::MemoryLedger::default()),
+			"test",
+			signer(3),
+		))
+		.await
+		.unwrap();
+		let root = base_url(addr);
+		let create = players[0]
+			.sign(
+				"test",
+				stream,
+				0,
+				GENESIS_PREV,
+				TxPayload::GameCreateV3 {
+					manual_bench: true,
+					seat: 1,
+					label: "ana".into(),
+					seed_commit: seed_commitment(stream, &[5; 32]),
+					preview_pk: None,
+				},
+			)
+			.unwrap();
+		let mut v = accept(&client, &root, &create).await;
+		for (i, payload) in [
+			(1, TxPayload::GameJoin { label: "85".into(), preview_pk: None }),
+			(0, TxPayload::GameReveal { salt: hex::encode([5; 32]) }),
+		] {
+			v = accept(&client, &root, &next(&players[i], &v, payload)).await;
+		}
+		let seed = v.draft.as_ref().unwrap().seed.unwrap();
+		assert_eq!(seed, 5613523503267041632);
+		let deck = &bench_decks(&v.rule_set().unwrap(), seed)[0];
+		let tiles: Vec<_> = seven.iter().chain(&last).map(|&j| deck[j as usize]).collect();
+		let counts = (ring_sum(&tiles), bench_cost(&tiles));
+		assert_eq!(counts, if last == legal { (18, 17) } else { (17, 18) });
+		for (round, ids) in [(Opening, &seven[..]), (Extend, &last[..])] {
+			let salt = |i: usize| [i as u8 + ids.len() as u8; 32];
+			for (i, who) in players.iter().enumerate() {
+				let commitment = bench_commitment(stream, seed, i as u8 + 1, round, ids, &salt(i));
+				v = accept(
+					&client,
+					&root,
+					&next(who, &v, TxPayload::GameBenchCommit { commitment }),
+				)
+				.await;
+			}
+			for (i, who) in players.iter().enumerate() {
+				let tx = next(
+					who,
+					&v,
+					TxPayload::GameBenchReveal {
+						indices: ids.to_vec(),
+						salt: hex::encode(salt(i)),
+					},
+				);
+				if round == Extend && last == over {
+					assert_illegal(&client, &root, &v, tx, "cost 18/17").await;
+					break;
+				}
+				v = accept(&client, &root, &tx).await;
+			}
+		}
+		if last == legal {
+			let game = v.game.as_ref().unwrap();
+			let stats = game.record.setup.draft.unwrap().p1;
+			assert_eq!((stats.ring_sum, stats.cost), counts);
+			for node in [17, 5, 18, 6, 19, 7] {
+				let action = ActionWire::Add { bench_index: 0, node };
+				let tx =
+					next(to_move(&v, &players[0], &players[1]), &v, TxPayload::GameMove { action });
+				v = accept(&client, &root, &tx).await;
+			}
+			let game = v.game.as_ref().unwrap();
+			let action = ActionWire::Add { bench_index: 2, node: 20 };
+			assert!(game.replay().unwrap().add_is_banned_suicide(2, 20));
+			assert!(!game.legal.contains(&action));
+			let tx = next(&players[0], &v, TxPayload::GameMove { action });
+			assert_illegal(
+				&client,
+				&root,
+				&v,
+				tx,
+				"ADD would lose the added tile without an enemy casualty",
+			)
+			.await;
+		}
+		server.abort();
+	}
 }

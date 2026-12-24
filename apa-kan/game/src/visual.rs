@@ -9,8 +9,8 @@ use std::f64::consts::PI;
 use crate::board::{ArcEdge, Board, NodeId};
 use crate::game::{
 	selected_braid_with, Action, ActionOutcome, BraidScoring, BudgetToken, CaptureDest,
-	CaptureMark, ChannelKind, EdgeChannels, Emblem, Game, GameStatus, Objective, Player, RingType,
-	RuleSet, Tile, TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
+	CaptureMark, ChannelKind, EdgeChannels, Emblem, Game, GameStatus, Player, RingType, RuleSet,
+	Tile, TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
 };
 
 /// Previous desktop tile radius was 22px at a fixed scale of 210 board-px.
@@ -200,36 +200,134 @@ pub const HUD_SEP: &str = " | ";
 /// window (the old fixed text described the retired control game and ran
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
-	if rules.objective.is_crown() {
-		return PUZZLE_HELP_TEXT.to_string();
+	if rules.solo {
+		return PUZZLE_HELP_TEXT.into();
 	}
-	if rules.objective != Objective::CaptureScore {
-		return HELP_TEXT.to_string();
+	if let Some(book) = format_book_line(rules) {
+		format!("{book} | Hold the same sites through one reply. Exclude your home.")
+	} else {
+		HELP_TEXT.into()
 	}
-	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
-	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
-		rules.score_target
-	);
-	if rules.capture_mode.allows_claim() {
-		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
-	}
-	if rules.graveyard {
-		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
-	}
-	s
 }
-
-/// Control-game footer (ratchet race), kept for `--ruleset` control runs.
+pub fn help_text_game(game: &Game) -> String {
+	help_text(game.rules())
+}
+/// Only for live v1 games.
 pub const HELP_TEXT: &str =
 	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
 
+pub fn format_book_line(rules: &RuleSet) -> Option<String> {
+	let book = rules.pattern_book?;
+	let names = book.families().map(|f| f.id()).join(", ");
+	Some(format!("{} | {names}", book.id()))
+}
+/// Traced printed-circle polyline (skip-0 6-cycle).
+pub const PATTERN_CIRCLE_RGB: [f32; 3] = [0.95, 0.78, 0.22];
+/// Tiles of a completed (or completing) mask.
+pub const PATTERN_WIN_RGB: [f32; 3] = [1.00, 0.84, 0.20];
+/// Geometric one-away gap that is not a legal winning action.
+pub const PATTERN_GAP_RGB: [f32; 3] = [0.62, 0.68, 0.76];
+/// Legal action that actually completes a pattern after resolution.
+pub const PATTERN_LEGAL_RGB: [f32; 3] = [0.40, 0.92, 0.48];
+/// Exact pending sites for the reply.
+pub const PATTERN_HOLD_RGB: [f32; 3] = [1.00, 0.55, 0.18];
+/// Legal landing that breaks the pending hold.
+pub const PATTERN_BREAK_RGB: [f32; 3] = [0.20, 0.78, 0.92];
+
+/// Overlay for Developed: the printed circle, winning tiles,
+/// geometric gaps, and legal finishing nodes. A geometric hole is not always
+/// a legal winning action (suicide ADD, a MOVE that vacates a required tile).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternOverlay {
+	pub circle: Vec<NodeId>,
+	pub winning: Vec<NodeId>,
+	pub owned_threat: Vec<NodeId>,
+	pub geometric_gaps: Vec<NodeId>,
+	pub legal_finishes: Vec<NodeId>,
+	/// Pending hold sites (`--pattern-finish hold`).
+	pub hold_sites: Vec<NodeId>,
+	/// Destinations of legal replies that empty the pending hold.
+	pub hold_breaks: Vec<NodeId>,
+}
+
+impl PatternOverlay {
+	pub fn is_empty(&self) -> bool {
+		self.circle.is_empty()
+			&& self.winning.is_empty()
+			&& self.owned_threat.is_empty()
+			&& self.geometric_gaps.is_empty()
+			&& self.legal_finishes.is_empty()
+			&& self.hold_sites.is_empty()
+			&& self.hold_breaks.is_empty()
+	}
+}
+
+/// Live pattern overlay, or `None` when the objective is not pattern.
+pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
+	if !game.rules().is_pattern() {
+		return None;
+	}
+	let mut winning = Vec::new();
+	let mut provenance: Option<u8> = None;
+	if let Some(report) = game.pattern_report() {
+		winning = report.winning_nodes().into_iter().collect();
+		provenance = report
+			.hits
+			.iter()
+			.find_map(|h| h.mask.family.is_printed_circle().then_some(h.mask.provenance));
+	}
+	let mut hold_sites = Vec::new();
+	let mut hold_breaks = std::collections::BTreeSet::new();
+	if let Some(hold) = game.pattern_hold() {
+		hold_sites = hold.nodes().into_iter().collect();
+		if provenance.is_none() {
+			provenance =
+				hold.masks.iter().find(|m| m.family.is_printed_circle()).map(|m| m.provenance);
+		}
+		for action in game.pattern_hold_break_actions() {
+			if let Some(n) = Game::action_destination(action) {
+				hold_breaks.insert(n);
+			}
+		}
+	}
+	let mut geometric = std::collections::BTreeSet::new();
+	let mut owned_threat = std::collections::BTreeSet::new();
+	for player in [Player::One, Player::Two] {
+		for t in game.pattern_threats(player) {
+			geometric.insert(t.missing);
+			owned_threat.extend(crate::pattern::bits_to_nodes(
+				t.mask.bits & game.pattern_occupancy(player),
+			));
+			if provenance.is_none() && t.mask.family.is_printed_circle() {
+				provenance = Some(t.mask.provenance);
+			}
+		}
+	}
+	let legal: std::collections::BTreeSet<NodeId> = game
+		.pattern_legal_finishes()
+		.into_iter()
+		.filter_map(|(action, _)| Game::action_destination(action))
+		.collect();
+	for n in &legal {
+		geometric.insert(*n);
+	}
+	let circle = provenance.map(|i| game.board().circle_cycle(i).to_vec()).unwrap_or_default();
+	Some(PatternOverlay {
+		circle,
+		winning,
+		owned_threat: owned_threat.into_iter().collect(),
+		geometric_gaps: geometric.into_iter().filter(|n| !legal.contains(n)).collect(),
+		legal_finishes: legal.into_iter().collect(),
+		hold_sites,
+		hold_breaks: hold_breaks.into_iter().collect(),
+	})
+}
 /// Puzzle-mode footer. Camera chords stay on the Recenter button too.
 pub const PUZZLE_HELP_TEXT: &str =
 	"Match each goal color. WASD/arrows pan | wheel/pinch zoom | F fit | U undo | R retry";
 
 pub const SETUP_HELP_TEXT: &str =
-	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
+	"Pick 7, reveal, then add 4. Spend up to 17 points. At most 5 rings per color and 6 each of zag, braid and bead.";
 
 pub const NEUTRAL_ARC_RGB: [f32; 3] = [0.38, 0.40, 0.45];
 pub const BG_RGB: [f32; 3] = [0.07, 0.08, 0.10];
@@ -821,20 +919,57 @@ impl ArcPaint {
 		self.beads_mid.iter().filter(|z| z.is_some()).count()
 	}
 
-	/// Independent-max HUD: keep only the max-match channel and the
-	/// max-mismatch channel. Quiet and losing channels are omitted. One
-	/// channel can win both.
-	pub fn keep_independent_max_lanes(mut self, ch: EdgeChannels) -> Self {
-		let match_k = ch.max_match_kind();
-		let mismatch_k = ch.max_mismatch_kind();
-		let keep_normal_match = match_k == Some(ChannelKind::Normal);
-		let keep_normal_mis = mismatch_k == Some(ChannelKind::Normal);
-		self.body = match self.body {
-			ArcBody::Solid { .. } | ArcBody::Stripes { .. } if !keep_normal_match => {
-				ArcBody::Hidden
+	/// Extremum HUD: one winning effect (or a quiet/neutral contact).
+	/// Equal winning types on one side count once (same kind order as
+	/// independent-max). Raw firing channels stay available via
+	/// [`arc_paint`] for inspection.
+	pub fn keep_extremum_lanes(mut self, ch: EdgeChannels) -> Self {
+		let (m, x) = ch.extremum_score();
+		if m == 0 && x == 0 {
+			self.body = ArcBody::Neutral;
+			self.zags_from = Self::no_zags();
+			self.zags_to = Self::no_zags();
+			self.zags_mid = Self::no_mid();
+			self.braid = None;
+			self.bead_match = None;
+			self.beads_from = Self::no_beads();
+			self.beads_to = Self::no_beads();
+			self.beads_mid = Self::no_bead_mid();
+			return self;
+		}
+		if m > x {
+			let match_k = ch.max_match_kind();
+			self.body = match self.body {
+				ArcBody::Solid { .. } | ArcBody::Stripes { .. }
+					if match_k == Some(ChannelKind::Normal) =>
+				{
+					self.body
+				}
+				_ => ArcBody::Hidden,
+			};
+			self.zags_from = Self::no_zags();
+			self.zags_to = Self::no_zags();
+			self.zags_mid = Self::no_mid();
+			self.braid = match self.braid {
+				Some(BraidLane::Weave { colors }) if match_k == Some(ChannelKind::Braid) => {
+					Some(BraidLane::Weave { colors })
+				}
+				_ => None,
+			};
+			let keep_beads =
+				match_k == Some(ChannelKind::Bead) || match_k == Some(ChannelKind::Normal);
+			if !keep_beads {
+				self.bead_match = None;
+				self.beads_from = Self::no_beads();
+				self.beads_to = Self::no_beads();
+				self.beads_mid = Self::no_bead_mid();
 			}
-			ArcBody::Hitch { .. } if !keep_normal_mis => ArcBody::Hidden,
-			other => other,
+			return self;
+		}
+		let mismatch_k = ch.max_mismatch_kind();
+		self.body = match self.body {
+			ArcBody::Hitch { .. } if mismatch_k == Some(ChannelKind::Normal) => self.body,
+			_ => ArcBody::Hidden,
 		};
 		if mismatch_k != Some(ChannelKind::Zag) {
 			self.zags_from = Self::no_zags();
@@ -842,21 +977,13 @@ impl ArcPaint {
 			self.zags_mid = Self::no_mid();
 		}
 		self.braid = match self.braid {
-			Some(BraidLane::Weave { colors }) if match_k == Some(ChannelKind::Braid) => {
-				Some(BraidLane::Weave { colors })
-			}
 			Some(BraidLane::Failed { from, to }) if mismatch_k == Some(ChannelKind::Braid) => {
 				Some(BraidLane::Failed { from, to })
 			}
 			_ => None,
 		};
-		// Beads are part of the normal channel: keep their discs whenever the
-		// normal (or bead) component is a winning match or mismatch. Do not
-		// drop them just because zag won a mismatch tie.
-		let keep_beads = match_k == Some(ChannelKind::Normal)
-			|| match_k == Some(ChannelKind::Bead)
-			|| mismatch_k == Some(ChannelKind::Normal)
-			|| mismatch_k == Some(ChannelKind::Bead);
+		let keep_beads =
+			mismatch_k == Some(ChannelKind::Bead) || mismatch_k == Some(ChannelKind::Normal);
 		if !keep_beads {
 			self.bead_match = None;
 			self.beads_from = Self::no_beads();
@@ -1273,8 +1400,10 @@ pub fn arc_paint_with(from: Option<Tile>, to: Option<Tile>, mode: ZagMismatchCou
 }
 
 /// Live HUD/renderer paint: independent-max keeps only the two winning
-/// channels; additive still draws every firing channel. Additive Independent
-/// keeps beads on their own lane.
+/// channels; extremum keeps a single winning effect (or a quiet contact);
+/// additive still draws every firing channel. Additive Independent
+/// keeps beads on their own lane. Raw `arc_paint` still has every firing
+/// channel for inspection.
 pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet) -> ArcPaint {
 	let fold = rules.folds_beads_into_normal();
 	let paint = match (from, to) {
@@ -1283,13 +1412,8 @@ pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet
 		(None, Some(t)) => one_ended_with(t, false, fold, rules.braid_scoring),
 		(Some(a), Some(b)) => two_ended_with(a, b, rules.zag_mismatch, fold, rules.braid_scoring),
 	};
-	if !rules.channel_mode.is_independent_max() {
-		return paint;
-	}
-	match (from, to) {
-		(Some(a), Some(b)) => {
-			paint.keep_independent_max_lanes(EdgeChannels::undirected(a, b, rules))
-		}
+	match (from, to, rules.is_pattern()) {
+		(Some(a), Some(b), true) => paint.keep_extremum_lanes(EdgeChannels::between(a, b, rules)),
 		_ => paint,
 	}
 }
@@ -2051,7 +2175,7 @@ pub fn team_spawn_rgb(player: Player) -> [f32; 3] {
 pub enum NodeMark {
 	Plain,
 	Center,
-	/// Crown leaf under [`crate::game::Objective::Crown`].
+	/// Crown leaf on a solo board.
 	Crown,
 	/// Decorative canopy-rim node (the gold circle around the tree).
 	Rim,
@@ -2066,14 +2190,14 @@ pub enum NodeMark {
 /// spawn, open spawns outside both team zones are plain nodes (no ADD).
 pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark {
 	let board = game.board();
-	if game.rules().team_spawn {
+	if game.rules().is_pattern() {
 		if let Some(p) = game.team_spawn_owner(id) {
 			return NodeMark::TeamSpawn(p);
 		}
 	} else if board.is_spawn(id) {
 		return NodeMark::OpenSpawn;
 	}
-	if game.rules().objective.is_crown() && game.is_crown_node(id) {
+	if game.rules().solo && game.is_crown_node(id) {
 		return NodeMark::Crown;
 	}
 	if board.is_rim(id) {
@@ -2124,31 +2248,14 @@ impl GraveyardSection {
 	}
 }
 
-/// What the left graveyard panel shows: the shared pile under
-/// [`crate::game::MarkCaptureRouting::Shared`], per-player piles under the
-/// other graveyard rules (P2 on top, matching the bench), or a single
-/// "off" section when no graveyard rule is live.
-pub fn graveyard_sections(game: &crate::game::Game) -> Vec<GraveyardSection> {
-	if !game.graveyards_live() {
-		return vec![GraveyardSection {
-			title: "GRAVEYARD".into(),
-			tiles: Vec::new(),
-			live: false,
-		}];
-	}
-	if game.graveyard_is_shared() {
-		let tiles = game.graveyard(Player::One).to_vec();
-		return vec![GraveyardSection { title: "GRAVEYARD".into(), tiles, live: true }];
-	}
-	[Player::Two, Player::One]
-		.into_iter()
-		.map(|p| {
-			let tiles = game.graveyard(p).to_vec();
-			GraveyardSection { title: format!("P{} GRAVEYARD", p.index() + 1), tiles, live: true }
-		})
-		.collect()
+/// The shared FIFO is visible only in Pattern Maker.
+pub fn graveyard_sections(game: &Game) -> Vec<GraveyardSection> {
+	vec![GraveyardSection {
+		title: "GRAVEYARD".into(),
+		tiles: game.graveyard(Player::One).to_vec(),
+		live: game.graveyards_live(),
+	}]
 }
-
 pub fn owner_fill_rgb(player: Player) -> [f32; 3] {
 	match player {
 		Player::One => P1_FILL_RGB,
@@ -3370,7 +3477,7 @@ pub fn format_header(bot1: &str, bot2: &str, turn: &str) -> String {
 }
 
 pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
-	format!(
+	let types = format!(
 		"zag {}/{} braid {}/{} bead {}/{}",
 		crate::deck::zag_ring_count(tiles),
 		crate::deck::RING_TYPE_CAP,
@@ -3378,7 +3485,13 @@ pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
 		crate::deck::RING_TYPE_CAP,
 		crate::deck::bead_ring_count(tiles),
 		crate::deck::RING_TYPE_CAP
-	)
+	);
+	let extra = crate::deck::format_active_caps(tiles);
+	if extra.is_empty() {
+		types
+	} else {
+		format!("{types} {extra}")
+	}
 }
 
 pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
@@ -3426,14 +3539,24 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.rules().petal_majority_n
 				));
 			}
-			if game.rules().is_capture_score() {
-				extra.push_str(&format!(
-					"{HUD_SEP}score P1 {}/{} P2 {}/{}",
-					game.capture_score(Player::One),
-					game.rules().score_target,
-					game.capture_score(Player::Two),
-					game.rules().score_target
-				));
+			if game.rules().is_pattern() {
+				if game.team_opening_forces_add() {
+					extra.push_str(" | Opening ADD");
+				}
+				if let Some(hold) = game.pattern_hold() {
+					let who = hold.player.label();
+					let shapes = hold
+						.masks
+						.iter()
+						.map(|m| format!("{} {:?}", m.family.id(), m.nodes()))
+						.collect::<Vec<_>>()
+						.join(" / ");
+					extra.push_str(&format!("{HUD_SEP}Hold {who} {shapes}"));
+				} else {
+					let p1 = game.pattern_threats(Player::One).len();
+					let p2 = game.pattern_threats(Player::Two).len();
+					extra.push_str(&format!("{HUD_SEP}One away P1 {p1} P2 {p2}"));
+				}
 			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
@@ -3478,8 +3601,14 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					extra.push_str(&format!("{HUD_SEP}bank {}+{n}", player.label()));
 				}
 			}
+			if game.rules().is_pattern() {
+				return format!("Turn {}{HUD_SEP}{} ({}) to play{HUD_SEP}P1 light {}/{} bench{HUD_SEP}P2 dark {}/{} bench{extra}",
+                    game.turn_count()+1, game.current_player().label(), actor_name,
+                    game.bench(Player::One).len(), game.rules().bag_size,
+                    game.bench(Player::Two).len(), game.rules().bag_size);
+			}
 			let hold = extra;
-			format!(
+			let body = format!(
 				"Turn {}{HUD_SEP}{} ({}) to play{HUD_SEP}P1 light {}/{} bud {}{HUD_SEP}P2 dark {}/{} bud {}{hold}",
 				game.turn_count() + 1,
 				game.current_player().label(),
@@ -3490,7 +3619,8 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				game.bench(Player::Two).len(),
 				game.rules().bag_size,
 				format_budget(game, Player::Two)
-			)
+			);
+			body
 		}
 		GameStatus::Won { winner, reason } => {
 			format!("Game over: {} wins by {:?}", winner.label(), reason)
@@ -3500,8 +3630,8 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 }
 
 pub fn game_mode_name(rules: &RuleSet) -> &'static str {
-	if rules.is_capture_score() {
-		"Capture"
+	if rules.is_pattern() {
+		"Pattern Maker"
 	} else {
 		"Control"
 	}
@@ -3520,9 +3650,8 @@ pub struct StatusLine {
 
 pub fn status_line(game: &Game) -> StatusLine {
 	let mode = game_mode_name(game.rules()).to_string();
-	let scores = if game.rules().is_capture_score() {
-		let target = game.rules().score_target;
-		[Player::One, Player::Two].map(|p| format!("{}/{}", game.capture_score(p), target))
+	let scores = if game.rules().is_pattern() {
+		[Player::One, Player::Two].map(|p| game.pattern_threats(p).len().to_string())
 	} else if game.rules().control_win {
 		let need = game.control_need();
 		[Player::One, Player::Two].map(|p| format!("{}/{}", game.control_count(p), need))
@@ -3556,7 +3685,11 @@ pub fn format_log_line(log: &str, last_removals: &str) -> String {
 /// tiles, a two-ended zag-only mismatch, a zag-on-zag edge, a grey no-effect
 /// edge (non-hitting zag), and one-ended potential zags.
 pub fn demo_midgame() -> Game {
-	let mut game = Game::empty(RuleSet::default());
+	demo_midgame_with(RuleSet::default())
+}
+
+pub(crate) fn demo_midgame_with(rules: RuleSet) -> Game {
+	let mut game = Game::empty(rules);
 	let board = game.board().clone();
 	let center = board.center();
 	let r = board.construction_radius();
@@ -3816,16 +3949,18 @@ pub fn demo_midgame() -> Game {
 	];
 	game.set_bench(Player::One, p1_bench);
 	game.set_bench(Player::Two, p2_bench);
-	let p1_cap = game.alloc_tile(Player::Two, TileColor::Orange, 2, 1);
-	let p1_cap2 = game.alloc_rings(Player::Two, &[TileColor::Blue, TileColor::Green], 2, 2);
-	let mut p1_tokens = game.budget_tokens(Player::One).to_vec();
-	p1_tokens.push(BudgetToken::Captured(p1_cap));
-	p1_tokens.push(BudgetToken::Captured(p1_cap2));
-	game.set_budget_tokens(Player::One, p1_tokens);
-	let p2_cap = game.alloc_tile(Player::One, TileColor::Green, 1, 3);
-	let mut p2_tokens = game.budget_tokens(Player::Two).to_vec();
-	p2_tokens.push(BudgetToken::Captured(p2_cap));
-	game.set_budget_tokens(Player::Two, p2_tokens);
+	if !rules.is_pattern() {
+		let p1_cap = game.alloc_tile(Player::Two, TileColor::Orange, 2, 1);
+		let p1_cap2 = game.alloc_rings(Player::Two, &[TileColor::Blue, TileColor::Green], 2, 2);
+		let mut p1_tokens = game.budget_tokens(Player::One).to_vec();
+		p1_tokens.push(BudgetToken::Captured(p1_cap));
+		p1_tokens.push(BudgetToken::Captured(p1_cap2));
+		game.set_budget_tokens(Player::One, p1_tokens);
+		let p2_cap = game.alloc_tile(Player::One, TileColor::Green, 1, 3);
+		let mut p2_tokens = game.budget_tokens(Player::Two).to_vec();
+		p2_tokens.push(BudgetToken::Captured(p2_cap));
+		game.set_budget_tokens(Player::Two, p2_tokens);
+	}
 	game.remember_full_decks();
 	game.set_current(Player::One);
 	game
@@ -3833,7 +3968,7 @@ pub fn demo_midgame() -> Game {
 
 /// Mid-game board plus a freeze-frame of captured tiles (visual fixture).
 pub fn demo_midgame_capture_flash(dest: CaptureDest) -> (Game, CaptureFlash) {
-	let game = demo_midgame();
+	let game = demo_midgame_with(RuleSet::legacy_control());
 	let tiles = match dest {
 		CaptureDest::Tokens => game
 			.budget_tokens(Player::One)
@@ -3844,12 +3979,9 @@ pub fn demo_midgame_capture_flash(dest: CaptureDest) -> (Game, CaptureFlash) {
 			})
 			.collect(),
 		CaptureDest::Bench => game.bench(Player::One).iter().copied().take(2).collect(),
-		CaptureDest::Owner => game.bench(Player::Two).iter().copied().take(2).collect(),
-		CaptureDest::Hand
-		| CaptureDest::Graveyard
-		| CaptureDest::OppGraveyard
-		| CaptureDest::SharedGraveyard
-		| CaptureDest::Discard => game.bench(Player::One).iter().copied().take(2).collect(),
+		CaptureDest::Owner | CaptureDest::SharedGraveyard | CaptureDest::Discard => {
+			game.bench(Player::One).iter().copied().take(2).collect()
+		}
 	};
 	(game, CaptureFlash { mover: Player::One, dest: Some(dest), tiles })
 }
@@ -3935,10 +4067,59 @@ pub fn demo_typed_pair(
 	b_parts: &[(TileColor, RingType)],
 	b_weight: u8,
 ) -> Game {
-	let mut game = Game::empty(RuleSet::default());
+	demo_typed_pair_with(RuleSet::default(), a_parts, a_weight, b_parts, b_weight)
+}
+
+pub fn demo_typed_pair_with(
+	rules: RuleSet,
+	a_parts: &[(TileColor, RingType)],
+	a_weight: u8,
+	b_parts: &[(TileColor, RingType)],
+	b_weight: u8,
+) -> Game {
+	let mut game = Game::empty(rules);
 	if let Some((a, b)) = empty_neighbor_pair(&game) {
 		let t = game.alloc_typed_rings(Player::One, a_parts, a_weight, 1);
 		let u = game.alloc_typed_rings(Player::Two, b_parts, b_weight, 1);
+		game.place_tile(a, t);
+		game.place_tile(b, u);
+	}
+	game
+}
+
+/// Capture-E + extremum board with a positive-tie contact and a winning
+/// extreme on the same rosette, for the OTB screenshot.
+pub fn demo_extremum_tie_and_extreme() -> Game {
+	let rules = RuleSet::pattern_maker();
+	let mut game = Game::empty(rules);
+	if let Some((a, b)) = empty_neighbor_pair(&game) {
+		let t = game.alloc_typed_rings(
+			Player::One,
+			&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Bead)],
+			1,
+			1,
+		);
+		let u = game.alloc_rings(Player::Two, &[TileColor::Orange], 1, 1);
+		game.place_tile(a, t);
+		game.place_tile(b, u);
+	}
+	if let Some((a, b)) = empty_neighbor_pair(&game) {
+		let t = game.alloc_typed_rings(
+			Player::One,
+			&[
+				(TileColor::Orange, RingType::Bead),
+				(TileColor::Orange, RingType::Bead),
+				(TileColor::Orange, RingType::Bead),
+			],
+			1,
+			1,
+		);
+		let u = game.alloc_typed_rings(
+			Player::Two,
+			&[(TileColor::Blue, RingType::Braid), (TileColor::Teal, RingType::Braid)],
+			1,
+			1,
+		);
 		game.place_tile(a, t);
 		game.place_tile(b, u);
 	}
@@ -4345,18 +4526,26 @@ mod tests {
 	}
 
 	#[test]
-	fn independent_max_hud_paints_only_the_two_winning_channels() {
-		let rules = RuleSet::independent_max();
-		assert!(rules.channel_mode.is_independent_max());
-		let zag =
-			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Zag)], 1, 1);
-		let normal =
+	fn extremum_hud_paints_a_neutral_tie_or_a_single_winner() {
+		let rules = RuleSet::pattern_maker();
+		let mixed = Tile::with_typed_rings(
+			1,
+			Player::One,
+			&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Bead)],
+			1,
+			1,
+		);
+		let hit =
 			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Normal)], 1, 1);
-		let all = arc_paint(Some(zag), Some(normal));
-		assert!(all.has_zag_lane() && all.has_normal_lane());
-		let hud = arc_paint_for_rules(Some(zag), Some(normal), &rules);
-		assert!(hud.has_normal_lane(), "tied mismatch 1 prefers the hitch");
-		assert!(!hud.has_zag_lane(), "zag is not the unique max mismatch");
+		let raw = arc_paint(Some(mixed), Some(hit));
+		assert!(raw.has_bead_lane(), "raw inspection still shows both bead effects");
+		let hud = arc_paint_for_rules(Some(mixed), Some(hit), &rules);
+		assert!(
+			!hud.has_bead_lane() && !hud.has_normal_lane() && !hud.has_zag_lane(),
+			"positive tie paints as a quiet contact: {hud:?}"
+		);
+		assert!(matches!(hud.body, ArcBody::Neutral | ArcBody::Hidden));
+
 		let beads = Tile::with_typed_rings(
 			3,
 			Player::One,
@@ -4376,8 +4565,24 @@ mod tests {
 			1,
 		);
 		let bomb = arc_paint_for_rules(Some(beads), Some(fail), &rules);
-		assert!(bomb.has_bead_lane());
-		assert!(!bomb.has_braid_lane(), "bead mismatch 3 beats failed-braid 1");
+		assert!(bomb.has_bead_lane(), "bead mismatch 3 is the winning extreme");
+		assert!(!bomb.has_braid_lane(), "failed braid is suppressed");
+	}
+
+	#[test]
+	fn extremum_hud_shows_zs_on_both_endpoints() {
+		let rules = RuleSet::pattern_maker();
+		let zs =
+			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Zag)], 1, 1)
+				.with_emblem(Emblem::TwoZagZs);
+		let hit =
+			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Normal)], 1, 1);
+		let from_zs = EdgeChannels::between(zs, hit, &rules);
+		let from_hit = EdgeChannels::between(hit, zs, &rules);
+		assert_eq!(from_zs.extremum_score(), (0, 2));
+		assert_eq!(from_zs, from_hit);
+		let hud = arc_paint_for_rules(Some(zs), Some(hit), &rules);
+		assert!(hud.has_zag_lane(), "larger Zs mismatch is the painted effect");
 	}
 
 	#[test]
@@ -4457,10 +4662,7 @@ mod tests {
 		let a = Tile::with_rings(1, Player::One, &[TileColor::Orange], 1, 1);
 		let b = Tile::with_rings(2, Player::Two, &[TileColor::Orange], 1, 1);
 		let paint = arc_paint_for_rules(Some(a), Some(b), &rules);
-		assert!(
-			paint.has_normal_lane(),
-			"braid-only-exact still displays a normal match; it just scores 0"
-		);
+		assert!(paint.has_normal_lane(), "a normal match contributes one in Developed");
 		assert!(matches!(paint.body, ArcBody::Solid { color: TileColor::Orange, thick: true }));
 	}
 
@@ -4470,43 +4672,20 @@ mod tests {
 		assert_eq!(rules.braid_scoring, crate::game::BraidScoring::BraidOnlyExact);
 		let a =
 			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Braid)], 1, 1);
-		let b = Tile::with_rings(2, Player::Two, &[TileColor::Orange], 1, 1);
+		let normal = Tile::with_rings(2, Player::Two, &[TileColor::Orange], 1, 1);
+		let equal = arc_paint_for_rules(Some(a), Some(normal), &rules);
+		assert!(
+			equal.has_normal_lane() && !equal.has_braid_lane(),
+			"equal matches use one normal lane"
+		);
+		let b =
+			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Braid)], 1, 1);
 		let paint = arc_paint_for_rules(Some(a), Some(b), &rules);
 		assert!(
 			matches!(paint.braid, Some(BraidLane::Weave { .. })),
 			"1-slot exact braid paints a weave: {:?}",
 			paint.braid
 		);
-	}
-
-	#[test]
-	fn independent_max_keeps_beads_on_a_green_match_next_to_a_zag() {
-		let rules = RuleSet::independent_max();
-		let a = Tile::with_typed_rings(
-			1,
-			Player::One,
-			&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Normal)],
-			1,
-			1,
-		);
-		let b = Tile::with_typed_rings(
-			2,
-			Player::Two,
-			&[
-				(TileColor::LavenderPink, RingType::Zag),
-				(TileColor::Orange, RingType::Zag),
-				(TileColor::Green, RingType::Normal),
-			],
-			1,
-			1,
-		);
-		let hud = arc_paint_for_rules(Some(a), Some(b), &rules);
-		assert!(hud.has_normal_lane(), "green match stays on the normal lane");
-		assert!(hud.has_zag_lane(), "zag mismatch is the other winning channel");
-		assert!(hud.has_bead_lane(), "unmatched orange bead stays on the normal lane");
-		let pitch = 4.0;
-		let offs = hud.lane_offsets(pitch);
-		assert_eq!(offs[0], offs[3]);
 	}
 
 	#[test]
@@ -5389,8 +5568,8 @@ mod tests {
 		assert!(HELP_TEXT.contains("5 of 9"));
 		assert!(HELP_TEXT.contains("1-ring normal"), "{HELP_TEXT}");
 		assert!(HELP_TEXT.len() <= 150, "footer must fit one line: {}", HELP_TEXT.len());
-		assert!(SETUP_HELP_TEXT.contains("3-braid uses 3 of 6"), "{SETUP_HELP_TEXT}");
-		assert!(SETUP_HELP_TEXT.contains("1-slot braid uses 1"), "{SETUP_HELP_TEXT}");
+		assert!(SETUP_HELP_TEXT.contains("17 points"), "{SETUP_HELP_TEXT}");
+		assert!(SETUP_HELP_TEXT.contains("5 rings per color and 6 each"), "{SETUP_HELP_TEXT}");
 		let braid = Tile::with_typed_rings(
 			1,
 			Player::One,
@@ -5411,14 +5590,16 @@ mod tests {
 		assert!(!header.contains('·'));
 		assert!(!turn.contains('·'));
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
-		assert!(turn.contains("ctl"), "control-win HUD should show on default rules: {turn}");
+		assert!(
+			!turn.contains("ctl") && !turn.contains("bud") && turn.contains("One away"),
+			"{turn}"
+		);
 	}
 
 	#[test]
 	fn opening_hud_uses_control_win_and_full_public_deck() {
-		let game = Game::new(RuleSet::default(), 1);
+		let game = Game::new(RuleSet::legacy_control(), 1);
 		assert!(game.rules().control_win);
-		assert!(!game.rules().is_capture_score());
 		assert!(!game.rules().center_hold_win);
 		assert_eq!(game.bench(Player::One).len(), 11);
 		assert_eq!(game.bag_len(Player::One), 16);
@@ -5433,20 +5614,21 @@ mod tests {
 	}
 
 	#[test]
-	fn capture_score_hud_shows_scores_not_control() {
-		let mut rules = RuleSet::default();
-		rules.objective = crate::game::Objective::CaptureScore;
-		let game = Game::empty(rules);
-		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
-		assert!(!turn.contains("ctl "), "{turn}");
+	fn six_public_shapes_visible_during_setup_and_play() {
+		for book in [crate::pattern_catalog::PatternBook::Developed] {
+			let rules = RuleSet::pattern_maker();
+			let game = Game::empty(rules);
+			for family in book.families() {
+				assert!(format_book_line(&rules).unwrap().contains(family.id()));
+				assert!(help_text_game(&game).contains(family.id()));
+			}
+		}
 	}
-
 	#[test]
 	fn hud_shows_the_ratcheted_cascade_control_target() {
 		use crate::game::BudgetToken;
 
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let center = game.board().center();
 		let inner = game.board().inner_ring().to_vec();
 		let p1 = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
@@ -5474,10 +5656,10 @@ mod tests {
 
 	#[test]
 	fn hud_shows_opening_double_pending() {
-		let game = Game::empty(RuleSet::default());
+		let game = Game::empty(RuleSet::legacy_control());
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("open-2"), "pending 2-2-1-1 opening: {turn}");
-		let mut off_rules = RuleSet::default();
+		let mut off_rules = RuleSet::legacy_control();
 		off_rules.opening_double = false;
 		let off = format_turn_line(&Game::empty(off_rules), "human");
 		assert!(!off.contains("open-2"), "{off}");
@@ -5512,14 +5694,14 @@ mod tests {
 		assert_eq!(game.bench(Player::One).len(), 11);
 		assert_eq!(game.bag_len(Player::One), 16);
 		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("P1 light 11/11 bud 7"), "{turn}");
-		assert!(turn.contains("P2 dark 11/11 bud 7"), "{turn}");
+		assert!(turn.contains("P1 light 11/11 bench"), "{turn}");
+		assert!(turn.contains("P2 dark 11/11 bench"), "{turn}");
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
 	}
 
 	#[test]
 	fn hud_shows_surplus_tokens_beside_usable_budget() {
-		let game = demo_midgame();
+		let game = demo_midgame_with(RuleSet::legacy_control());
 		assert_eq!(game.budget(Player::One), 5);
 		assert_eq!(game.budget_surplus(Player::One), 4);
 		assert_eq!(game.budget(Player::Two), 5);
@@ -5989,32 +6171,28 @@ mod tests {
 	#[test]
 	fn node_marks_follow_team_spawn_and_the_board_spec() {
 		use crate::game::{Game, RuleSet};
-		let cd = Game::new(RuleSet::capture_d(), 300);
+		let cd = Game::new(RuleSet::pattern_maker(), 300);
 		// Each team's zone is on its own side: P1 (bottom bench) bottom.
 		assert_eq!(node_mark(&cd, 19), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 17), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 7), NodeMark::TeamSpawn(Player::Two));
-		let mut far = RuleSet::capture_d();
-		far.team_spawn_far = true;
-		let legacy = Game::new(far, 300);
-		assert_eq!(node_mark(&legacy, 7), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 2), NodeMark::Plain, "open spawn outside both zones");
 		assert_eq!(node_mark(&cd, 0), NodeMark::Center);
-		let ctl = Game::new(RuleSet::default(), 300);
+		let ctl = Game::new(RuleSet::legacy_control(), 300);
 		assert_eq!(node_mark(&ctl, 2), NodeMark::OpenSpawn);
 		assert_eq!(node_mark(&ctl, 7), NodeMark::Plain);
 	}
 
 	#[test]
-	fn graveyard_sections_show_shared_or_per_player_piles() {
+	fn graveyard_sections_show_shared_or_disabled_pile() {
 		use crate::game::{Game, RuleSet, TileColor};
 		let t = |id| Tile::mono(id, Player::One, TileColor::Green, 1, 0);
-		let ctl = Game::new(RuleSet::default(), 1);
+		let ctl = Game::new(RuleSet::legacy_control(), 1);
 		let off = graveyard_sections(&ctl);
 		assert_eq!(off.len(), 1);
 		assert!(!off[0].live);
 		assert_eq!(off[0].count_label(), "off");
-		let mut cd = Game::new(RuleSet::capture_d(), 1);
+		let mut cd = Game::new(RuleSet::pattern_maker(), 1);
 		cd.push_graveyard_for_test(Player::One, t(900));
 		cd.push_graveyard_for_test(Player::Two, t(901));
 		let shared = graveyard_sections(&cd);
@@ -6022,15 +6200,6 @@ mod tests {
 		assert_eq!(shared[0].title, "GRAVEYARD");
 		assert_eq!(shared[0].count_label(), "2");
 		assert_eq!(shared[0].tiles.iter().map(|t| t.id).collect::<Vec<_>>(), vec![900, 901]);
-		let mut rules = RuleSet::default();
-		rules.graveyard = true;
-		let mut per = Game::new(rules, 1);
-		per.push_graveyard_for_test(Player::One, t(902));
-		let s = graveyard_sections(&per);
-		assert_eq!(s.len(), 2);
-		assert_eq!(s[0].title, "P2 GRAVEYARD");
-		assert_eq!(s[1].title, "P1 GRAVEYARD");
-		assert_eq!(s[1].count_label(), "1");
 	}
 
 	/// The graveyard panel must not overlap any other element: benches,
@@ -6138,7 +6307,7 @@ mod tests {
 	#[test]
 	fn history_steps_through_full_and_half_positions_and_back_to_live() {
 		use crate::game::{Action, Game, RuleSet};
-		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut game = Game::new(RuleSet::pattern_maker(), 300);
 		let mut h = History::start(&game);
 		assert_eq!(h.bar_label(), "LIVE");
 		h.back();
@@ -6170,7 +6339,7 @@ mod tests {
 	#[test]
 	fn route_polyline_follows_the_arcs() {
 		use crate::game::{Action, Game, RuleSet};
-		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut game = Game::new(RuleSet::pattern_maker(), 300);
 		let mut traced = 0;
 		for _ in 0..40 {
 			if game.status().is_over() {
@@ -6217,16 +6386,14 @@ mod tests {
 	}
 
 	#[test]
-	fn footer_describes_the_capture_game_and_fits_one_line() {
-		let cd = help_text(&RuleSet::capture_d());
+	fn footer_describes_pattern_maker_and_fits_one_line() {
+		let cd = help_text(&RuleSet::pattern_maker());
 		assert!(is_hud_safe(&cd), "{cd}");
-		assert!(cd.contains("First to 5 captures wins"), "{cd}");
-		assert!(cd.contains("onto your diamond"), "{cd}");
-		assert!(cd.contains("RECOVER"), "{cd}");
+		assert!(cd.contains("Hold the same sites") && cd.contains("Exclude your home"));
 		assert!(!cd.contains("2-2-1-1"), "stale control-game opening text: {cd}");
 		// ~7.5 px per char at 15 px: stays inside a 1280 px window.
 		assert!(cd.len() <= 150, "{} chars: {cd}", cd.len());
-		let ctl = help_text(&RuleSet::default());
+		let ctl = help_text(&RuleSet::legacy_control());
 		assert_eq!(ctl, HELP_TEXT, "control runs keep the control footer");
 	}
 
@@ -6243,12 +6410,12 @@ mod tests {
 			.iter()
 			.find(|n| **n != spawn && !nbs.contains(n))
 			.unwrap_or(&nbs[2]);
-		let opp = game.alloc_tile(Player::Two, TileColor::Green, 2, 1);
+		let opp = game.alloc_tile(Player::Two, TileColor::Green, 1, 1);
 		let opp_id = opp.id;
 		game.place_tile(spawn, opp);
 		let holder = game.alloc_tile(Player::One, TileColor::Orange, 1, 1);
 		game.place_tile(nbs[1], holder);
-		let mover = game.alloc_tile(Player::One, TileColor::Blue, 3, 1);
+		let mover = game.alloc_ring_kinds(Player::One, &[(TileColor::Green, true)], 1, 1);
 		game.place_tile(from, mover);
 		game.set_current(Player::One);
 		let action = Action::Move { from, to: land };
@@ -6261,10 +6428,7 @@ mod tests {
 		assert_eq!(light.cause, vec![land], "the moved tile caused it");
 		assert_eq!(light.cause_from, Some(from));
 		assert_eq!(light.cause_label, format!("{} MOVE", Player::One.label()));
-		let quiet = game.apply(Action::Pass);
-		if let Ok(o) = quiet {
-			assert!(CaptureLight::from_action(Action::Pass, &o).is_none());
-		}
+		assert!(game.apply(Action::Pass).is_err());
 	}
 
 	#[test]
@@ -6347,7 +6511,7 @@ mod tests {
 
 	#[test]
 	fn capture_flash_bench_dest_flips_opponent_tiles_to_mover() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let land = nbs[0];
@@ -6384,7 +6548,7 @@ mod tests {
 
 	#[test]
 	fn capture_flash_token_dest_keeps_original_owner_on_stored_tile() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let land = nbs[0];

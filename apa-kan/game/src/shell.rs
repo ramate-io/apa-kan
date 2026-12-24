@@ -114,7 +114,6 @@ pub struct ShellState {
 	deck: DeckKind,
 	reward: RewardKind,
 	clock: ClockKind,
-	capture: bool,
 	manual_bench: bool,
 	show_rules: bool,
 	notice: String,
@@ -131,7 +130,6 @@ impl Default for ShellState {
 			deck: DeckKind::PartHand,
 			reward: RewardKind::Casual,
 			clock: ClockKind::FiveMin,
-			capture: false,
 			manual_bench: false,
 			show_rules: false,
 			notice: String::new(),
@@ -160,7 +158,6 @@ enum ShellBtn {
 	Deck(DeckKind),
 	Reward(RewardKind),
 	Clock(ClockKind),
-	Capture(bool),
 	Rules,
 	Characters(bool),
 	Direct(bool),
@@ -192,9 +189,8 @@ extern "C" {
 
 pub fn plugin(app: &mut App) {
 	let base = LobbyConfig::new(&app.world().resource::<crate::ui::ConfigRes>().0);
-	let capture = base.0.rules.is_capture_score();
 	app.insert_resource(base)
-		.insert_resource(ShellState { ladder: Ladder::load(), capture, ..ShellState::default() })
+		.insert_resource(ShellState { ladder: Ladder::load(), ..ShellState::default() })
 		.init_resource::<HostRes>()
 		.init_resource::<DivisionMatch>()
 		.add_message::<StartMatch>()
@@ -252,7 +248,6 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.deck as u8).hash(&mut h);
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
-	shell.capture.hash(&mut h);
 	shell.manual_bench.hash(&mut h);
 	crate::remote::direct_enabled().hash(&mut h);
 	shell.show_rules.hash(&mut h);
@@ -356,10 +351,6 @@ fn handle_clicks(
 			ShellBtn::Characters(on) => prefs.characters = on,
 			ShellBtn::ManualBench(on) => shell.manual_bench = on,
 			ShellBtn::Direct(on) => crate::remote::set_direct(on),
-			ShellBtn::Capture(on) => {
-				shell.capture = on;
-				shell.notice.clear();
-			}
 			ShellBtn::Rules => shell.show_rules = !shell.show_rules,
 			ShellBtn::Page(page) => {
 				shell.page = page;
@@ -509,14 +500,6 @@ fn start_cfg(
 		return Err(OFFLINE_NOTICE.into());
 	}
 	let mut cfg = base.clone();
-	if division.is_none() && shell.capture != cfg.rules.is_capture_score() {
-		use crate::game::RulesetPreset;
-		cfg.rules.apply_preset(if shell.capture {
-			RulesetPreset::CaptureE
-		} else {
-			RulesetPreset::Control
-		});
-	}
 	cfg.show_shell = false;
 	cfg.bot1 = Actor::Human;
 	cfg.bot2 = match (division, shell.opponent) {
@@ -588,13 +571,6 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 				match v.to_ascii_lowercase().as_str() {
 					"casual" => shell.reward = RewardKind::Casual,
 					"divisions" | "division" => shell.reward = RewardKind::Divisions,
-					_ => {}
-				}
-			}
-			if let Some(mode) = link.query.get("objective") {
-				match mode.as_str() {
-					"capture" => shell.capture = true,
-					"control" => shell.capture = false,
 					_ => {}
 				}
 			}
@@ -700,20 +676,6 @@ mod tests {
 			division_outcome(GameStatus::Draw { reason: EndReason::DoublePass }),
 			Some(Outcome::Draw)
 		);
-	}
-
-	#[test]
-	fn capture_lobby_has_a_graveyard_without_changing_the_ladder() {
-		let base = GameConfig::default();
-		let mut shell = ShellState::default();
-		apply_link_to_shell(&mut shell, &DeepLink::parse("#/h2h?objective=capture&opponent=local"));
-		let (capture, _) = start_cfg(&shell, &base).unwrap();
-		assert_eq!(capture.rules, crate::game::RuleSet::capture_e());
-		assert!(capture.rules.graveyard);
-		assert!(capture.bot2.is_human());
-		shell.reward = RewardKind::Divisions;
-		let (ranked, _) = start_cfg(&shell, &base).unwrap();
-		assert_eq!(ranked.rules, base.rules);
 	}
 
 	#[test]

@@ -95,19 +95,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--bin", type=Path, help="debug or release directory with server and examples")
-    parser.add_argument("--old-server", type=Path)
+    parser.add_argument("--old-server", type=Path,
+                        help="historical measurements only, requires a matching pre-v3 --bin")
     parser.add_argument("--paced", action="store_true",
                         help="measure 24 moves with 350 ms between turns on both live paths")
     parser.add_argument("--limit", type=int, default=24)
     args = parser.parse_args()
     if args.bin:
-        if not (args.old_server or args.paced):
-            parser.error("Supply --old-server for the historical control")
         args.out.mkdir(parents=True, exist_ok=False)
         keys = {}
-        modes = ["direct", "push"] if args.paced else ["direct", "push", "baseline", "fallback"]
+        modes = ["direct", "push"]
+        if not args.paced:
+            modes.append("baseline")
+            if args.old_server:
+                modes.append("fallback")
         for mode in modes:
-            old = mode in ("baseline", "fallback")
+            old = args.old_server is not None and mode in ("baseline", "fallback")
             client = ([args.bin / "examples/poll"] if mode == "baseline" else
                       [args.bin / "examples/race", "poll" if old else mode])
             if args.paced:

@@ -146,7 +146,8 @@ async fn e2e_register_link_revoke_and_old_routes_gone() {
 			&game_stream(id),
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreate {
+			TxPayload::GameCreateV3 {
+				manual_bench: false,
 				seat: 1,
 				label: "p".into(),
 				seed_commit: seed_commitment(&game_stream(id), &[1; 32]),

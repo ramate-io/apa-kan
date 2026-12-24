@@ -5,8 +5,8 @@
 //! keep `crate::game::…` paths. Character PNG art stays here (`characters`).
 
 pub use apa_kan_core::{
-	ai, bench_log, board, camera, character_pass, clock, core_pass, deck, game, grove_tree, puzzle,
-	scenario,
+	ai, bench_log, board, camera, character_pass, clock, core_pass, deck, game, grove_tree,
+	pattern, pattern_catalog, puzzle, scenario,
 };
 
 pub mod characters;
@@ -19,6 +19,7 @@ pub mod identity;
 #[cfg(feature = "desktop")]
 pub mod keyguard;
 mod pattern_art;
+pub mod pattern_cards;
 #[cfg(feature = "desktop")]
 pub mod platform;
 pub mod play_log;

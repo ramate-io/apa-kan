@@ -348,7 +348,8 @@ try {
 	server.listen(3298,"127.0.0.1");
 	await once(server,"listening");
 	await restart();
-	browser=await engine.launch();
+	browser=await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
+		? {executablePath: process.env.CHROMIUM_PATH} : {});
 	await main();
 	await persistent.close();
 	if (engine===chromium) {

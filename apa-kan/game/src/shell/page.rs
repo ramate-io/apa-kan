@@ -334,16 +334,6 @@ fn lobby(commands: &mut Commands, font: &UiFont, shell: &ShellState, items: &mut
 				"Play copies an invite link. Picks stay hidden until both players commit.",
 				MUTED,
 			));
-		} else {
-			items.push(choices(
-				commands,
-				font,
-				"Objective",
-				&[
-					("Control", ShellBtn::Capture(false), !shell.capture),
-					("Capture", ShellBtn::Capture(true), shell.capture),
-				],
-			));
 		}
 	} else {
 		items.push(copy(commands, font, &shell.ladder.summary(), INK));
