@@ -24,7 +24,7 @@ use crate::board::NodeId;
 use crate::config::GameConfig;
 use crate::deck::{
 	self, has_legal_prefixed, pick_from_pool, pick_plan, respects_type_cap, with_bench_caps,
-	would_respect_cap, SetupConfig, SetupRecord,
+	would_respect_cap, SetupConfig, SetupRecord, BENCH_SIZE,
 };
 use crate::game::{
 	Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile, TurnMode,
@@ -467,16 +467,22 @@ impl SetupSession {
 			SetupStage::Opening(p) => {
 				self.selected.len() == self.need() && self.opening_is_legal_and_completable(p)
 			}
-			SetupStage::Extend(p) => with_bench_caps(&self.rules, || {
-				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
-			}),
+			SetupStage::Extend(p) => {
+				self.selected.len() == self.need()
+					&& self.prefix_can_complete(p, &self.candidate_tiles(p))
+			}
 		}
 	}
 
 	fn opening_is_legal_and_completable(&self, p: Player) -> bool {
+		self.prefix_can_complete(p, &self.candidate_tiles(p))
+	}
+
+	/// Shared with bots: this prefix can still become a legal 11-tile bench
+	/// (caps, and under Extinction a 3-ADD opening with both marks).
+	fn prefix_can_complete(&self, p: Player, prefix: &[Tile]) -> bool {
 		with_bench_caps(&self.rules, || {
-			let prefix = self.candidate_tiles(p);
-			if !respects_type_cap(&prefix) {
+			if !respects_type_cap(prefix) {
 				return false;
 			}
 			let selected_ids: Vec<u32> = prefix.iter().map(|t| t.id).collect();
@@ -485,8 +491,8 @@ impl SetupSession {
 				.copied()
 				.filter(|t| !selected_ids.contains(&t.id))
 				.collect();
-			let need_ext = pick_plan(self.decks[p.index()].len()).1;
-			has_legal_prefixed(&prefix, &rest, need_ext)
+			let need = BENCH_SIZE.saturating_sub(prefix.len());
+			has_legal_prefixed(prefix, &rest, need)
 		})
 	}
 
@@ -517,6 +523,10 @@ impl SetupSession {
 				"illegal: exceeds a draft cap ({})",
 				with_bench_caps(&self.rules, || visual::format_setup_cap(&cur))
 			));
+		}
+		cur.push(tile);
+		if self.rules.is_extinction() && !self.prefix_can_complete(p, &cur) {
+			return Err("illegal: no way to finish with both circle and triangle".into());
 		}
 		self.selected.push(index);
 		Ok(())

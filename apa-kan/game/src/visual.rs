@@ -197,6 +197,11 @@ pub const HUD_SEP: &str = " | ";
 /// window (the old fixed text described the retired control game and ran
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
+	if rules.is_extinction() {
+		return format!(
+			"Open with both marks.{HUD_SEP}Missing a mark at turn start: restore both by the end or lose.{HUD_SEP}RECOVER stays on the bench"
+		);
+	}
 	if rules.objective != Objective::CaptureScore {
 		return HELP_TEXT.to_string();
 	}
@@ -221,7 +226,9 @@ pub fn help_text_game(game: &Game) -> String {
 		return help_text(game.rules());
 	}
 	let mut s = format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP");
-	if game.rules().objective == Objective::CaptureScore {
+	if game.rules().is_extinction() {
+		s.push_str(&format!("{HUD_SEP}Restore both marks by end of turn."));
+	} else if game.rules().objective == Objective::CaptureScore {
 		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
 	}
 	s
@@ -3503,7 +3510,14 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.rules().petal_majority_n
 				));
 			}
-			if game.rules().is_capture_score() {
+			if game.rules().is_extinction() {
+				let (c1, t1) = game.mark_counts(Player::One);
+				let (c2, t2) = game.mark_counts(Player::Two);
+				extra.push_str(&format!("{HUD_SEP}P1 {c1}c/{t1}t P2 {c2}c/{t2}t"));
+				if game.restoration_due() {
+					extra.push_str(&format!("{HUD_SEP}restore both marks"));
+				}
+			} else if game.rules().is_capture_score() {
 				extra.push_str(&format!(
 					"{HUD_SEP}score P1 {}/{} P2 {}/{}",
 					game.capture_score(Player::One),
@@ -3511,7 +3525,7 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.capture_score(Player::Two),
 					game.rules().score_target
 				));
-			} else if game.rules().control_win {
+			} else if game.rules().control_wins_active() {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
 				{
@@ -5602,6 +5616,40 @@ mod tests {
 		assert!(turn.contains("P2 dark 11/11 bud 7"), "{turn}");
 		assert!(!turn.contains("hold P1"), "{turn}");
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
+	}
+
+	#[test]
+	fn extinction_hud_shows_marks_and_restore_instruction() {
+		let mut game = Game::empty(RuleSet::extinction());
+		game.force_post_opening();
+		let p1 = game.board().team_spawns(0)[0];
+		let p2 = game.board().team_spawns(1)[0];
+		let t1 = game
+			.alloc_tile(Player::One, TileColor::Blue, 1, 1)
+			.with_capture(CaptureMark::Triangle);
+		let t2 = game
+			.alloc_tile(Player::Two, TileColor::Orange, 1, 1)
+			.with_capture(CaptureMark::Dot);
+		game.place_tile(p1, t1);
+		game.place_tile(p2, t2);
+		game.set_current(Player::One);
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("P1 0c/1t"), "{turn}");
+		assert!(turn.contains("P2 1c/0t"), "{turn}");
+		assert!(turn.contains("restore both marks"), "{turn}");
+		assert!(!turn.contains("ctl "), "{turn}");
+		assert!(!turn.contains("score P1"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		let help = help_text(&RuleSet::extinction());
+		assert!(help.contains("restore both"), "{help}");
+		assert!(help.contains("both marks"), "{help}");
+		assert!(is_hud_safe(&help), "{help}");
+		assert!(help.len() <= 150, "{} chars: {help}", help.len());
+		let mut two = game.clone();
+		two.set_turn_mode(TurnMode::TwoPhase);
+		let two_help = help_text_game(&two);
+		assert!(two_help.contains("Restore both marks"), "{two_help}");
+		assert!(is_hud_safe(&two_help), "{two_help}");
 	}
 
 	#[test]

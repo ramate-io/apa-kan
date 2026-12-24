@@ -637,6 +637,7 @@ struct SeatStats {
 	turn_limit: u32,
 	double_pass: u32,
 	score: u32,
+	extinction: u32,
 	repetition: u32,
 	score_p1: u32,
 	score_p2: u32,
@@ -2037,6 +2038,7 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
 		EndReason::Flag | EndReason::FlagDraw => {}
+		EndReason::Extinction => stats.extinction += 1,
 	}
 }
 

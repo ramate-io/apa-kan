@@ -71,7 +71,8 @@ player turn (both phases).
   maps through `to_rules()`; a missing field is 0.
 - `--bench-color-ring-cap` and `--ruleset capture-simple` are live on this
   stack (#126). `capture-e` replay and live defaults are unchanged.
-- `--turn-mode` and the new presets arrive with #128–#131.
+- `--turn-mode` (#128) and `--ruleset extinction` (#129) are live on this
+  stack. `clean-capture` / `clean-breakthrough` arrive with #130–#131.
 - JSONL optional fields for flips, search nodes/truncation/fallback,
   fingerprints, draft shares, `phase`, `clean`, `missing_marks` are already
   defined so those PRs can fill them without a schema bump.

@@ -698,8 +698,8 @@ pub fn usage() -> &'static str {
 	   --ratchet-cascade <on|off>                 Count non-winning control-cascade drops as ratchets when --cascade-winner-swap is on (default: on)\n\
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
-	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). Later flags override (default: control)\n\
+	   --objective <control|capture-score|extinction>  Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. extinction is selected by --ruleset extinction\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|extinction>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). extinction = capture-simple with restore-both-marks instead of capture-score. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -1189,6 +1189,27 @@ mod tests {
 			GameConfig::parse(["--ruleset", "capture-simple", "--ruleset", "capture-e"]).unwrap();
 		assert_eq!(back.rules, crate::game::RuleSet::capture_e(), "later preset resets simple");
 		assert!(GameConfig::parse(["--bench-cost-cap", "22"]).unwrap_err().contains("cost cap"));
+	}
+
+	#[test]
+	fn ruleset_extinction_parses_and_does_not_change_simple() {
+		let e = GameConfig::parse(["--ruleset", "extinction"]).unwrap();
+		assert_eq!(e.rules, crate::game::RuleSet::extinction());
+		assert!(e.rules.is_extinction());
+		assert!(!e.rules.is_capture_score());
+		assert!(!e.rules.control_wins_active());
+		assert_eq!(e.rules.channel_mode, crate::game::ChannelMode::Extremum);
+		assert_eq!(e.rules.bench_color_ring_cap, crate::game::CAPTURE_SIMPLE_COLOR_RING_CAP);
+		assert_eq!(e.turn_mode, crate::game::TurnMode::Single);
+		let two =
+			GameConfig::parse(["--ruleset", "extinction", "--turn-mode", "two-phase"]).unwrap();
+		assert_eq!(two.turn_mode, crate::game::TurnMode::TwoPhase);
+		assert!(two.rules.is_extinction());
+		let simple = GameConfig::parse(["--ruleset", "capture-simple"]).unwrap();
+		assert!(simple.rules.is_capture_score());
+		assert!(!simple.rules.is_extinction());
+		let live = GameConfig::parse(["--ruleset", "capture-e"]).unwrap();
+		assert_eq!(live.rules, crate::game::RuleSet::capture_e());
 	}
 
 	#[test]
