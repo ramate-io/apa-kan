@@ -5,6 +5,12 @@
 //! account.register (seq 0, genesis key)
 //!   account.link_key      active key; the new key co-signs a proof
 //!   account.revoke_key    active key; never the last active key
+//!   account.verified_email_v2      operator + active player intent
+//!   account.verified_recovery_v2   operator + pending player intent
+//!   account.recovery_approve_v2    active key links a verified claimant
+//!   account.recovery_cancel_v2     active key rejects or claimant abandons
+//!   account.recovery_finish_v2     claimant replaces all keys after 72h
+//!   ---- legacy recovery (replay only, except active-key cancellation) ----
 //!   account.set_email     active key
 //!   account.recovery_request    pending key (not on the account), proves the email
 //!   account.recovery_challenge  operator: token hash + cooldown end; token mailed
@@ -29,8 +35,16 @@ use apa_kan_view::{
 };
 use sha3::{Digest, Sha3_256};
 
-use crate::envelope::{link_proof_id, verify_self_contained, SignedTx, TxPayload, GENESIS_PREV};
+use crate::envelope::{
+	is_hash, link_proof_id, verify_self_contained, EmailIntentProof, SignedTx, TxBody, TxPayload,
+	GENESIS_PREV,
+};
 use crate::{TxError, TxReceipt};
+
+/// A verified claim expires seven days after it becomes eligible.
+pub const FINISH_WINDOW_SECS: i64 = 7 * 24 * 3600;
+/// Replacement addresses have an additional safety hold before a claim.
+pub const EMAIL_CHANGE_HOLD_SECS: i64 = 24 * 3600;
 
 /// Key / account label cap.
 pub const MAX_KEY_LABEL_LEN: usize = 40;
@@ -135,6 +149,7 @@ pub enum Stage {
 	Requested,
 	Challenged { token_hash: String, usable_at_unix: i64 },
 	Confirmed { usable_at_unix: i64 },
+	Verified { usable_at_unix: i64, expires_at_unix: i64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +164,7 @@ pub struct Recovery {
 impl Recovery {
 	/// When this recovery counts as failed: an unchallenged request after
 	/// the challenge timeout, a challenged one whose token was not confirmed
-	/// by the end of its waiting period. Confirmed recoveries don't expire.
+	/// by the end of its waiting period. Only legacy confirmed recoveries never expire.
 	pub fn expires_at(&self, rules: &AccountRules) -> Option<i64> {
 		match self.stage {
 			Stage::Requested => {
@@ -157,13 +172,14 @@ impl Recovery {
 			}
 			Stage::Challenged { usable_at_unix, .. } => Some(usable_at_unix),
 			Stage::Confirmed { .. } => None,
+			Stage::Verified { expires_at_unix, .. } => Some(expires_at_unix),
 		}
 	}
 }
 
 fn check_skew(now: Option<i64>, at: i64) -> Result<(), TxError> {
 	match now {
-		Some(now) if (now - at).abs() > MAX_CLOCK_SKEW_SECS => Err(reject(format!(
+		Some(now) if now.abs_diff(at) > MAX_CLOCK_SKEW_SECS as u64 => Err(reject(format!(
 			"signed time {at} is more than {MAX_CLOCK_SKEW_SECS}s from the host clock"
 		))),
 		_ => Ok(()),
@@ -180,11 +196,14 @@ pub struct AccountState {
 	pub keys: Vec<KeyEntry>,
 	/// On file for recovery mail; never in the view.
 	pub email: Option<String>,
+	/// Private lookup reference. Old email strings never count as verified.
+	pub verified_email: Option<String>,
+	pub email_usable_at: i64,
 	pub recovery_opt_in: bool,
 	pub approve_via_email: bool,
 	pub recovery: Option<Recovery>,
-	/// Passkey-wrapped seed copies, by credential id: `(wrapped, added_seq)`.
-	pub passkey_backups: Vec<(PasskeyWrappedSeed, u64)>,
+	/// Passkey-wrapped seed copies, by credential id: `(wrapped, added_seq, signer)`.
+	pub passkey_backups: Vec<(PasskeyWrappedSeed, u64, VerifyingKeyBytes)>,
 	/// New recovery requests are refused before this (signed) time.
 	pub recovery_cooldown_until: i64,
 	pub next_seq: u64,
@@ -241,6 +260,43 @@ impl AccountState {
 		Ok(r)
 	}
 
+	/// Reconstruct the signed intent rather than embedding an arbitrary nested
+	/// transaction. This also prevents substituting a different stream or head.
+	fn verify_intent(
+		&self,
+		b: &TxBody,
+		proof: &EmailIntentProof,
+		operation: &str,
+	) -> Result<(), TxError> {
+		if operation == "remove" {
+			if !proof.challenge.is_empty() {
+				return Err(TxError::Unauthorized);
+			}
+		} else if !is_hash(&proof.challenge) {
+			return Err(TxError::Unauthorized);
+		}
+		let body = TxBody {
+			signer: self.id,
+			signer_vk: proof.vk.clone(),
+			payload: TxPayload::AccountEmailIntent {
+				operation: operation.into(),
+				challenge: proof.challenge.clone(),
+			},
+			..b.clone()
+		};
+		verify_bytes(&proof.vk, &body.id()?, &proof.sig).map_err(|_| TxError::BadSignature)
+	}
+
+	/// Stale verified claims consume no key slots, and a fresh verification
+	/// can supersede one at the exact expiry boundary.
+	fn check_no_live_claim(&self, at: i64) -> Result<(), TxError> {
+		match self.recovery.as_ref().map(|r| &r.stage) {
+			None => Ok(()),
+			Some(Stage::Verified { expires_at_unix, .. }) if at >= *expires_at_unix => Ok(()),
+			_ => Err(reject("cancel the existing recovery first")),
+		}
+	}
+
 	/// Apply `tx` (signature already verified, id `tx_id`) to `state` (`None`
 	/// for an empty stream). `now` is the host's clock at admission, `None`
 	/// on replay. On error nothing changes.
@@ -282,6 +338,8 @@ impl AccountState {
 						added_seq: 0,
 					}],
 					email: None,
+					verified_email: None,
+					email_usable_at: 0,
 					recovery_opt_in: false,
 					approve_via_email: false,
 					recovery: None,
@@ -305,7 +363,18 @@ impl AccountState {
 					return Err(TxError::PrevMismatch { expected: s.head.clone() });
 				}
 				// Every account tx except the operator's names this account.
-				let operator_tx = matches!(b.payload, TxPayload::AccountRecoveryChallenge { .. });
+				let operator_tx = matches!(
+					b.payload,
+					TxPayload::AccountRecoveryChallenge { .. }
+						| TxPayload::AccountVerifiedEmailV2 { .. }
+						| TxPayload::AccountVerifiedRecoveryV2 { .. }
+				);
+				if operator_tx
+					&& (rules.operator != Some(b.signer)
+						|| AccountId::from_genesis_vk(vk) != b.signer)
+				{
+					return Err(TxError::KeyNotAuthorized);
+				}
 				if !operator_tx && b.signer != id {
 					return Err(TxError::KeyNotAuthorized);
 				}
@@ -320,7 +389,12 @@ impl AccountState {
 						if s.recovery.as_ref().is_some_and(|r| &r.pending_vk == new_vk) {
 							return Err(reject("key is being recovered; finish or cancel first"));
 						}
-						if s.keys.len() >= MAX_KEYS {
+						// Leave a slot for the verified claimant.
+						let reserved = matches!(
+							s.recovery.as_ref().map(|r| &r.stage),
+							Some(Stage::Verified { .. })
+						);
+						if s.keys.len() + usize::from(reserved) >= MAX_KEYS {
 							return Err(reject("too many keys"));
 						}
 						new_vk.decode().map_err(|_| TxError::BadEnvelope {
@@ -354,6 +428,92 @@ impl AccountState {
 						if n.recovery.as_ref().is_some_and(|r| &r.pending_vk == target) {
 							n.recovery = None;
 						}
+					}
+					TxPayload::AccountVerifiedEmailV2 { email_ref, at_unix, intent } => {
+						s.require_active(&intent.vk)?;
+						check_skew(now, *at_unix)?;
+						s.check_no_live_claim(*at_unix)?;
+						if let Some(email_ref) = email_ref {
+							if !is_hash(email_ref) {
+								return Err(reject("invalid email reference"));
+							}
+							s.verify_intent(b, intent, "enroll")?;
+							if s.verified_email.is_some() {
+								n.email_usable_at = at_unix.saturating_add(EMAIL_CHANGE_HOLD_SECS);
+							}
+						} else {
+							s.verify_intent(b, intent, "remove")?;
+							// Removing before re-enrolling must not skip the hold.
+							n.email_usable_at = at_unix.saturating_add(EMAIL_CHANGE_HOLD_SECS);
+						}
+						n.verified_email = email_ref.clone();
+						n.email = None;
+						n.recovery_opt_in = email_ref.is_some();
+						n.approve_via_email = false;
+						n.recovery = None;
+					}
+					TxPayload::AccountVerifiedRecoveryV2 { email_ref, at_unix, intent } => {
+						if s.verified_email.as_ref() != Some(email_ref) {
+							return Err(TxError::Unauthorized);
+						}
+						check_skew(now, *at_unix)?;
+						s.check_no_live_claim(*at_unix)?;
+						let earliest = s.email_usable_at.max(s.recovery_cooldown_until);
+						if *at_unix < earliest {
+							return Err(TxError::TooEarly { usable_at_unix: earliest });
+						}
+						if s.key_status(&intent.vk).is_some() || s.keys.len() >= MAX_KEYS {
+							return Err(reject("key already used or key limit reached"));
+						}
+						s.verify_intent(b, intent, "recover")?;
+						let eligible =
+							at_unix.saturating_add(apa_kan_account::COOLDOWN_RECOVERY_SECS);
+						n.recovery = Some(Recovery {
+							pending_vk: intent.vk.clone(),
+							kind: RecoveryKind::FullRecovery,
+							stage: Stage::Verified {
+								usable_at_unix: eligible,
+								expires_at_unix: eligible.saturating_add(FINISH_WINDOW_SECS),
+							},
+							requested_at_unix: *at_unix,
+						});
+					}
+					TxPayload::AccountRecoveryCancelV2 { pending_vk }
+					| TxPayload::AccountRecoveryApproveV2 { pending_vk }
+					| TxPayload::AccountRecoveryFinishV2 { pending_vk } => {
+						let claim = s.require_pending_signer(pending_vk)?;
+						let Stage::Verified { usable_at_unix, expires_at_unix } = claim.stage
+						else {
+							return Err(reject("legacy recovery must be cancelled"));
+						};
+						let finish = matches!(b.payload, TxPayload::AccountRecoveryFinishV2 { .. });
+						let cancel = matches!(b.payload, TxPayload::AccountRecoveryCancelV2 { .. });
+						if finish || (cancel && vk == pending_vk) {
+							s.require_pending_signer(vk)?;
+						} else {
+							s.require_active(vk)?;
+						}
+						if !cancel {
+							if now.is_some_and(|t| t >= expires_at_unix) {
+								return Err(reject("claim expired"));
+							}
+							if finish {
+								if now.is_some_and(|t| t < usable_at_unix) {
+									return Err(TxError::TooEarly { usable_at_unix });
+								}
+								for k in &mut n.keys {
+									k.status = AuthorizedKeyStatus::Revoked;
+								}
+								n.passkey_backups.clear();
+							}
+							n.keys.push(KeyEntry {
+								vk: pending_vk.clone(),
+								label: if finish { "recovery" } else { "device" }.into(),
+								status: AuthorizedKeyStatus::Active,
+								added_seq: b.seq,
+							});
+						}
+						n.recovery = None;
 					}
 					TxPayload::AccountSetEmail { email, recovery_opt_in, approve_via_email } => {
 						s.require_active(vk)?;
@@ -424,10 +584,6 @@ impl AccountState {
 						});
 					}
 					TxPayload::AccountRecoveryChallenge { token_hash, usable_at_unix } => {
-						let op = rules.operator.ok_or(TxError::KeyNotAuthorized)?;
-						if b.signer != op || AccountId::from_genesis_vk(vk) != op {
-							return Err(TxError::KeyNotAuthorized);
-						}
 						let r =
 							n.recovery.as_mut().ok_or_else(|| reject("no recovery in progress"))?;
 						if r.stage != Stage::Requested {
@@ -490,6 +646,12 @@ impl AccountState {
 						n.recovery = None;
 					}
 					TxPayload::AccountRecoveryCancel { at_unix } => {
+						if matches!(
+							s.recovery.as_ref().map(|r| &r.stage),
+							Some(Stage::Verified { .. })
+						) {
+							return Err(reject("use recovery_cancel_v2"));
+						}
 						s.require_active(vk)?;
 						check_skew(now, *at_unix)?;
 						n.recovery_cooldown_until = n
@@ -508,16 +670,17 @@ impl AccountState {
 						wrapped
 							.validate()
 							.map_err(|e| TxError::BadEnvelope { reason: e.to_string() })?;
-						n.passkey_backups.retain(|(w, _)| w.credential_id != wrapped.credential_id);
+						n.passkey_backups
+							.retain(|(w, _, _)| w.credential_id != wrapped.credential_id);
 						if n.passkey_backups.len() >= MAX_PASSKEY_BACKUPS {
 							return Err(reject("too many passkey backups"));
 						}
-						n.passkey_backups.push((wrapped.clone(), b.seq));
+						n.passkey_backups.push((wrapped.clone(), b.seq, vk.clone()));
 					}
 					TxPayload::AccountRemovePasskeyBackup { credential_id } => {
 						s.require_active(vk)?;
 						let before = n.passkey_backups.len();
-						n.passkey_backups.retain(|(w, _)| &w.credential_id != credential_id);
+						n.passkey_backups.retain(|(w, _, _)| &w.credential_id != credential_id);
 						if n.passkey_backups.len() == before {
 							return Err(reject("no such passkey backup"));
 						}
@@ -549,7 +712,8 @@ impl AccountState {
 	pub fn passkey_backup(&self, credential_id: &str) -> Option<&PasskeyWrappedSeed> {
 		self.passkey_backups
 			.iter()
-			.map(|(w, _)| w)
+			.filter(|(_, _, signer)| self.require_active(signer).is_ok())
+			.map(|(w, _, _)| w)
 			.find(|w| w.credential_id == credential_id)
 	}
 
@@ -578,13 +742,14 @@ impl AccountState {
 					added_seq: k.added_seq,
 				})
 				.collect(),
-			email_set: self.email.is_some(),
-			recovery_opt_in: self.recovery_opt_in,
-			approve_via_email: self.approve_via_email,
+			email_set: self.email.is_some() || self.verified_email.is_some(),
+			recovery_opt_in: self.verified_email.is_some(),
+			approve_via_email: false,
 			passkeys: self
 				.passkey_backups
 				.iter()
-				.map(|(w, seq)| PasskeyBackupView {
+				.map(|(w, seq, signer)| PasskeyBackupView {
+					signer_vk: hex::encode(signer.as_slice()),
 					credential_id: w.credential_id.clone(),
 					added_seq: *seq,
 				})
@@ -595,12 +760,17 @@ impl AccountState {
 				stage: match r.stage {
 					Stage::Requested => RecoveryStage::Requested,
 					Stage::Challenged { .. } => RecoveryStage::Challenged,
-					Stage::Confirmed { .. } => RecoveryStage::Confirmed,
+					Stage::Confirmed { .. } | Stage::Verified { .. } => RecoveryStage::Confirmed,
+				},
+				expires_at_unix: match r.stage {
+					Stage::Verified { expires_at_unix, .. } => Some(expires_at_unix),
+					_ => None,
 				},
 				usable_at_unix: match r.stage {
 					Stage::Requested => None,
 					Stage::Challenged { usable_at_unix, .. }
-					| Stage::Confirmed { usable_at_unix } => Some(usable_at_unix),
+					| Stage::Confirmed { usable_at_unix }
+					| Stage::Verified { usable_at_unix, .. } => Some(usable_at_unix),
 				},
 			}),
 		}
