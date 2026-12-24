@@ -115,6 +115,7 @@ pub struct ShellState {
 	reward: RewardKind,
 	clock: ClockKind,
 	capture: bool,
+	manual_bench: bool,
 	show_rules: bool,
 	notice: String,
 	ladder: Ladder,
@@ -131,6 +132,7 @@ impl Default for ShellState {
 			reward: RewardKind::Casual,
 			clock: ClockKind::FiveMin,
 			capture: false,
+			manual_bench: false,
 			show_rules: false,
 			notice: String::new(),
 			ladder: Ladder::default(),
@@ -161,6 +163,8 @@ enum ShellBtn {
 	Capture(bool),
 	Rules,
 	Characters(bool),
+	Direct(bool),
+	ManualBench(bool),
 	Play,
 	PlayPuzzle(&'static str),
 	OpenMarket,
@@ -243,6 +247,8 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
 	shell.capture.hash(&mut h);
+	shell.manual_bench.hash(&mut h);
+	crate::remote::direct_enabled().hash(&mut h);
 	shell.show_rules.hash(&mut h);
 	shell.notice.hash(&mut h);
 	shell.ladder.elo.hash(&mut h);
@@ -362,6 +368,8 @@ fn handle_clicks(
 	if let Some(btn) = action {
 		match btn {
 			ShellBtn::Characters(on) => prefs.characters = on,
+			ShellBtn::ManualBench(on) => shell.manual_bench = on,
+			ShellBtn::Direct(on) => crate::remote::set_direct(on),
 			ShellBtn::Capture(on) => {
 				shell.capture = on;
 				shell.notice.clear();
@@ -439,7 +447,7 @@ fn handle_clicks(
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
 			{
-				if crate::remote::request_create(&host.0) {
+				if crate::remote::request_create(&host.0, shell.manual_bench) {
 					division.pending = None;
 					shell.notice =
 						"Creating a hosted game… the invite link is copied when it is ready."
@@ -481,7 +489,7 @@ const OFFLINE_NOTICE: &str =
 	"Online invitations need a connected server. Choose Local or Bot to play offline.";
 
 fn online_available(host: &HostConfig) -> bool {
-	host.api_url.is_some() && crate::remote::HTTP_AVAILABLE
+	host.api_url.is_some()
 }
 
 impl ShellState {
@@ -657,19 +665,6 @@ fn start_puzzle_named(base: &GameConfig, name: &str) -> Result<GameConfig, Strin
 	let mut cfg = base.clone();
 	cfg.apply_puzzle(name)?;
 	Ok(cfg)
-}
-
-/// Seed a local match from `/game/<id>` until the server hosts real ids.
-pub fn seed_from_match_id(id: &str) -> u64 {
-	use std::hash::{Hash, Hasher};
-	let mut h = std::collections::hash_map::DefaultHasher::new();
-	id.hash(&mut h);
-	let n = h.finish();
-	if n == 0 {
-		1
-	} else {
-		n
-	}
 }
 
 #[cfg(test)]

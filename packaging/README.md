@@ -132,7 +132,7 @@ packaging/smoke.sh path/to/binary
 Version is managed in `Cargo.toml` workspace section:
 ```toml
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 ```
 
 The `packaging/version.sh` script extracts the version for use in workflows and scripts.

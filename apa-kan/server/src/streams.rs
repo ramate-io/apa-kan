@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use apa_kan_ledger::{LedgerEntry, LedgerError, LedgerStore};
+pub use apa_kan_tx::live::CommittedTx;
 use apa_kan_tx::{verify_self_contained, SignedTx, TxError, TxReceipt};
-use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 /// A deterministic transition function over one stream kind.
@@ -31,15 +31,6 @@ pub trait Machine: Send + Sync + 'static {
 		id: &[u8; 32],
 		now: Option<i64>,
 	) -> Result<(Self::State, TxReceipt), TxError>;
-}
-
-/// One committed transaction, as served by the `/txs` views.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CommittedTx {
-	pub seq: u64,
-	pub hash: String,
-	pub committed_at_unix: i64,
-	pub tx: SignedTx,
 }
 
 pub fn host_err(reason: impl Into<String>) -> TxError {
@@ -188,6 +179,7 @@ impl<M: Machine> Streams<M> {
 			tx_json: serde_json::to_string(tx).map_err(|e| host_err(e.to_string()))?,
 			committed_at_unix: now.unwrap_or_else(now_unix),
 		};
+		let started = std::time::Instant::now();
 		match self.ledger.append(&entry).await {
 			Ok(()) => {}
 			Err(LedgerError::Conflict { current, got }) => {
@@ -199,6 +191,7 @@ impl<M: Machine> Streams<M> {
 			}
 			Err(e) => return Err(ledger_err(e)),
 		}
+		tracing::debug!(target:"apakan_latency", append_us=started.elapsed().as_micros() as u64);
 		*state = Some(next.clone());
 		Ok((next, receipt))
 	}
