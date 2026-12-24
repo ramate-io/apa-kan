@@ -69,6 +69,7 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/admin/roles", get(get_roles))
 		.merge(crate::admin::router())
 		.merge(crate::email::router())
+		.merge(crate::link::router())
 		.layer(cors_layer())
 		.with_state(state)
 }
@@ -140,6 +141,9 @@ async fn submit_tx(
 	State(state): State<AppState>,
 	Json(tx): Json<SignedTx>,
 ) -> Result<Json<serde_json::Value>, GameApiError> {
+	if crate::link::reserved(&tx) {
+		return Err(tx_error(TxError::Unauthorized));
+	}
 	let stream = tx.body.stream.as_str();
 	if stream.starts_with("game/") {
 		to_json(Box::pin(state.games.submit(tx)).await.map_err(tx_error)?)
