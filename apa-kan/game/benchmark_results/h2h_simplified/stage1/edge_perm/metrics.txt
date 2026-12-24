@@ -1,0 +1,25 @@
+# cell edge_perm
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 69-3-78
+# ends objective=51 lockout=89 elimination=0 repetition=0 limit=10  (denom: games)
+# end_reasons {"locked_out": 89, "score": 51, "turn_limit": 10}
+# turns median=76.0 p90=164.0 mean=86.65  (denom: games; completed player turns)
+# actions_per_turn mean=1.005  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=0 ended_by_turn20=2  (denom: games)
+# removals enemy/g=5.63 self/g=6.71 mutual_trades=684  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=138 mutual_actions=684  (denom: actions with a capture)
+# repeated_SWAP_pairs=441  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=37.91 quiet_turns=12227 total_turns=12998  (quiet = completed player turn with 0 enemy removals)
+# recover/g=5.72  (denom: games)
+# occupancy center_end=0.380 diamond_end=0.469  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=0 ring_cap_skips=0 type_cap_skips=200  (denom: games; from SetupLog.draft)
+# cap_saturation=260 color_tight=0 ring_tight=260  (denom: benches=300)
+# bench_shares singles=6.51 doubles=3.23 triples=1.26 colors=2.88  (denom: benches)
+# ties=3  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=43777 (tie_freq) neutral_edges=43845 dropped_support=1397  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=426381125 truncated=12888 fallback=0 mm_depth_mean=5.40  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
