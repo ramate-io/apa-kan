@@ -2,13 +2,13 @@
 
 A turn-based game of colors and adjacency on an 8-petal rosette, built with Rust and Bevy 0.19.1.
 
-Rules, bots, JSONL replay, and match clocks live in `apa-kan-core` (`apa-kan/core`). The `apa-kan` crate is the Bevy client (display and in-match UI) and depends on core; core does not depend on Bevy. Default games stay unclocked. Optional Fischer 5+0 / 2+1 clocks are a match axis, not a `RuleSet` knob.
+The Bevy client uses `apa-kan-core` for rules, bots, replay and clocks. New head-to-head games use Developed Pattern Maker with corrected Reduced Extremum (C). Matches start unclocked unless you select Fischer 5+0 or 2+1.
 
 See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed bench selection, WebSocket delivery, optional direct previews and measurements.
 
 ## Playing in the app
 
-**Head-to-Head** opens the match options. Choose Control or Capture for a casual local or bot game. Capture uses the capture-e rules. Open **Graveyard** below the benches to view the piles and recover the oldest eligible tile when allowed. Use the arrows to review moves and **Live** to resume. The current move or capture briefly appears below the turn heading.
+**Head-to-Head** opens the match options. Choose the players, clock and draft. Open **Patterns** during setup or play to see the six winning shapes. The graveyard shows the shared recovery queue. Use the arrows to review moves and **Live** to resume.
 
 **Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
 
@@ -45,48 +45,24 @@ To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock
 
 ## How to play
 
-The board is a 25-node rosette: a **center**, then three rings of eight (inner, spawn, outer). The eight **spawns** have a dot in the middle. When you choose a bench tile, legal landing spots turn gold. No two spawns touch.
+**Make a formation and keep its exact sites through one opposing reply.** Each player has 55 winning sets on Rosette 8. Long Crescent has 24, Twins 12, Crown 5, Double Triangle 5, Wheel 4 and Fan 5. Your own home sites never count. P1 starts on 17–20 and P2 on 5–8. The other player's home sites can count. If you make several formations, keeping any one of the original sets wins.
 
-**Setup.** Both players start from the same 27-tile collection. Draft an 11-tile public bench: pick 7 in secret, reveal, then pick 4 more from your reserves with the opponent's 7 in view. Leftover reserves are out of the game. You also start with 7 spawn tokens. Each tile has 1–3 colored rings (its **weight** is that ring count). A ring is normal, zag (never matches), bead, or a woven **braid**. A lone heavy on a 1-ring tile is a one-slot braid.
+**Build an eleven-tile bench.** Both players secretly choose seven tiles from their mixed collections of 27. Reveal together, then choose four more from the remaining tiles. Each seven must have at least one legal completion. Each tile costs its physical ring count, plus one for Crescent Moon, Two Zag Zs or Blocker, minus one for Rosette, with a floor of zero. Spend at most 17 points. Count every physical ring toward its color limit of five and every zag, braid or bead toward its own type limit of six. A discounted ring still counts. Reserve tiles stay out of play.
 
-**Opening and turn order.** Player 1 takes two actions, then Player 2 takes two, then you alternate one action at a time.
+**Take one action.** Alternate from the start. Each player owes three opening ADDs while legal.
 
-**On your action** choose one:
+* **ADD** a tile from your bench to an empty home site. A placement that immediately overwhelms that tile must also remove an enemy.
+* **MOVE** exactly the number of marks on the tile, ending on an empty site. Do not reuse an edge. Crossing an occupied site costs a step and requires a shared color and at least as many rings on the crossed tile as on the mover. Blocker prevents traversal. A mover needs one fewer distinct supporting friends than it has rings. A friend supports when the mover's strongest match is at least its strongest mismatch on that contact, including zero against zero.
+* **SWAP** a tile with one normal ring and no other rings with an adjacent tile of either owner.
+* **RECOVER** the oldest casualty in the shared graveyard onto your bench as your tile. The draft limits no longer apply. Recovery leaves all contacts alone.
 
-- **Add** a bench tile onto an empty spawn. Costs one token.
-- **Move** one of your tiles exactly as many steps as its marks. You may pass through an occupied node that shares a normal color if that occupant has at least as many rings as you. You cannot reuse an edge on the path.
-- **Swap** a one-ring **normal** with an adjacent occupied tile (yours or theirs). The same pair cannot swap back on the very next action.
-- **Claim** any currently overwhelmed tile, yours or theirs. It leaves the board and you gain a token. No token cost.
-- **Flip** (only after the second ratchet — see below): turn an opponent's tile to your side. It stays where it is.
+A tile may not land on a site it left in either of the last two completed actions, even after changing owners. This applies to both tiles in a swap. Every action ages the restriction.
 
-Add, move, swap, and flip capture **locally**: the landing tile and its neighbors, if they are overwhelmed. Other overwhelmed tiles sit until someone claims them. Captures from a **dot** tile join your bench; captures from a **triangle** become spawn tokens.
+**Resolve contacts.** On each printed arc, compare the strongest match and strongest mismatch. Only the stronger magnitude scores, in full. A tie scores zero. A normal color matching a non-zag gives one. The largest fulfilled exact braid gives its size, including one-slot braids. Failed normals and braids contribute zero. A matched bead gives one and unmatched beads contribute their combined count to mismatch. Sum hitting zags on both ends. When this sum is positive, Two Zag Zs at either end increases it by one for both tiles, once per arc. Count both printed arcs between the center and an inner site.
 
-**Scoring and braids.** Neighboring tiles score by color channels — normal, zag, bead, braid — and those channels add. A zag never matches. Beads are their own channel. Only an **exact** braid match scores (a one-slot braid scores +1 when the neighbor has exactly that braid color once). Other matching rings still paint and occupy the space, but they score 0. The two petals between the center and an inner-ring node each count, so that link is scored twice. A tile is **overwhelmed** when its mismatch-minus-match pressure is at least its ring weight.
+Add up matches and mismatches separately for each tile. Mismatch reaching both total match and physical ring count overwhelms it. For Crescent Moon with exactly one occupied neighbor, mismatch must strictly exceed both. Check the landing site and neighbors, or both such areas for a swap. Remove casualties simultaneously. A triangle action discards enemy losses and sends friendly losses to the graveyard. A circle reverses this. Then simultaneously flip each surviving tile surrounded entirely by enemies. Flips do not cascade.
 
-**The center and rings.** The **control set** is the center plus the eight inner-ring nodes (nine in all). Occupying enough of them wins. The target starts at 5 and can only drop — to 4, then 3, then 2 — as the larger side's material (tiles on the board plus usable tokens) falls. It never rises again. Holding the current target for one of your turns wins. If an action drops the target onto a number that exactly one player already occupies, that player wins immediately.
-
-**Ratchets.** A ratchet fires when the center piece is captured, or when the control target drops without that immediate unique-holder win. The winner is whoever had more material going into the action (then more spawn tokens). A tie awards nothing.
-
-The next action always belongs to the ratchet winner. If the opponent triggered it, that is simply their normal turn with the reward; if you triggered it, you go again. The reward lasts for that one action only. Add and claim stay legal.
-
-- After the **first** ratchet of the game, the winner may **move or swap**. That swap may be any of their pieces with any occupied tile.
-- After the **second** ratchet overall (whoever caused it), the winner may **flip, swap, or move** — the same loosened swap, and the flip can target any opponent piece.
-
-**How the game ends.** You win by occupying the current control target, by eliminating the opponent (nothing on the board and nothing left on their bench), or by **lockout**: if the player to move has no legal add, move, swap, claim, or flip, they lose. When both sides are down to at most one piece of material, the lowest remaining pieces decide. Turn 200 is a draw.
-
-**Capture-score experiment** (`--ruleset capture-b`). One switch turns on the capture-score game: you score 1 per opponent piece captured, first to 5 wins, and control, cascade and ratchet wins are off. It also turns on unlimited spawn, the 1-1-1-1 opening, a graveyard with RECOVER, mark routing B, no-immediate-return and repetition-ends. Rules and results are in `apa-kan/game/benchmark_results/capture_score/RULES.md`. The building blocks stay available as separate flags for comparisons: `--objective capture-score`, `--score-target`, `--unlimited-spawn`, `--graveyard`, `--mark-capture-routing off|b`, `--no-immediate-return` and `--repetition-ends`.
-
-## Locked defaults
-
-Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
-
-- 2-2-1-1 opening; ratchet reward on (cascade drops count; flips anywhere after the second ratchet)
-- Additive channels, braid-only-exact, single braids on, beads separate
-- Center↔inner links double-counted; ring weights 4:3:1; color-drift 160
-- Same 27-tile start; adjacent normal-only swap with no immediate swap-back
-- Local-claim captures; control-cascade endgame; doubles allowed
-
-JSONL missing `cascade_winner_swap` / `opening_double` still replays those logs as off. Engine enums for old scoring, hold-win, and channel variants remain so historical logs reconstruct.
+**Finish the turn.** Check surviving Holds before elimination. A player without a tile on the board or bench can still recover from a nonempty graveyard. Record the mover's formations and hand over. A player with no legal action loses. The third occurrence of a position or the 200th action draws the game if no earlier result applies.
 
 ## Run
 
@@ -109,47 +85,20 @@ packaging/scripts/serve-web.sh   # http://127.0.0.1:8080/
 
 Hash routes (`#/h2h`, `#/game/<id>`) work on any static host. Path routes need a SPA fallback; see [`packaging/web/README.md`](packaging/web/README.md). Bot search is time-sliced (~8 ms per frame) so the tab stays responsive.
 
-A plain `cargo run --no-default-features -p apa-kan` is the playtest package (human vs greedy). With a desktop window: `nix develop && cargo run -p apa-kan`. Hot-seat: `--bot1 human --bot2 human`. Watch two bots: `--bot1 mcts --bot2 greedy`. Play against the live search bot with `--bot2 minimax` (default profile `exactplay`). `--think-ms 80` only completes iterative-deepening depth 2, which cannot see a 3-ply occupy-then-hold control win; use `--think-ms 400` (or higher) if you want the bot to convert those. `--search-profile enhanced` is the same tree with `eval_margin_scale=100`. Other personalities stay selectable via `--search-profile` / `--bot-config`.
-
-```text
-Usage: apa-kan [OPTIONS]
-  --bot1 / --bot2 <human|random|greedy|minimax|minimax-legacy|mcts>
-  --search-profile <exactplay|enhanced|classic|plain|tactical|positional|explorative|deep_mcts|counterplay>
-  --bot-config <path.toml>                   Overlay a SearchConfig TOML
-  --games-log <path|off> / --no-games-log    Per-game JSONL (on by default)
-  --seed / --deck-seed <u64>
-  --same-deck <on|off>                       Identical 27-tile start (default: on)
-  --think-ms / --delay-ms <n>
-  --cascade-winner-swap <on|off>             Ratchet reward (default: on)
-  --ratchet-cascade <on|off>                 Cascade drops count as ratchets (default: on)
-  --opening-double <on|off> / --opening <2-2-1-1|1-1-1-1>
-  --objective <control|capture-score>        Win condition (default: control)
-  --ruleset <control|capture-b>              One-switch preset; later flags override (default: control)
-  --score-target <n> / --unlimited-spawn / --graveyard / --mark-capture-routing <off|b>
-  --no-immediate-return / --repetition-ends
-  --cascade-turn-gain <on|off>               Extra-turn on cascade drop when the ratchet is off (default: on)
-  --endgame-rule <control-cascade|low-value>
-  --capture-mode <local-claim|cascade>
-  --singles-swap <on|off|normal-only>
-  --single-braids <on|off>
-  -h, --help
-```
-
-`apa-kan --help` lists generation knobs (ring weights, zags, beads, emblems, drift, deck size, tokens) and search overlays. Per-bot TOML profiles in [`apa-kan/game/bots/`](apa-kan/game/bots/) still load via `--bot-config` / `--search-profile`. Live default is [`exactplay`](apa-kan/game/bots/exactplay.toml).
-
-Headless screenshot (Bevy window under xvfb, or the PNG renderer without `desktop`):
+### Local matches
 
 ```bash
-cargo run -p apa-kan -- --screenshot apa-kan/game/screenshots/board.png --width 1280 --height 800
+cargo run --locked -p apa-kan -- --no-shell --bot1 human --bot2 human --seed 42
+cargo run --locked -p apa-kan -- --no-shell --bot1 human --bot2 minimax --seed 42
+cargo run --locked -p apa-kan -- --no-shell --bot1 minimax --bot2 minimax --seed 42
 ```
 
-Search head-to-head. Doubles allowed is the locked default. Default search profile is `exactplay`. Default work budget (`--budget nodes:132000,iters:2600`) keeps the same seed replayable.
+Add `--skip-setup` for automatic benches. Use `--shell` for puzzles or online play. For a reproducible headless game, both seats run exactplay minimax with search pick, 33,000 nodes and 650 iterations.
 
 ```bash
-cargo run -p apa-kan --bin apa-kan-bench --release --no-default-features -- --games 6
+cargo run --locked --release --no-default-features -p apa-kan --bin apa-kan-bench -- --seed 42 --games-log match.jsonl.gz
+cargo run --locked --release --no-default-features -p apa-kan --bin apa-kan-analyze -- match.jsonl.gz
 ```
-
-The locked-ruleset sanity cell (exactplay minimax mirror, light budget, zags on, zag-mismatch sum) lives in [`apa-kan/game/benchmark_results/opening_2211/`](apa-kan/game/benchmark_results/opening_2211/). Historical experiment logs: [`apa-kan/game/benchmark_results/archive/`](apa-kan/game/benchmark_results/archive/).
 
 ## Capturing game logs
 
@@ -165,24 +114,7 @@ Human-vs-bot (and bot-vs-bot) games in the playable app write a reconstructable 
 
 `--no-games-log` disables capture. Screenshots skip logging.
 
-Each file is one JSONL record: seed, ruleset, bot names, search profile, think-ms, opening deal / 7+4 setup, and every action (including SWAP partners). Replay with the same engine:
-
-```bash
-# Search the position before action 17 of game 1
-cargo run -p apa-kan --bin apa-kan-analyze --release --no-default-features -- \
-  --log ~/.local/share/apa-kan/logs/apa-kan-….jsonl --action 17
-
-# Same, but cap ID at depth 6 and use a 4× light budget
-cargo run -p apa-kan --bin apa-kan-analyze --release --no-default-features -- \
-  --log path.jsonl --turn 40 --depth 6 --budget nodes:132000,iters:2600
-
-# Bench logs work too (.jsonl.gz)
-cargo run -p apa-kan --bin apa-kan-analyze --release --no-default-features -- \
-  --log apa-kan/game/benchmark_results/opening_2211/sanity_defaults.jsonl.gz \
-  --game 1 --action 12
-```
-
-The tool prints the best move, score, completed ID depth, nodes, and principal variation. `--diagnose` measures branching and search depth from a log (default: the locked-ruleset 300-game JSONL). Measured numbers and ranked depth fixes: [`apa-kan/game/benchmark_results/search_depth/`](apa-kan/game/benchmark_results/search_depth/).
+Use `apa-kan-analyze` on completed v3 JSONL or gzip recordings. The client verifies the seeded collections, ordered draft, opening, legal moves and final result. Earlier experiments require their original engine. See the [immutable #178 results and replay instructions](https://github.com/ramate-io/apa-kan/blob/7073baff52caf0a7ee0eca7d278d4cf672fddba9/apa-kan/game/benchmark_results/pattern_sprint/RESULTS.md). Signed hosted histories have a separate [compatibility path](apa-kan/net/README.md#deployment-and-rollback).
 
 ## Test
 

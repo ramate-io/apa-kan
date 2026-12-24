@@ -1495,7 +1495,7 @@ mod tests {
 			"graveyard tile ring"
 		);
 		// Control rules keep the yellow open spawns.
-		let ctl = Game::new(RuleSet::default(), 300);
+		let ctl = Game::new(RuleSet::legacy_control(), 300);
 		let path2 = dir.join("ctl.png");
 		write_png_sized(&ctl, &path2, "control", 1280, 900).unwrap();
 		let img2 = image::open(&path2).unwrap().to_rgba8();

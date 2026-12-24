@@ -16,6 +16,8 @@ use web_time::Instant;
 use rand::Rng;
 
 use crate::game::{Action, Game};
+#[cfg(test)]
+use crate::game::{Player, RuleSet};
 
 pub use eval::{evaluate, evaluate_with, terminal_score, WIN};
 pub use search_config::SearchConfig;

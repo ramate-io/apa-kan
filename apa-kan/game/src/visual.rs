@@ -212,14 +212,14 @@ pub fn help_text(rules: &RuleSet) -> String {
 pub fn help_text_game(game: &Game) -> String {
 	help_text(game.rules())
 }
-/// Control-game footer (ratchet race), kept for `--ruleset` control runs.
+/// Only for live v1 games.
 pub const HELP_TEXT: &str =
 	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
 
 pub fn format_book_line(rules: &RuleSet) -> Option<String> {
 	let book = rules.pattern_book?;
 	let names = book.families().map(|f| f.id()).join(", ");
-	Some(format!("{} / {} | {names}", book.id(), "reduced-extremum"))
+	Some(format!("{} | {names}", book.id()))
 }
 /// Traced printed-circle polyline (skip-0 6-cycle).
 pub const PATTERN_CIRCLE_RGB: [f32; 3] = [0.95, 0.78, 0.22];
@@ -229,12 +229,12 @@ pub const PATTERN_WIN_RGB: [f32; 3] = [1.00, 0.84, 0.20];
 pub const PATTERN_GAP_RGB: [f32; 3] = [0.62, 0.68, 0.76];
 /// Legal action that actually completes a pattern after resolution.
 pub const PATTERN_LEGAL_RGB: [f32; 3] = [0.40, 0.92, 0.48];
-/// Threatened four-node hold still waiting on the reply (#137).
+/// Exact pending sites for the reply.
 pub const PATTERN_HOLD_RGB: [f32; 3] = [1.00, 0.55, 0.18];
 /// Legal landing that breaks the pending hold.
 pub const PATTERN_BREAK_RGB: [f32; 3] = [0.20, 0.78, 0.92];
 
-/// Overlay for `--ruleset pattern-pairs`: the printed circle, winning tiles,
+/// Overlay for Developed: the printed circle, winning tiles,
 /// geometric gaps, and legal finishing nodes. A geometric hole is not always
 /// a legal winning action (suicide ADD, a MOVE that vacates a required tile).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,7 +327,7 @@ pub const PUZZLE_HELP_TEXT: &str =
 	"Match each goal color. WASD/arrows pan | wheel/pinch zoom | F fit | U undo | R retry";
 
 pub const SETUP_HELP_TEXT: &str =
-	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
+	"Pick 7, reveal, then add 4. Spend up to 17 points. At most 5 rings per color and 6 each of zag, braid and bead.";
 
 pub const NEUTRAL_ARC_RGB: [f32; 3] = [0.38, 0.40, 0.45];
 pub const BG_RGB: [f32; 3] = [0.07, 0.08, 0.10];
@@ -923,92 +923,8 @@ impl ArcPaint {
 	/// Equal winning types on one side count once (same kind order as
 	/// independent-max). Raw firing channels stay available via
 	/// [`arc_paint`] for inspection.
-	pub fn keep_extremum_lanes(self, ch: EdgeChannels) -> Self {
-		self.keep_extremum_lanes_directed(ch, ch)
-	}
-
-	/// Directed extremum paint. Symmetric contacts (`from_recv` and
-	/// `to_recv` resolve the same) use the undirected max. When endpoints
-	/// disagree (Two Zag Zs), keep the winning effect on the affected
-	/// endpoint only.
-	pub fn keep_extremum_lanes_directed(
-		mut self,
-		from_recv: EdgeChannels,
-		to_recv: EdgeChannels,
-	) -> Self {
-		let from_score = from_recv.extremum_score();
-		let to_score = to_recv.extremum_score();
-		if from_score == to_score {
-			let ch = EdgeChannels {
-				normal_match: from_recv.normal_match.max(to_recv.normal_match),
-				normal_mismatch: from_recv.normal_mismatch.max(to_recv.normal_mismatch),
-				zag_mismatch: from_recv.zag_mismatch.max(to_recv.zag_mismatch),
-				braid_match: from_recv.braid_match.max(to_recv.braid_match),
-				braid_mismatch: from_recv.braid_mismatch.max(to_recv.braid_mismatch),
-				bead_match: from_recv.bead_match.max(to_recv.bead_match),
-				bead_mismatch: from_recv.bead_mismatch.max(to_recv.bead_mismatch),
-			};
-			return self.keep_extremum_one_side(ch.extremum_score(), ch);
-		}
-		// Endpoints differ: apply each receiver's winner to that end, then
-		// drop any channel neither end won.
-		let from_kept = self.keep_extremum_one_side(from_score, from_recv);
-		let to_kept = self.keep_extremum_one_side(to_score, to_recv);
-		self.body = if from_score.0 > 0 || to_score.0 > 0 {
-			if from_kept.has_normal_lane() {
-				from_kept.body
-			} else {
-				to_kept.body
-			}
-		} else {
-			ArcBody::Hidden
-		};
-		let from_zag = from_score.1 > 0 && from_recv.max_mismatch_kind() == Some(ChannelKind::Zag);
-		let to_zag = to_score.1 > 0 && to_recv.max_mismatch_kind() == Some(ChannelKind::Zag);
-		if from_zag && !to_zag {
-			self.zags_to = Self::no_zags();
-		} else if to_zag && !from_zag {
-			self.zags_from = Self::no_zags();
-		} else if !from_zag && !to_zag {
-			self.zags_from = Self::no_zags();
-			self.zags_to = Self::no_zags();
-			self.zags_mid = Self::no_mid();
-		}
-		let keep_braid_match = (from_score.0 > 0
-			&& from_recv.max_match_kind() == Some(ChannelKind::Braid))
-			|| (to_score.0 > 0 && to_recv.max_match_kind() == Some(ChannelKind::Braid));
-		let keep_braid_fail = (from_score.1 > 0
-			&& from_recv.max_mismatch_kind() == Some(ChannelKind::Braid))
-			|| (to_score.1 > 0 && to_recv.max_mismatch_kind() == Some(ChannelKind::Braid));
-		self.braid = match self.braid {
-			Some(BraidLane::Weave { colors }) if keep_braid_match => {
-				Some(BraidLane::Weave { colors })
-			}
-			Some(BraidLane::Failed { from, to }) if keep_braid_fail => {
-				Some(BraidLane::Failed { from, to })
-			}
-			_ => None,
-		};
-		let keep_beads = matches!(from_recv.max_match_kind(), Some(ChannelKind::Bead))
-			&& from_score.0 > 0
-			|| matches!(to_recv.max_match_kind(), Some(ChannelKind::Bead)) && to_score.0 > 0
-			|| matches!(
-				from_recv.max_mismatch_kind(),
-				Some(ChannelKind::Bead | ChannelKind::Normal)
-			) && from_score.1 > 0
-			|| matches!(to_recv.max_mismatch_kind(), Some(ChannelKind::Bead | ChannelKind::Normal))
-				&& to_score.1 > 0;
-		if !keep_beads {
-			self.bead_match = None;
-			self.beads_from = Self::no_beads();
-			self.beads_to = Self::no_beads();
-			self.beads_mid = Self::no_bead_mid();
-		}
-		self
-	}
-
-	fn keep_extremum_one_side(mut self, resolved: (i32, i32), ch: EdgeChannels) -> Self {
-		let (m, x) = resolved;
+	pub fn keep_extremum_lanes(mut self, ch: EdgeChannels) -> Self {
+		let (m, x) = ch.extremum_score();
 		if m == 0 && x == 0 {
 			self.body = ArcBody::Neutral;
 			self.zags_from = Self::no_zags();
@@ -1497,10 +1413,7 @@ pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet
 		(Some(a), Some(b)) => two_ended_with(a, b, rules.zag_mismatch, fold, rules.braid_scoring),
 	};
 	match (from, to, rules.is_pattern()) {
-		(Some(a), Some(b), true) => paint.keep_extremum_lanes_directed(
-			EdgeChannels::between(a, b, rules),
-			EdgeChannels::between(b, a, rules),
-		),
+		(Some(a), Some(b), true) => paint.keep_extremum_lanes(EdgeChannels::between(a, b, rules)),
 		_ => paint,
 	}
 }
@@ -4641,11 +4554,11 @@ mod tests {
 		);
 		let bomb = arc_paint_for_rules(Some(beads), Some(fail), &rules);
 		assert!(bomb.has_bead_lane(), "bead mismatch 3 is the winning extreme");
-		assert!(!bomb.has_braid_lane(), "failed-braid 1 loses");
+		assert!(!bomb.has_braid_lane(), "failed braid is suppressed");
 	}
 
 	#[test]
-	fn extremum_hud_shows_zs_on_the_affected_endpoint() {
+	fn extremum_hud_shows_zs_on_both_endpoints() {
 		let rules = RuleSet::pattern_maker();
 		let zs =
 			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Zag)], 1, 1)
@@ -4654,7 +4567,8 @@ mod tests {
 			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Normal)], 1, 1);
 		let from_zs = EdgeChannels::between(zs, hit, &rules);
 		let from_hit = EdgeChannels::between(hit, zs, &rules);
-		assert!(from_zs.extremum_score().1 > from_hit.extremum_score().1);
+		assert_eq!(from_zs.extremum_score(), (0, 2));
+		assert_eq!(from_zs, from_hit);
 		let hud = arc_paint_for_rules(Some(zs), Some(hit), &rules);
 		assert!(hud.has_zag_lane(), "larger Zs mismatch is the painted effect");
 	}
@@ -5665,7 +5579,7 @@ mod tests {
 
 	#[test]
 	fn opening_hud_uses_control_win_and_full_public_deck() {
-		let game = Game::new(RuleSet::default(), 1);
+		let game = Game::new(RuleSet::legacy_control(), 1);
 		assert!(game.rules().control_win);
 		assert!(!game.rules().center_hold_win);
 		assert_eq!(game.bench(Player::One).len(), 11);
@@ -5695,7 +5609,7 @@ mod tests {
 	fn hud_shows_the_ratcheted_cascade_control_target() {
 		use crate::game::BudgetToken;
 
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let center = game.board().center();
 		let inner = game.board().inner_ring().to_vec();
 		let p1 = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
@@ -5723,10 +5637,10 @@ mod tests {
 
 	#[test]
 	fn hud_shows_opening_double_pending() {
-		let game = Game::empty(RuleSet::default());
+		let game = Game::empty(RuleSet::legacy_control());
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("open-2"), "pending 2-2-1-1 opening: {turn}");
-		let mut off_rules = RuleSet::default();
+		let mut off_rules = RuleSet::legacy_control();
 		off_rules.opening_double = false;
 		let off = format_turn_line(&Game::empty(off_rules), "human");
 		assert!(!off.contains("open-2"), "{off}");
@@ -6245,7 +6159,7 @@ mod tests {
 		assert_eq!(node_mark(&cd, 7), NodeMark::TeamSpawn(Player::Two));
 		assert_eq!(node_mark(&cd, 2), NodeMark::Plain, "open spawn outside both zones");
 		assert_eq!(node_mark(&cd, 0), NodeMark::Center);
-		let ctl = Game::new(RuleSet::default(), 300);
+		let ctl = Game::new(RuleSet::legacy_control(), 300);
 		assert_eq!(node_mark(&ctl, 2), NodeMark::OpenSpawn);
 		assert_eq!(node_mark(&ctl, 7), NodeMark::Plain);
 	}
@@ -6254,7 +6168,7 @@ mod tests {
 	fn graveyard_sections_show_shared_or_disabled_pile() {
 		use crate::game::{Game, RuleSet, TileColor};
 		let t = |id| Tile::mono(id, Player::One, TileColor::Green, 1, 0);
-		let ctl = Game::new(RuleSet::default(), 1);
+		let ctl = Game::new(RuleSet::legacy_control(), 1);
 		let off = graveyard_sections(&ctl);
 		assert_eq!(off.len(), 1);
 		assert!(!off[0].live);
@@ -6460,7 +6374,7 @@ mod tests {
 		assert!(!cd.contains("2-2-1-1"), "stale control-game opening text: {cd}");
 		// ~7.5 px per char at 15 px: stays inside a 1280 px window.
 		assert!(cd.len() <= 150, "{} chars: {cd}", cd.len());
-		let ctl = help_text(&RuleSet::default());
+		let ctl = help_text(&RuleSet::legacy_control());
 		assert_eq!(ctl, HELP_TEXT, "control runs keep the control footer");
 	}
 

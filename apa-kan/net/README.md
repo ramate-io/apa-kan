@@ -57,6 +57,10 @@ same-origin workers. A missing worker fails the move. Mobile builds can set
 
 ## Deployment and rollback
 
+New matches require signed `game.create_v3` and use rules and game projection version 3. The host rejects fresh v1 creations. Historical v1 creations still fold under their original Control rules and existing sessions can finish, including signed bench selection. Keep the original signed ledger and transaction domain. There is no rewrite. The account and admin schemas and bench commitment protocol are unchanged. Update clients before starting a new match.
+
+The release manifest declares rules 3 and projection 3. Existing v1 environments need an explicit coordinated transition. The rollout gate rejects cross-version selection. Keep a reader that understands both versions after the first v3 creation. An earlier server cannot replay the new signed ledger.
+
 * Upgrade the authoritative host **before** offering manual drafts. Older
   servers understand auto-deal and HTTP polling. They cannot replay new
   draft entries. Keep draft-aware readers for ledgers that contain them.

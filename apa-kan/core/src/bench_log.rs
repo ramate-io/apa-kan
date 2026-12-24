@@ -1631,6 +1631,14 @@ pub fn decode_jsonl(text: &str) -> Result<Vec<GameLog>, String> {
 		}
 		let log: GameLog =
 			serde_json::from_str(line).map_err(|e| format!("jsonl line {}: {e}", i + 1))?;
+		if log.rules.to_rules()?.is_pattern()
+			&& log
+				.actions
+				.iter()
+				.any(|a| !matches!(a.kind.as_str(), "ADD" | "MOVE" | "SWAP" | "RECOVER"))
+		{
+			return Err(format!("jsonl line {}: action unavailable in Developed", i + 1));
+		}
 		out.push(log);
 	}
 	Ok(out)
