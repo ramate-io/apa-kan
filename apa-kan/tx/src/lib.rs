@@ -8,7 +8,7 @@
 //!   SHA3-256(canonical ‖ signer_vk), ML-DSA-65 over the id. The id is also the
 //!   entry hash the next transaction links to.
 //! - [`game`]: [`GameState`] and [`GameState::apply`], the transition function
-//!   for `game/<id>` streams (create, join, reveal, move, resign, cancel).
+//!   for `game/<id>` streams (create, join, reveal, optional bench selection, move, resign, cancel).
 //!   State is the fold of the stream: [`game::replay`] rebuilds it from
 //!   committed entries.
 //! - [`account`]: [`AccountState`] for `account/<id>` streams (register, link
@@ -23,23 +23,25 @@
 //! account nobody has registered is self-certifying through its genesis key
 //! (`AccountId = SHA3(domain ‖ genesis_vk)`).
 //!
-//! Nothing here does I/O: hosts (HTTP server today, peers over UDP later)
-//! carry the bytes, look up key status, and persist entries via
-//! `apa-kan-ledger`.
+//! This crate performs no I/O. The host looks up key status and persists
+//! entries via `apa-kan-ledger`. Clients send previews via `apa-kan-net`.
 
 pub mod account;
 pub mod admin;
+mod draft;
 pub mod envelope;
 pub mod game;
+pub mod live;
 pub mod preview;
 
 pub use account::{account_id_of, account_stream, AccountRules, AccountState};
 pub use admin::{
 	admin_stream, admin_topic_of, require_admin, RolesState, ROLES_STREAM, ROLES_TOPIC,
 };
+pub use draft::{bench_commitment, bench_decks, validate_bench_pick};
 pub use envelope::{
-	admit, link_proof_id, verify_self_contained, KeyStatus, SignedTx, TxBody, TxPayload, TxSigner,
-	GENESIS_PREV, LINK_PROOF_DOMAIN, TX_DOMAIN,
+	admit, link_proof_id, verify_self_contained, KeyStatus, PreparedTx, SignedTx, TxBody,
+	TxPayload, TxSigner, GENESIS_PREV, LINK_PROOF_DOMAIN, TX_DOMAIN,
 };
 pub use game::{deal_salt, game_id_of, game_stream, seed_commitment, GameState};
 

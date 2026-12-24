@@ -9,7 +9,7 @@
 //! 2. Web: `<meta name="apakan:public-url">` / `<meta name="apakan:api-url">`
 //!    in the host page (`build-web.sh` fills them from the same env vars).
 //! 3. Web fallback: `window.location.origin` for the public URL. The API URL
-//!    stays unset, which keeps `/game/<id>` on the offline seeded stub.
+//!    stays unset, so online invitations show a configuration error.
 //!
 //! External links (market, payment, legal) have defaults and the same
 //! override path (`apakan:market-url`, `APAKAN_MARKET_URL`, …).
@@ -95,6 +95,12 @@ impl HostConfig {
 	/// Resolve from the running platform. `cli` comes from `GameConfig::parse`.
 	pub fn detect(cli: HostOverrides) -> Self {
 		let env = HostOverrides::from_env_fn(|k| std::env::var(k).ok());
+		#[cfg(any(target_os = "android", target_os = "ios"))]
+		let env = env.or(HostOverrides {
+			api_url: option_env!("APAKAN_API_URL").map(str::to_owned),
+			public_url: option_env!("APAKAN_PUBLIC_URL").map(str::to_owned),
+			..Default::default()
+		});
 		let page = page_meta_overrides();
 		let mut cfg = Self::from_overrides(cli.or(env).or(page));
 		if cfg.public_url.is_none() {
