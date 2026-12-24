@@ -174,3 +174,86 @@ impl Paint<'_, '_, '_> {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::game::{Emblem, RingType};
+
+	#[test]
+	fn reserve_preview_rejects_eighteen_points_and_keeps_the_revealed_seven() {
+		// Six doubles and four singles leave one point for the final pick.
+		// A single with Zs costs two, a double with Rosette costs one.
+		let mut picker = None;
+		let p = Player::One;
+		let opening = (0..7).collect();
+		SetupSession::hosted_prompt(
+			&mut picker,
+			RuleSet::default(),
+			p,
+			12,
+			apa_kan_view::DraftRound::Extend,
+			[opening, Vec::new()],
+		);
+		let Some(mut s) = picker else { panic!("missing picker") };
+		let tile = |i: usize, n: usize| {
+			Tile::with_typed_rings(
+				i as u32 + 1,
+				p,
+				&[(TileColor::ALL[i % 6], RingType::Normal); 3][..n],
+				n as u8,
+				1,
+			)
+		};
+		s.decks[0] = (0..27)
+			.map(|i| match i {
+				0..6 => tile(i, 2),
+				6..10 => tile(i, 1),
+				10 => tile(i, 1).with_emblem(Emblem::TwoZagZs),
+				11 => tile(i, 2).with_emblem(Emblem::Rosette),
+				_ => tile(i, 3).with_emblem(Emblem::Blocker),
+			})
+			.collect();
+		let before = s.pick7.clone();
+		for i in 0..3 {
+			assert_eq!(s.toggle(i), Ok(()));
+		}
+		let mut rejected = s.visible_bench(p);
+		rejected.push(s.pool_tiles()[3]);
+		assert_eq!((deck::ring_sum(&rejected), deck::bench_cost(&rejected)), (17, 18));
+		assert!(s.toggle(3).is_err_and(|reason| reason.contains("cost 18/17")));
+		assert_eq!(s.selected, [0, 1, 2]);
+		assert!(!s.can_confirm());
+		assert_eq!(s.toggle(4), Ok(()));
+		let allowed = s.visible_bench(p);
+		assert_eq!((deck::ring_sum(&allowed), deck::bench_cost(&allowed)), (18, 17));
+		assert_eq!(s.bench_indices(), Ok(vec![7, 8, 9, 11]));
+		assert_eq!(s.pick7, before);
+	}
+
+	#[test]
+	fn picker_and_bench_clear_the_book_and_the_confirm_button() {
+		for (w, h) in [(320., 568.), (390., 844.), (768., 1024.), (960., 540.), (1280., 800.)] {
+			let l = Layout::new(w, h);
+			let book_bottom = l.header + l.strip;
+			assert!(l.board.y - 2.23 * l.scale >= book_bottom);
+			for n in [27, 20] {
+				for i in 0..n {
+					let (pos, r) = l.grid(i, n);
+					let y = h / 2. - pos.y;
+					assert!(y - r > book_bottom && y + r < h);
+					if l.phone {
+						assert!(y + r < h - 158.);
+					}
+					assert_eq!(hit_setup_grid(n, &l.view(n, false), pos), Some(i));
+				}
+			}
+			for p in [Player::One, Player::Two] {
+				for i in 0..11 {
+					let (pos, r) = l.draft_tile(p, i, 11);
+					assert!(pos.y - r > l.confirm().y + 22.);
+				}
+			}
+		}
+	}
+}
