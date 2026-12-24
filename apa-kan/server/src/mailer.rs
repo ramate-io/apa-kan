@@ -1,6 +1,9 @@
 use std::sync::{Arc, Mutex};
 
+#[async_trait::async_trait]
 pub trait Mailer: Send + Sync {
+	async fn notify(&self, _reference: &str, _event: &str) {}
+
 	fn send_recovery_token(&self, email: &str, account_hex: &str, token: &str);
 }
 
