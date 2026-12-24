@@ -9,7 +9,7 @@ This directory contains packaging scripts and configuration for building and dis
 - **macOS** (Apple Silicon)
 - **Windows** (x64)
 
-### Mobile
+### Local development only
 - **iOS** (arm64)
 - **Android** (arm64-v8a) — Gradle wrapper in `android/`; see `android/README.md`
 
@@ -25,9 +25,7 @@ Build packages for all desktop platforms via GitHub Actions by:
 
 ### Mobile
 
-Mobile builds are handled by separate workflows:
-- `mobile-ios.yml` for iOS — **unsigned Simulator build on every pull request**, unsigned device IPA on `main` / releases
-- `mobile-android.yml` for Android
+Native mobile builds and publishing are paused. GitHub Actions builds desktop packages only. The mobile wrappers below are for local development.
 
 ## Manual Setup Required
 

@@ -26,7 +26,7 @@ The board HUD is laid out for a wide window (desktop default 1280×900; Android 
 
 | Path | Role |
 |---|---|
-| `project.yml` | xcodegen source of truth (CI generates `ApaKan.xcodeproj`, not committed) |
+| `project.yml` | xcodegen source of truth (XcodeGen generates `ApaKan.xcodeproj`, not committed) |
 | `Info.plist` | Bundle id, `apakan://` URL scheme, landscape, launch storyboard, Expletus Sans |
 | `ApaKan.entitlements` | Associated-domains scaffolding: `applinks:apakan.ramate.io` (not attached to unsigned simulator builds) |
 | `apple-app-site-association.example` | AASA template; serve at `https://apakan.ramate.io/.well-known/apple-app-site-association` |
@@ -69,7 +69,7 @@ xcrun simctl launch --console "$DEVICE" io.ramate.apakan
 xcrun simctl openurl "$DEVICE" 'apakan://home'
 ```
 
-CI runs that unsigned simulator build on **every pull request** (workflow `mobile-ios.yml`). No Apple Developer account is required.
+Automatic mobile builds and release uploads are paused. The WebRTC dependency currently blocks a native iOS build. Use the web client for hosted play.
 
 ## Device
 
