@@ -90,6 +90,9 @@ pub fn replay_prefix(log: &GameLog, n: usize) -> Result<Game, String> {
 	}
 	let mut clipped = log.clone();
 	clipped.actions.truncate(n);
+	if n < log.actions.len() {
+		clipped.flag_elapsed_ms = None;
+	}
 	bench_log::replay(&clipped)
 }
 

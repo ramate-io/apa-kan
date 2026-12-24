@@ -52,7 +52,7 @@ To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock
 **Take one action.** Alternate from the start. Each player owes three opening ADDs while legal.
 
 * **ADD** a tile from your bench to an empty home site. A placement that immediately overwhelms that tile must also remove an enemy.
-* **MOVE** exactly the number of marks on the tile, ending on an empty site. Do not reuse an edge. Crossing an occupied site costs a step and requires a shared color and at least as many rings on the crossed tile as on the mover. Blocker prevents traversal. A mover needs one fewer distinct supporting friends than it has rings. A friend supports when the mover's strongest match is at least its strongest mismatch on that contact, including zero against zero.
+* **MOVE** exactly the number of marks on the tile, ending on an empty site. Do not reuse an edge. Crossing an occupied site costs a step and requires a shared normal color and at least as many rings on the crossed tile as on the mover. Blocker prevents traversal. A mover needs one fewer distinct supporting friends than it has rings. A friend supports when the mover's strongest match is at least its strongest mismatch on that contact, including zero against zero.
 * **SWAP** a tile with one normal ring and no other rings with an adjacent tile of either owner.
 * **RECOVER** the oldest casualty in the shared graveyard onto your bench as your tile. The draft limits no longer apply. Recovery leaves all contacts alone.
 

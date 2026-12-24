@@ -22,7 +22,7 @@ impl PatternBook {
 	pub fn parse(s: &str) -> Result<Self, String> {
 		match s.trim().to_ascii_lowercase().as_str() {
 			"developed" => Ok(Self::Developed),
-			_ => Err(format!("unknown pattern book '{s}' (expected classic or developed)")),
+			_ => Err(format!("unknown pattern book '{s}' (expected developed)")),
 		}
 	}
 

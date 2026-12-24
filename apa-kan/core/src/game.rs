@@ -1596,11 +1596,12 @@ impl Tile {
 /// Largest fulfilled braid on the edge `a`–`b` under legacy coverage scoring.
 /// Equal sizes pick the lexicographically smaller braid color-count vector,
 /// then the lower tile id.
+#[cfg(test)]
 pub fn selected_braid(a: Tile, b: Tile) -> Option<(Tile, u8)> {
 	selected_braid_with(a, b, BraidScoring::Current)
 }
 
-/// [`selected_braid`] using `scoring` for fulfillment (coverage vs exact,
+/// Largest fulfilled braid using `scoring` for fulfillment (coverage vs exact,
 /// 2-slot vs 1-slot minimum).
 pub fn selected_braid_with(a: Tile, b: Tile, scoring: BraidScoring) -> Option<(Tile, u8)> {
 	let fa = a.braid_fulfilled_by_with(b, scoring);
@@ -4964,14 +4965,14 @@ impl Game {
 
 	/// Scoring arcs on which this endpoint received a Two Zag Zs bonus.
 	pub fn zs_bonus_count(&self, node: NodeId, tile: Tile) -> u8 {
-		self.zs_triggers(node, tile, false).0
+		self.zs_triggers(node, tile, |_| true).0
 	}
 
-	fn zs_triggers(&self, node: NodeId, tile: Tile, once_per_arc: bool) -> (u8, u8) {
+	fn zs_triggers(&self, node: NodeId, tile: Tile, include: impl Fn(NodeId) -> bool) -> (u8, u8) {
 		let mut raw = 0u8;
 		let mut changed = 0u8;
 		for nb in self.scoring_neighbors(node) {
-			if once_per_arc && nb < node {
+			if !include(nb) {
 				continue;
 			}
 			let Some(other) = self.tile_at(nb) else {
@@ -5007,55 +5008,6 @@ impl Game {
 	/// crescent saves.
 	pub fn overwhelms_without_crescent(tile: Tile, effective: i32) -> bool {
 		effective >= i32::from(tile.n_rings)
-	}
-
-	/// Occupied-edge braid stats: `(edges with a braid, satisfied of those)`.
-	/// Per-arc scoring counts center↔inner twice; unique-neighbor scoring
-	/// counts that pair once.
-	pub fn braid_edge_counts(&self) -> (u32, u32) {
-		let mut with_braid = 0u32;
-		let mut satisfied = 0u32;
-		let min_size = 2u8;
-		if self.rules.score_unique_neighbors {
-			let n = self.board.node_count() as NodeId;
-			for a_id in 0..n {
-				for &b_id in self.board.neighbors(a_id) {
-					if b_id <= a_id {
-						continue;
-					}
-					let Some(a) = self.tile_at(a_id) else {
-						continue;
-					};
-					let Some(b) = self.tile_at(b_id) else {
-						continue;
-					};
-					if a.braid_ring_count() < min_size && b.braid_ring_count() < min_size {
-						continue;
-					}
-					with_braid += 1;
-					if selected_braid(a, b).is_some() {
-						satisfied += 1;
-					}
-				}
-			}
-		} else {
-			for arc in self.board.arcs() {
-				let Some(a) = self.tile_at(arc.from) else {
-					continue;
-				};
-				let Some(b) = self.tile_at(arc.to) else {
-					continue;
-				};
-				if a.braid_ring_count() < min_size && b.braid_ring_count() < min_size {
-					continue;
-				}
-				with_braid += 1;
-				if selected_braid(a, b).is_some() {
-					satisfied += 1;
-				}
-			}
-		}
-		(with_braid, satisfied)
 	}
 
 	/// Defense and total emitted mismatches. In Developed C the ring count
@@ -5164,38 +5116,27 @@ impl Game {
 		})
 	}
 
-	/// Overwhelmed tiles on `focus` and its unique adjacent nodes.
-	pub fn collect_local_removals(&self, focus: NodeId) -> Vec<Removal> {
-		let mut nodes = Vec::with_capacity(8);
-		nodes.push(focus);
-		nodes.extend(self.board.neighbors(focus).iter().copied());
-		nodes.sort_unstable();
-		nodes.dedup();
-		let mut out = Vec::new();
-		for node in nodes {
-			if let Some(rem) = self.removal_at(node) {
-				out.push(rem);
-			}
-		}
-		out
-	}
-
-	/// Overwhelmed tiles on `a`, `b`, and each node's unique neighbors.
-	pub fn collect_local_removals_pair(&self, a: NodeId, b: NodeId) -> Vec<Removal> {
+	/// Sites scored by a local action, in deterministic removal order.
+	/// RECOVER has no landing site. A SWAP scores both neighborhoods once.
+	pub fn local_sites(&self, action: Action) -> Vec<NodeId> {
 		let mut nodes = Vec::with_capacity(16);
-		nodes.push(a);
-		nodes.push(b);
-		nodes.extend(self.board.neighbors(a).iter().copied());
-		nodes.extend(self.board.neighbors(b).iter().copied());
+		let mut visit = |node| {
+			nodes.push(node);
+			nodes.extend_from_slice(self.board.neighbors(node));
+		};
+		match action {
+			Action::Add { node, .. } | Action::Move { to: node, .. } | Action::Convert { node } => {
+				visit(node)
+			}
+			Action::Swap { from, to } => {
+				visit(from);
+				visit(to);
+			}
+			_ => {}
+		}
 		nodes.sort_unstable();
 		nodes.dedup();
-		let mut out = Vec::new();
-		for node in nodes {
-			if let Some(rem) = self.removal_at(node) {
-				out.push(rem);
-			}
-		}
-		out
+		nodes
 	}
 
 	/// Collect from the post-placement board before removing anything.
@@ -5210,10 +5151,11 @@ impl Game {
 			Action::Claim { .. } => Vec::new(),
 			Action::Convert { .. } if self.rules.is_pattern() => Vec::new(),
 			_ if cascade => self.collect_removals(),
-			Action::Add { node, .. } | Action::Move { to: node, .. } | Action::Convert { node } => {
-				self.collect_local_removals(node)
-			}
-			Action::Swap { from, to } => self.collect_local_removals_pair(from, to),
+			_ => self
+				.local_sites(action)
+				.into_iter()
+				.filter_map(|node| self.removal_at(node))
+				.collect(),
 		}
 	}
 
@@ -5249,8 +5191,15 @@ impl Game {
 
 	/// Crescent saves and Two Zag Zs bonuses on the live board.
 	pub fn emblem_triggers(&self) -> EmblemTrigger {
+		self.emblem_triggers_in(|_| true)
+	}
+
+	fn emblem_triggers_in(&self, in_scope: impl Fn(NodeId) -> bool) -> EmblemTrigger {
 		let mut trigger = EmblemTrigger::default();
 		for (node, tile) in self.tiles() {
+			if !in_scope(node) {
+				continue;
+			}
 			if tile.emblem.is_crescent() {
 				let eff = self.effective_for_tile(node, tile);
 				if Self::overwhelms_without_crescent(tile, eff)
@@ -5259,7 +5208,10 @@ impl Game {
 					trigger.crescent_saves = trigger.crescent_saves.saturating_add(1);
 				}
 			}
-			let (raw, changed) = self.zs_triggers(node, tile, self.rules.is_pattern());
+			let (raw, changed) = self.zs_triggers(node, tile, |nb| {
+				// An arc crossing the boundary still affects its local endpoint.
+				!self.rules.is_pattern() || nb > node || !in_scope(nb)
+			});
 			trigger.zs_bonuses = trigger.zs_bonuses.saturating_add(raw);
 			trigger.zs_score_changes = trigger.zs_score_changes.saturating_add(changed);
 		}
@@ -6030,7 +5982,12 @@ impl Game {
 		let attacker_tile_id = self.acting_tile_id(action);
 		let destination = Self::action_destination(action);
 		let emblem = if diagnostics && action != Action::Recover {
-			self.emblem_triggers()
+			if self.rules.is_pattern() {
+				let sites = self.local_sites(action);
+				self.emblem_triggers_in(|n| sites.contains(&n))
+			} else {
+				self.emblem_triggers()
+			}
 		} else {
 			EmblemTrigger::default()
 		};
@@ -14568,7 +14525,12 @@ mod tests {
 		}
 		for color in [TileColor::Orange, TileColor::Blue, TileColor::Teal] {
 			for _ in 0..2 {
-				bench.push(game.alloc_rings(Player::One, &[color, color], 2, 1));
+				bench.push(game.alloc_typed_rings(
+					Player::One,
+					&[(color, RingType::Normal); 2],
+					2,
+					1,
+				));
 			}
 		}
 		let extra = game.alloc_tile(Player::Two, TileColor::Green, 1, 1);

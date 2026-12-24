@@ -1,8 +1,4 @@
-//! Illustrated pattern-book cards. SVG and PNG share the same miniature-board
-//! layout so the printable sheet matches the live-game reference.
-
-use std::fmt::Write as _;
-use std::path::Path;
+//! The live guide and PNG rendering use the same canonical site projection.
 
 use image::{Rgba, RgbaImage};
 
@@ -96,142 +92,6 @@ pub fn mini_nodes(width: f32, height: f32) -> Vec<(NodeId, f32, f32)> {
 			(id, x, y)
 		})
 		.collect()
-}
-
-pub fn card_svg(card: &CardTemplate, width: u32, height: u32) -> String {
-	let w = width as f32;
-	let h = height as f32;
-	let rgb = card.rgb;
-	let color = format!(
-		"rgb({},{},{})",
-		(rgb[0] * 255.0).round() as u8,
-		(rgb[1] * 255.0).round() as u8,
-		(rgb[2] * 255.0).round() as u8
-	);
-	let nodes = mini_nodes(w, h * 0.72);
-	let highlight: std::collections::BTreeSet<NodeId> = card.nodes.iter().copied().collect();
-	let mut body = String::new();
-	let _ = write!(
-		body,
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="{title}">
-<rect x="1.5" y="1.5" width="{rw}" height="{rh}" rx="14" fill="#14161c" stroke="{color}" stroke-width="3"/>
-<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="{color}">{glyph} {title}</text>
-"##,
-		rw = w - 3.0,
-		rh = h - 3.0,
-		title = card.title,
-		glyph = card.glyph,
-	);
-	for &(id, x, y) in &nodes {
-		let on = highlight.contains(&id);
-		let r = if id == 0 {
-			3.2
-		} else if on {
-			7.2
-		} else {
-			4.4
-		};
-		let fill = if on { color.as_str() } else { "#3a3f4a" };
-		let stroke = if on { "#f4f0e4" } else { "#6a7180" };
-		let mark = if on {
-			format!(
-				r##"<text x="{x:.1}" y="{ty:.1}" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">{glyph}</text>"##,
-				ty = y + 3.2,
-				glyph = card.glyph
-			)
-		} else {
-			String::new()
-		};
-		let _ = write!(
-			body,
-			r#"<circle cx="{x:.1}" cy="{y:.1}" r="{r}" fill="{fill}" stroke="{stroke}" stroke-width="1.2"/>{mark}
-"#
-		);
-	}
-	let _ = write!(
-		body,
-		r##"<text x="16" y="{iy}" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">{instr}</text>
-</svg>
-"##,
-		iy = h - 16.0,
-		instr = xml_escape(card.instruction),
-	);
-	body
-}
-
-pub fn sheet_svg(width: u32, height: u32) -> String {
-	let cols = 4u32;
-	let rows = 2u32;
-	let gap = 16.0f32;
-	let card_w = ((width as f32) - gap * (cols as f32 + 1.0)) / cols as f32;
-	let header = 48.0f32;
-	let card_h = ((height as f32) - header - gap * (rows as f32 + 1.0)) / rows as f32;
-	let mut body = format!(
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
-<rect width="{width}" height="{height}" fill="#0e1014"/>
-<text x="24" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700" fill="#f0ead8">Ododo pattern book  |  {ver}</text>
-"##,
-		ver = crate::pattern_catalog::CATALOG_VERSION,
-	);
-	for (i, family) in Family::ALL.into_iter().enumerate() {
-		let col = (i as u32) % cols;
-		let row = (i as u32) / cols;
-		let x = gap + col as f32 * (card_w + gap);
-		let y = header + gap + row as f32 * (card_h + gap);
-		let inner = card_svg(
-			&CardTemplate::for_family(family),
-			card_w.round() as u32,
-			card_h.round() as u32,
-		);
-		let inner = inner
-			.trim()
-			.strip_prefix("<svg")
-			.and_then(|s| s.find('>').map(|i| &s[i + 1..]))
-			.unwrap_or("")
-			.trim_end()
-			.strip_suffix("</svg>")
-			.unwrap_or("");
-		let _ = write!(
-			body,
-			r#"<g transform="translate({x:.1},{y:.1})">{inner}</g>
-"#
-		);
-	}
-	body.push_str("</svg>\n");
-	body
-}
-
-fn xml_escape(s: &str) -> String {
-	s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-pub fn write_card_svg(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
-	std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-	let mut out = Vec::new();
-	for family in Family::ALL {
-		let path = dir.join(format!("{}.svg", family.id()));
-		std::fs::write(&path, card_svg(&CardTemplate::for_family(family), 280, 340))
-			.map_err(|e| e.to_string())?;
-		out.push(path);
-	}
-	let sheet = dir.join("sheet.svg");
-	std::fs::write(&sheet, sheet_svg(1280, 720)).map_err(|e| e.to_string())?;
-	out.push(sheet);
-	Ok(out)
-}
-
-/// PNG twins of [`write_card_svg`]: same `draw_card` layout as the live rail.
-pub fn write_card_pngs(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
-	std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-	let mut out = Vec::new();
-	for family in Family::ALL {
-		let path = dir.join(format!("{}.png", family.id()));
-		let mut img = RgbaImage::from_pixel(280, 340, Rgba([14, 16, 22, 255]));
-		draw_card(&mut img, &CardTemplate::for_family(family), 0, 0, 280, 340, None);
-		img.save(&path).map_err(|e| e.to_string())?;
-		out.push(path);
-	}
-	Ok(out)
 }
 
 fn rgba_of(rgb: [f32; 3]) -> Rgba<u8> {
@@ -423,33 +283,6 @@ pub fn draw_book_rail(img: &mut RgbaImage, game: &Game) {
 	}
 }
 
-pub fn write_sheet_png(path: impl AsRef<Path>) -> Result<(), String> {
-	let width = 1280u32;
-	let height = 720u32;
-	let bg = visual::rgb8(visual::BG_RGB);
-	let mut img = RgbaImage::from_pixel(width, height, Rgba([bg[0], bg[1], bg[2], 255]));
-	draw_label(&mut img, 24, 18, "APA KAN PATTERN BOOK", Rgba([240, 234, 216, 255]));
-	draw_label(
-		&mut img,
-		24,
-		30,
-		crate::pattern_catalog::CATALOG_VERSION,
-		Rgba([160, 166, 176, 255]),
-	);
-	let cols = 4i32;
-	let gap = 16i32;
-	let card_w = 292u32;
-	let card_h = 310u32;
-	for (i, family) in Family::ALL.into_iter().enumerate() {
-		let col = (i as i32) % cols;
-		let row = (i as i32) / cols;
-		let x = 16 + col * (card_w as i32 + gap);
-		let y = 48 + row * (card_h as i32 + gap);
-		draw_card(&mut img, &CardTemplate::for_family(family), x, y, card_w, card_h, None);
-	}
-	img.save(path.as_ref()).map_err(|e| e.to_string())
-}
-
 pub fn owned_count_for_family(game: &Game, family: Family, player: Player) -> u32 {
 	let Some(set) = game.pattern_set() else {
 		return 0;
@@ -469,21 +302,6 @@ mod tests {
 
 	use super::*;
 	use crate::game::RuleSet;
-
-	#[test]
-	fn svg_cards_name_every_family_and_use_glyph_plus_color() {
-		for family in Family::ALL {
-			let svg = card_svg(&CardTemplate::for_family(family), 280, 340);
-			assert!(svg.contains(family.id()), "{svg}");
-			assert!(svg.contains(family.glyph()), "{svg}");
-			assert!(svg.contains("rgb("), "{svg}");
-			assert!(svg.contains(family.short_instruction()) || svg.contains("&amp;"), "{svg}");
-		}
-		let sheet = sheet_svg(1280, 720);
-		for family in Family::ALL {
-			assert!(sheet.contains(family.id()), "sheet missing {}", family.id());
-		}
-	}
 
 	#[test]
 	fn cards_include_both_sizes() {

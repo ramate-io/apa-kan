@@ -283,6 +283,7 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		bot_thinking: false,
 		from_shell: cfg.show_shell,
 		log_meta: play_log_meta(cfg, screenshot.is_some()),
+		elapsed_ms: 0,
 		game_log: None,
 		remote: None,
 		hosted_seq: None,
@@ -359,6 +360,7 @@ struct PlayState {
 	bot_thinking: bool,
 	from_shell: bool,
 	log_meta: Option<PlayLogMeta>,
+	elapsed_ms: u64,
 	game_log: Option<GameLog>,
 	/// Server-hosted `/game/<id>` this match mirrors, if any.
 	remote: Option<remote::RemoteSession>,
@@ -1272,7 +1274,9 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 				| Action::Swap { to: node, .. } => Some(node),
 				_ => play.last_board_node,
 			};
-			play.game.credit_increment(outcome.player);
+			if play.game.last_turn_completed() {
+				play.game.credit_increment(outcome.player);
+			}
 			play.search1.advance(&play.game);
 			play.search2.advance(&play.game);
 			record_play_action(play, action, piece, partner, &outcome, stats);
@@ -1345,6 +1349,18 @@ fn record_play_action(
 	} else {
 		log.push_action_partner(action, piece, partner, outcome, &play.game);
 	}
+	if log.time_control.is_some() {
+		if let Some(last) = log.actions.last_mut() {
+			last.elapsed_ms = Some(std::mem::take(&mut play.elapsed_ms));
+		}
+	}
+	save_play_log(play);
+}
+
+fn save_play_log(play: &mut PlayState) {
+	let Some(log) = play.game_log.as_mut() else {
+		return;
+	};
 	if play.game.status().is_over() {
 		log.finish(&play.game, bench_log::low_value_of(&play.game));
 	}
@@ -1523,7 +1539,16 @@ fn tick_clock(time: Res<Time>, mut play: ResMut<PlayState>) {
 		return;
 	}
 	let player = play.game.current_player();
-	if play.game.apply_elapsed(player, ms).ok() == Some(crate::clock::ClockTick::Flagged) {
+	let Ok(tick) = play.game.apply_elapsed(player, ms) else {
+		return;
+	};
+	play.elapsed_ms = play.elapsed_ms.saturating_add(ms);
+	if tick == crate::clock::ClockTick::Flagged {
+		let elapsed = play.elapsed_ms;
+		if let Some(log) = play.game_log.as_mut() {
+			log.flag_elapsed_ms = Some(elapsed);
+		}
+		save_play_log(&mut play);
 		play.log = "flag-fall".into();
 		play.bot_thinking = false;
 		play.fingerprint = 0;

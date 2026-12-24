@@ -4,12 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::{ClockTick, TimeControl};
 use crate::deck::{DeckArchetype, DraftDiagnostics, PickStrategy};
-#[cfg(test)]
-use crate::game::CaptureMode;
 use crate::game::{
-	Action, ActionOutcome, BudgetToken, CaptureMark, Emblem, EndReason, Game, GameStatus,
-	LowValueResolution, Player, RatchetKind, RatchetTier, RingType, RuleSet, Tile, TileColor,
-	TurnGainKind,
+	Action, ActionOutcome, CaptureMark, Emblem, EndReason, Game, GameStatus, LowValueResolution,
+	Player, RatchetKind, RatchetTier, RingType, RuleSet, Tile, TileColor, TurnGainKind,
 };
 /// XOR mixed into the game seed for the searcher's `StdRng` in `apa-kan-bench`.
 pub const SEARCH_RNG_XOR: u64 = 0x51ed;
@@ -456,7 +453,7 @@ impl OpeningLog {
 	}
 }
 
-/// One applied action. `kind` is ADD/MOVE/CLAIM/PASS; capture flags are outcomes.
+/// One applied action. `kind` is ADD/MOVE/SWAP/RECOVER; capture flags are outcomes.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ActionLog {
 	pub turn: u32,
@@ -521,6 +518,9 @@ pub struct ActionLog {
 	pub crescent_saves: u8,
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub zs_bonuses: u8,
+	/// Triggered arcs that changed the resolved extremum, counted once per printed arc.
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub zs_score_changes: u8,
 	/// Tiles that were overwhelmed before this action and are still on the
 	/// board, no longer overwhelmed, afterwards.
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
@@ -683,6 +683,7 @@ impl ActionLog {
 			root_legal: 0,
 			crescent_saves: outcome.emblem.crescent_saves,
 			zs_bonuses: outcome.emblem.zs_bonuses,
+			zs_score_changes: outcome.emblem.zs_score_changes,
 			healed: 0,
 			leftover_overwhelmed: game_after.overwhelmed_nodes().len() as u8,
 			control_ratchet: game_after.control_ratchet(),
@@ -784,21 +785,12 @@ impl ActionLog {
 				let to = self.to.ok_or("MOVE missing to")?;
 				Ok(Action::Move { from, to })
 			}
-			"CLAIM" => {
-				let node = self.to.ok_or("CLAIM missing to")?;
-				Ok(Action::Claim { node })
-			}
 			"SWAP" => {
 				let from = self.from.ok_or("SWAP missing from")?;
 				let to = self.to.ok_or("SWAP missing to")?;
 				Ok(Action::Swap { from, to })
 			}
-			"CONVERT" => {
-				let node = self.to.ok_or("CONVERT missing to")?;
-				Ok(Action::Convert { node })
-			}
 			"RECOVER" => Ok(Action::Recover),
-			"PASS" => Ok(Action::Pass),
 			other => Err(format!("unknown action kind '{other}'")),
 		}
 	}
@@ -808,11 +800,8 @@ impl ActionLog {
 		match self.kind.as_str() {
 			"ADD" => tags.push("ADD"),
 			"MOVE" => tags.push("MOVE"),
-			"CLAIM" => tags.push("CLAIM"),
 			"SWAP" => tags.push("SWAP"),
-			"CONVERT" => tags.push("CONVERT"),
 			"RECOVER" => tags.push("RECOVER"),
-			"PASS" => tags.push("PASS"),
 			_ => {}
 		}
 		if self.capture > 0 {
@@ -1084,6 +1073,9 @@ pub struct GameLog {
 	/// `"5+0"` / `"2+1"`. Absent on unclocked (historical) logs.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub time_control: Option<String>,
+	/// Final elapsed time if the side to move flagged before making a move.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub flag_elapsed_ms: Option<u64>,
 	/// `braid vs bead`, `mixed vs mixed`, …
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub deck_matchup: Option<String>,
@@ -1097,6 +1089,9 @@ pub struct GameLog {
 	pub crescent_saves: u32,
 	#[serde(default, skip_serializing_if = "skip_zero_u32")]
 	pub zs_bonuses: u32,
+	/// Triggered arcs that changed the resolved extremum, counted once per printed arc.
+	#[serde(default, skip_serializing_if = "skip_zero_u32")]
+	pub zs_score_changes: u32,
 	/// Mean minimax completed-ID depth over minimax moves in this game.
 	#[serde(default, skip_serializing_if = "skip_zero_f64")]
 	pub mm_depth_avg: f64,
@@ -1179,6 +1174,7 @@ impl GameLog {
 			end: EndLog::from_status(GameStatus::InProgress, None),
 			actions: Vec::new(),
 			final_state: None,
+			flag_elapsed_ms: None,
 			time_control: live.clock().map(|c| c.time_control().name().to_string()),
 			deck_matchup: live
 				.setup_record()
@@ -1188,6 +1184,7 @@ impl GameLog {
 			spawn_two_ring_single_bead: 0,
 			crescent_saves: 0,
 			zs_bonuses: 0,
+			zs_score_changes: 0,
 			mm_depth_avg: 0.0,
 			mm_depth_max: 0,
 			mcts_depth_avg: 0.0,
@@ -1320,6 +1317,7 @@ impl GameLog {
 		self.bead_needed_captures = needed;
 		self.spawn_two_ring_single_bead = spawn;
 		self.crescent_saves = self.actions.iter().map(|a| u32::from(a.crescent_saves)).sum();
+		self.zs_score_changes = self.actions.iter().map(|a| u32::from(a.zs_score_changes)).sum();
 		self.zs_bonuses = self.actions.iter().map(|a| u32::from(a.zs_bonuses)).sum();
 		let mut mm_sum = 0.0f64;
 		let mut mm_n = 0u32;
@@ -1451,30 +1449,27 @@ pub fn replay(log: &GameLog) -> Result<Game, String> {
 }
 
 /// Opening position of `log` (deal, bags, tokens) before any action.
-pub fn start_from_log(log: &GameLog) -> Result<Game, String> {
+fn recording_rules(log: &GameLog) -> Result<RuleSet, String> {
 	if log.v != SCHEMA_VERSION {
 		return Err(format!("unsupported log schema v={}", log.v));
 	}
 	let rules = log.rules.to_rules()?;
-	let mut game = if let Some(setup) = &log.setup {
-		let game = Game::from_setup_record(rules, log.seed, setup.to_validated_record(&rules)?);
-		if rules.is_pattern() && OpeningLog::from_game(&game) != log.opening {
-			return Err("opening does not match validated draft".into());
-		}
-		game
-	} else if rules.is_pattern() {
-		return Err("missing Developed setup".into());
-	} else {
-		let mut game = Game::empty(rules);
-		game.set_bag(Player::One, tiles_from_log(&log.opening.p1_bag)?);
-		game.set_bag(Player::Two, tiles_from_log(&log.opening.p2_bag)?);
-		game.set_bench(Player::One, tiles_from_log(&log.opening.p1_bench)?);
-		game.set_bench(Player::Two, tiles_from_log(&log.opening.p2_bench)?);
-		game
-	};
-	game.set_budget_tokens(Player::One, vec![BudgetToken::Blank; log.opening.p1_tokens]);
-	game.set_budget_tokens(Player::Two, vec![BudgetToken::Blank; log.opening.p2_tokens]);
-	game.set_current(Player::One);
+	if !rules.is_pattern() {
+		return Err("v3 recordings require Developed rules".into());
+	}
+	for action in &log.actions {
+		action.to_action()?;
+	}
+	Ok(rules)
+}
+
+pub fn start_from_log(log: &GameLog) -> Result<Game, String> {
+	let rules = recording_rules(log)?;
+	let setup = log.setup.as_ref().ok_or("missing Developed setup")?;
+	let mut game = Game::from_setup_record(rules, log.seed, setup.to_validated_record(&rules)?);
+	if OpeningLog::from_game(&game) != log.opening {
+		return Err("opening does not match validated draft".into());
+	}
 	if let Some(name) = &log.time_control {
 		game.set_time_control(TimeControl::parse(name)?);
 	}
@@ -1505,8 +1500,10 @@ pub fn replay_center_captures(log: &GameLog) -> Result<(Game, u32, u32), String>
 				.map_err(|e| format!("action {i} clock: {e}"))?
 				== ClockTick::Flagged
 			{
-				break;
+				return Err(format!("action {i}: recorded move after flag fall"));
 			}
+		} else if act.elapsed_ms.is_some() {
+			return Err(format!("action {i}: elapsed time in unclocked game"));
 		}
 		let outcome = game.apply(action).map_err(|e| format!("action {i} apply: {e}"))?;
 		if log.time_control.is_some() && game.last_turn_completed() {
@@ -1521,6 +1518,11 @@ pub fn replay_center_captures(log: &GameLog) -> Result<(Game, u32, u32), String>
 			} else {
 				slf += 1;
 			}
+		}
+	}
+	if let Some(elapsed) = log.flag_elapsed_ms {
+		if game.apply_elapsed(game.current_player(), elapsed)? != ClockTick::Flagged {
+			return Err("flag event did not exhaust the clock".into());
 		}
 	}
 	Ok((game, opp, slf))
@@ -1540,6 +1542,9 @@ pub fn assert_same_terminal(live: &Game, replayed: &Game) -> Result<(), String> 
 		return Err(format!("board {live_tiles:?} vs {replay_tiles:?}"));
 	}
 	for p in [Player::One, Player::Two] {
+		if live.remaining_ms(p) != replayed.remaining_ms(p) {
+			return Err("replayed clock mismatch".into());
+		}
 		if live.graveyard(p) != replayed.graveyard(p)
 			|| live.pattern_hold() != replayed.pattern_hold()
 			|| live.pattern_report() != replayed.pattern_report()
@@ -1593,6 +1598,7 @@ pub fn assert_same_terminal_status_and_board(log: &GameLog, replayed: &Game) -> 
 pub fn encode_jsonl(logs: &[GameLog]) -> Result<String, String> {
 	let mut out = String::new();
 	for log in logs {
+		recording_rules(log)?;
 		let line = serde_json::to_string(log).map_err(|e| e.to_string())?;
 		out.push_str(&line);
 		out.push('\n');
@@ -1631,14 +1637,7 @@ pub fn decode_jsonl(text: &str) -> Result<Vec<GameLog>, String> {
 		}
 		let log: GameLog =
 			serde_json::from_str(line).map_err(|e| format!("jsonl line {}: {e}", i + 1))?;
-		if log.rules.to_rules()?.is_pattern()
-			&& log
-				.actions
-				.iter()
-				.any(|a| !matches!(a.kind.as_str(), "ADD" | "MOVE" | "SWAP" | "RECOVER"))
-		{
-			return Err(format!("jsonl line {}: action unavailable in Developed", i + 1));
-		}
+		recording_rules(&log).map_err(|e| format!("jsonl line {}: {e}", i + 1))?;
 		out.push(log);
 	}
 	Ok(out)
@@ -1779,7 +1778,7 @@ mod tests {
 
 	#[test]
 	fn jsonl_roundtrip_keeps_required_fields() {
-		let rules = RuleSet::legacy_control();
+		let rules = RuleSet::default();
 		let (_live, log) =
 			play_to_log(rules, 7, Actor::Random, Actor::Greedy, Duration::from_millis(1), 24);
 		let jsonl = encode_jsonl(std::slice::from_ref(&log)).unwrap();
@@ -1806,14 +1805,14 @@ mod tests {
 	}
 
 	#[test]
-	fn action_kinds_are_add_move_pass_with_capture_flags() {
-		let rules = RuleSet::legacy_control();
+	fn action_kinds_are_the_four_live_actions_with_capture_flags() {
+		let rules = RuleSet::default();
 		let (_live, log) =
 			play_to_log(rules, 3, Actor::Greedy, Actor::Greedy, Duration::from_millis(1), 80);
 		assert!(!log.actions.is_empty());
 		for act in &log.actions {
 			assert!(
-				matches!(act.kind.as_str(), "ADD" | "MOVE" | "CLAIM" | "SWAP" | "CONVERT" | "PASS"),
+				matches!(act.kind.as_str(), "ADD" | "MOVE" | "SWAP" | "RECOVER"),
 				"unexpected kind {}",
 				act.kind
 			);
@@ -1838,10 +1837,7 @@ mod tests {
 						assert!(act.partner_owner.is_some());
 					}
 				}
-				"CLAIM" | "CONVERT" => {
-					assert!(act.to.is_some());
-				}
-				"PASS" => {
+				"RECOVER" => {
 					assert!(act.from.is_none());
 					assert!(act.to.is_none());
 				}
@@ -1859,7 +1855,7 @@ mod tests {
 
 	#[test]
 	fn replay_from_log_matches_live_random_game() {
-		let rules = RuleSet::legacy_control();
+		let rules = RuleSet::default();
 		let (live, log) =
 			play_to_log(rules, 11, Actor::Random, Actor::Random, Duration::from_millis(1), 60);
 		let jsonl = encode_jsonl(std::slice::from_ref(&log)).unwrap();
@@ -1872,7 +1868,7 @@ mod tests {
 
 	#[test]
 	fn replay_from_log_matches_live_greedy_game() {
-		let rules = RuleSet::legacy_control();
+		let rules = RuleSet::default();
 		let (live, log) =
 			play_to_log(rules, 1, Actor::Greedy, Actor::Greedy, Duration::from_millis(1), 80);
 		let replayed = replay(&log).expect("replay");
@@ -1887,7 +1883,7 @@ mod tests {
 
 	#[test]
 	fn replay_scripted_first_legal_actions() {
-		let rules = RuleSet::legacy_control();
+		let rules = RuleSet::default();
 		let mut live = Game::new(rules, 42);
 		let mut log =
 			GameLog::begin(3, "scripted vs scripted", "scripted", "scripted", 0, "default", &live);
@@ -1962,7 +1958,8 @@ mod tests {
 
 		let (mut game, dest) = Game::cascade_turn_gain_mover_add_drop();
 		let mut log = GameLog::begin(1, "t", "a", "b", 0, "default", &game);
-		assert!(log.rules.to_rules().unwrap().cascade_turn_gain);
+		assert!(game.rules().cascade_turn_gain);
+		assert!(log.rules.to_rules().is_err(), "a modified fixture cannot be replayed as v1");
 		let action = Action::Add { bench_index: 0, node: dest };
 		let outcome = game.apply(action).unwrap();
 		log.push_action(action, None, &outcome, &game);
@@ -2066,55 +2063,28 @@ mod tests {
 	}
 
 	#[test]
-	fn jsonl_records_and_replays_a_claim() {
-		use crate::game::{Action, CaptureDest, Game, Player, TileColor};
-
-		let mut game = Game::empty(RuleSet::legacy_control());
-		assert_eq!(game.rules().capture_mode, CaptureMode::LocalClaim);
-		let spawn = game.board().spawns()[0];
-		let nbs = game.board().neighbors(spawn).to_vec();
-		let victim = game.alloc_tile(Player::Two, TileColor::Green, 1, 1);
-		game.place_tile(spawn, victim);
-		let heavy = game.alloc_rings(
-			Player::One,
-			&[TileColor::Orange, TileColor::Teal, TileColor::Maroon],
+	fn v3_rejects_legacy_overrides_and_claims() {
+		let (_, mut log) = play_to_log(
+			RuleSet::default(),
 			1,
+			Actor::Random,
+			Actor::Random,
+			Duration::from_millis(1),
 			1,
 		);
-		game.place_tile(nbs[0], heavy);
-		let heavy2 = game.alloc_rings(
-			Player::One,
-			&[TileColor::Orange, TileColor::Teal, TileColor::Maroon],
-			1,
-			1,
-		);
-		game.place_tile(nbs[1], heavy2);
-		assert!(game.is_overwhelmed(spawn));
-		game.set_current(Player::One);
-		let tokens = game.budget_token_count(Player::One);
-		let mut log = GameLog::begin(1, "t", "g", "g", 0, "default", &game);
-		let action = Action::Claim { node: spawn };
-		let piece = piece_for_action(&game, action);
-		let outcome = game.apply(action).unwrap();
-		log.push_action(action, piece, &outcome, &game);
-		log.finish(&game, None);
-		let act = log.actions.last().unwrap();
-		assert_eq!(act.kind, "CLAIM");
-		assert_eq!(act.to, Some(spawn));
-		assert_eq!(act.capture_dest.as_deref(), Some("tokens"));
-		assert_eq!(act.captures.len(), 1);
-		assert_eq!(act.captures[0].dest, "tokens");
-		assert_eq!(outcome.removals[0].dest, CaptureDest::Tokens);
-		assert_eq!(game.budget_token_count(Player::One), tokens + 1);
-		assert_eq!(log.rules.to_rules().unwrap().capture_mode, CaptureMode::LocalClaim);
-		let json = encode_jsonl(std::slice::from_ref(&log)).unwrap();
-		assert!(json.contains("\"kind\":\"CLAIM\""), "{json}");
-		assert!(json.contains("\"capture_mode\":\"local-claim\""), "{json}");
-		let parsed = decode_jsonl(&json).unwrap();
-		assert_eq!(parsed.len(), 1);
-		assert_eq!(parsed[0].actions[0].kind, "CLAIM");
-		assert_eq!(parsed[0].actions[0].to_action().unwrap(), Action::Claim { node: spawn });
-		assert_eq!(parsed[0].rules.to_rules().unwrap().capture_mode, CaptureMode::LocalClaim);
+		let check = |g: &GameLog| {
+			assert!(encode_jsonl(std::slice::from_ref(g)).is_err());
+			assert!(decode_jsonl(&serde_json::to_string(g).unwrap()).is_err());
+			assert!(start_from_log(g).is_err());
+		};
+		let mut other = log.clone();
+		other.rules = RulesLog::from_rules(RuleSet::legacy_control());
+		other.pattern_masks_fp = None;
+		check(&other);
+		for kind in ["CLAIM", "CONVERT", "PASS"] {
+			log.actions[0].kind = kind.into();
+			check(&log);
+		}
 	}
 
 	#[test]
@@ -2133,6 +2103,19 @@ mod tests {
 		assert_eq!(replayed.remaining_ms(Player::One), live.remaining_ms(Player::One));
 		assert_eq!(replayed.remaining_ms(Player::One), Some(120_000 - 2_500 + 1_000));
 		assert_eq!(replayed.remaining_ms(Player::Two), Some(120_000));
+	}
+
+	#[test]
+	fn clocked_flag_replay_does_not_invent_an_action() {
+		let mut live = Game::new(RuleSet::default(), 1).with_time_control(TimeControl::TwoPlusOne);
+		let mut log = GameLog::begin(1, "t", "g", "g", 0, "default", &live);
+		assert_eq!(live.apply_elapsed(Player::One, 120_001).unwrap(), ClockTick::Flagged);
+		log.flag_elapsed_ms = Some(120_001);
+		log.finish(&live, None);
+		assert!(log.actions.is_empty());
+		assert_same_terminal(&live, &replay(&log).unwrap()).unwrap();
+		log.flag_elapsed_ms = Some(120_000);
+		assert!(replay(&log).is_err());
 	}
 
 	#[test]

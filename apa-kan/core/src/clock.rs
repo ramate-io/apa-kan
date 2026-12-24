@@ -287,7 +287,7 @@ mod tests {
 	#[test]
 	fn flag_is_a_draw_on_a_low_value_draw() {
 		// OPEN-Q #23
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.endgame_rule = EndgameRule::LowValue;
 		let mut game = Game::empty(rules).with_time_control(TimeControl::FiveMin);
