@@ -136,7 +136,7 @@ fn usage() -> &'static str {
 	   --emblem-weights, --emblems, --blocker-blocks,\n\
 	   --path-constraint, --no-repeated-edge, --turn-limit,\n\
 	   --ruleset, --objective, --score-target, --unlimited-spawn, --graveyard, --mark-capture-routing, --no-immediate-return, --repetition-ends,\n\
-	   --pattern-book, --pattern-finish, --bench-ring-cap, --bench-color-ring-cap, --mirror-palette, --turn-mode\n\
+	   --pattern-book, --pattern-finish, --must-add, --bench-ring-cap, --bench-color-ring-cap, --mirror-palette, --turn-mode\n\
 	   --print-board <file|default>   list a board file's node ids and spawn zones, then exit\n\
 	   -h, --help\n"
 }

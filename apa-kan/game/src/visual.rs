@@ -204,6 +204,9 @@ pub fn help_text(rules: &RuleSet) -> String {
 		return match rules.pattern_finish {
 			crate::game::PatternFinish::Hold => PATTERN_HOLD_HELP.to_string(),
 			crate::game::PatternFinish::Double => PATTERN_DOUBLE_HELP.to_string(),
+			crate::game::PatternFinish::Instant if rules.must_add.is_soft() => {
+				PATTERN_PAIRS_MUST_ADD_HELP.to_string()
+			}
 			crate::game::PatternFinish::Instant => PATTERN_PAIRS_HELP.to_string(),
 		};
 	}
@@ -230,7 +233,11 @@ pub fn help_text_game(game: &Game) -> String {
 	if !game.turn_mode().is_two_phase() {
 		return help_text(game.rules());
 	}
-	let mut s = format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP");
+	let mut s = if game.must_add_binds() {
+		format!("MUST ADD a surviving home tile{HUD_SEP}MAIN MOVE/SWAP")
+	} else {
+		format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP")
+	};
 	if game.rules().objective == Objective::CaptureScore {
 		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
 	} else if game.rules().pattern_book.is_some() {
@@ -284,6 +291,10 @@ pub const PATTERN_HOLD_HELP: &str =
 /// `--pattern-finish double`: two distinct complete masks at instant timing.
 pub const PATTERN_DOUBLE_HELP: &str =
 	"Win: own two distinct 4-node pairs at once. Same circle or not. Both qualify = draw.";
+
+/// OTB footer when `--must-add soft` is live.
+pub const PATTERN_PAIRS_MUST_ADD_HELP: &str =
+	"Win: two pairs (skip center). After opening, a surviving ADD onto an empty home node is required.";
 
 /// Traced printed-circle polyline (skip-0 6-cycle).
 pub const PATTERN_CIRCLE_RGB: [f32; 3] = [0.95, 0.78, 0.22];
@@ -3806,6 +3817,21 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				game.rules().bag_size,
 				format_budget(game, Player::Two)
 			);
+			let body = if game.must_add_binds() {
+				let tiles: Vec<String> =
+					game.must_add_satisfying_tiles().iter().map(|t| t.kind_label()).collect();
+				let why = if tiles.is_empty() {
+					"MUST ADD a surviving tile onto an empty home node".into()
+				} else {
+					format!(
+						"MUST ADD a surviving tile onto an empty home node ({})",
+						tiles.join(", ")
+					)
+				};
+				format!("{why}{HUD_SEP}{body}")
+			} else {
+				body
+			};
 			if !game.turn_mode().is_two_phase() {
 				body
 			} else {
@@ -3813,6 +3839,8 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					"OPEN ADD"
 				} else if game.turn_phase() == TurnPhase::Main {
 					"MAIN"
+				} else if game.must_add_binds() {
+					"MUST ADD"
 				} else {
 					"PREP [Space]"
 				};
@@ -5929,6 +5957,41 @@ mod tests {
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
 		assert!(!turn.contains("ctl "), "{turn}");
+	}
+
+	#[test]
+	fn must_add_hud_names_satisfying_tiles_and_why() {
+		use crate::game::MustAdd;
+		use crate::pattern::HOME_TOP;
+
+		let mut rules = RuleSet::pattern_pairs();
+		rules.must_add = MustAdd::Soft;
+		let mut game = Game::empty(rules);
+		game.force_post_opening();
+		if game.tile_at(HOME_TOP[0]).is_none() {
+			let t = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+			game.place_tile(HOME_TOP[0], t);
+		}
+		let tile = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		assert!(game.must_add_binds(), "ordinary 1-ring home ADD should bind");
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("MUST ADD"), "{turn}");
+		assert!(turn.contains("surviving"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		let help = help_text(game.rules());
+		assert_eq!(help, PATTERN_PAIRS_MUST_ADD_HELP);
+		assert!(is_hud_safe(&help), "{help}");
+		assert!(help.len() <= 120, "{}", help.len());
+		let two = {
+			let mut g = game.clone();
+			g.set_turn_mode(TurnMode::TwoPhase);
+			g
+		};
+		let two_help = help_text_game(&two);
+		assert!(two_help.contains("MUST ADD") || two_help.contains("surviving"), "{two_help}");
+		assert!(is_hud_safe(&two_help), "{two_help}");
 	}
 
 	#[test]

@@ -316,6 +316,7 @@ pub struct CellSummary {
 	pub clean: CleanSummary,
 	pub two_phase: TwoPhaseSummary,
 	pub threat: ThreatSummary,
+	pub must_add: MustAddSummary,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -346,6 +347,22 @@ pub struct TwoPhaseSummary {
 	pub claim: u32,
 	pub recover: u32,
 	pub immediate_prep_wins: u32,
+}
+
+/// Soft Must Add (#138) counters for the #139 matrix. `would_bind` is
+/// filled even on `--must-add off` pattern-pairs cells so matched runs
+/// compare the same pressure.
+#[derive(Clone, Debug, Default)]
+pub struct MustAddSummary {
+	pub present: bool,
+	pub bind: u32,
+	pub would_bind: u32,
+	pub safe_sum: u32,
+	pub full_diamond: u32,
+	pub one_reply: u32,
+	pub holes: u32,
+	pub forced_wins: u32,
+	pub stalls: u32,
 }
 
 /// Threat / saving-reply / zugzwang interface. Incomplete searches are
@@ -524,6 +541,39 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 				if clean {
 					s.clean.clean_actions += 1;
 				}
+			}
+			if act.must_add_bind
+				|| act.must_add_would_bind
+				|| act.must_add_safe > 0
+				|| act.must_add_full_diamond
+				|| act.must_add_one_reply
+				|| act.must_add_hole
+				|| act.must_add_forced_win
+				|| act.must_add_stall
+			{
+				s.must_add.present = true;
+			}
+			if act.must_add_bind {
+				s.must_add.bind += 1;
+			}
+			if act.must_add_would_bind {
+				s.must_add.would_bind += 1;
+			}
+			s.must_add.safe_sum += u32::from(act.must_add_safe);
+			if act.must_add_full_diamond {
+				s.must_add.full_diamond += 1;
+			}
+			if act.must_add_one_reply {
+				s.must_add.one_reply += 1;
+			}
+			if act.must_add_hole {
+				s.must_add.holes += 1;
+			}
+			if act.must_add_forced_win {
+				s.must_add.forced_wins += 1;
+			}
+			if act.must_add_stall {
+				s.must_add.stalls += 1;
 			}
 			if act.missing_marks.is_some() {
 				s.extinction.present = true;
@@ -753,6 +803,18 @@ impl CellSummary {
 			self.two_phase.recover,
 			self.two_phase.immediate_prep_wins,
 			mean_f64(&self.actions_per_turn)
+		));
+		lines.push(format!(
+			"# must_add present={} bind={} would_bind={} safe_sum={} full_diamond={} one_reply={} holes={} forced_wins={} stalls={}",
+			self.must_add.present,
+			self.must_add.bind,
+			self.must_add.would_bind,
+			self.must_add.safe_sum,
+			self.must_add.full_diamond,
+			self.must_add.one_reply,
+			self.must_add.holes,
+			self.must_add.forced_wins,
+			self.must_add.stalls
 		));
 		lines.push(format!(
 			"# threat inspected={} avert={} one_save={} none={} zugzwang={} unknown={}  (unknown = incomplete search, never counted as zugzwang)",

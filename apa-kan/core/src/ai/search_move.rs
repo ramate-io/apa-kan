@@ -144,7 +144,7 @@ pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
 	if game.status().is_over() {
 		return Vec::new();
 	}
-	if game.two_phase_structure() {
+	if game.must_add_binds() || game.two_phase_structure() {
 		let mut out = Vec::new();
 		let mut seen = std::collections::HashSet::<(u32, crate::board::NodeId)>::new();
 		for action in game.legal_actions() {

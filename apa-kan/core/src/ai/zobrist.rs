@@ -353,6 +353,9 @@ pub fn hash(game: &Game) -> u64 {
 			crate::game::PatternFinish::Double => h ^= mix_id(0x1370_D0B1),
 		}
 	}
+	if game.rules().must_add.is_soft() {
+		h ^= mix_id(0x1380_ADD1);
+	}
 	if game.turn_phase() == crate::game::TurnPhase::Main {
 		h ^= z.two_phase_main;
 	}

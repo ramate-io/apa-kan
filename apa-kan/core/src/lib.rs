@@ -40,8 +40,8 @@ pub mod vocabulary;
 pub use board::{Board, NodeId};
 pub use clock::{Clock, ClockTick, TimeControl};
 pub use game::{
-	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, PatternFinish,
-	Player, RuleSet, TurnMode, TurnPhase,
+	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, MustAdd,
+	MustAddDiag, PatternFinish, Player, RuleSet, TurnMode, TurnPhase, MUST_ADD_REQUIRED,
 };
 pub use pattern::{
 	bits_to_nodes, disjoint_pair_oracle, fixture_crescent_finish, fixture_double_overlap,
