@@ -79,10 +79,19 @@ pub fn run_app(cfg: GameConfig) {
 	}
 	let mut app = App::new();
 	app.add_plugins(
-		DefaultPlugins.set(WindowPlugin {
-			primary_window: Some(primary_window(&cfg, resolution)),
-			..default()
-		}),
+		DefaultPlugins
+			// ICE diagnostics may include raw candidate addresses.
+			.set(bevy::log::LogPlugin {
+				filter: format!(
+					"{},webrtc=off,webrtc_ice=off,webrtc_mdns=off,stun=off,turn=off,dtls=off",
+					bevy::log::DEFAULT_FILTER.trim_end_matches(',')
+				),
+				..default()
+			})
+			.set(WindowPlugin {
+				primary_window: Some(primary_window(&cfg, resolution)),
+				..default()
+			}),
 	)
 	.insert_resource(ClearColor(puzzle_clear_color(&cfg)))
 	// Keep ticking when the window/canvas is unfocused. Bevy's default drops to
@@ -150,6 +159,8 @@ pub fn run_app(cfg: GameConfig) {
 			.chain()
 			.before(sync_layout),
 	);
+	#[cfg(any(target_os = "android", target_os = "ios"))]
+	app.add_systems(Update, sync_mobile_wakeup.after(remote_sync));
 	insert_ui_font(&mut app);
 	app.run();
 }
@@ -167,6 +178,20 @@ fn winit_settings() -> WinitSettings {
 			focused_mode: UpdateMode::Continuous,
 			unfocused_mode: UpdateMode::Continuous,
 		}
+	}
+}
+
+// A socket callback does not wake a reactive window. Keep the foreground
+// game responsive and restore the platform's offline policy on exit.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn sync_mobile_wakeup(
+	play: Res<PlayState>,
+	mut settings: ResMut<WinitSettings>,
+	mut hosted: Local<bool>,
+) {
+	if *hosted != play.remote.is_some() {
+		*hosted = play.remote.is_some();
+		*settings = if *hosted { WinitSettings::continuous() } else { winit_settings() };
 	}
 }
 
@@ -1491,8 +1516,16 @@ fn handle_start_match(
 /// capture data is reversible. A promotion skips this function entirely.
 fn present_hosted(play: &mut PlayState) {
 	let Some(r) = &play.remote else { return };
-	let Some(game) = r.session.game() else { return };
-	let outcome = r.session.provisional();
+	let Some(game) = r.session.game().cloned() else { return };
+	let outcome = r.session.provisional().cloned();
+	show_hosted_position(play, game, outcome.as_ref());
+}
+
+fn show_hosted_position(
+	play: &mut PlayState,
+	game: Game,
+	outcome: Option<&crate::game::ActionOutcome>,
+) {
 	play.flash = outcome
 		.map(visual::CaptureFlash::from_outcome)
 		.unwrap_or_else(visual::CaptureFlash::empty);
@@ -1512,12 +1545,21 @@ fn present_hosted(play: &mut PlayState) {
 		) => Some(node),
 		_ => None,
 	};
-	play.game = game.clone();
+	play.game = game;
 	play.selection = Selection::None;
 	play.warning.clear();
 	play.notice = None;
 	play.fingerprint = 0;
 	play.stamp_board = true;
+}
+
+fn record_hosted_position(play: &mut PlayState, seq: u64, confirmed: &Game) {
+	match play.hosted_seq {
+		None => play.history = visual::History::start(confirmed),
+		Some(previous) if previous < seq => play.history.record("Hosted move", None, confirmed),
+		_ => return,
+	}
+	play.hosted_seq = Some(seq);
 }
 
 fn remote_sync(
@@ -1550,20 +1592,13 @@ fn remote_sync(
 	let update = r.tick(time.elapsed().as_millis() as u64);
 	if let Some(confirmed) = update.committed {
 		if let Some(view) = r.session.view() {
-			if let Some(position) = &view.game {
-				match play.hosted_seq {
-					None => play.history = visual::History::start(&confirmed),
-					Some(seq) if seq < position.seq => {
-						play.history.record("Hosted move", None, &confirmed)
-					}
-					_ => {}
-				}
-				play.hosted_seq = Some(position.seq);
-			}
 			play.log = format!(
 				"Game {} · {} vs {} · tx {}",
 				r.id, r.labels[0], r.labels[1], view.ledger.seq
 			);
+			if let Some(seq) = view.game.as_ref().map(|position| position.seq) {
+				record_hosted_position(play, seq, &confirmed);
+			}
 		}
 	}
 	if update.present {
@@ -3312,4 +3347,37 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 		t.id.hash(&mut h);
 	}
 	h.finish()
+}
+
+#[cfg(test)]
+mod hosted_tests {
+	use super::*;
+
+	#[test]
+	fn hosted_feedback_precedes_history_and_promotion_preserves_interaction() {
+		let cfg = GameConfig { match_id: Some("test".into()), ..default() };
+		let mut play = play_state_from_config(&cfg);
+		assert!(play.setup.is_none() && play.game_log.is_none());
+		assert_eq!(play.game.tiles().count(), 0);
+		let start = Game::new(Default::default(), 17);
+		record_hosted_position(&mut play, 0, &start);
+		show_hosted_position(&mut play, start.clone(), None);
+		let mut next = start;
+		let action = next.legal_actions()[0];
+		let Ok(outcome) = next.apply(action) else { panic!("legal action rejected") };
+		play.stamp_board = false;
+		show_hosted_position(&mut play, next.clone(), Some(&outcome));
+		assert!(play.stamp_board);
+		assert_eq!(play.history.entries.len(), 1);
+		assert_eq!(play.game.turn_count(), next.turn_count());
+		play.stamp_board = false;
+		play.light_t = 0.12;
+		play.selection = Selection::Bench(0);
+		record_hosted_position(&mut play, 1, &next);
+		record_hosted_position(&mut play, 1, &next);
+		assert_eq!(play.history.entries.len(), 2);
+		assert_eq!(play.selection, Selection::Bench(0));
+		assert_eq!(play.light_t, 0.12);
+		assert!(!play.stamp_board);
+	}
 }
