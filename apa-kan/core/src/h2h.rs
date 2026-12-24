@@ -580,6 +580,9 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		if log.turn_mode.as_deref() == Some("two-phase") {
 			s.two_phase.present = true;
 		}
+		if log.rules.objective == "extinction" {
+			s.extinction.present = true;
+		}
 		if log.end.status == "won" {
 			if let Some(last) = log.actions.last() {
 				if last.phase.as_deref() == Some("prep") {

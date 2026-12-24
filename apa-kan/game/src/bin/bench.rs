@@ -1187,6 +1187,7 @@ fn run(cfg: BenchConfig) {
 	let mut end_limit = 0u32;
 	let mut end_pass = 0u32;
 	let mut end_score = 0u32;
+	let mut end_extinction = 0u32;
 	let mut end_repetition = 0u32;
 	let mut end_turn_limit_wins = 0u32;
 	let mut score_p1_sum = 0u32;
@@ -1270,6 +1271,7 @@ fn run(cfg: BenchConfig) {
 		end_limit += stats.turn_limit;
 		end_pass += stats.double_pass;
 		end_score += stats.score;
+		end_extinction += stats.extinction;
 		end_repetition += stats.repetition;
 		end_turn_limit_wins += stats.turn_limit_wins;
 		score_p1_sum += stats.score_p1;
@@ -1326,7 +1328,7 @@ fn run(cfg: BenchConfig) {
 		p1_w + p1_d + p1_l
 	));
 	lines.push(format!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} extinction={end_extinction} repetition={end_repetition}"
 	));
 	lines.push(format!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1335,7 +1337,7 @@ fn run(cfg: BenchConfig) {
 		"# low_value_pairs  pair0={end_low_value_pair0} later={end_low_value_later} piece_count={end_low_value_piece_count}"
 	));
 	println!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} extinction={end_extinction} repetition={end_repetition}"
 	);
 	println!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
