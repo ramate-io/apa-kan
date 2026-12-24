@@ -53,3 +53,6 @@ pub use simulation::NoPeer;
 mod peer;
 #[cfg(feature = "webrtc")]
 pub use peer::WebRtcPeer;
+
+mod client;
+pub use client::{Client, Update};
