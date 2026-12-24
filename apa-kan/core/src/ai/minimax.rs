@@ -1002,8 +1002,9 @@ mod tests {
 	use rand::SeedableRng;
 
 	fn sample_positions() -> Vec<Game> {
-		let mut out = vec![Game::new(RuleSet::default(), 1), Game::new(RuleSet::default(), 11)];
-		let mut rules = RuleSet::default();
+		let mut out =
+			vec![Game::new(RuleSet::legacy_control(), 1), Game::new(RuleSet::legacy_control(), 11)];
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = true;
 		rules.center_hold_n = 3;
 		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
@@ -1020,7 +1021,7 @@ mod tests {
 		tactic.set_current(Player::One);
 		out.push(tactic);
 
-		let mut mid = Game::new(RuleSet::default(), 4);
+		let mut mid = Game::new(RuleSet::legacy_control(), 4);
 		let mut rng = StdRng::seed_from_u64(4);
 		for _ in 0..6 {
 			if mid.status().is_over() {
@@ -1069,7 +1070,7 @@ mod tests {
 	fn enhanced_without_quiescence_matches_plain_at_depth_two() {
 		let mut cfg = SearchConfig::enhanced();
 		cfg.quiescence = false;
-		let game = Game::new(RuleSet::default(), 2);
+		let game = Game::new(RuleSet::legacy_control(), 2);
 		assert_same_value(&game, 2, cfg);
 	}
 

@@ -7,7 +7,7 @@
 //! # What this crate owns
 //!
 //! - Board geometry, tiles, `RuleSet`, `Action`, `Game::legal_actions` / `apply`
-//! - Live locked defaults (ratchet reward, 2-2-1-1 opening, additive braid-only-exact)
+//! - Developed Pattern Maker, one-reply Hold and symmetric Reduced Extremum
 //! - Deck / bench / reserves, beads, emblems, capture marks, JSONL replay
 //! - Bots (`ai`) for M0 — a later `apa-kan-ai` split can `git mv` this module
 //! - Optional Fischer clocks ([`TimeControl::FiveMin`] 5+0, [`TimeControl::TwoPlusOne`] 2+1)
@@ -43,7 +43,6 @@ pub mod vocabulary;
 pub use board::{Board, NodeId};
 pub use camera::{CameraConfig, CameraEase, CameraView};
 pub use clock::{Clock, ClockTick, TimeControl};
-pub use contact::CaptureRule;
 pub use game::{
 	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
 	RuleSet,

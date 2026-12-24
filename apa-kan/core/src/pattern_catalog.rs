@@ -1,4 +1,4 @@
-//! The two public Pattern Maker books and their Rosette 8 geometry.
+//! The public Developed formations and their Rosette 8 geometry.
 
 use std::collections::BTreeSet;
 
@@ -15,14 +15,12 @@ pub const RING_S: [NodeId; 8] = [2, 5, 8, 11, 14, 17, 20, 23];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PatternBook {
-	Classic,
 	Developed,
 }
 
 impl PatternBook {
 	pub fn parse(s: &str) -> Result<Self, String> {
 		match s.trim().to_ascii_lowercase().as_str() {
-			"classic" => Ok(Self::Classic),
 			"developed" => Ok(Self::Developed),
 			_ => Err(format!("unknown pattern book '{s}' (expected classic or developed)")),
 		}
@@ -30,7 +28,6 @@ impl PatternBook {
 
 	pub fn id(self) -> &'static str {
 		match self {
-			Self::Classic => "classic",
 			Self::Developed => "developed",
 		}
 	}
@@ -38,7 +35,6 @@ impl PatternBook {
 	pub fn families(self) -> [Family; 6] {
 		use Family::*;
 		match self {
-			Self::Classic => [Crescent, Twins, Crown, Braid, Wheel, Fan],
 			Self::Developed => [LongCrescent, Twins, Crown, DoubleTriangle, Wheel, Fan],
 		}
 	}
@@ -48,11 +44,9 @@ impl PatternBook {
 pub fn card_example(family: Family) -> Vec<NodeId> {
 	use Family::*;
 	match family {
-		Crescent => vec![1, 2, 4, 7],
 		LongCrescent => vec![0, 1, 2, 4, 7],
 		Twins => vec![1, 4, 7, 9],
 		Crown => vec![3, 4, 7, 24],
-		Braid => vec![2, 4, 7, 24],
 		DoubleTriangle => vec![2, 4, 5, 7, 24],
 		Wheel => vec![1, 3, 6, 9],
 		Fan => vec![0, 1, 3, 6],
@@ -93,7 +87,7 @@ pub(crate) fn generate(
 			let [a, b, c] = [RING_O[prev], RING_O[i], RING_O[next]];
 			let inner = |offset: usize| RING_I[(i + offset) % 8];
 			match family {
-				Crescent | LongCrescent | Twins => {
+				LongCrescent | Twins => {
 					let circle = board.circle_cycle(i as u8);
 					if circle.len() != 7 || !circle.contains(&0) {
 						return Err(PatternGeometryError {
@@ -112,18 +106,12 @@ pub(crate) fn generate(
 							if run.contains(&0) {
 								add(&run);
 							}
-						} else if family == Twins {
-							add(&[site(0), site(1), site(3), site(4)]);
 						} else {
-							add(&[site(0), site(1), site(2), site(3)]);
+							add(&[site(0), site(1), site(3), site(4)]);
 						}
 					}
 				}
 				Crown => add(&[a, b, c, inner(0)]),
-				Braid => {
-					add(&[a, b, c, RING_S[prev]]);
-					add(&[a, b, c, RING_S[i]]);
-				}
 				DoubleTriangle => add(&[a, b, c, RING_S[prev], RING_S[i]]),
 				Wheel => add(&[inner(0), inner(1), inner(2), inner(3)]),
 				Fan => add(&[0, inner(0), inner(1), inner(2)]),

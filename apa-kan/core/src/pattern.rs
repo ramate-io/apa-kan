@@ -14,23 +14,19 @@ pub const HOME_TOP: [NodeId; 4] = [5, 6, 7, 8];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Family {
-	Crescent,
 	LongCrescent,
 	Twins,
 	Crown,
-	Braid,
 	DoubleTriangle,
 	Wheel,
 	Fan,
 }
 
 impl Family {
-	pub const ALL: [Family; 8] = [
-		Self::Crescent,
+	pub const ALL: [Family; 6] = [
 		Self::LongCrescent,
 		Self::Twins,
 		Self::Crown,
-		Self::Braid,
 		Self::DoubleTriangle,
 		Self::Wheel,
 		Self::Fan,
@@ -38,11 +34,9 @@ impl Family {
 
 	pub fn id(self) -> &'static str {
 		match self {
-			Self::Crescent => "crescent",
 			Self::LongCrescent => "long-crescent",
 			Self::Twins => "twins",
 			Self::Crown => "crown",
-			Self::Braid => "braid",
 			Self::DoubleTriangle => "double-triangle",
 			Self::Wheel => "wheel",
 			Self::Fan => "fan",
@@ -57,16 +51,14 @@ impl Family {
 	}
 
 	pub fn is_printed_circle(self) -> bool {
-		matches!(self, Self::Crescent | Self::LongCrescent | Self::Twins)
+		matches!(self, Self::LongCrescent | Self::Twins)
 	}
 
 	pub fn short_instruction(self) -> &'static str {
 		match self {
-			Self::Crescent => "Four in a row on a circle (skip 0).",
 			Self::LongCrescent => "Five in a row on a circle including 0.",
 			Self::Twins => "Two pairs a site apart on a circle (skip 0).",
 			Self::Crown => "Three outer tips and the inner under the middle.",
-			Self::Braid => "Three outer tips and either shoulder between.",
 			Self::DoubleTriangle => "Three outer tips and both shoulders between.",
 			Self::Wheel => "Four consecutive inner sites.",
 			Self::Fan => "Center and three consecutive inner sites.",
@@ -75,11 +67,9 @@ impl Family {
 
 	pub fn glyph(self) -> &'static str {
 		match self {
-			Self::Crescent => "C",
 			Self::LongCrescent => "L",
 			Self::Twins => "Y",
 			Self::Crown => "K",
-			Self::Braid => "Z",
 			Self::DoubleTriangle => "D",
 			Self::Wheel => "O",
 			Self::Fan => "F",
@@ -88,10 +78,10 @@ impl Family {
 
 	pub fn rgb(self) -> [f32; 3] {
 		match self {
-			Self::Crescent | Self::LongCrescent => [0.95, 0.72, 0.18],
+			Self::LongCrescent => [0.95, 0.72, 0.18],
 			Self::Twins => [0.22, 0.72, 0.78],
 			Self::Crown => [0.92, 0.28, 0.38],
-			Self::Braid | Self::DoubleTriangle => [0.38, 0.52, 0.94],
+			Self::DoubleTriangle => [0.38, 0.52, 0.94],
 			Self::Wheel => [0.96, 0.52, 0.16],
 			Self::Fan => [0.32, 0.78, 0.42],
 		}
@@ -297,99 +287,71 @@ mod tests {
 	}
 
 	#[test]
-	fn books_are_stable_distinct_and_home_symmetric() {
-		assert_ne!(compile(Classic).identity(), compile(Developed).identity());
-		for (book, total, counts) in
-			[(Classic, 64, [28, 12, 5, 10, 4, 5]), (Developed, 55, [24, 12, 5, 5, 4, 5])]
-		{
-			assert_eq!(PatternBook::parse(book.id()), Ok(book));
-			let set = compile(book);
-			assert_eq!(set, compile(book));
-			for (player, home) in [(One, HOME_BOT), (Two, HOME_TOP)] {
-				let masks = set.masks(player);
-				assert_eq!(masks.len(), total);
-				assert_eq!(masks.iter().map(|m| m.bits).collect::<BTreeSet<_>>().len(), total);
-				for (family, count) in book.families().into_iter().zip(counts) {
-					assert_eq!(Family::parse(family.id()), Ok(family));
-					assert_eq!(masks.iter().filter(|m| m.family == family).count(), count);
-				}
-				for mask in masks {
-					assert_eq!(mask.bits & nodes_to_bits(&home), 0);
-					let five = matches!(mask.family, LongCrescent | DoubleTriangle);
-					assert_eq!(mask.bits.count_ones(), if five { 5 } else { 4 });
-					assert_eq!(mask.contains(0), matches!(mask.family, LongCrescent | Fan));
-					// In particular no Developed five contains any winning four.
-					assert_eq!(set.matches(player, mask.bits), [*mask]);
-				}
+	fn developed_is_stable_and_home_symmetric() {
+		let (book, total, counts) = (Developed, 55, [24, 12, 5, 5, 4, 5]);
+		assert_eq!(PatternBook::parse(book.id()), Ok(book));
+		let set = compile(book);
+		assert_eq!(set, compile(book));
+		for (player, home) in [(One, HOME_BOT), (Two, HOME_TOP)] {
+			let masks = set.masks(player);
+			assert_eq!(masks.len(), total);
+			assert_eq!(masks.iter().map(|m| m.bits).collect::<BTreeSet<_>>().len(), total);
+			for (family, count) in book.families().into_iter().zip(counts) {
+				assert_eq!(Family::parse(family.id()), Ok(family));
+				assert_eq!(masks.iter().filter(|m| m.family == family).count(), count);
 			}
-			let mut opposite = [0; 25];
-			for ring in [RING_I, RING_O, RING_S] {
-				for (i, n) in ring.into_iter().enumerate() {
-					opposite[n as usize] = ring[(i + 4) % 8];
-				}
-			}
-			for m in set.masks(One) {
-				let rotated =
-					m.nodes().iter().fold(0, |bits, &n| bits | (1 << opposite[n as usize]));
-				assert!(set.masks(Two).iter().any(|r| r.bits == rotated && r.family == m.family));
+			for mask in masks {
+				assert_eq!(mask.bits & nodes_to_bits(&home), 0);
+				let five = matches!(mask.family, LongCrescent | DoubleTriangle);
+				assert_eq!(mask.bits.count_ones(), if five { 5 } else { 4 });
+				assert_eq!(mask.contains(0), matches!(mask.family, LongCrescent | Fan));
+				// In particular no Developed five contains any winning four.
+				assert_eq!(set.matches(player, mask.bits), [*mask]);
 			}
 		}
+		let mut opposite = [0; 25];
+		for ring in [RING_I, RING_O, RING_S] {
+			for (i, n) in ring.into_iter().enumerate() {
+				opposite[n as usize] = ring[(i + 4) % 8];
+			}
+		}
+		for m in set.masks(One) {
+			let rotated = m.nodes().iter().fold(0, |bits, &n| bits | (1 << opposite[n as usize]));
+			assert!(set.masks(Two).iter().any(|r| r.bits == rotated && r.family == m.family));
+		}
+		assert!(PatternBook::parse("classic").is_err());
 		assert!(PatternBook::parse("random").is_err());
 		assert!(PatternBook::parse("crescent,twins,crown").is_err());
 		assert!(PatternSet::compile(
 			&Board::rosette_8().with_team_spawns([vec![], vec![]]),
-			Classic
+			Developed
 		)
 		.is_err());
 	}
 
 	#[test]
-	fn developed_examples_and_their_classic_subsets() {
-		let classic = compile(Classic);
-		let developed = compile(Developed);
+	fn illustrated_masks_are_eligible_for_player_one() {
+		let set = compile(Developed);
 		for family in Family::ALL {
 			let nodes = card_example(family);
 			let bits = nodes_to_bits(&nodes);
-			for (book, set) in [(Classic, &classic), (Developed, &developed)] {
-				let exact = set
-					.matches(One, bits)
-					.into_iter()
-					.any(|m| m.family == family && m.nodes() == nodes);
-				assert_eq!(exact, book.families().contains(&family));
-				// All illustrations happen to touch P2 home.
-				assert!(set.matches(Two, bits).is_empty());
-			}
-		}
-		let classic_subsets = |nodes: &[NodeId]| {
-			classic
-				.matches(One, nodes_to_bits(nodes))
+			assert!(set
+				.matches(One, bits)
 				.iter()
-				.map(|m| (m.family, m.nodes()))
-				.collect::<BTreeSet<_>>()
-		};
-		assert_eq!(
-			classic_subsets(&[0, 1, 2, 4, 7]),
-			BTreeSet::from([(Crescent, vec![1, 2, 4, 7])])
-		);
-		assert_eq!(
-			classic_subsets(&[2, 4, 5, 7, 24]),
-			BTreeSet::from([(Braid, vec![2, 4, 7, 24]), (Braid, vec![4, 5, 7, 24])])
-		);
+				.any(|m| m.family == family && m.nodes() == nodes));
+			assert!(set.matches(Two, bits).is_empty());
+		}
 	}
-
 	#[test]
 	fn wraps_gaps_and_center() {
-		let classic = compile(Classic);
 		let developed = compile(Developed);
 		let has = |set: &PatternSet, family, nodes: &[NodeId]| {
 			set.matches(One, nodes_to_bits(nodes)).iter().any(|m| m.family == family)
 		};
-		assert!(has(&classic, Crescent, &[8, 9, 1, 2]));
 		assert!(has(&developed, LongCrescent, &[8, 9, 0, 1, 2]));
 		assert!(!has(&developed, LongCrescent, &[1, 2, 4, 7, 8]));
-		assert!(!has(&classic, Crescent, &[1, 2, 4, 8]));
-		assert!(!has(&classic, Twins, &[1, 2, 4, 8]));
-		assert!(has(&classic, Wheel, &[21, 1, 3, 6]));
+		assert!(!has(&developed, Twins, &[1, 2, 4, 8]));
+		assert!(has(&developed, Wheel, &[21, 1, 3, 6]));
 		assert!(has(&developed, Fan, &[0, 21, 1, 3]));
 		assert!(!has(&developed, Fan, &[0, 21, 1, 6]));
 		assert!(has(&developed, DoubleTriangle, &[22, 24, 4, 23, 2]));
@@ -397,21 +359,18 @@ mod tests {
 
 	#[test]
 	fn every_single_missing_site_is_a_threat_even_at_zero() {
-		for set in [compile(Classic), compile(Developed)] {
-			for player in [One, Two] {
-				for &mask in set.masks(player) {
-					assert!(set.matches(player, Bits::MAX).contains(&mask));
-					assert!(!set.threats(player, mask.bits).iter().any(|t| t.mask == mask));
-					for missing in mask.nodes() {
-						let owned = mask.bits ^ (1 << missing);
-						assert_eq!(mask.owned_count(owned), mask.bits.count_ones() - 1);
-						assert_eq!(mask.missing(owned), 1 << missing);
-						assert!(set
-							.threats(player, owned)
-							.contains(&PatternThreat { mask, missing }));
-						let two_short = owned & (owned - 1);
-						assert!(!set.threats(player, two_short).iter().any(|t| t.mask == mask));
-					}
+		let set = compile(Developed);
+		for player in [One, Two] {
+			for &mask in set.masks(player) {
+				assert!(set.matches(player, Bits::MAX).contains(&mask));
+				assert!(!set.threats(player, mask.bits).iter().any(|t| t.mask == mask));
+				for missing in mask.nodes() {
+					let owned = mask.bits ^ (1 << missing);
+					assert_eq!(mask.owned_count(owned), mask.bits.count_ones() - 1);
+					assert_eq!(mask.missing(owned), 1 << missing);
+					assert!(set.threats(player, owned).contains(&PatternThreat { mask, missing }));
+					let two_short = owned & (owned - 1);
+					assert!(!set.threats(player, two_short).iter().any(|t| t.mask == mask));
 				}
 			}
 		}
@@ -419,19 +378,18 @@ mod tests {
 
 	#[test]
 	fn only_original_masks_survive_even_with_new_occupants() {
-		let set = compile(Classic);
+		let set = compile(Developed);
 		let pending = PatternHoldState {
 			player: One,
-			masks: set.matches(One, nodes_to_bits(&[2, 4, 5, 7, 24])),
+			masks: set.matches(One, nodes_to_bits(&[0, 1, 3, 6, 9])),
 		};
-		assert_eq!(pending.masks.len(), 2);
-		let reply = [(2, 1, Two), (4, 2, One), (5, 3, One), (7, 4, One), (24, 5, One)];
+		assert_eq!(pending.masks.len(), 3);
+		let reply = [(0, 1, Two), (1, 2, One), (3, 3, One), (6, 4, One), (9, 5, One)];
 		let survivors = pending.surviving(occupancy_bits(&reply, One));
 		assert_eq!(survivors.len(), 1);
-		assert_eq!(survivors[0].nodes(), [4, 5, 7, 24]);
-		assert!(pending.surviving(nodes_to_bits(&[2, 4, 5, 24])).is_empty());
-		let replacement = nodes_to_bits(&[22, 23, 24, 4]);
-		assert_eq!(set.matches(One, replacement)[0].family, Braid);
+		assert_eq!(survivors[0].family, Wheel);
+		let replacement = nodes_to_bits(&[0, 21, 1, 3]);
+		assert_eq!(set.matches(One, replacement)[0].family, Fan);
 		assert!(pending.surviving(replacement).is_empty());
 	}
 }

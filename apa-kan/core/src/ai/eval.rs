@@ -636,7 +636,7 @@ mod tests {
 
 	#[test]
 	fn turn_limit_draw_scores_zero() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Draw { reason: EndReason::TurnLimit });
 		assert_eq!(evaluate(&game, Player::One, 0), 0);
 		assert_eq!(terminal_score(&game, Player::Two), Some(0));
@@ -644,7 +644,7 @@ mod tests {
 
 	#[test]
 	fn elimination_win_is_near_mate() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::Elimination });
 		let s = evaluate(&game, Player::One, 0);
 		assert!(s > WIN / 2);
@@ -653,7 +653,7 @@ mod tests {
 
 	#[test]
 	fn repeating_while_ahead_is_penalized() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let tile = game.alloc_tile(Player::One, crate::game::TileColor::Green, 3, 1);
 		game.place_tile(spawn, tile);
@@ -665,7 +665,7 @@ mod tests {
 
 	#[test]
 	fn locked_out_is_a_loss_for_the_side_to_move() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Won { winner: Player::Two, reason: EndReason::LockedOut });
 		let s = evaluate(&game, Player::One, 0);
 		assert!(s < -WIN / 2);
@@ -674,7 +674,7 @@ mod tests {
 
 	#[test]
 	fn no_moves_loses_empty_board_is_lockout_for_side_to_move() {
-		let game = Game::empty(RuleSet::default());
+		let game = Game::empty(RuleSet::legacy_control());
 		assert!(game.rules().no_moves_loses);
 		assert!(!game.has_add_or_move());
 		assert_eq!(terminal_score(&game, Player::One), Some(-WIN));
@@ -683,7 +683,7 @@ mod tests {
 
 	#[test]
 	fn center_hold_win_is_near_mate() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::CenterHold });
 		let s = evaluate(&game, Player::One, 0);
 		assert!(s > WIN / 2);
@@ -694,7 +694,7 @@ mod tests {
 	fn center_hold_win_keeps_winner_to_move() {
 		use crate::game::{Action, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = true;
 		rules.center_hold_n = 1;
 		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
@@ -721,7 +721,7 @@ mod tests {
 
 	#[test]
 	fn occupying_center_scores_higher_when_center_hold_is_on() {
-		let mut off_rules = RuleSet::default();
+		let mut off_rules = RuleSet::legacy_control();
 		off_rules.center_hold_win = false;
 		off_rules.control_win = false;
 		let mut on_rules = off_rules;
@@ -741,7 +741,7 @@ mod tests {
 
 	#[test]
 	fn opponent_near_center_hold_is_urgent() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = true;
 		rules.control_win = false;
 		let mut quiet = Game::empty(rules);
@@ -762,7 +762,7 @@ mod tests {
 
 	#[test]
 	fn petal_majority_win_is_near_mate() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::PetalMajority });
 		let s = evaluate(&game, Player::One, 0);
 		assert!(s > WIN / 2);
@@ -771,7 +771,7 @@ mod tests {
 
 	#[test]
 	fn control_win_is_near_mate() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::Control });
 		let s = evaluate(&game, Player::One, 0);
 		assert!(s > WIN / 2);
@@ -782,7 +782,7 @@ mod tests {
 	fn cascade_control_at_target_four_is_a_search_terminal() {
 		use crate::game::{EndgameRule, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.endgame_rule = EndgameRule::ControlCascade;
 		rules.center_hold_win = false;
 		let mut game = Game::empty(rules);
@@ -813,7 +813,7 @@ mod tests {
 	fn cascade_does_not_treat_both_below_five_as_low_value() {
 		use crate::game::{EndgameRule, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.endgame_rule = EndgameRule::ControlCascade;
 		rules.control_win = false;
 		let mut game = Game::empty(rules);
@@ -837,7 +837,7 @@ mod tests {
 	fn cascade_low_value_at_max_mat_one_is_a_search_terminal() {
 		use crate::game::{EndgameRule, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.endgame_rule = EndgameRule::ControlCascade;
 		rules.control_win = false;
 		let mut game = Game::empty(rules);
@@ -875,7 +875,7 @@ mod tests {
 	fn cascade_eval_prefers_meeting_the_ratcheted_target() {
 		use crate::game::{BudgetToken, EndgameRule, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.endgame_rule = EndgameRule::ControlCascade;
 		rules.center_hold_win = false;
 		let mut under = Game::empty(rules);
@@ -911,7 +911,7 @@ mod tests {
 
 	#[test]
 	fn insufficient_tiles_loss_is_near_mate() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Won {
 			winner: Player::Two,
 			reason: EndReason::InsufficientTiles,
@@ -923,7 +923,7 @@ mod tests {
 
 	#[test]
 	fn low_value_win_is_near_mate() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::LowValue });
 		let s = evaluate(&game, Player::One, 0);
 		assert!(s > WIN / 2);
@@ -933,7 +933,7 @@ mod tests {
 
 	#[test]
 	fn low_value_draw_scores_zero() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		game.set_status(GameStatus::Draw { reason: EndReason::LowValue });
 		assert_eq!(evaluate(&game, Player::One, 0), 0);
 		assert_eq!(terminal_score(&game, Player::Two), Some(0));
@@ -943,7 +943,7 @@ mod tests {
 	fn pending_low_value_is_a_search_terminal() {
 		use crate::game::{BudgetToken, EndgameRule, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.center_hold_win = false;
 		rules.petal_majority_win = false;
@@ -975,7 +975,7 @@ mod tests {
 	fn low_value_pair_and_piece_count_terminals_match_status() {
 		use crate::game::{EndgameRule, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.center_hold_win = false;
 		rules.petal_majority_win = false;
@@ -1023,7 +1023,7 @@ mod tests {
 	fn evaluate_ignores_surplus_tokens_beyond_the_bench() {
 		use crate::game::{BudgetToken, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.center_hold_win = false;
 		let mut surplus = Game::empty(rules);
@@ -1046,7 +1046,7 @@ mod tests {
 
 	#[test]
 	fn control_occupancy_is_scored_when_control_win_is_on() {
-		let mut off_rules = RuleSet::default();
+		let mut off_rules = RuleSet::legacy_control();
 		off_rules.center_hold_win = false;
 		off_rules.control_win = false;
 		let mut on_rules = off_rules;
@@ -1067,7 +1067,7 @@ mod tests {
 	#[test]
 	fn emblem_cost_shifts_board_material() {
 		use crate::game::{Emblem, TileColor};
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.center_hold_win = false;
 		let mut none = Game::empty(rules);
@@ -1091,7 +1091,7 @@ mod tests {
 	#[test]
 	fn control_win_center_pressure_is_a_counterplay_knob() {
 		use crate::game::TileColor;
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = true;
 		let mut quiet = Game::empty(rules);
@@ -1122,7 +1122,7 @@ mod tests {
 	#[test]
 	fn exactplay_scales_the_braid_only_match_mismatch_term() {
 		use crate::game::{BraidScoring, RingType, TileColor};
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = false;
 		rules.petal_majority_win = false;
@@ -1171,7 +1171,7 @@ mod tests {
 		use crate::pattern::{nodes_to_bits, Family, PatternMask};
 
 		let long = PatternMask::from_nodes(Family::LongCrescent, &[0, 1, 2, 4, 7], 0);
-		let short = PatternMask::from_nodes(Family::Crescent, &[1, 2, 4, 7], 0);
+		let short = PatternMask::from_nodes(Family::Twins, &[1, 2, 4, 7], 0);
 		let three = nodes_to_bits(&[1, 2, 4]);
 		let four = three | 1;
 		let near = geometric_progress(&[short], three);

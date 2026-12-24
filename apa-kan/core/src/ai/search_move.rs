@@ -602,7 +602,7 @@ mod tests {
 
 	#[test]
 	fn collapsed_adds_are_no_more_than_full_legal() {
-		let game = Game::new(RuleSet::default(), 5);
+		let game = Game::new(RuleSet::legacy_control(), 5);
 		let full = game.legal_actions().len();
 		let collapsed = legal_search_moves(&game).len();
 		assert!(collapsed <= full);
@@ -611,7 +611,7 @@ mod tests {
 
 	#[test]
 	fn round_trip_add_kind() {
-		let game = Game::new(RuleSet::default(), 6);
+		let game = Game::new(RuleSet::legacy_control(), 6);
 		let mv = legal_search_moves(&game)[0];
 		let action = mv.to_action(&game).unwrap();
 		assert_eq!(SearchMove::from_action(&game, action), mv);
@@ -678,7 +678,7 @@ mod tests {
 
 	#[test]
 	fn cheap_order_prefers_swapping_an_opponent_off_center() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let center = game.board().center();
 		let inner = game.board().inner_ring()[0];
 		let outer = *game
@@ -722,7 +722,7 @@ mod tests {
 
 	#[test]
 	fn cheap_order_prefers_a_fulfilled_braid_add() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let cover = game.alloc_rings(
@@ -757,14 +757,14 @@ mod tests {
 
 	#[test]
 	fn no_moves_loses_does_not_inject_pass() {
-		let game = Game::empty(RuleSet::default());
+		let game = Game::empty(RuleSet::legacy_control());
 		assert!(game.rules().no_moves_loses);
 		assert!(legal_search_moves(&game).is_empty());
 	}
 
 	#[test]
 	fn pass_is_injected_when_no_moves_loses_is_off() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.no_moves_loses = false;
 		let game = Game::empty(rules);
 		assert_eq!(legal_search_moves(&game), vec![SearchMove::Pass]);
@@ -772,7 +772,7 @@ mod tests {
 
 	#[test]
 	fn apply_move_dot_capture_flips_opponent_onto_mover_bench() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let land = nbs[0];

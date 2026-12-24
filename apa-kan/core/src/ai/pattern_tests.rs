@@ -4,11 +4,11 @@
 
 use super::*;
 use crate::game::{Action::*, EndReason, GameStatus, Player::*, TileColor::*};
-use crate::{CaptureRule, Family, PatternBook};
+use crate::Family;
 use rand::{rngs::StdRng, SeedableRng};
 
-fn position(book: PatternBook, rule: CaptureRule, p1: &[u8], p2: &[u8]) -> Game {
-	let mut game = Game::empty(RuleSet::pattern_maker(book, rule));
+fn fixture(p1: &[u8], p2: &[u8]) -> Game {
+	let mut game = Game::empty(RuleSet::pattern_maker());
 	game.force_post_opening();
 	for (player, nodes) in [(One, p1), (Two, p2)] {
 		for &node in nodes {
@@ -20,10 +20,6 @@ fn position(book: PatternBook, rule: CaptureRule, p1: &[u8], p2: &[u8]) -> Game 
 	game.refresh_pattern_from_board();
 	game.set_current(Two);
 	game
-}
-
-fn fixture(p1: &[u8], p2: &[u8]) -> Game {
-	position(PatternBook::Developed, CaptureRule::Additive, p1, p2)
 }
 
 fn choose_seeded(game: &Game) -> (Action, u64, u8, i32) {
@@ -84,20 +80,14 @@ fn breaks(game: &Game) -> Vec<Action> {
 }
 
 #[test]
-fn only_one_swap_breaks_all_claims_in_every_configuration() {
-	let mut keys = std::collections::HashSet::new();
-	for book in [PatternBook::Classic, PatternBook::Developed] {
-		for rule in CaptureRule::ALL {
-			let g = position(book, rule, &[0, 1, 3, 6, 9], &[2]);
-			assert!(keys.insert(zobrist::search_hash(&g)));
-			assert!(g.pattern_hold().unwrap().masks.len() >= 3);
-			let save = Swap { from: 2, to: 3 };
-			assert_eq!(breaks(&g), vec![save]);
-			let pick = choose_seeded(&g);
-			assert_eq!(pick.0, save);
-			assert_eq!(pick, choose_seeded(&g));
-		}
-	}
+fn only_one_swap_breaks_all_claims() {
+	let g = fixture(&[0, 1, 3, 6, 9], &[2]);
+	assert!(g.pattern_hold().unwrap().masks.len() >= 3);
+	let save = Swap { from: 2, to: 3 };
+	assert_eq!(breaks(&g), vec![save]);
+	let pick = choose_seeded(&g);
+	assert_eq!(pick.0, save);
+	assert_eq!(pick, choose_seeded(&g));
 }
 
 #[test]
@@ -120,7 +110,7 @@ fn same_board_with_different_pending_masks_has_different_future() {
 #[test]
 fn outside_removal_and_surround_are_legal_breaks() {
 	let mut g = fixture(&[1, 3, 6, 9], &[]);
-	let attacker = g.alloc_tile(Two, Orange, 1, 1);
+	let attacker = g.alloc_ring_kinds(Two, &[(Green, true)], 1, 1);
 	g.place_tile(13, attacker);
 	let save = Move { from: 13, to: 11 };
 	assert_eq!(breaks(&g), vec![save]);
@@ -176,7 +166,7 @@ fn threats_use_own_home_and_resolved_landings() {
 		}
 	}
 	let mut g = fixture(&[2, 3, 6, 9], &[16]);
-	let enemy = g.alloc_tile(Two, Orange, 1, 1);
+	let enemy = g.alloc_ring_kinds(Two, &[(Green, true)], 1, 1);
 	g.place_tile(23, enemy);
 	g.set_current(One);
 	let landing = Move { from: 2, to: 1 };

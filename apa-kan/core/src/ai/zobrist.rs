@@ -341,8 +341,8 @@ mod tests {
 	fn visible_hash_includes_the_public_deck() {
 		use crate::game::{Game, Player, TileColor};
 
-		let mut one = Game::empty(RuleSet::default());
-		let mut two = Game::empty(RuleSet::default());
+		let mut one = Game::empty(RuleSet::legacy_control());
+		let mut two = Game::empty(RuleSet::legacy_control());
 		let shared = one.alloc_tile(Player::One, TileColor::Green, 1, 1);
 		one.set_bench(Player::One, vec![shared]);
 		two.set_bench(Player::One, vec![shared]);
@@ -354,7 +354,7 @@ mod tests {
 
 	#[test]
 	fn hash_changes_on_add_and_is_stable() {
-		let mut game = crate::game::Game::new(RuleSet::default(), 11);
+		let mut game = crate::game::Game::new(RuleSet::legacy_control(), 11);
 		let a = hash(&game);
 		assert_eq!(a, hash(&game));
 		let action = game.legal_adds().into_iter().next().unwrap();
@@ -367,8 +367,8 @@ mod tests {
 	fn hash_distinguishes_surplus_token_counts() {
 		use crate::game::{BudgetToken, Game, Player};
 
-		let mut few = Game::empty(RuleSet::default());
-		let mut many = Game::empty(RuleSet::default());
+		let mut few = Game::empty(RuleSet::legacy_control());
+		let mut many = Game::empty(RuleSet::legacy_control());
 		few.set_budget_tokens(Player::One, vec![BudgetToken::Blank; 2]);
 		many.set_budget_tokens(Player::One, vec![BudgetToken::Blank; 5]);
 		assert_eq!(few.budget(Player::One), 0);
@@ -380,8 +380,8 @@ mod tests {
 	fn hash_distinguishes_capture_marks() {
 		use crate::game::{CaptureMark, Game, Player, TileColor};
 
-		let mut dots = Game::empty(RuleSet::default());
-		let mut tris = Game::empty(RuleSet::default());
+		let mut dots = Game::empty(RuleSet::legacy_control());
+		let mut tris = Game::empty(RuleSet::legacy_control());
 		let spawn = dots.board().spawns()[0];
 		let d = dots
 			.alloc_tile(Player::One, TileColor::Green, 1, 1)
@@ -399,8 +399,8 @@ mod tests {
 	fn hash_distinguishes_emblems() {
 		use crate::game::{Emblem, Game, Player, TileColor};
 
-		let mut none = Game::empty(RuleSet::default());
-		let mut moon = Game::empty(RuleSet::default());
+		let mut none = Game::empty(RuleSet::legacy_control());
+		let mut moon = Game::empty(RuleSet::legacy_control());
 		let spawn = none.board().spawns()[0];
 		let a = none.alloc_tile(Player::One, TileColor::Green, 1, 1);
 		let b = moon
@@ -410,8 +410,8 @@ mod tests {
 		moon.place_tile(spawn, b);
 		assert_ne!(hash(&none), hash(&moon));
 		assert_ne!(occupancy_hash(&none), occupancy_hash(&moon));
-		let mut wall = Game::empty(RuleSet::default());
-		let mut rose = Game::empty(RuleSet::default());
+		let mut wall = Game::empty(RuleSet::legacy_control());
+		let mut rose = Game::empty(RuleSet::legacy_control());
 		let c = wall
 			.alloc_tile(Player::One, TileColor::Green, 1, 1)
 			.with_emblem(Emblem::Blocker);
@@ -427,7 +427,7 @@ mod tests {
 
 	#[test]
 	fn occupancy_hash_ignores_bench_order() {
-		let game = crate::game::Game::new(RuleSet::default(), 4);
+		let game = crate::game::Game::new(RuleSet::legacy_control(), 4);
 		let _ = Action::Pass;
 		assert_eq!(occupancy_hash(&game), occupancy_hash(&game));
 	}
@@ -436,7 +436,7 @@ mod tests {
 	fn hash_includes_last_moved_and_center_hold() {
 		use crate::game::{Game, Player, SamePieceTwice, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.center_hold_win = true;
 		rules.center_hold_n = 5;
@@ -467,8 +467,8 @@ mod tests {
 	fn hash_distinguishes_control_ratchet() {
 		use crate::game::{Game, Player, TileColor};
 
-		let mut low = Game::empty(RuleSet::default());
-		let mut high = Game::empty(RuleSet::default());
+		let mut low = Game::empty(RuleSet::legacy_control());
+		let mut high = Game::empty(RuleSet::legacy_control());
 		let center = low.board().center();
 		let inner = low.board().inner_ring().to_vec();
 		for game in [&mut low, &mut high] {
@@ -495,8 +495,8 @@ mod tests {
 	fn hash_distinguishes_banked_extra_turns() {
 		use crate::game::{Game, Player};
 
-		let none = Game::empty(RuleSet::default());
-		let mut banked = Game::empty(RuleSet::default());
+		let none = Game::empty(RuleSet::legacy_control());
+		let mut banked = Game::empty(RuleSet::legacy_control());
 		banked.set_extra_turns(Player::Two, 1);
 		assert_eq!(none.extra_turns(Player::Two), 0);
 		assert_eq!(banked.extra_turns(Player::Two), 1);
@@ -507,15 +507,15 @@ mod tests {
 			"TT key must include banked cascade extra-turn state"
 		);
 		assert_eq!(occupancy_hash(&none), occupancy_hash(&banked));
-		let mut active = Game::empty(RuleSet::default());
+		let mut active = Game::empty(RuleSet::legacy_control());
 		active.set_extra_turn_active(true);
 		assert_ne!(hash(&none), hash(&active), "TT key must include an active extra turn");
 		assert_ne!(hash(&banked), hash(&active));
 
-		let mut reward = Game::empty(RuleSet::default());
+		let mut reward = Game::empty(RuleSet::legacy_control());
 		reward.set_ratchet_reward(crate::game::RatchetTier::First);
 		assert_ne!(hash(&none), hash(&reward), "TT key must include an active post-ratchet reward");
-		let mut later = Game::empty(RuleSet::default());
+		let mut later = Game::empty(RuleSet::legacy_control());
 		later.set_ratchet_reward(crate::game::RatchetTier::Later);
 		assert_ne!(hash(&reward), hash(&later), "first vs later ratchet tiers must not collide");
 	}
@@ -524,10 +524,10 @@ mod tests {
 	fn hash_distinguishes_opening_double_stays() {
 		use crate::game::Game;
 
-		let mut off = RuleSet::default();
+		let mut off = RuleSet::legacy_control();
 		off.opening_double = false;
 		let none = Game::empty(off);
-		let doubled = Game::empty(RuleSet::default());
+		let doubled = Game::empty(RuleSet::legacy_control());
 		assert_eq!(none.opening_stays_left(crate::game::Player::One), 0);
 		assert_eq!(doubled.opening_stays_left(crate::game::Player::One), 1);
 		assert_ne!(

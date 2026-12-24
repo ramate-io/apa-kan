@@ -169,7 +169,7 @@ pub fn sheet_svg(width: u32, height: u32) -> String {
 	let mut body = format!(
 		r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
 <rect width="{width}" height="{height}" fill="#0e1014"/>
-<text x="24" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700" fill="#f0ead8">Apa Kan pattern book  |  {ver}</text>
+<text x="24" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700" fill="#f0ead8">Ododo pattern book  |  {ver}</text>
 "##,
 		ver = crate::pattern_catalog::CATALOG_VERSION,
 	);
@@ -487,10 +487,7 @@ mod tests {
 
 	#[test]
 	fn cards_include_both_sizes() {
-		let empty = Game::empty(RuleSet::pattern_maker(
-			PatternBook::Developed,
-			crate::game::CaptureRule::Additive,
-		));
+		let empty = Game::empty(RuleSet::pattern_maker());
 		let cards = live_book_cards(&empty).unwrap();
 		assert_eq!(cards.iter().filter(|c| c.nodes.len() == 5).count(), 2);
 		assert!(live_orientation(&empty, Family::Twins).is_none());

@@ -1385,7 +1385,7 @@ mod tests {
 	use rand::SeedableRng;
 
 	fn hold_win_position() -> (Game, crate::board::NodeId, crate::board::NodeId) {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = true;
 		rules.center_hold_n = 1;
 		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
@@ -1403,7 +1403,7 @@ mod tests {
 
 	#[test]
 	fn threads_one_is_deterministic_with_deep_mcts() {
-		let game = Game::new(RuleSet::default(), 21);
+		let game = Game::new(RuleSet::legacy_control(), 21);
 		let cfg = SearchConfig::deep_mcts();
 		assert_eq!(cfg.mcts_root_threads, 1);
 		let limit = SearchLimit::work(120, 20);
@@ -1421,7 +1421,7 @@ mod tests {
 	fn mcts_takes_cascade_control_win_at_target_four() {
 		use crate::game::EndgameRule;
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = true;
 		rules.endgame_rule = EndgameRule::ControlCascade;
@@ -1587,7 +1587,7 @@ mod tests {
 
 	#[test]
 	fn tree_reuse_keeps_the_played_subtree() {
-		let game = Game::new(RuleSet::default(), 5);
+		let game = Game::new(RuleSet::legacy_control(), 5);
 		let mut cfg = SearchConfig::enhanced();
 		cfg.mcts_tree_reuse = true;
 		cfg.mcts_root_threads = 1;
@@ -1617,7 +1617,7 @@ mod tests {
 
 	#[test]
 	fn tree_reuse_off_rebuilds() {
-		let game = Game::new(RuleSet::default(), 6);
+		let game = Game::new(RuleSet::legacy_control(), 6);
 		let mut cfg = SearchConfig::enhanced();
 		cfg.mcts_tree_reuse = false;
 		let mut tree = None;
@@ -1632,7 +1632,7 @@ mod tests {
 
 	#[test]
 	fn root_spread_is_populated() {
-		let game = Game::new(RuleSet::default(), 8);
+		let game = Game::new(RuleSet::legacy_control(), 8);
 		let mut rng = StdRng::seed_from_u64(8);
 		let mut searcher = Searcher::new();
 		let _ = searcher.choose_with(
@@ -1660,7 +1660,7 @@ mod tests {
 
 	#[test]
 	fn root_noise_search_returns_a_legal_move() {
-		let game = Game::new(RuleSet::default(), 9);
+		let game = Game::new(RuleSet::legacy_control(), 9);
 		let mut cfg = SearchConfig::exactplay();
 		cfg.mcts_root_noise = 0.25;
 		cfg.mcts_root_dirichlet_alpha = 0.3;

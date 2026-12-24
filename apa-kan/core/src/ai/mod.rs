@@ -747,7 +747,7 @@ mod tests {
 
 	#[test]
 	fn random_plays_a_legal_action() {
-		let game = Game::new(RuleSet::default(), 3);
+		let game = Game::new(RuleSet::legacy_control(), 3);
 		let mut rng = StdRng::seed_from_u64(3);
 		let action = choose(&game, Actor::Random, &mut rng, Duration::from_millis(1));
 		let legal = game.legal_actions();
@@ -756,7 +756,7 @@ mod tests {
 
 	#[test]
 	fn greedy_prefers_something_legal() {
-		let game = Game::new(RuleSet::default(), 4);
+		let game = Game::new(RuleSet::legacy_control(), 4);
 		let mut rng = StdRng::seed_from_u64(4);
 		let action = choose(&game, Actor::Greedy, &mut rng, Duration::from_millis(1));
 		assert!(game.legal_actions().contains(&action));
@@ -766,7 +766,7 @@ mod tests {
 	fn greedy_prefers_immediate_center_hold_win() {
 		use crate::game::{Action, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = true;
 		rules.center_hold_n = 1;
 		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
@@ -789,7 +789,7 @@ mod tests {
 	fn minimax_takes_immediate_center_hold_win() {
 		use crate::game::{Action, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = true;
 		rules.center_hold_n = 1;
 		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
@@ -811,7 +811,7 @@ mod tests {
 	fn minimax_completes_center_hold_instead_of_vacating() {
 		use crate::game::{Action, EndReason, GameStatus, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = true;
 		rules.center_hold_n = 5;
 		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
@@ -842,7 +842,7 @@ mod tests {
 	fn minimax_takes_immediate_control_win() {
 		use crate::game::{EndReason, GameStatus, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = true;
 		rules.control_n = 5;
@@ -875,7 +875,7 @@ mod tests {
 	fn minimax_takes_cascade_control_win_at_target_four() {
 		use crate::game::{EndReason, EndgameRule, GameStatus, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.cascade_winner_swap = false;
 		rules.center_hold_win = false;
@@ -1007,7 +1007,7 @@ mod tests {
 	fn minimax_completes_control_hold_instead_of_vacating() {
 		use crate::game::{EndReason, GameStatus, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = true;
 		rules.control_n = 5;
@@ -1041,7 +1041,7 @@ mod tests {
 	fn minimax_takes_immediate_petal_majority_win() {
 		use crate::game::{EndReason, GameStatus, Player, TileColor};
 
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = false;
 		rules.petal_majority_win = true;
@@ -1074,7 +1074,7 @@ mod tests {
 	#[test]
 	fn all_bots_can_play_a_short_game() {
 		for actor in [Actor::Random, Actor::Greedy, Actor::Minimax, Actor::Mcts] {
-			let mut game = Game::new(RuleSet::default(), 9);
+			let mut game = Game::new(RuleSet::legacy_control(), 9);
 			let mut rng = StdRng::seed_from_u64(9);
 			let mut searcher = Searcher::new();
 			for _ in 0..8 {
@@ -1096,7 +1096,7 @@ mod tests {
 
 	#[test]
 	fn work_budget_replays_the_same_minimax_move() {
-		let game = Game::new(RuleSet::default(), 11);
+		let game = Game::new(RuleSet::legacy_control(), 11);
 		let limit = SearchLimit::work(240, 8);
 		let mut a = Searcher::new();
 		let mut b = Searcher::new();
@@ -1112,7 +1112,7 @@ mod tests {
 
 	#[test]
 	fn work_budget_replays_the_same_mcts_move() {
-		let game = Game::new(RuleSet::default(), 12);
+		let game = Game::new(RuleSet::legacy_control(), 12);
 		let limit = SearchLimit::work(80, 12);
 		let mut a = Searcher::new();
 		let mut b = Searcher::new();
@@ -1127,7 +1127,7 @@ mod tests {
 
 	#[test]
 	fn minimax_reports_completed_depth() {
-		let game = Game::new(RuleSet::default(), 2);
+		let game = Game::new(RuleSet::legacy_control(), 2);
 		let mut rng = StdRng::seed_from_u64(2);
 		let mut searcher = Searcher::new();
 		// Work, not wall time: cargo-core is debug and shares the runner with
@@ -1146,7 +1146,7 @@ mod tests {
 
 	#[test]
 	fn mcts_root_parallel_returns_a_legal_move() {
-		let game = Game::new(RuleSet::default(), 8);
+		let game = Game::new(RuleSet::legacy_control(), 8);
 		let mut cfg = SearchConfig::enhanced();
 		cfg.mcts_root_threads = 2;
 		let mut searcher = Searcher::with_config(cfg);
@@ -1158,7 +1158,7 @@ mod tests {
 
 	#[test]
 	fn mcts_reports_tree_depth() {
-		let game = Game::new(RuleSet::default(), 8);
+		let game = Game::new(RuleSet::legacy_control(), 8);
 		let mut rng = StdRng::seed_from_u64(8);
 		let mut searcher = Searcher::new();
 		let _ = searcher.choose_with(&game, Actor::Mcts, &mut rng, SearchLimit::work(80, 24));
@@ -1171,7 +1171,7 @@ mod tests {
 
 	#[test]
 	fn mcts_reports_iterations_per_move() {
-		let mut game = Game::new(RuleSet::default(), 8);
+		let mut game = Game::new(RuleSet::legacy_control(), 8);
 		let mut rng = StdRng::seed_from_u64(8);
 		let mut searcher = Searcher::new();
 		let _ = searcher.choose(&game, Actor::Mcts, &mut rng, Duration::from_millis(30));
@@ -1191,7 +1191,7 @@ mod tests {
 
 	#[test]
 	fn shuffle_bags_does_not_touch_the_public_bench() {
-		let mut game = Game::new(RuleSet::default(), 1);
+		let mut game = Game::new(RuleSet::legacy_control(), 1);
 		assert_eq!(
 			game.bag_len(Player::One),
 			crate::game::BAG_SIZE - crate::game::BAG_SIZE_DEFAULT
@@ -1211,7 +1211,7 @@ mod tests {
 	#[test]
 	fn shuffle_bags_preserves_legacy_hidden_remainder() {
 		use crate::game::TileColor;
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let leftovers: Vec<_> = (0..6)
 			.map(|i| {
 				game.alloc_tile(
@@ -1237,7 +1237,7 @@ mod tests {
 
 	#[test]
 	fn branching_sample_sees_adds() {
-		let report = sample_branching(2, 1, RuleSet::default());
+		let report = sample_branching(2, 1, RuleSet::legacy_control());
 		assert!(report.add_n > 0);
 		assert!(report.add_max >= 8);
 		assert!(report.all_avg() > 0.0);
@@ -1245,7 +1245,7 @@ mod tests {
 
 	#[test]
 	fn think_slice_work_budget_finishes_and_stays_legal() {
-		let game = Game::new(RuleSet::default(), 11);
+		let game = Game::new(RuleSet::legacy_control(), 11);
 		let limit = SearchLimit::work(240, 8);
 		let mut searcher = Searcher::new();
 		let mut rng = StdRng::seed_from_u64(11);
@@ -1268,7 +1268,7 @@ mod tests {
 
 	#[test]
 	fn think_slice_greedy_is_immediate() {
-		let game = Game::new(RuleSet::default(), 4);
+		let game = Game::new(RuleSet::legacy_control(), 4);
 		let mut searcher = Searcher::new();
 		let mut rng = StdRng::seed_from_u64(4);
 		let action = searcher.think_slice(
