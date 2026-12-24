@@ -301,7 +301,7 @@ async function hostedJoin(browser) {
 		await pa.waitForTimeout(200);
 	}
 	if (!invite) throw new Error("host never produced a /game/<id> invite link");
-	log(`invite ${invite}`);
+	log("received game invite");
 	await waitSnap(pa, (s) => s.screen === "match", "host match screen");
 	await shot(pa, "11-host-waiting");
 	await load(pb, invite, "guest");
@@ -327,6 +327,28 @@ async function hostedJoin(browser) {
 	if (moved < 2) throw new Error(`hosted: only ${moved} moves crossed between contexts`);
 	await shot(pa, "13-host-after-moves");
 	await shot(pb, "14-guest-after-moves");
+	// Reopen the invite in the same guest context to recover the hosted position.
+	const before = (await snap(pb)).match;
+	const gameId = new URL(invite).hash.match(/game\/([a-zA-Z0-9_-]+)/)?.[1];
+	if (!gameId) throw new Error("missing hosted game ID");
+	const api = await pb.locator('meta[name="apakan:api-url"]').getAttribute("content");
+	const view = async () => {
+		const response = await b.request.get(api + "/v1/games/" + gameId);
+		if (!response.ok()) throw new Error("hosted view unavailable");
+		return response.json();
+	};
+	const saved = await view();
+	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
+	await pb.close();
+	const rejoined = await b.newPage();
+	watch(rejoined, "reconnect");
+	await load(rejoined, invite, "reconnect");
+	await waitSnap(rejoined, (s) => s.screen === "match" && s.match.turn === before.turn &&
+		s.match.player === before.player && s.match.log === before.log, "reconnected position");
+	const restored = await view();
+	if (JSON.stringify(saved.ledger) !== JSON.stringify(restored.ledger)) throw new Error("unexpected ledger change");
+	fs.writeFileSync(path.join(OUT, "hosted.json"), JSON.stringify({ gameId, ledger: restored.ledger }));
+	log("guest reconnected and ledger head matched");
 	await a.close();
 	await b.close();
 }
@@ -442,8 +464,10 @@ const browser = await chromium.launch({
 });
 let code = 0;
 try {
-	await offlineBotGame(browser);
-	await puzzleGrove(browser);
+	if (process.env.SMOKE_ONLY_HOSTED !== "1") {
+		await offlineBotGame(browser);
+		await puzzleGrove(browser);
+	}
 	if (HOSTED) await hostedJoin(browser);
 } catch (e) {
 	failures.push(String(e?.stack || e));
@@ -455,7 +479,7 @@ try {
 		code = 1;
 	} else {
 		if (wakeups.length) log(`note: the host page's frame-loop watchdog woke Bevy ${wakeups.length}x:\n  ${wakeups.join("\n  ")}`);
-		log(`SMOKE PASSED (${HOSTED ? "offline + hosted" : "offline"}); artifacts in ${OUT}`);
+		log(`SMOKE PASSED (${process.env.SMOKE_ONLY_HOSTED === "1" ? "hosted" : HOSTED ? "offline + hosted" : "offline"}); artifacts in ${OUT}`);
 	}
 }
 process.exit(code);

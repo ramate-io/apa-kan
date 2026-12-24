@@ -1116,7 +1116,14 @@ mod tests {
 
 	#[tokio::test]
 	async fn postgres_rating_round_trip_when_available() {
-		let Some(store) = maybe_store().await else { return };
+		let Ok(url) = std::env::var("APA_KAN_POSTGRES_URL") else { return };
+		// One session shadows the real ratings table with its exact column types.
+		let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+		sqlx::query("CREATE TEMP TABLE ratings (LIKE public.ratings INCLUDING ALL)")
+			.execute(&pool)
+			.await
+			.unwrap();
+		let store = PostgresStore { pool };
 		let id = AccountId::from_bytes(apa_kan_account::Seed::random().0);
 		store.upsert_default_rating(&id, 1_500_000).await.unwrap();
 		let rating = store.get_rating(&id).await.unwrap().unwrap();

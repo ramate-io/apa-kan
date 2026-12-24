@@ -6,3 +6,5 @@ node_modules/
 *.plan
 *.env
 crash*.log
+.venv/
+__pycache__/
