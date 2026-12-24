@@ -698,8 +698,8 @@ pub fn usage() -> &'static str {
 	   --ratchet-cascade <on|off>                 Count non-winning control-cascade drops as ratchets when --cascade-winner-swap is on (default: on)\n\
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
-	   --objective <control|capture-score|clean-capture>  Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. clean-capture: first opposing removal with zero friendly removals wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|clean-capture>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). clean-capture = capture-simple with first clean opposing removal instead of first-to-5. Later flags override (default: control)\n\
+	   --objective <control|capture-score|clean-capture|clean-breakthrough>  Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. clean-capture: first opposing removal with zero friendly removals wins. clean-breakthrough: clean capture of a defender in its home diamond; attacker stays yours\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|clean-capture|clean-breakthrough>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). clean-capture = capture-simple with first clean opposing removal instead of first-to-5. clean-breakthrough = capture-simple with a clean capture of a defender in its home diamond. Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -1208,6 +1208,27 @@ mod tests {
 		let simple = GameConfig::parse(["--ruleset", "capture-simple"]).unwrap();
 		assert_eq!(simple.rules, crate::game::RuleSet::capture_simple());
 		assert!(simple.rules.is_capture_score());
+	}
+
+	#[test]
+	fn ruleset_clean_breakthrough_parse_does_not_change_capture_e_or_clean_capture() {
+		let b = GameConfig::parse(["--ruleset", "clean-breakthrough"]).unwrap();
+		assert_eq!(b.rules, crate::game::RuleSet::clean_breakthrough());
+		assert!(b.rules.is_clean_breakthrough());
+		assert!(!b.rules.is_clean_capture());
+		assert!(!b.rules.is_capture_score());
+		assert_eq!(b.turn_mode, crate::game::TurnMode::Single);
+		let two =
+			GameConfig::parse(["--ruleset", "clean-breakthrough", "--turn-mode", "two-phase"])
+				.unwrap();
+		assert_eq!(two.turn_mode, crate::game::TurnMode::TwoPhase);
+		assert!(two.rules.is_clean_breakthrough());
+		let e = GameConfig::parse(["--ruleset", "capture-e"]).unwrap();
+		assert_eq!(e.rules, crate::game::RuleSet::capture_e());
+		let cc = GameConfig::parse(["--ruleset", "clean-capture"]).unwrap();
+		assert_eq!(cc.rules, crate::game::RuleSet::clean_capture());
+		let simple = GameConfig::parse(["--ruleset", "capture-simple"]).unwrap();
+		assert_eq!(simple.rules, crate::game::RuleSet::capture_simple());
 	}
 
 	#[test]

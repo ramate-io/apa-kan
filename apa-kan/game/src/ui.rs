@@ -2109,6 +2109,18 @@ fn refresh_view(
 				visual::Z_NODE,
 			);
 		}
+		if visual::is_attack_diamond(game, id) {
+			spawn_ring(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				p,
+				layout.tile_radius + 4.0,
+				layout.tile_radius + 6.5,
+				rgb(visual::ATTACK_DIAMOND_RGB),
+				visual::Z_HIGHLIGHT,
+			);
+		}
 		if game.tile_at(id).is_none() {
 			spawn_empty_node(&mut commands, &mut meshes, &mut materials, layout, p, mark);
 		}

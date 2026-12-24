@@ -61,6 +61,10 @@ come from `SetupLog.draft` (`DraftDiagnostics`), not a second copy on
 **Clean Capture OTB:** Win on the first action that captures at least one opposing tile and none of your own.
 | `clean-breakthrough` | clean capture of a defender in its home diamond (#131); reuses #130's predicate | both |
 
+**Clean Breakthrough OTB:** Capture an opposing tile inside its own home diamond, lose no friendly tile in that action, and keep the attacking tile on your side. The attacker may strike from outside. CLAIM cannot win. Entering an empty diamond never wins.
+
+**Near miss:** A clean capture at the center (or anywhere outside the defender's `{5,6,7,8}` / `{17,18,19,20}` diamond) does not end the game.
+
 No extraction, compulsory exit, forced ADD after opening, alternative tie
 rules, or bonus objectives in the main matrix. Capture points are **not**
 a victory for the three new objectives. One search budget per complete

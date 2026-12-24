@@ -41,6 +41,8 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **Capture-simple** (`--ruleset capture-simple`). Capture E plus extremum plus combined draft caps: at most 17 rings, 5 of any one color, and 6 each of zag, braid, and bead on the 11-tile bench. Emblems take no color slots. RECOVER may exceed a draft cap. Live `capture-e` is unchanged. Over-the-board reading: [`rfc-001-001-010`](rfc/rfc-001-001-010-capture-simple/README.md).
 
+**Clean breakthrough** (`--ruleset clean-breakthrough`). Capture-simple physics; you win by taking a defender cleanly in its home diamond and keeping the attacking tile. CLAIM cannot win. An empty defending diamond is a legal defense. Live defaults and `capture-e` are unchanged.
+
 ## Locked defaults
 
 Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
