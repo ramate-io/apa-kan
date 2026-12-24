@@ -37,7 +37,7 @@ fn usage() -> &'static str {
 	   --depth <1..16>      Cap iterative deepening (still bounded by --budget/--think-ms)\n\
 	 \n\
 	 Diagnose a log (branching, depth, prune stats, forced control wins):\n\
-	   --diagnose           Measure from --log (default: opening_2211 300-game JSONL)\n\
+	   --diagnose           Measure from --log\n\
 	   --sample <n>         Positions per phase for timed search (default: 4)\n\
 	   --out <path>         Write the diagnose report (default: stdout)\n\
 	   -h, --help\n"
@@ -223,9 +223,7 @@ fn search_from_log(log: &GameLog) -> SearchConfig {
 }
 
 fn diagnose(cfg: &Cfg) -> Result<(), String> {
-	let default_log = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-		.join("benchmark_results/opening_2211/h2h_n300_mm_r1.jsonl.gz");
-	let path = cfg.log.clone().unwrap_or(default_log);
+	let path = cfg.log.clone().ok_or("--log is required")?;
 	if !path.exists() {
 		return Err(format!("diagnose log not found: {}", path.display()));
 	}
@@ -336,11 +334,13 @@ fn branching_report(logs: &[GameLog]) -> Result<Vec<String>, String> {
 	let mut ratchet = PhaseAcc::default();
 	let mut all = PhaseAcc::default();
 	let mut control_n = 0u32;
+	let mut hold_n = 0u32;
 	let mut lockout_n = 0u32;
 	let mut claim_win_n = 0u32;
 	for log in logs {
 		match log.end.reason.as_deref() {
 			Some("control") => control_n += 1,
+			Some("pattern_hold") => hold_n += 1,
 			Some("locked_out") => lockout_n += 1,
 			Some("elimination") => claim_win_n += 1,
 			_ => {}
@@ -366,7 +366,7 @@ fn branching_report(logs: &[GameLog]) -> Result<Vec<String>, String> {
 	Ok(vec![
 		String::new(),
 		"# branching (legal actions by phase; search= kind-collapsed ADD)".into(),
-		format!("# terminals: control={control_n} lockout={lockout_n} elimination={claim_win_n}"),
+		format!("# terminals: hold={hold_n} control={control_n} lockout={lockout_n} elimination={claim_win_n}"),
 		all.row("all"),
 		early.row("early(t<=8)"),
 		mid.row("mid(t<=35)"),
