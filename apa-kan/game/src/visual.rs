@@ -205,7 +205,9 @@ pub fn help_text(rules: &RuleSet) -> String {
 		return HELP_TEXT.to_string();
 	}
 	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
-	let win = if rules.objective.is_clean_capture() {
+	let win = if rules.objective.is_clean_breakthrough() {
+		"Clean take in their diamond wins.".to_string()
+	} else if rules.objective.is_clean_capture() {
 		"First clean opposing capture wins.".to_string()
 	} else if rules.objective.is_capture_score() {
 		format!("First to {} captures wins.", rules.score_target)
@@ -233,6 +235,8 @@ pub fn help_text_game(game: &Game) -> String {
 		s.push_str(&format!("{HUD_SEP}Restore both marks by end of turn."));
 	} else if game.rules().objective.is_capture_score() {
 		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
+	} else if game.rules().objective.is_clean_breakthrough() {
+		s.push_str(&format!("{HUD_SEP}Clean take in their diamond."));
 	} else if game.rules().objective.is_clean_capture() {
 		s.push_str(&format!("{HUD_SEP}First clean capture wins."));
 	}
@@ -273,6 +277,8 @@ pub const CAPTURE_CAUSE_RGB: [f32; 3] = [0.40, 0.90, 1.00];
 pub const NODE_RGB: [f32; 3] = [0.75, 0.75, 0.75];
 pub const CENTER_RGB: [f32; 3] = [0.85, 0.85, 0.85];
 pub const HIGHLIGHT_RGB: [f32; 3] = [0.95, 0.85, 0.25];
+/// Opponent's home diamond under `--ruleset clean-breakthrough`.
+pub const ATTACK_DIAMOND_RGB: [f32; 3] = [0.95, 0.42, 0.28];
 pub const DEST_RGB: [f32; 3] = [0.55, 0.85, 1.00];
 /// Occupied SWAP partner highlight. Distinct from MOVE-dest cyan.
 pub const SWAP_RGB: [f32; 3] = [0.95, 0.45, 0.75];
@@ -439,7 +445,10 @@ impl History {
 			});
 		}
 		let mut after_label = format!("after {desc}");
-		if let Some(detail) = after.clean_capture_win_detail() {
+		if let Some(detail) = after.clean_breakthrough_win_detail() {
+			after_label.push_str("; ");
+			after_label.push_str(&detail);
+		} else if let Some(detail) = after.clean_capture_win_detail() {
 			after_label.push_str("; ");
 			after_label.push_str(&detail);
 		}
@@ -2239,6 +2248,12 @@ pub enum NodeMark {
 
 /// [`NodeMark`] for `id` under the game's rules and board spec. Under team
 /// spawn, open spawns outside both team zones are plain nodes (no ADD).
+/// True when `id` is in the opponent's (or, after a win, the victim's)
+/// four-node home diamond under Clean Breakthrough.
+pub fn is_attack_diamond(game: &crate::game::Game, id: crate::board::NodeId) -> bool {
+	game.rules().is_clean_breakthrough() && game.attack_diamond_nodes().contains(&id)
+}
+
 pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark {
 	let board = game.board();
 	if game.rules().team_spawn {
@@ -3606,7 +3621,9 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 			}
 		}
 		GameStatus::Won { winner, reason } => {
-			if let Some(detail) = game.clean_capture_win_detail() {
+			if let Some(detail) = game.clean_breakthrough_win_detail() {
+				format!("Game over: {} wins by CleanBreakthrough ({detail})", winner.label())
+			} else if let Some(detail) = game.clean_capture_win_detail() {
 				format!("Game over: {} wins by CleanCapture ({detail})", winner.label())
 			} else {
 				format!("Game over: {} wins by {:?}", winner.label(), reason)
@@ -3618,6 +3635,152 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 
 /// Deterministic two-phase HUD fixture: post-opening PREP with a legal skip
 /// to MOVE. Empty benches so the team-spawn opening gate is already off.
+/// OTB example: P1 takes a defender in P2's home diamond and keeps the attacker.
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+pub fn demo_clean_breakthrough_win() -> Game {
+	use crate::game::{Action, EndReason, GameStatus, Player, TileColor};
+	let mut game = Game::empty(RuleSet::clean_breakthrough());
+	let p2_home = game.board().team_spawns(1).to_vec();
+	let far = game.board().team_spawns(0)[0];
+	let keep = game.alloc_ring_kinds(Player::Two, &[(TileColor::Green, false); 3], 3, 1);
+	game.place_tile(far, keep);
+	let ncount = game.board().node_count() as u8;
+	for rings in [2u8, 3] {
+		let need = (rings - 1) as usize;
+		for from in 0..ncount {
+			if game.tile_at(from).is_some() {
+				continue;
+			}
+			let mover = game.alloc_ring_kinds(
+				Player::One,
+				&vec![(TileColor::Green, false); rings as usize],
+				rings,
+				1,
+			);
+			game.place_tile(from, mover);
+			let supports: Vec<u8> = game
+				.board()
+				.neighbors(from)
+				.iter()
+				.copied()
+				.filter(|&n| game.tile_at(n).is_none())
+				.take(need)
+				.collect();
+			if supports.len() < need {
+				game.clear_tile(from);
+				continue;
+			}
+			for &s in &supports {
+				let t = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+				game.place_tile(s, t);
+			}
+			game.set_current(Player::One);
+			for to in game.legal_destinations(from) {
+				let Some(victim) = game.board().neighbors(to).iter().copied().find(|&n| {
+					p2_home.contains(&n)
+						&& n != from && !supports.contains(&n)
+						&& game.tile_at(n).is_none()
+				}) else {
+					continue;
+				};
+				let weak = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+				game.place_tile(victim, weak);
+				let mut probe = game.clone();
+				if probe.apply(Action::Move { from, to }).is_ok()
+					&& matches!(
+						probe.status(),
+						GameStatus::Won {
+							winner: Player::One,
+							reason: EndReason::CleanBreakthrough
+						}
+					) {
+					game.apply(Action::Move { from, to }).unwrap();
+					return game;
+				}
+				game.clear_tile(victim);
+			}
+			game.clear_tile(from);
+			for s in supports {
+				game.clear_tile(s);
+			}
+		}
+	}
+	panic!("no OTB clean-breakthrough MOVE");
+}
+
+/// Near miss: a clean capture whose removal node sits outside P2's diamond.
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+pub fn demo_clean_breakthrough_near_miss() -> Game {
+	use crate::game::{Action, GameStatus, Player, TileColor};
+	let mut game = Game::empty(RuleSet::clean_breakthrough());
+	let p2_home = [5u8, 6, 7, 8];
+	let far = game.board().team_spawns(0)[0];
+	let keep = game.alloc_ring_kinds(Player::Two, &[(TileColor::Green, false); 3], 3, 1);
+	game.place_tile(far, keep);
+	let ncount = game.board().node_count() as u8;
+	for dest in 0..ncount {
+		if p2_home.contains(&dest) || game.tile_at(dest).is_some() {
+			continue;
+		}
+		let Some(outside) = game
+			.board()
+			.neighbors(dest)
+			.iter()
+			.copied()
+			.find(|&n| !p2_home.contains(&n) && game.tile_at(n).is_none())
+		else {
+			continue;
+		};
+		let weak = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.place_tile(outside, weak);
+		for from in 0..ncount {
+			if from == dest
+				|| from == outside
+				|| p2_home.contains(&from)
+				|| game.tile_at(from).is_some()
+				|| !game.board().neighbors(dest).contains(&from)
+			{
+				continue;
+			}
+			let mover = game.alloc_ring_kinds(Player::One, &[(TileColor::Green, false); 3], 3, 1);
+			game.place_tile(from, mover);
+			let supports: Vec<u8> = game
+				.board()
+				.neighbors(from)
+				.iter()
+				.copied()
+				.filter(|&n| n != dest && n != outside && game.tile_at(n).is_none())
+				.take(2)
+				.collect();
+			if supports.len() < 2 {
+				game.clear_tile(from);
+				continue;
+			}
+			for &s in &supports {
+				let t = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+				game.place_tile(s, t);
+			}
+			game.set_current(Player::One);
+			if game.legal_destinations(from).contains(&dest) {
+				let mut probe = game.clone();
+				if probe.apply(Action::Move { from, to: dest }).is_ok()
+					&& probe.status() == GameStatus::InProgress
+					&& apa_kan_core::clean::is_clean_action(probe.last_resolution().unwrap())
+				{
+					game.apply(Action::Move { from, to: dest }).unwrap();
+					return game;
+				}
+			}
+			game.clear_tile(from);
+			for s in supports {
+				game.clear_tile(s);
+			}
+		}
+		game.clear_tile(outside);
+	}
+	panic!("no OTB clean-breakthrough near miss");
+}
+
 pub fn demo_two_phase_prep() -> Game {
 	let mut game = Game::empty(RuleSet::capture_simple());
 	game.set_turn_mode(TurnMode::TwoPhase);
@@ -5724,6 +5887,40 @@ mod tests {
 		assert!(two.contains("First clean capture wins"), "{two}");
 		assert!(is_hud_safe(&two), "{two}");
 		assert!(two.len() <= 105, "footer must fit 1280px bitmap HUD: {} {two}", two.len());
+	}
+
+	#[test]
+	fn clean_breakthrough_footer_and_otb_example() {
+		let h = help_text(&RuleSet::clean_breakthrough());
+		assert!(h.contains("Clean take in their diamond wins"), "{h}");
+		assert!(!h.contains("First to 5 captures"), "{h}");
+		assert!(!h.contains("First clean opposing capture wins"), "{h}");
+		assert!(is_hud_safe(&h), "{h}");
+		assert!(h.len() <= 150, "{} chars: {h}", h.len());
+		let mut game = Game::empty(RuleSet::clean_breakthrough());
+		game.set_turn_mode(TurnMode::TwoPhase);
+		let two = help_text_game(&game);
+		assert!(two.contains("Clean take in their diamond"), "{two}");
+		assert!(is_hud_safe(&two), "{two}");
+		assert!(two.len() <= 105, "footer must fit 1280px bitmap HUD: {} {two}", two.len());
+		let win = demo_clean_breakthrough_win();
+		let turn = format_turn_line(&win, "human");
+		assert!(turn.contains("CleanBreakthrough"), "{turn}");
+		assert!(turn.contains("victim="), "{turn}");
+		assert!(turn.contains("initiator="), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		for id in [5u8, 6, 7, 8] {
+			assert!(is_attack_diamond(&win, id), "P2 diamond {id} should be highlighted");
+		}
+		assert!(!is_attack_diamond(&win, 18));
+		let miss = demo_clean_breakthrough_near_miss();
+		assert_eq!(miss.status(), crate::game::GameStatus::InProgress);
+		assert!(is_attack_diamond(&miss, 6));
+		let mut hist = History::start(&Game::empty(RuleSet::clean_breakthrough()));
+		hist.record("P1 MOVE", None, &win);
+		let label = &hist.entries.last().unwrap().label;
+		assert!(label.contains("victim="), "{label}");
+		assert!(label.contains("initiator="), "{label}");
 	}
 
 	#[test]

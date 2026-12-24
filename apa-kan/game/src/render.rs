@@ -454,6 +454,15 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 				2.0,
 			);
 		}
+		if visual::is_attack_diamond(game, id) {
+			stroke_circle(
+				img,
+				tup(p),
+				f64::from(layout.tile_radius + 5.0),
+				rgb_of(visual::ATTACK_DIAMOND_RGB),
+				2.5,
+			);
+		}
 		if game.tile_at(id).is_some() {
 			continue;
 		}

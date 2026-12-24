@@ -1849,6 +1849,9 @@ pub enum EndReason {
 	/// First action that captured at least one opposing tile and none of
 	/// the mover's own ([`crate::clean::CleanAction`]). `--ruleset clean-capture`.
 	CleanCapture,
+	/// Clean capture of a defender in its home diamond, attacker still owned
+	/// by the mover. `--ruleset clean-breakthrough`.
+	CleanBreakthrough,
 	/// Extinction (#129): the mover started a post-opening turn missing a
 	/// circle and/or triangle and did not own both marks after the complete
 	/// reply. The opponent wins, even if they are also missing a mark.
@@ -2818,6 +2821,7 @@ impl InsufficientTilesLoss {
 /// [`Self::CaptureScore`] is the scoring experiment: 1 point per opponent
 /// piece captured, no control / cascade occupancy wins.
 /// [`Self::CleanCapture`] wins on the first clean opposing removal (#130).
+/// [`Self::CleanBreakthrough`] wins on a clean home-diamond capture (#131).
 /// [`Self::Extinction`] is the restore-both-marks terminal (#129).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Objective {
@@ -2826,6 +2830,9 @@ pub enum Objective {
 	CaptureScore,
 	/// First action with ≥1 enemy removal and 0 own removals. No points.
 	CleanCapture,
+	/// Clean capture of a defender in its home diamond; attacker survives
+	/// owned by the mover. No points.
+	CleanBreakthrough,
 	/// Restore both capture marks by the end of a deficient reply (#129).
 	/// `--ruleset extinction`. Not selected by `--objective` alone.
 	Extinction,
@@ -2837,9 +2844,12 @@ impl Objective {
 			"control" | "control-cascade" | "hold" => Ok(Self::Control),
 			"capture-score" | "capture_score" | "score" | "scoring" => Ok(Self::CaptureScore),
 			"clean-capture" | "clean_capture" | "clean" => Ok(Self::CleanCapture),
+			"clean-breakthrough" | "clean_breakthrough" | "breakthrough" => {
+				Ok(Self::CleanBreakthrough)
+			}
 			"extinction" => Ok(Self::Extinction),
 			other => Err(format!(
-				"unknown --objective '{other}' (expected control|capture-score|clean-capture|extinction)"
+				"unknown --objective '{other}' (expected control|capture-score|clean-capture|clean-breakthrough|extinction)"
 			)),
 		}
 	}
@@ -2849,6 +2859,7 @@ impl Objective {
 			Self::Control => "control",
 			Self::CaptureScore => "capture-score",
 			Self::CleanCapture => "clean-capture",
+			Self::CleanBreakthrough => "clean-breakthrough",
 			Self::Extinction => "extinction",
 		}
 	}
@@ -2859,6 +2870,15 @@ impl Objective {
 
 	pub fn is_clean_capture(self) -> bool {
 		matches!(self, Self::CleanCapture)
+	}
+
+	pub fn is_clean_breakthrough(self) -> bool {
+		matches!(self, Self::CleanBreakthrough)
+	}
+
+	/// JSONL `clean` flag: both #130 and #131 reuse the shared predicate.
+	pub fn logs_clean_predicate(self) -> bool {
+		matches!(self, Self::CleanCapture | Self::CleanBreakthrough)
 	}
 
 	pub fn is_control(self) -> bool {
@@ -2872,7 +2892,7 @@ impl Objective {
 	/// Non-score replacement terminals (#129–#131): no capture-score win,
 	/// no control/cascade/low-value ending.
 	pub fn is_replacement_terminal(self) -> bool {
-		matches!(self, Self::Extinction | Self::CleanCapture)
+		matches!(self, Self::Extinction | Self::CleanCapture | Self::CleanBreakthrough)
 	}
 }
 
@@ -3551,6 +3571,10 @@ pub enum RulesetPreset {
 	/// [`Self::CaptureSimple`] movement with [`Objective::CleanCapture`]
 	/// instead of first-to-5. `--ruleset clean-capture`. No capture points.
 	CleanCapture,
+	/// [`Self::CaptureSimple`] movement with [`Objective::CleanBreakthrough`]:
+	/// a clean capture of a defender in its home diamond. `--ruleset
+	/// clean-breakthrough`. No capture points. Reuses #130's predicate.
+	CleanBreakthrough,
 	/// [`Self::CaptureSimple`] with [`Objective::Extinction`] instead of
 	/// capture-score. `--ruleset extinction`. Opening still uses three
 	/// home-diamond ADDs; restoration is the only new terminal.
@@ -3583,9 +3607,10 @@ impl RulesetPreset {
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
 			"capture-simple" | "capture_simple" | "simple" => Ok(Self::CaptureSimple),
 			"clean-capture" | "clean_capture" => Ok(Self::CleanCapture),
+			"clean-breakthrough" | "clean_breakthrough" => Ok(Self::CleanBreakthrough),
 			"extinction" => Ok(Self::Extinction),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|clean-capture|extinction)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|clean-capture|clean-breakthrough|extinction)"
 			)),
 		}
 	}
@@ -3601,6 +3626,7 @@ impl RulesetPreset {
 			Self::CaptureF2 => "capture-f2",
 			Self::CaptureSimple => "capture-simple",
 			Self::CleanCapture => "clean-capture",
+			Self::CleanBreakthrough => "clean-breakthrough",
 			Self::Extinction => "extinction",
 		}
 	}
@@ -3621,6 +3647,7 @@ impl RulesetPreset {
 				| Self::CaptureF2
 				| Self::CaptureSimple
 				| Self::CleanCapture
+				| Self::CleanBreakthrough
 				| Self::Extinction
 		)
 	}
@@ -3635,6 +3662,7 @@ impl RulesetPreset {
 				| Self::CaptureF2
 				| Self::CaptureSimple
 				| Self::CleanCapture
+				| Self::CleanBreakthrough
 				| Self::Extinction
 		)
 	}
@@ -3644,7 +3672,11 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE | Self::CaptureSimple | Self::CleanCapture | Self::Extinction => {
+			Self::CaptureE
+			| Self::CaptureSimple
+			| Self::CleanCapture
+			| Self::CleanBreakthrough
+			| Self::Extinction => {
 				MarkCaptureRouting::E
 			}
 			Self::CaptureF1 => MarkCaptureRouting::F1,
@@ -3663,6 +3695,7 @@ impl RuleSet {
 		self.objective = match preset {
 			RulesetPreset::Control => d.objective,
 			RulesetPreset::CleanCapture => Objective::CleanCapture,
+			RulesetPreset::CleanBreakthrough => Objective::CleanBreakthrough,
 			RulesetPreset::Extinction => Objective::Extinction,
 			_ if capture => Objective::CaptureScore,
 			_ => d.objective,
@@ -3698,7 +3731,10 @@ impl RuleSet {
 		// is the legacy additive comparator again. Later flags still override.
 		let simple = matches!(
 			preset,
-			RulesetPreset::CaptureSimple | RulesetPreset::CleanCapture | RulesetPreset::Extinction
+			RulesetPreset::CaptureSimple
+				| RulesetPreset::CleanCapture
+				| RulesetPreset::CleanBreakthrough
+				| RulesetPreset::Extinction
 		);
 		self.channel_mode = if simple { ChannelMode::Extremum } else { d.channel_mode };
 		self.bench_color_ring_cap =
@@ -3755,6 +3791,15 @@ impl RuleSet {
 	pub fn clean_capture() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CleanCapture);
+		r
+	}
+
+	/// [`RuleSet::capture_simple`] with [`Objective::CleanBreakthrough`]:
+	/// clean capture of a defender in its home diamond. `--ruleset
+	/// clean-breakthrough`. Reuses #130's predicate.
+	pub fn clean_breakthrough() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::CleanBreakthrough);
 		r
 	}
 
@@ -3898,6 +3943,10 @@ impl RuleSet {
 
 	pub fn is_clean_capture(self) -> bool {
 		self.objective.is_clean_capture()
+	}
+
+	pub fn is_clean_breakthrough(self) -> bool {
+		self.objective.is_clean_breakthrough()
 	}
 
 	pub fn is_extinction(self) -> bool {
@@ -4243,6 +4292,9 @@ pub struct Game {
 	last_logged_missing: Option<crate::extinction::MissingMarks>,
 	/// Restoration method of the action that just applied.
 	last_logged_restoration: Option<&'static str>,
+	/// Set when the mover had a legal ADD onto their empty home diamond
+	/// and chose something else (`--ruleset clean-breakthrough` telemetry).
+	last_refuse_deploy: Option<Player>,
 }
 
 impl Game {
@@ -4399,6 +4451,7 @@ impl Game {
 			extinction_no_reply: false,
 			last_logged_missing: None,
 			last_logged_restoration: None,
+			last_refuse_deploy: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4502,6 +4555,7 @@ impl Game {
 			extinction_no_reply: false,
 			last_logged_missing: None,
 			last_logged_restoration: None,
+			last_refuse_deploy: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4605,6 +4659,7 @@ impl Game {
 			extinction_no_reply: false,
 			last_logged_missing: None,
 			last_logged_restoration: None,
+			last_refuse_deploy: None,
 		}
 	}
 
@@ -4991,6 +5046,39 @@ impl Game {
 	#[cfg(test)]
 	pub(crate) fn force_position_history(&mut self, history: Vec<u64>) {
 		self.position_history = history;
+	}
+
+	/// Winning-action label for [`EndReason::CleanBreakthrough`]: kind, phase,
+	/// victim node, initiator id (e.g. `MOVE skip-prep victim=6 initiator=12`).
+	pub fn clean_breakthrough_win_detail(&self) -> Option<String> {
+		let GameStatus::Won { reason: EndReason::CleanBreakthrough, .. } = self.status else {
+			return None;
+		};
+		let res = self.last_resolution.as_ref()?;
+		let home = self.team_spawn_zone(res.player.other());
+		let victim = crate::breakthrough::first_diamond_victim(res, home)?;
+		let phase = self.last_phase_label.unwrap_or("action");
+		let init = res.attacker_tile_id.map(|id| id.to_string()).unwrap_or_else(|| "-".into());
+		Some(format!("{} {} victim={} initiator={}", res.action.kind_name(), phase, victim, init))
+	}
+
+	/// True when `player`'s four-node home diamond is vacant.
+	pub fn home_diamond_empty(&self, player: Player) -> bool {
+		self.team_spawn_zone(player).iter().all(|&n| self.tile_at(n).is_none())
+	}
+
+	/// Opponent's home diamond — the attack target under Clean Breakthrough.
+	/// After a breakthrough win this is the loser's diamond.
+	pub fn attack_diamond_nodes(&self) -> &[NodeId] {
+		let defender = match self.status {
+			GameStatus::Won { winner, reason: EndReason::CleanBreakthrough } => winner.other(),
+			_ => self.current.other(),
+		};
+		self.team_spawn_zone(defender)
+	}
+
+	pub fn last_refuse_deploy(&self) -> Option<Player> {
+		self.last_refuse_deploy
 	}
 
 	/// Two-phase structure is live for this player turn: not a forced opening
@@ -7432,6 +7520,21 @@ impl Game {
 		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
 			return Err("team-spawn opening: the first ADDs are forced".into());
 		}
+		self.last_refuse_deploy = None;
+		if self.rules.objective.is_clean_breakthrough()
+			&& self.turn_phase != TurnPhase::Main
+			&& self.home_diamond_empty(player)
+		{
+			let own: Vec<NodeId> = self.team_spawn_zone(player).to_vec();
+			let can_add_home = self
+				.legal_adds()
+				.iter()
+				.any(|a| matches!(a, Action::Add { node, .. } if own.contains(node)));
+			let adding_home = matches!(action, Action::Add { node, .. } if own.contains(&node));
+			if can_add_home && !adding_home {
+				self.last_refuse_deploy = Some(player);
+			}
+		}
 		match action {
 			Action::Add { bench_index, node } => self.apply_add(bench_index, node)?,
 			Action::Move { from, to } => self.apply_move(from, to)?,
@@ -7703,18 +7806,28 @@ impl Game {
 
 	/// Hook for non-score objectives (#129–#131). Capture-simple / capture-e
 	/// keep their existing score check (already run during action effects).
-	/// Clean Capture (#130) is checked here, before elimination / lockout /
-	/// repetition / the 200-turn cap. Only the acting side can win.
+	/// Clean Capture (#130) and Clean Breakthrough (#131) are checked here,
+	/// before elimination / lockout / repetition / the 200-turn cap. Only
+	/// the acting side can win.
 	fn check_objective(&mut self, resolution: &ActionResolution) {
 		if self.status.is_over() {
 			return;
 		}
-		if !self.rules.objective.is_clean_capture() {
+		if self.rules.objective.is_clean_capture() {
+			if crate::clean::acting_side_wins_clean(resolution) {
+				self.status =
+					GameStatus::Won { winner: resolution.player, reason: EndReason::CleanCapture };
+			}
 			return;
 		}
-		if crate::clean::acting_side_wins_clean(resolution) {
-			self.status =
-				GameStatus::Won { winner: resolution.player, reason: EndReason::CleanCapture };
+		if self.rules.objective.is_clean_breakthrough() {
+			let home: Vec<NodeId> = self.team_spawn_zone(resolution.player.other()).to_vec();
+			if crate::breakthrough::acting_side_wins_breakthrough(resolution, &home) {
+				self.status = GameStatus::Won {
+					winner: resolution.player,
+					reason: EndReason::CleanBreakthrough,
+				};
+			}
 		}
 	}
 
@@ -17868,6 +17981,38 @@ mod team_spawn_rules_tests {
 		let mut back = c;
 		back.apply_preset(RulesetPreset::CaptureSimple);
 		assert_eq!(back, RuleSet::capture_simple(), "later preset restores score objective");
+		back.apply_preset(RulesetPreset::CaptureE);
+		assert_eq!(back, RuleSet::capture_e(), "capture-e comparator is untouched");
+	}
+
+	#[test]
+	fn clean_breakthrough_is_capture_simple_with_breakthrough_objective() {
+		let b = RuleSet::clean_breakthrough();
+		assert_eq!(
+			RulesetPreset::parse("clean-breakthrough"),
+			Ok(RulesetPreset::CleanBreakthrough)
+		);
+		assert_eq!(
+			RulesetPreset::parse("clean_breakthrough"),
+			Ok(RulesetPreset::CleanBreakthrough)
+		);
+		assert_eq!(Objective::parse("clean-breakthrough").unwrap(), Objective::CleanBreakthrough);
+		assert_eq!(b.objective, Objective::CleanBreakthrough);
+		assert!(!b.is_capture_score());
+		assert!(!b.is_clean_capture());
+		assert!(b.is_clean_breakthrough());
+		let mut s = RuleSet::capture_simple();
+		s.objective = Objective::CleanBreakthrough;
+		assert_eq!(b, s, "clean-breakthrough = capture-simple + CleanBreakthrough objective");
+		assert_eq!(b.channel_mode, ChannelMode::Extremum);
+		assert_eq!(b.bench_color_ring_cap, CAPTURE_SIMPLE_COLOR_RING_CAP);
+		assert_eq!(b.mark_capture_routing, MarkCaptureRouting::E);
+		assert!(b.unlimited_spawn && b.graveyard && b.team_spawn && b.strict_suicide_add);
+		let mut back = b;
+		back.apply_preset(RulesetPreset::CleanCapture);
+		assert_eq!(back, RuleSet::clean_capture());
+		back.apply_preset(RulesetPreset::CaptureSimple);
+		assert_eq!(back, RuleSet::capture_simple());
 		back.apply_preset(RulesetPreset::CaptureE);
 		assert_eq!(back, RuleSet::capture_e(), "capture-e comparator is untouched");
 	}

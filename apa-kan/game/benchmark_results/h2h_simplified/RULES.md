@@ -61,6 +61,10 @@ come from `SetupLog.draft` (`DraftDiagnostics`), not a second copy on
 
 **Clean Capture OTB:** Win on the first action that captures at least one opposing tile and none of your own.
 
+**Clean Breakthrough OTB:** Capture an opposing tile inside its own home diamond, lose no friendly tile in that action, and keep the attacking tile on your side. The attacker may strike from outside. CLAIM cannot win. Entering an empty diamond never wins.
+
+**Near miss:** A clean capture at the center (or anywhere outside the defender's `{5,6,7,8}` / `{17,18,19,20}` diamond) does not end the game.
+
 No extraction, compulsory exit, forced ADD after opening, alternative tie
 rules, or bonus objectives in the main matrix. Capture points are **not**
 a victory for the three new objectives. One search budget per complete
@@ -73,9 +77,10 @@ player turn (both phases).
   maps through `to_rules()`; a missing field is 0.
 - `--bench-color-ring-cap` and `--ruleset capture-simple` are live on this
   stack (#126). `capture-e` replay and live defaults are unchanged.
-- `--turn-mode` (#128), `--ruleset extinction` (#129), and `--ruleset
-  clean-capture` (#130) are live on this stack. `clean-breakthrough`
-  arrives with #131.
+- `--turn-mode` (#128), `--ruleset extinction` (#129), `--ruleset
+  clean-capture` (#130), and `--ruleset clean-breakthrough` (#131) are
+  live on this integration stack. Live defaults and `capture-e` replay
+  stay unchanged.
 - JSONL optional fields for flips, search nodes/truncation/fallback,
   fingerprints, draft shares, `phase`, `clean`, `missing_marks` are already
   defined so those PRs can fill them without a schema bump.

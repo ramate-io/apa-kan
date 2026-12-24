@@ -1201,6 +1201,34 @@ mod tests {
 	}
 
 	#[test]
+	fn clean_breakthrough_does_not_use_score_eval_term() {
+		use crate::game::{Objective, TileColor};
+		let mut rules = RuleSet::clean_breakthrough();
+		rules.objective = Objective::CleanBreakthrough;
+		let mut behind = Game::empty(rules);
+		let mut ahead = Game::empty(rules);
+		let spawn = behind.board().spawns()[0];
+		let other = behind.board().spawns()[4];
+		let p1 = behind.alloc_tile(Player::One, TileColor::Green, 3, 1);
+		let p2 = behind.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+		behind.place_tile(spawn, p1);
+		behind.place_tile(other, p2);
+		ahead.place_tile(spawn, p1);
+		ahead.place_tile(other, p2);
+		behind.pad_above_low_value();
+		ahead.pad_above_low_value();
+		ahead.set_capture_score_for_test(Player::One, 3);
+		ahead.set_capture_score_for_test(Player::Two, 1);
+		let mut cfg = SearchConfig::enhanced();
+		cfg.eval_capture_score = 400;
+		assert_eq!(
+			evaluate_with(&ahead, Player::One, 0, cfg),
+			evaluate_with(&behind, Player::One, 0, cfg),
+			"score-based eval term stays off for CleanBreakthrough"
+		);
+	}
+
+	#[test]
 	fn capture_score_weight_moves_the_leaf() {
 		use crate::game::{Objective, TileColor};
 		let mut rules = RuleSet::default();

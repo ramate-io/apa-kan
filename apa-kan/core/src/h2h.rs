@@ -336,6 +336,15 @@ pub struct CleanSummary {
 	pub claim_wins: u32,
 	pub winning_kinds: BTreeMap<String, u32>,
 	pub empty_diamond_defense: u32,
+	/// Action-turns a side's home diamond stayed fully empty.
+	pub empty_diamond_turns: u32,
+	pub redeployments: u32,
+	/// #130-clean actions that failed a #131 spatial/attacker/kind check.
+	pub surviving_opportunities: u32,
+	pub spatial_fails: u32,
+	pub attacker_fails: u32,
+	pub kind_fails: u32,
+	pub refuse_deploy: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -472,6 +481,7 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		let mut swap_pairs: HashMap<(u32, u32), u32> = HashMap::new();
 		let mut last_turn_enemy = 0u32;
 		let mut first_missing: Option<u32> = None;
+		let mut prev_empty = String::new();
 		for act in &log.actions {
 			enemy += u32::from(act.capture);
 			slf += u32::from(act.self_capture);
@@ -524,6 +534,34 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 				if clean {
 					s.clean.clean_actions += 1;
 				}
+			}
+			if let Some(empty) = &act.empty_diamond {
+				s.clean.present = true;
+				s.clean.empty_diamond_defense += 1;
+				s.clean.empty_diamond_turns += 1;
+				for side in prev_empty.chars() {
+					if !empty.contains(side) {
+						s.clean.redeployments += 1;
+					}
+				}
+				prev_empty = empty.clone();
+			} else if !prev_empty.is_empty() {
+				s.clean.redeployments += prev_empty.chars().count() as u32;
+				prev_empty.clear();
+			}
+			if let Some(fail) = &act.clean_fail {
+				s.clean.present = true;
+				s.clean.surviving_opportunities += 1;
+				match fail.as_str() {
+					"spatial" => s.clean.spatial_fails += 1,
+					"attacker" => s.clean.attacker_fails += 1,
+					"kind" => s.clean.kind_fails += 1,
+					_ => {}
+				}
+			}
+			if act.refuse_deploy.is_some() {
+				s.clean.present = true;
+				s.clean.refuse_deploy += 1;
 			}
 			if act.missing_marks.is_some() {
 				s.extinction.present = true;
@@ -748,13 +786,20 @@ impl CellSummary {
 			self.extinction.time_to_extinction
 		));
 		lines.push(format!(
-			"# clean present={} actions={} trades={} claim_wins={} winning={:?} empty_diamond={}  (n/a on Stage 1)",
+			"# clean present={} actions={} trades={} claim_wins={} winning={:?} empty_diamond={} empty_turns={} redeploy={} survive_opp={} spatial_fail={} attacker_fail={} kind_fail={} refuse_deploy={}  (n/a on Stage 1)",
 			self.clean.present,
 			self.clean.clean_actions,
 			self.clean.trades,
 			self.clean.claim_wins,
 			self.clean.winning_kinds,
-			self.clean.empty_diamond_defense
+			self.clean.empty_diamond_defense,
+			self.clean.empty_diamond_turns,
+			self.clean.redeployments,
+			self.clean.surviving_opportunities,
+			self.clean.spatial_fails,
+			self.clean.attacker_fails,
+			self.clean.kind_fails,
+			self.clean.refuse_deploy
 		));
 		lines.push(format!(
 			"# two_phase present={} skip={} ADD={} CLAIM={} RECOVER={} prep_wins={} actions_per_turn={:.3}",

@@ -2039,7 +2039,10 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::LowValue => stats.low_value += 1,
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
-		EndReason::Flag | EndReason::FlagDraw | EndReason::CleanCapture => {}
+		EndReason::Flag
+		| EndReason::FlagDraw
+		| EndReason::CleanCapture
+		| EndReason::CleanBreakthrough => {}
 		EndReason::Extinction => stats.extinction += 1,
 	}
 }
@@ -3616,6 +3619,21 @@ mod tests {
 		.unwrap();
 		assert_eq!(clean_two.turn_mode, apa_kan::game::TurnMode::TwoPhase);
 		assert!(clean_two.rules.is_clean_capture());
+		let bt = parse(vec!["--ruleset".to_string(), "clean-breakthrough".to_string()]).unwrap();
+		assert!(bt.rules.is_clean_breakthrough());
+		assert!(!bt.rules.is_clean_capture());
+		assert!(!bt.rules.is_capture_score());
+		assert_eq!(bt.turn_mode, apa_kan::game::TurnMode::Single);
+		assert_eq!(bt.rules, apa_kan::game::RuleSet::clean_breakthrough());
+		let bt_two = parse(vec![
+			"--ruleset".to_string(),
+			"clean-breakthrough".to_string(),
+			"--turn-mode".to_string(),
+			"two-phase".to_string(),
+		])
+		.unwrap();
+		assert_eq!(bt_two.turn_mode, apa_kan::game::TurnMode::TwoPhase);
+		assert!(bt_two.rules.is_clean_breakthrough());
 		let e = parse(vec!["--ruleset".to_string(), "capture-e".to_string()]).unwrap();
 		assert_eq!(e.rules, apa_kan::game::RuleSet::capture_e());
 		assert_eq!(e.turn_mode, apa_kan::game::TurnMode::Single);

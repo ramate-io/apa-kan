@@ -918,6 +918,40 @@ mod tests {
 	}
 
 	#[test]
+	fn minimax_takes_immediate_clean_breakthrough() {
+		use crate::game::{EndReason, GameStatus, Player, TurnMode};
+
+		for mode in [TurnMode::Single, TurnMode::TwoPhase] {
+			let mut game = Game::empty(RuleSet::clean_breakthrough());
+			game.set_turn_mode(mode);
+			game.force_post_opening();
+			let (from, to, _) =
+				crate::breakthrough::seed_clean_breakthrough(&mut game, Player::One);
+			game.set_bench(Player::One, Vec::new());
+			game.set_bench(Player::Two, Vec::new());
+			game.set_current(Player::One);
+			assert!(
+				game.legal_destinations(from).contains(&to),
+				"seeded MOVE {from}->{to} must stay legal"
+			);
+			let mut rng = StdRng::seed_from_u64(1);
+			let action = choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
+			game.apply(action).unwrap();
+			if mode.is_two_phase() && !game.status().is_over() {
+				let action2 =
+					choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
+				game.apply(action2).unwrap();
+			}
+			assert_eq!(
+				game.status(),
+				GameStatus::Won { winner: Player::One, reason: EndReason::CleanBreakthrough },
+				"minimax must take the immediate clean breakthrough in {mode:?}, status={:?} first={action:?}",
+				game.status()
+			);
+		}
+	}
+
+	#[test]
 	fn minimax_takes_the_tied_match_point_capture_under_capture_b() {
 		use crate::game::{EndReason, GameStatus, Player, TileColor};
 

@@ -43,6 +43,8 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **Extinction** (`--ruleset extinction`). Capture-simple mechanics with a restoration terminal instead of capture-score: after the opening, if you start a turn missing a circle or a triangle on the board, that turn must restore **both** marks. Fail and the opponent wins by Extinction. Opening is still three alternating home-diamond ADDs, including under `--turn-mode two-phase`. Live defaults, `capture-e`, and `capture-simple` are unchanged. Over-the-board reading: [`rfc-001-001-011`](rfc/rfc-001-001-011-extinction/README.md).
 
+**Clean breakthrough** (`--ruleset clean-breakthrough`). Capture-simple physics; you win by taking a defender cleanly in its home diamond and keeping the attacking tile. CLAIM cannot win. An empty defending diamond is a legal defense. Live defaults and `capture-e` are unchanged.
+
 ## Locked defaults
 
 Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
