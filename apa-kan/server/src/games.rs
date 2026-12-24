@@ -26,6 +26,7 @@ use apa_kan_view::HostedGameView;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::live::LiveGames;
 pub use crate::streams::CommittedTx;
 use crate::streams::{host_err, ledger_err, now_unix, Machine, Streams};
 
@@ -118,7 +119,8 @@ impl Machine for GameMachine {
 
 pub struct GameHost {
 	streams: Streams<GameMachine>,
-	keys: Arc<dyn KeyDirectory>,
+	pub(crate) keys: Arc<dyn KeyDirectory>,
+	pub(crate) live: LiveGames,
 	max_games: usize,
 }
 
@@ -141,7 +143,12 @@ impl GameHost {
 		chain: impl Into<String>,
 		max_games: usize,
 	) -> Self {
-		Self { streams: Streams::new(ledger, chain, GameMachine), keys, max_games }
+		Self {
+			streams: Streams::new(ledger, chain, GameMachine),
+			keys,
+			max_games,
+			live: LiveGames::default(),
+		}
 	}
 
 	/// Same host with a different key directory.
@@ -189,6 +196,7 @@ impl GameHost {
 	pub async fn submit(&self, tx: SignedTx) -> Result<TxResponse, TxError> {
 		let stream = tx.body.stream.clone();
 		game_id_of(&stream).ok_or_else(|| TxError::UnsupportedStream { stream: stream.clone() })?;
+		let started = std::time::Instant::now();
 		let key = self.keys.status(&tx.body.signer, &tx.body.signer_vk).await.map_err(host_err)?;
 		let chain = self.chain().to_string();
 		// ML-DSA verification is CPU work; keep it off the async workers.
@@ -202,7 +210,16 @@ impl GameHost {
 		{
 			return Err(host_err("game capacity reached"));
 		}
-		let (next, receipt) = self.streams.commit(&tx, &id, Some(now_unix())).await?;
+		let committed_at_unix = now_unix();
+		tracing::debug!(target:"apakan_latency", admission_us=started.elapsed().as_micros() as u64);
+		let (next, receipt) = self.streams.commit(&tx, &id, Some(committed_at_unix)).await?;
+		// The append and cache swap are complete. No subscriber I/O or awaits here.
+		self.live.publish(CommittedTx {
+			seq: receipt.seq,
+			hash: receipt.tx_id.clone(),
+			committed_at_unix,
+			tx,
+		});
 		Ok(TxResponse { receipt, view: next.view() })
 	}
 

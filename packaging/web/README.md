@@ -1,6 +1,6 @@
 # Ododo web client (wasm32-unknown-unknown)
 
-Bevy owns the entire game UI (home, Head-to-Head lobby, match). This directory is a thin static host: a canvas, resize/focus, and `window.open` for external and payment links. There is no Dioxus chrome and no in-app browser.
+The browser handles account entry, recovery and key management through native form controls. Bevy owns the game canvas, including home, the lobby and matches. The static host also handles focus, resize and external links.
 
 ## Build and serve
 
@@ -10,7 +10,7 @@ packaging/scripts/build-web.sh
 packaging/scripts/serve-web.sh   # http://127.0.0.1:8080/
 ```
 
-`build-web.sh` compiles the `apa-kan` binary for `wasm32-unknown-unknown` with WebGL2, runs `wasm-bindgen --target web`, optionally `wasm-opt -Oz`, copies `apa-kan/game/web/index.html`, and writes `dist/web/size.txt`.
+`build-web.sh` compiles the `apa-kan` binary for `wasm32-unknown-unknown` with WebGL2, runs `wasm-bindgen --target web`, optionally `wasm-opt -Oz`, builds the smaller account WASM module, copies the account controls and `apa-kan/game/web/index.html`, and writes `dist/web/size.txt`.
 
 `wasm-bindgen-cli` must equal the `wasm-bindgen` version in `Cargo.lock` (the bindgen schema changes between releases). `build-web.sh` reads that version, uses a matching `wasm-bindgen` from `PATH` if there is one, and otherwise installs exactly that version into `.tools/wasm-bindgen-<version>/` (git-ignored). It stops with a fix-it command instead of writing a half bundle.
 
@@ -27,7 +27,7 @@ Needs `node` (18+) and `python3`. Set `CHROMIUM_PATH` to use an existing Chromiu
 
 1. runs `build-web.sh` (`--build`; omit it to reuse `dist/web`), builds `apa-kan-server`, and installs the Playwright driver in `packaging/web/smoke` on first use;
 2. spawns `apa-kan-server` and a static server for the bundle as Kestrel processes on free ports, each gated on its ready line;
-3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, Head-to-Head → Bot → Play, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and both sides make a move the other sees;
+3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, Head-to-Head → Bot → Play, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and verifies moves from both seats, server push and guest reconnection;
 4. kills both processes.
 
 It fails on any page error, console error, wasm panic, failed request, or missing canvas. Screenshots and `console.log` go to `smoke-out/`. CI (`Web WASM`) runs the same command and uploads them.
@@ -47,7 +47,7 @@ Serve Ododo at the origin root, for example `https://ododo.org/` or `https://sta
 | Meta tag | Env var | When unset |
 |---|---|---|
 | `apakan:public-url` | `APAKAN_PUBLIC_URL` | `window.location.origin` |
-| `apakan:api-url` | `APAKAN_API_URL` | offline: `/game/<id>` stays a local seeded match |
+| `apakan:api-url` | `APAKAN_API_URL` | online invitations unavailable |
 | `apakan:market-url` | `APAKAN_MARKET_URL` | `https://symbolic.software/` |
 | `apakan:payment-url` | `APAKAN_PAYMENT_URL` | `https://symbolic.software/` |
 | `apakan:legal-url` | `APAKAN_LEGAL_URL` | the repo `LICENSE.md` |
@@ -89,7 +89,7 @@ Hash routes work on any static file server. Path routes need a SPA fallback (see
 
 ## Server-hosted games (`/game/<id>`)
 
-With an API URL configured, `/game/<id>` loads a real game from `apa-kan-server`; without one it stays a local seeded match.
+Set an API URL to open invitations. The host serves a game at `/game/<id>` or `#/game/<id>`. See [multiplayer setup and tests](../../apa-kan/net/README.md).
 
 The server commits signed transactions and exposes derived views. Most writes use `POST /v1/tx`. Device rendezvous and verified mail have dedicated routes that enforce consent before committing signed account transactions. See the [ledger design](../../apa-kan/ledger/DESIGN.md).
 
@@ -102,6 +102,7 @@ The server commits signed transactions and exposes derived views. Most writes us
 | `GET /v1/ledger` | `{ domain, chain, backend, operator }` for signing |
 | `POST /v1/tx` | Apply one signed transaction: `200 { receipt, view }`, or a typed error: `400 bad_envelope / wrong_chain`, `401 bad_signature / key_not_authorized`, `403 unauthorized`, `409 stale_seq / prev_mismatch / wrong_phase / not_your_turn / game_over / rejected / too_early`, `422 illegal / bad_reveal`, `503 host` |
 | `GET /v1/games/<id>` | `HostedGameView` |
+| `GET /v1/games/<id>/live` | WebSocket commits and authenticated signaling |
 | `GET /v1/games/<id>/txs?from=n` | Committed signed transactions from `n` |
 | `GET /v1/accounts/<id>` | `AccountView` + tiles and rating |
 | `GET /v1/accounts/<id>/keys` | The account's keys and their status |
@@ -118,9 +119,16 @@ See [account acceptance and release notes](ACCOUNTS.md), [browser identity](IDEN
 
 ### Game invitations
 
-Head-to-Head → Opponent **Online (invite link)** → Play signs `game.create` (seat 1, committing to a per-game deal salt derived from the device seed) and copies `#/game/<id>` to the clipboard (also logged to the console). Opening that link on another device signs `game.join` for the open seat; the creator's client then signs `game.reveal` automatically, which fixes the deal from the salt and the join transaction, and play starts (see `apa-kan/ledger/DESIGN.md`, "Deal seed: commit-reveal"). If both seats are taken you spectate. Each local move is a signed `game.move` against the last stream head; while the other seat moves the client polls the view every 1.5 s and replays new actions. A rejected transaction reloads the authoritative view.
+**Head-to-Head → Online → Play** creates a game and copies an invite.
+Open it with another account to join. The creator reveals the committed
+deal automatically. Choose **Pick 7 + 4** before creating the invitation
+to have both players select their benches through signed commitments and
+reveals. Other visitors can spectate once both seats are taken.
 
-Web and desktop use `ehttp` (browser `fetch` / a background thread). Android and iOS keep the offline stub until their wrappers pick an HTTP client.
+Ship the full web bundle, including the signing worker. The desktop, browser
+and mobile clients use HTTP writes and WebSocket commits. The 1.5 second
+poll is reserved for outages. Both seats must opt in to direct previews.
+See [proxy and privacy settings](../../apa-kan/server/LIVE.md).
 
 ## Bot search (no tab freeze)
 
