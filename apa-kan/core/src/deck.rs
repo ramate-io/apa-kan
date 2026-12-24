@@ -751,15 +751,20 @@ pub fn starter_decks(rules: &RuleSet, seeds: [u64; 2]) -> [Vec<Tile>; 2] {
 	})
 }
 
-pub fn collections_for_setup(rules: &RuleSet, seeds: Option<[u64;2]>, seed:u64, next_id: &mut u32) -> [Vec<Tile>;2] {
- if let Some(pair) = seeds {
-  let decks = starter_decks(rules,pair);
-  if let Some(max) = decks.iter().flatten().map(|t| t.id).max() {
-   *next_id = (*next_id).max(max.saturating_add(1));
-  }
-  return decks;
- }
- generate_both_collections(rules, seed, next_id)
+pub fn collections_for_setup(
+	rules: &RuleSet,
+	seeds: Option<[u64; 2]>,
+	seed: u64,
+	next_id: &mut u32,
+) -> [Vec<Tile>; 2] {
+	if let Some(pair) = seeds {
+		let decks = starter_decks(rules, pair);
+		if let Some(max) = decks.iter().flatten().map(|t| t.id).max() {
+			*next_id = (*next_id).max(max.saturating_add(1));
+		}
+		return decks;
+	}
+	generate_both_collections(rules, seed, next_id)
 }
 
 /// Both players draft from the same deal. P2 gets fresh IDs and, optionally,

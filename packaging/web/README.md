@@ -27,7 +27,7 @@ Needs `node` (18+) and `python3`. Set `CHROMIUM_PATH` to use an existing Chromiu
 
 1. runs `build-web.sh` (`--build`; omit it to reuse `dist/web`), builds `apa-kan-server`, and installs the Playwright driver in `packaging/web/smoke` on first use;
 2. spawns `apa-kan-server` and a static server for the bundle as Kestrel processes on free ports, each gated on its ready line;
-3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, puzzle tabs, collection persistence, Head-to-Head → Bot → Choose deck → Lock in deck, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and both sides make a move the other sees;
+3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, puzzle tabs, collection persistence, Head-to-Head → Bot → View deck → Lock in deck, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and both sides make a move the other sees;
 4. kills both processes.
 
 It fails on any page error, console error, wasm panic, failed request, or missing canvas. Screenshots and `console.log` go to `smoke-out/`. CI (`Web WASM`) runs the same command and uploads them.
@@ -113,11 +113,13 @@ Set `APAKAN_CHAIN_ID` per deployment so transactions can't be replayed across ho
 
 Client flow: the client keeps an ML-DSA account key (seed in `localStorage` `apakan.key.v1` on web, `APAKAN_KEY_FILE` on desktop); unregistered, it is a self-certifying guest account. Settings can protect it with a passkey (WebAuthn PRF wraps the seed into IndexedDB and, with a server, `account.set_passkey_backup`), restore it on another device from the synced passkey, or show/restore a 24-word recovery phrase (desktop: `APAKAN_RECOVERY_PHRASE`); see `apa-kan/ledger/DESIGN.md`, "Protecting the account key".
 
-**Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Both players get their own starter deck and select their benches through signed commitments and reveals. Select **Choose deck → Classic deal** to use the original match-seeded format with auto-deal or signed 7 + 4. Other visitors can spectate once both seats are taken.
+**Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Both players get their own starter deck and select their benches through signed commitments and reveals. Other visitors can spectate once both seats are taken.
 
 The default starter deck is reproducible from the public account ID. It stays the same across seats, devices and key restoration. The versioned generator is shared by the menu, local draft, server and replay. It creates no economic inventory. The opponent can reconstruct the pool, while draft picks remain private until the reveal. Local hand-off gives the second player a guest deck. Native clients need a persistent identity (`APAKAN_KEY_FILE` or recovery phrase) for the same starter across launches.
 
-Set `SMOKE_STARTER=1` with the hosted smoke to exercise both signed rounds in two browser contexts. The driver tries visible cells in order and waits for the lock button. It never reads secret choices. Set `SMOKE_HOLD=1` for the fixed Classic deal route through the Crown Hold. When updating a deployment, upgrade the server before clients that create personal deck games.
+Hosted smoke exercises both signed rounds in two browser contexts. The driver tries visible cells in order and waits for the lock button. It never reads secret choices. Set `SMOKE_HOLD=1` for a local hand-off draft and placement guide check. When updating a deployment, upgrade the server before clients that create personal deck games.
+
+Add `SMOKE_TUTORIAL=all` for first-run, replay, navigation and storage checks with real browser input. To isolate a failure use `SMOKE_TUTORIAL_ONLY=1` without `--hosted` and pick a profile from `desktop`, `phone`, `narrow`, `skip`, `blocked`, `routes` and `play`. The [walkthrough](../../docs/tutorial/README.md) covers the reset procedure. The web CI artifact includes `tutorial.html`, a contact sheet and individual frames.
 
 Ship the full web bundle, including the signing worker. The desktop, browser
 and mobile clients use HTTP writes and WebSocket commits. The 1.5 second

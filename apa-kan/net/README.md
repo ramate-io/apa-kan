@@ -27,9 +27,9 @@ read -r -p 'Game ID from the invitation: ' game
 APAKAN_API_URL=http://127.0.0.1:3123 cargo run --locked -p apa-kan -- --join-game "$game"
 ```
 
-Choose **Head-to-Head → Challenge → Choose deck**. Keep **Starter deck**
-for a personal 7+4 draft, or choose **Classic deal** for a match-seeded
-collection with **Auto-deal** or **Pick 7 + 4**. Press **Create challenge**.
+Choose **Head-to-Head → Challenge** and press **Create challenge**.
+Use **View deck** to review the saved starter first. Each player drafts
+seven tiles and then four from their own account’s deck.
 Copy only the ID after `apakan://game/` from terminal 2 into terminal 3.
 These processes get different guest accounts.
 For persistence, set a different private `APAKAN_KEY_FILE` per seat before

@@ -52,16 +52,75 @@ struct Entry {
 pub(super) struct Library {
 	account: Option<apa_kan_account::AccountId>,
 	tiles: Vec<Entry>,
+	practice: std::collections::HashMap<(Tile, bool), Handle<Image>>,
+	pub(super) characters: bool,
+	atlas: Option<image::RgbaImage>,
+}
+
+/// The v1 generator and account ID uniquely identify the initial saved deck.
+/// The other local seat uses a separate, stable guest identity tied to the host.
+pub(super) fn saved_seeds() -> [u64; 2] {
+	let seed = apa_kan_tx::starter_seed(crate::identity::account());
+	[seed, seed ^ 0xa643_1d28_7f32_42ba]
 }
 
 impl Library {
+	pub(super) fn prepare(
+		&mut self,
+		p: Option<&crate::tutorial::Practice>,
+		characters: bool,
+		images: &mut Assets<Image>,
+	) {
+		self.characters = characters;
+		let tiles = if let Some(p) = p {
+			p.lesson
+				.hand
+				.iter()
+				.copied()
+				.chain(p.lesson.pieces.iter().map(|(_, t)| *t))
+				.chain(p.inspect)
+				.collect::<Vec<_>>()
+		} else {
+			super::lesson::cover().to_vec()
+		};
+		for tile in tiles {
+			if self.practice.contains_key(&(tile, characters)) {
+				continue;
+			}
+			if self.atlas.is_none() {
+				self.atlas = Some(
+					image::load_from_memory_with_format(
+						include_bytes!("../../assets/character-atlas.png"),
+						image::ImageFormat::Png,
+					)
+					.unwrap_or_default()
+					.to_rgba8(),
+				);
+			}
+			let face = crate::render::menu_face(tile, self.atlas.as_ref(), characters);
+			let image = images.add(Image::from_dynamic(
+				image::DynamicImage::ImageRgba8(face),
+				true,
+				RenderAssetUsages::RENDER_WORLD,
+			));
+			self.practice.insert((tile, characters), image);
+		}
+	}
+
+	pub(super) fn face_tile(&self, c: &mut Commands, tile: Tile, d: f32) -> Entity {
+		let handle = self.practice.get(&(tile, self.characters)).cloned().unwrap_or_default();
+		c.spawn((
+			ImageNode::new(handle),
+			Node { width: px(d), height: px(d), flex_shrink: 0., ..default() },
+		))
+		.id()
+	}
 	pub(super) fn refresh(&mut self, rules: &RuleSet, images: &mut Assets<Image>) {
 		let account = crate::identity::account();
 		if self.account == Some(account) {
 			return;
 		}
-		let seed = apa_kan_tx::starter_seed(account);
-		let [pool, _] = crate::deck::starter_decks(rules, [seed, seed]);
+		let [pool, _] = crate::deck::starter_decks(rules, saved_seeds());
 		let atlas = image::load_from_memory_with_format(
 			include_bytes!("../../assets/character-atlas.png"),
 			image::ImageFormat::Png,
@@ -77,7 +136,7 @@ impl Library {
 					.and_then(|m| m.get_id(tile.character))
 					.map(|ch| ch.display_name.clone())
 					.unwrap_or_else(|| tile.character.as_str().to_owned());
-				let face = crate::render::menu_face(tile, atlas.as_ref());
+				let face = crate::render::menu_face(tile, atlas.as_ref(), true);
 				let image = images.add(Image::from_dynamic(
 					image::DynamicImage::ImageRgba8(face),
 					true,
@@ -216,37 +275,14 @@ pub(super) fn review(
 	lib: &Library,
 ) -> Entity {
 	let panel = c.spawn(column(16.)).id();
-	let classic = s.deck == DeckKind::Classic;
 	let online = s.opponent == OpponentKind::Online && s.reward == RewardKind::Casual;
 	let mut items = vec![
 		button(c, font, "‹   Head-to-Head", ShellBtn::Review(false), Style::Link),
-		heading(c, font, "Choose a deck", if width >= 810. { 49. } else { 37. }),
-		choices(
-			c,
-			font,
-			"Deck",
-			&[
-				("Starter deck", ShellBtn::Deck(DeckKind::Starter), !classic),
-				("Classic deal", ShellBtn::Deck(DeckKind::Classic), classic),
-			],
-		),
+		caption(c, font, "Saved deck"),
+		heading(c, font, "Starter deck", if width >= 810. { 49. } else { 37. }),
 	];
-	if classic && online {
-		items.push(choices(
-			c,
-			font,
-			"Benches",
-			&[
-				("Auto-deal", ShellBtn::ManualBench(false), !s.manual_bench),
-				("Pick 7 + 4", ShellBtn::ManualBench(true), s.manual_bench),
-			],
-		));
-	}
-	let hint = if classic {
-		"Both players use the original match deal."
-	} else {
-		"Your personal deck is ready. Pick seven tiles in secret, then four after the reveal. Spend up to 17 points in all."
-	};
+	let hint =
+		"Pick seven tiles in secret, then four after the reveal. Spend up to 17 points in all.";
 	items.push(copy(c, font, hint, MUTED));
 	items.push(button(
 		c,
@@ -259,15 +295,7 @@ pub(super) fn review(
 		items.push(copy(c, font, "The invite link is copied when your game is ready.", MUTED));
 	}
 	c.entity(panel).add_children(&items);
-	let right = if classic {
-		let holder = c.spawn(Node { align_items: AlignItems::Center, ..column(16.) }).id();
-		let art = rosette(c, width.min(310.));
-		let text = caption(c, font, "Classic deal");
-		c.entity(holder).add_children(&[art, text]);
-		holder
-	} else {
-		pool(c, font, s, width, lib)
-	};
+	let right = pool(c, font, s, width, lib);
 	split(c, width, panel, right)
 }
 

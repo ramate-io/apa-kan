@@ -955,16 +955,23 @@ fn draw_tile_preview(
 	tile: Tile,
 	character: Option<&RgbaImage>,
 ) {
-	draw_face(img, c, r, tile, character, rgb_of(visual::owner_fill_rgb(tile.owner)), |color| {
-		rgb_of(visual::tile_rgb(color))
-	});
+	draw_face(
+		img,
+		c,
+		r,
+		tile,
+		character,
+		None,
+		rgb_of(visual::owner_fill_rgb(tile.owner)),
+		|color| rgb_of(visual::tile_rgb(color)),
+	);
 }
 
 /// Reuse the PNG renderer's actual ring, mark and emblem geometry, including
 /// every special ring, with the live match's palette and embedded portraits.
 #[cfg(feature = "desktop")]
-pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>) -> RgbaImage {
-	let portrait = atlas.and_then(|atlas| {
+pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool) -> RgbaImage {
+	let portrait = atlas.filter(|_| characters).and_then(|atlas| {
 		let index = tile.character.index()?.checked_sub(1)? as u32;
 		Some(
 			image::imageops::crop_imm(atlas, index % 5 * 160, index / 5 * 160, 160, 160).to_image(),
@@ -983,21 +990,28 @@ pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>) -> RgbaImage {
 		91.,
 		tile,
 		portrait.as_ref(),
-		Rgba([255, 253, 243, 255]),
+		Some(characters),
+		if tile.owner == Player::Two {
+			Rgba([27, 55, 52, 255])
+		} else {
+			Rgba([255, 253, 243, 255])
+		},
 		|color| {
-			let [r, g, b] = crate::ui::art::pigment_rgb(color, false);
+			let [r, g, b] = crate::ui::art::pigment_rgb(color, tile.owner == Player::Two);
 			Rgba([r, g, b, 255])
 		},
 	);
 	img
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_face(
 	img: &mut RgbaImage,
 	c: (f64, f64),
 	r: f64,
 	tile: Tile,
 	character: Option<&RgbaImage>,
+	menu: Option<bool>,
 	paper: Rgba<u8>,
 	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
 ) {
@@ -1009,7 +1023,10 @@ fn draw_face(
 	let draw = visual::TileRingDraw::for_radius(r as f32);
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
-	let notches = visual::tile_notches(tile, down);
+	let mut notches = visual::tile_notches(tile, down);
+	if menu == Some(false) {
+		notches.clear();
+	}
 	let strokes = tile.ring_strokes();
 	for k in 0..strokes {
 		if tile.stroke_is_braid(k) {
@@ -1094,8 +1111,29 @@ fn draw_face(
 			}
 		}
 	}
+	let ink = match (menu, tile.owner) {
+		(None, _) => primary,
+		(_, Player::One) => Rgba([20, 46, 43, 255]),
+		(_, Player::Two) => Rgba([255, 253, 243, 255]),
+	};
 	for i in 0..marks {
 		let triangle = matches!(tile.capture, crate::game::CaptureMark::Triangle);
+		if menu == Some(false) {
+			let x = c.0 + (f64::from(i) - (f64::from(marks) - 1.) / 2.) * r * 0.32;
+			let y = c.1;
+			let d = r * 0.12;
+			if triangle {
+				fill_polygon(
+					img,
+					&[[x, y - d], [x - d, y + d], [x + d, y + d]]
+						.map(|[a, b]| [a as f32, b as f32]),
+					ink,
+				);
+			} else {
+				fill_circle(img, (x, y), d, ink);
+			}
+			continue;
+		}
 		let poly = draw.capture_mark_poly(
 			[c.0 as f32, c.1 as f32],
 			r as f32,
@@ -1104,7 +1142,7 @@ fn draw_face(
 			visual::CAPTURE_DOWN_IMAGE,
 			triangle,
 		);
-		fill_polygon(img, &poly, primary);
+		fill_polygon(img, &poly, ink);
 	}
 	let glyph =
 		draw.emblem_glyph(tile.emblem, [c.0 as f32, c.1 as f32], r as f32, [-down[0], -down[1]]);

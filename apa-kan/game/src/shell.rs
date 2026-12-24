@@ -7,6 +7,10 @@ use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 
 mod collection;
+mod learn;
+mod lesson;
+use crate::tutorial::{Action as Learn, Practice};
+use learn::Screen;
 mod lobby;
 mod page;
 pub(crate) mod puzzles;
@@ -73,13 +77,6 @@ enum OpponentKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-enum DeckKind {
-	#[default]
-	Starter,
-	Classic,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 enum RewardKind {
 	#[default]
 	Casual,
@@ -96,16 +93,17 @@ enum ClockKind {
 
 #[derive(Resource, Clone)]
 pub struct ShellState {
+	learn: learn::Flow,
+	pub(crate) practice: Option<Practice>,
+	lesson_revision: u64,
 	page: ShellPage,
 	opponent: OpponentKind,
 	bot: Actor,
 	puzzles: puzzles::PuzzleMenu,
 	collection: collection::Browser,
 	patterns: lobby::Guide,
-	deck: DeckKind,
 	reward: RewardKind,
 	clock: ClockKind,
-	manual_bench: bool,
 	review: bool,
 	notice: String,
 	ladder: Ladder,
@@ -115,15 +113,16 @@ impl Default for ShellState {
 	fn default() -> Self {
 		Self {
 			page: ShellPage::Puzzles,
+			learn: default(),
+			practice: None,
+			lesson_revision: 0,
 			opponent: OpponentKind::Bot,
 			bot: Actor::Greedy,
 			puzzles: default(),
 			collection: default(),
 			patterns: default(),
-			deck: DeckKind::Starter,
 			reward: RewardKind::Casual,
 			clock: ClockKind::FiveMin,
-			manual_bench: false,
 			review: false,
 			notice: String::new(),
 			ladder: Ladder::default(),
@@ -146,19 +145,18 @@ struct ShellRoot(ShellPage);
 
 #[derive(Component, Clone, Copy)]
 enum ShellBtn {
+	Lesson(Learn),
 	Page(ShellPage),
 	Opponent(OpponentKind),
 	Bot(Actor),
 	Puzzle(puzzles::PuzzleAction),
 	Guide(lobby::Action),
 	Browse(collection::Action),
-	Deck(DeckKind),
 	Reward(RewardKind),
 	Clock(ClockKind),
 	Review(bool),
 	Characters(bool),
 	Direct(bool),
-	ManualBench(bool),
 	UseStarter,
 	Play,
 	PlayPuzzle(&'static str),
@@ -188,8 +186,9 @@ pub fn plugin(app: &mut App) {
 			&include_bytes!("../assets/menu-icons.png")[..],
 		);
 	let base = LobbyConfig::new(&app.world().resource::<crate::ui::ConfigRes>().0);
+	let shell = ShellState { learn: learn::Flow::load(), ladder: Ladder::load(), ..default() };
 	app.insert_resource(base)
-		.insert_resource(ShellState { ladder: Ladder::load(), ..ShellState::default() })
+		.insert_resource(shell)
 		.init_resource::<HostRes>()
 		.init_resource::<DivisionMatch>()
 		.add_message::<StartMatch>()
@@ -197,7 +196,7 @@ pub fn plugin(app: &mut App) {
 		.add_systems(OnExit(AppScreen::Shell), despawn_root)
 		.add_systems(
 			Update,
-			(handle_clicks, apply_deep_links, rebuild_if_needed, page::hover)
+			(handle_clicks, apply_deep_links, rebuild_if_needed, focus_outline, page::hover)
 				.chain()
 				.run_if(in_state(AppScreen::Shell)),
 		)
@@ -242,6 +241,11 @@ fn rebuild_if_needed(
 	for entity in &frames {
 		commands.entity(entity).despawn();
 	}
+	if shell.learn.screen != Screen::Closed {
+		library.prepare(shell.practice.as_ref(), prefs.characters, &mut images);
+		lesson::build(&mut commands, &shell, &font, prefs.characters, size, offset, &library);
+		return;
+	}
 	if matches!(shell.page, ShellPage::HeadToHead | ShellPage::Tiles) {
 		library.refresh(&base.0.rules, &mut images);
 	}
@@ -261,6 +265,8 @@ fn rebuild_if_needed(
 fn shell_fingerprint(shell: &ShellState) -> u64 {
 	use std::hash::{Hash, Hasher};
 	let mut h = std::collections::hash_map::DefaultHasher::new();
+	shell.learn.hash(&mut h);
+	shell.lesson_revision.hash(&mut h);
 	(shell.page as u8).hash(&mut h);
 	(shell.opponent as u8).hash(&mut h);
 	shell.bot.name().hash(&mut h);
@@ -268,10 +274,8 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	shell.collection.hash(&mut h);
 	shell.patterns.hash(&mut h);
 	crate::identity::account().hash(&mut h);
-	(shell.deck as u8).hash(&mut h);
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
-	shell.manual_bench.hash(&mut h);
 	crate::remote::direct_enabled().hash(&mut h);
 	shell.review.hash(&mut h);
 	shell.notice.hash(&mut h);
@@ -374,7 +378,59 @@ fn handle_clicks(
 	if scroll.y != offset {
 		scroll.y = offset;
 	}
-	let action = if keys.just_pressed(KeyCode::Escape) {
+	let learning = shell.learn.screen != Screen::Closed;
+	if learning
+		&& (keys.just_pressed(KeyCode::Tab)
+			|| keys.just_pressed(KeyCode::ArrowDown)
+			|| keys.just_pressed(KeyCode::ArrowUp))
+	{
+		let mut order: Vec<_> = buttons
+			.iter()
+			.filter_map(|(btn, _, node, xf)| {
+				let ShellBtn::Lesson(a) = *btn else { return None };
+				let pos = xf.translation * node.inverse_scale_factor();
+				Some((pos.y.round() as i32, pos.x.round() as i32, a))
+			})
+			.collect();
+		order.sort_by_key(|(y, x, _)| (*y, *x));
+		let reverse = keys.pressed(KeyCode::ShiftLeft)
+			|| keys.pressed(KeyCode::ShiftRight)
+			|| keys.just_pressed(KeyCode::ArrowUp);
+		if reverse {
+			order.reverse()
+		}
+		if !order.is_empty() {
+			let i = order
+				.iter()
+				.position(|(_, _, a)| Some(*a) == shell.learn.focus)
+				.map_or(0, |i| (i + 1) % order.len());
+			let (y, _, a) = order[i];
+			shell.learn.focus = Some(a);
+			if !matches!(a, Learn::Skip | Learn::Back | Learn::Exit) {
+				let top = if bounds.size().x * bounds.inverse_scale_factor() < page::MOBILE_WIDTH {
+					page::MOBILE_HEADER
+				} else {
+					page::HEADER
+				};
+				let bottom = top + bounds.size().y * bounds.inverse_scale_factor();
+				scroll.y = (scroll.y + y as f32
+					- (y as f32).clamp(top + 20., (bottom - 20.).max(top + 20.)))
+				.clamp(0., limit.max(0.));
+			}
+		}
+		return;
+	}
+	let action = if learning
+		&& (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space))
+	{
+		shell.learn.focus.map(ShellBtn::Lesson)
+	} else if learning && keys.just_pressed(KeyCode::Escape) {
+		Some(ShellBtn::Lesson(if shell.practice.as_ref().is_some_and(|p| p.inspect.is_some()) {
+			Learn::Close
+		} else {
+			Learn::Back
+		}))
+	} else if keys.just_pressed(KeyCode::Escape) {
 		Some(if shell.review {
 			ShellBtn::Review(false)
 		} else if shell.patterns.open {
@@ -391,12 +447,22 @@ fn handle_clicks(
 		buttons
 			.iter()
 			.find(|(btn, _, node, xf)| {
-				(matches!(btn, ShellBtn::Page(_)) == nav)
-					&& (pos.y >= header || nav)
-					&& node.contains_point(**xf, pos / node.inverse_scale_factor())
+				(if learning {
+					match btn {
+						ShellBtn::Lesson(Learn::Skip) if shell.practice.is_some() => pos.y < header,
+						ShellBtn::Lesson(Learn::Back | Learn::Exit) if shell.practice.is_some() => {
+							pos.y >= header + y
+						}
+						_ => pos.y >= header && pos.y < header + y,
+					}
+				} else if matches!(btn, ShellBtn::Lesson(Learn::Help)) {
+					pos.y < header
+				} else {
+					(matches!(btn, ShellBtn::Page(_)) == nav) && (pos.y >= header || nav)
+				}) && node.contains_point(**xf, pos / node.inverse_scale_factor())
 			})
 			.map(|(btn, ..)| *btn)
-	} else if mouse.just_pressed(MouseButton::Left) {
+	} else if swipe.start.is_none() && mouse.just_pressed(MouseButton::Left) {
 		buttons
 			.iter()
 			.find(|(_, interaction, ..)| **interaction == Interaction::Pressed)
@@ -406,8 +472,14 @@ fn handle_clicks(
 	};
 	if let Some(btn) = action {
 		match btn {
+			ShellBtn::Lesson(a) => {
+				let old = shell.learn.screen;
+				shell.lesson_action(a);
+				if old != shell.learn.screen || matches!(a, Learn::Retry) {
+					scroll.y = 0.;
+				}
+			}
 			ShellBtn::Characters(on) => prefs.characters = on,
-			ShellBtn::ManualBench(on) => shell.manual_bench = on,
 			ShellBtn::Direct(on) => crate::remote::set_direct(on),
 			ShellBtn::Review(on) => {
 				shell.review = on;
@@ -433,10 +505,10 @@ fn handle_clicks(
 				}
 			}
 			ShellBtn::UseStarter => {
-				shell.deck = DeckKind::Starter;
 				shell.review = false;
 				shell.page = ShellPage::HeadToHead;
 				shell.notice.clear();
+				shell.enter_lesson(&Route::HeadToHead);
 				replace_browser_route(&Route::HeadToHead);
 			}
 			ShellBtn::Page(page) => {
@@ -445,6 +517,7 @@ fn handle_clicks(
 				shell.patterns.open = false;
 				shell.review = false;
 				shell.notice.clear();
+				shell.enter_lesson(&page_route(page));
 				replace_browser_route(&page_route(page));
 			}
 			ShellBtn::Opponent(OpponentKind::Online) => {
@@ -466,10 +539,6 @@ fn handle_clicks(
 				if shell.opponent != OpponentKind::Bot {
 					shell.opponent = OpponentKind::Bot;
 				}
-				shell.notice.clear();
-			}
-			ShellBtn::Deck(kind) => {
-				shell.deck = kind;
 				shell.notice.clear();
 			}
 			ShellBtn::Reward(kind) => {
@@ -503,10 +572,7 @@ fn handle_clicks(
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
 			{
-				let created = match shell.deck {
-					DeckKind::Starter => crate::remote::request_starter_challenge(&host.0),
-					DeckKind::Classic => crate::remote::request_create(&host.0, shell.manual_bench),
-				};
+				let created = crate::remote::request_starter_challenge(&host.0);
 				if created {
 					division.pending = None;
 					shell.notice =
@@ -525,14 +591,22 @@ fn handle_clicks(
 				}
 				Err(msg) => shell.notice = msg,
 			},
-			ShellBtn::PlayPuzzle(name) => match start_puzzle_named(&base.0, name) {
-				Ok(cfg) => {
-					division.pending = None;
-					replace_browser_route(&Route::Puzzles);
-					start.write(StartMatch { cfg });
+			ShellBtn::PlayPuzzle(name) => {
+				// Home shows the featured puzzle too, before a Puzzles tab visit.
+				shell.enter_lesson(&Route::Puzzles);
+				if shell.practice.is_some() {
+					scroll.y = 0.;
+					return;
 				}
-				Err(msg) => shell.notice = msg,
-			},
+				match start_puzzle_named(&base.0, name) {
+					Ok(cfg) => {
+						division.pending = None;
+						replace_browser_route(&Route::Puzzles);
+						start.write(StartMatch { cfg });
+					}
+					Err(msg) => shell.notice = msg,
+				}
+			}
 			ShellBtn::OpenMarket => {
 				let _ = open_url(&host.0.market_url);
 			}
@@ -548,6 +622,115 @@ fn handle_clicks(
 
 const OFFLINE_NOTICE: &str =
 	"Online invitations need a connected server. Choose Local or Bot to play offline.";
+
+fn focus_outline(
+	mut commands: Commands,
+	shell: Res<ShellState>,
+	buttons: Query<(Entity, &ShellBtn), Added<ShellBtn>>,
+) {
+	for (id, btn) in &buttons {
+		if let ShellBtn::Lesson(a) = btn {
+			commands.entity(id).insert(LessonControl(*a));
+		}
+		if let Some(focus) = shell.learn.focus {
+			if matches!(btn,ShellBtn::Lesson(a) if *a==focus) {
+				commands.entity(id).insert(Outline {
+					width: px(3),
+					offset: px(2),
+					color: page::TEAL,
+				});
+			}
+		}
+	}
+}
+
+#[derive(Component)]
+pub(crate) struct LessonControl(pub Learn);
+
+impl ShellState {
+	fn rebuild_practice(&mut self) {
+		self.practice = match self.learn.screen {
+			Screen::Lesson(course, step) => Some(Practice::new(course, step)),
+			_ => None,
+		};
+		self.lesson_revision = self.lesson_revision.wrapping_add(1);
+	}
+	fn enter_lesson(&mut self, route: &Route) {
+		if crate::remote::creating() {
+			return;
+		}
+		let old = self.learn.screen;
+		self.learn.enter(route);
+		if self.learn.screen != old {
+			self.rebuild_practice()
+		}
+	}
+	fn dismiss_lesson(&mut self) {
+		self.learn.exit();
+		self.practice = None;
+	}
+	pub(crate) fn lesson_focus(&self) -> Option<Learn> {
+		self.learn.focus
+	}
+	fn lesson_action(&mut self, a: Learn) {
+		self.learn.focus = None;
+		let route = match a {
+			Learn::Help => {
+				if !crate::remote::creating() {
+					self.learn.help();
+				}
+				None
+			}
+			Learn::Choose => {
+				self.learn.choose();
+				None
+			}
+			Learn::Start(c) => {
+				self.learn.start(c);
+				None
+			}
+			Learn::Back => {
+				self.learn.back();
+				None
+			}
+			Learn::Exit => {
+				self.learn.exit();
+				None
+			}
+			Learn::Skip => self.learn.skip(),
+			Learn::Retry => {
+				self.learn.retry();
+				None
+			}
+			Learn::Next if self.practice.as_ref().is_some_and(|p| p.solved) => self.learn.next(),
+			_ => {
+				if let Some(p) = &mut self.practice {
+					p.input(a);
+					if p.solved {
+						self.learn.solved();
+					}
+					self.lesson_revision = self.lesson_revision.wrapping_add(1);
+				}
+				return;
+			}
+		};
+		self.rebuild_practice();
+		if let Some(route) = route {
+			self.review = false;
+			self.patterns.open = false;
+			if route == Route::Puzzles {
+				self.puzzles = default();
+			}
+			if page_route(self.page) != route && route != Route::Home {
+				apply_link_to_shell(self, &DeepLink { route: route.clone(), query: default() });
+				replace_browser_route(&route);
+			} else if route == Route::Home && self.page != ShellPage::Puzzles {
+				self.page = ShellPage::Puzzles;
+				replace_browser_route(&route);
+			}
+		}
+	}
+}
 
 fn online_available(host: &HostConfig) -> bool {
 	host.api_url.is_some()
@@ -589,16 +772,14 @@ fn start_cfg(
 	};
 	if let Some(d) = division {
 		cfg.think = d.think();
-		cfg.seed = rand::random();
-		cfg.setup.deck_seed = Some(cfg.seed);
 		cfg.match_id = None;
 	}
-	if shell.deck == DeckKind::Starter {
-		cfg.seed = rand::random();
-		cfg.setup.deck_seed = Some(cfg.seed);
-		cfg.setup.starter_seeds =
-			Some([apa_kan_tx::starter_seed(crate::identity::account()), cfg.seed]);
-	}
+	// The player's saved starter is account-bound. The second offline seat
+	// has no account here, so use this device's persistent guest deck.
+	cfg.seed = rand::random();
+	cfg.skip_setup = false;
+	cfg.setup.deck_seed = Some(cfg.seed);
+	cfg.setup.starter_seeds = Some(collection::saved_seeds());
 	cfg.time_control = match shell.clock {
 		ClockKind::Unclocked => None,
 		ClockKind::FiveMin => Some(TimeControl::FiveMin),
@@ -695,9 +876,22 @@ fn apply_deep_links(
 	for IncomingUrl { uri } in links.read() {
 		let link = DeepLink::parse(uri);
 		if matches!(link.route, Route::Game { .. }) {
+			shell.dismiss_lesson();
 			continue;
 		}
 		apply_link_to_shell(&mut shell, &link);
+		if link.query.contains_key("play")
+			|| link
+				.query
+				.keys()
+				.any(|k| matches!(k.as_str(), "claim" | "recover" | "recovery" | "token"))
+			|| uri.contains("/claim")
+			|| uri.contains("/recover")
+		{
+			shell.dismiss_lesson();
+		} else {
+			shell.enter_lesson(&link.route);
+		}
 		if matches!(link.route, Route::Puzzles) {
 			if let Some(name) = link.query.get("play") {
 				match start_puzzle_named(&base.0, name) {
@@ -749,14 +943,7 @@ mod tests {
 		assert_eq!(seeds[0], apa_kan_tx::starter_seed(crate::identity::account()));
 		let (again, _) = start_cfg(&shell, &GameConfig::default()).unwrap();
 		assert_eq!(seeds[0], again.setup.starter_seeds.unwrap()[0]);
-		assert_ne!(seeds[1], again.setup.starter_seeds.unwrap()[1]);
-		let classic = ShellState { deck: DeckKind::Classic, ..shell };
-		assert!(start_cfg(&classic, &GameConfig::default())
-			.unwrap()
-			.0
-			.setup
-			.starter_seeds
-			.is_none());
+		assert_eq!(seeds, again.setup.starter_seeds.unwrap());
 	}
 
 	#[test]
@@ -765,8 +952,12 @@ mod tests {
 		let cfg = start_cfg(&s, &GameConfig::default()).unwrap().0;
 		let seed = apa_kan_tx::starter_seed(crate::identity::account());
 		let [expected, _] = crate::deck::starter_decks(&cfg.rules, [seed, seed]);
-		let [hand, guest] =
-			crate::deck::generate_both_collections(&cfg.rules, &cfg.setup, cfg.seed, &mut 1);
+		let [hand, guest] = crate::deck::collections_for_setup(
+			&cfg.rules,
+			cfg.setup.starter_seeds,
+			cfg.seed,
+			&mut 1,
+		);
 		assert_eq!(hand, expected);
 		assert_eq!(hand.len(), 27);
 		assert!(hand.iter().all(|a| guest.iter().all(|b| a.id != b.id)));
@@ -782,7 +973,7 @@ mod tests {
 		] {
 			apply_link_to_shell(&mut shell, &DeepLink::parse(link));
 			assert_eq!(shell.page, page);
-			assert_eq!(shell.deck, DeckKind::Starter);
+			assert!(!shell.review);
 		}
 		assert_eq!(shell.opponent, OpponentKind::Online);
 	}

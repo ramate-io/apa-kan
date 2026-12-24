@@ -394,7 +394,8 @@ impl SetupLog {
 		use crate::deck::{collections_for_setup, validate_draft};
 		let mut record = self.to_record()?;
 		if rules.is_pattern() {
-			let decks = collections_for_setup(rules, record.starter_seeds, record.deck_seed, &mut 1);
+			let decks =
+				collections_for_setup(rules, record.starter_seeds, record.deck_seed, &mut 1);
 			if record.decks != decks {
 				return Err("setup does not match the seeded mixed collections".into());
 			}

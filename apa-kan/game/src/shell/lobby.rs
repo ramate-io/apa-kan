@@ -343,7 +343,7 @@ pub(super) fn build(
 			controls.push(copy(c, font, "Two minutes each, plus one second per move.", MUTED));
 		}
 	}
-	let starter = s.deck == DeckKind::Starter;
+
 	let summary = c
 		.spawn((
 			Node {
@@ -357,16 +357,16 @@ pub(super) fn build(
 			BorderColor::all(RULE),
 		))
 		.id();
-	let face = if starter { lib.face(c, 0, 44.) } else { rosette(c, 39.) };
+	let face = lib.face(c, 0, 44.);
 	let description = c
 		.spawn((
-			Text::new(if starter { "Starter deck" } else { "Classic deal" }),
+			Text::new("Starter deck"),
 			crate::ui::ui_text_font(font, if width < 380. { 14. } else { 16. }),
 			TextColor(INK),
 			Node { flex_grow: 1., ..default() },
 		))
 		.id();
-	let deck = button(c, font, "Choose deck", ShellBtn::Review(true), Style::Link);
+	let deck = button(c, font, "View deck", ShellBtn::Review(true), Style::Link);
 	c.entity(summary).add_children(&[face, description, deck]);
 	controls.push(summary);
 	let primary =

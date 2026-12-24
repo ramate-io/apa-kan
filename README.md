@@ -8,9 +8,11 @@ See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed ben
 
 ## Playing in the app
 
+**Learn by playing** offers six short exercises, a two-move Crown Ascent puzzle and a Head-to-Head Fan reversal. Skip any lesson or use **Help** to replay or resume it. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
+
 **Puzzles** opens on the featured board. Browse the playlists or revisit solved boards under Completed. Personal bests are stored on this device.
 
-**Head-to-Head** offers Local hand-off, Bot and private Challenge. Your personal starter deck is preselected. Use **Lock in and play** to go straight to the draft or **Choose deck** to review the tiles first. Pick seven tiles in secret and then four after the reveal. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
+**Head-to-Head** offers Local hand-off, Bot and private Challenge. Your account starts with a saved, personal deck. Every new match uses a saved deck. Use **Lock in and play** to go straight to the draft or **View deck** to review the tiles first. Pick seven tiles in secret and then four after the reveal. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
 
 Choose **Explore all placements** in the lobby, or open **Patterns** during the draft or a match. Select a family and step through its legal sites for either player. The graveyard shows the shared recovery queue. Use the arrows to review moves and **Live** to resume.
 

@@ -5,8 +5,8 @@
 // hosted), waits for readiness, runs this script, then tears everything down.
 //
 // Env:
-//   SMOKE_STARTER "1" use personal decks and complete the signed 7+4 in hosted mode
-//   SMOKE_HOLD    "1" adds a deterministic hot-seat game through a confirmed Hold
+//   SMOKE_TUTORIAL  run all or one tutorial profile, optionally with SMOKE_TUTORIAL_ONLY=1
+//   SMOKE_HOLD    "1" adds local hand-off and placement guide verification
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
 //   SMOKE_HOSTED  "1" to also run the hosted create/join/move flow (needs the
@@ -16,6 +16,7 @@
 // #bevy-canvas[data-apakan-smoke] when the URL has ?smoke (see
 // apa-kan/game/src/ui/smoke.rs). We read button rects and legal-move click
 // points from it and click with real mouse events.
+import { tutorial } from "./tutorial.mjs";
 import { chromium } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
@@ -196,8 +197,16 @@ async function humanAction(page, name, timeout = 90_000) {
 	return true;
 }
 
-// No injected positions. These canonical sites use the default seed and
-// the legal high-cost-first choices suggested by the offline smoke hook.
+// Use dismissal controls on new profiles. This keeps the real gameplay tests
+// independent of the tutorial cases and proves the return to each mode.
+async function dismiss(page, course) {
+	await waitSnap(page, s => course ? s.tutorial?.lesson === course : s.buttons.some(b=>b.action==="Start(Basics)"), "offer " + (course || "welcome"));
+	await clickButton(page,course ? "Skip" : "Skip tutorial");
+	await waitSnap(page,s=>!s.tutorial && s.buttons.some(b=>b.action==="Help"),"return to menu");
+}
+
+// The native smoke retains the fixed Crown route. Local matches now draw
+// from different saved pools. Verify the draft and opening with those pools.
 async function localHold(browser) {
 	const desktop = { width: 1280, height: 800 };
 	const phone = { width: 390, height: 844 };
@@ -217,11 +226,12 @@ async function localHold(browser) {
 		await resize(desktop);
 	};
 	await load(page, "/", "hold");
+	await dismiss(page);
 	await clickButton(page, "Head-to-Head");
+	await dismiss(page, "Duel");
 	await clickButton(page, "Local");
-	// The deterministic Crown fixture was recorded using the original seed.
-	await clickButton(page, "Choose deck");
-	await clickButton(page, "Classic deal");
+	await clickButton(page, "Untimed");
+	await clickButton(page, "View deck");
 	await clickButton(page, "Lock in deck");
 	await waitSnap(page, s => s.match?.setup && s.match.clicks.length, "local draft");
 	await clickButton(page, "Patterns");
@@ -243,29 +253,10 @@ async function localHold(browser) {
 		await humanAction(page, "hot seat draft " + step++);
 	}
 	if (step < 26) throw new Error("draft ended early at " + step);
-	const route = JSON.parse(fs.readFileSync(new URL("./crown.json", import.meta.url), "utf8"));
-	for (const [i, [kind, source, dest]] of route.entries()) {
-		log("local action " + (i + 1) + " " + kind);
-		const { match: m } = await waitSnap(page, s => s.match?.turn === i && !s.match.setup &&
-			!s.match.intro && s.match.selection === "None", "action " + i);
-		await page.mouse.click(...(kind === "ADD" ? m.hand[source] : m.nodes[source]));
-		const selected = await waitSnap(page, s => s.match?.selection?.startsWith(
-			kind === "ADD" ? "Bench" : "Piece"), "select source " + i);
-		await page.mouse.click(...selected.match.nodes[dest]);
-		const next = await waitSnap(page, s => s.match?.turn === i + 1 || s.match?.over, "apply action " + i);
-		if (i === 15) await pair("developed-play");
-		if (i === 21) {
-			const sites = next.match.hold?.[0]?.slice().sort((a, b) => a - b);
-			if (JSON.stringify(sites) !== "[10,12,13,15]" || next.match.player !== "P1") {
-				throw new Error("wrong Crown or responder: " + JSON.stringify(next.match));
-			}
-			await pair("developed-hold");
-		}
-	}
-	const final = await waitSnap(page, s => s.match?.over, "surviving Hold");
-	if (!final.match.status.includes("PatternHold") || !final.match.status.includes("Two")) throw new Error(final.match.status);
-	await pair("developed-result");
-	log("local P2 Crown survived P1 reply on action 23");
+	await waitSnap(page,s=>s.match && !s.match.setup,"local match after lock-in");
+	for (let i=0;i<2;i++) await humanAction(page, "local opening");
+	await waitSnap(page,s=>s.match.turn===2,"both human turns");
+	await pair("developed-play");
 	await ctx.close();
 }
 
@@ -274,6 +265,7 @@ async function offlineBotGame(browser) {
 	const page = await ctx.newPage();
 	watch(page, "offline");
 	await load(page, "/", "offline");
+	await dismiss(page);
 	await shot(page, "01-home");
 	await clickButton(page, "Playlists");
 	await shot(page, "01-playlists");
@@ -298,7 +290,8 @@ async function offlineBotGame(browser) {
 	const restored = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "collection after reload");
 	if (JSON.stringify(initial) !== JSON.stringify(faces(restored))) throw new Error("starter changed on reload");
 	await clickButton(page, "Head-to-Head");
-	await waitSnap(page, (s) => s.buttons.some((b) => b.label === "Choose deck"), "Head-to-Head page");
+	await dismiss(page, "Duel");
+	await waitSnap(page, (s) => s.buttons.some((b) => b.label === "View deck"), "Head-to-Head page");
 	await clickButton(page, "Bot");
 	await shot(page, "02-head-to-head");
 	await clickButton(page, "Explore all");
@@ -306,8 +299,9 @@ async function offlineBotGame(browser) {
 	await clickButton(page, "Player 2");
 	await clickButton(page, "Previous");
 	await shot(page, "02-placements");
-	await clickButton(page, "Choose deck");
+	await clickButton(page, "View deck");
 	await waitSnap(page, s => s.buttons.some(b => b.label === "Lock in deck"), "preselected deck");
+	if ((await snap(page)).buttons.some(b => /Classic deal|Auto-deal/.test(b.label))) throw new Error("a random deal is selectable");
 	await shot(page, "02-lock-in");
 	await clickButton(page, "Lock in deck");
 	await waitSnap(page, (s) => s.screen === "match", "match screen");
@@ -423,15 +417,11 @@ async function hostedJoin(browser) {
 		if (hit && !invite) invite = hit[0];
 	});
 	await load(pa, "/", "host");
+	await dismiss(pa);
 	await clickButton(pa, "Head-to-Head");
+	await dismiss(pa, "Duel");
 	await clickButton(pa, "Challenge");
 	await shot(pa, "10-host-online");
-	const starter = process.env.SMOKE_STARTER === "1";
-	if (!starter) {
-		await clickButton(pa, "Choose deck");
-		await clickButton(pa, "Classic deal");
-		await waitSnap(pa, s => s.buttons.some(b => b.label === "Auto-deal"), "classic challenge");
-	}
 	await clickButton(pa, "Create challenge");
 	const end = Date.now() + 30_000;
 	while (!invite && Date.now() < end) {
@@ -444,7 +434,7 @@ async function hostedJoin(browser) {
 	await load(pb, invite, "guest");
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
-	if (starter) {
+	{
 		for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
 		await Promise.all([pa, pb].map(p => waitSnap(p, s => s.match && !s.match.setup, "signed draft finished")));
 	}
@@ -489,7 +479,7 @@ async function hostedJoin(browser) {
 		return response.json();
 	};
 	const saved = await view();
-	if (starter && saved.v !== 4) throw new Error("expected personal starter version");
+	if (saved.v !== 4) throw new Error("expected personal starter version");
 	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
 	await pb.close();
 	const rejoined = await b.newPage();
@@ -525,7 +515,9 @@ async function puzzleGrove(browser) {
 	const page = await ctx.newPage();
 	watch(page, "puzzle");
 	await load(page, "/", "puzzle-home");
+	await dismiss(page);
 	await clickButton(page, "Puzzles");
+	await dismiss(page, "Puzzle");
 	await waitSnap(page, (s) => s.buttons.some((b) => /Crown/i.test(b.label)), "puzzles page");
 	await shot(page, "20-puzzles-menu");
 	await clickButton(page, "Crown Ascent");
@@ -617,7 +609,8 @@ const browser = await chromium.launch({
 let code = 0;
 try {
 	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
-	if (process.env.SMOKE_ONLY_HOSTED !== "1") {
+	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, {watch, load, waitSnap, shot, log});
+	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
 	}

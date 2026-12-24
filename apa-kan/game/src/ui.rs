@@ -471,8 +471,12 @@ impl SetupSession {
 	fn begin(cfg: &GameConfig) -> Result<Self, String> {
 		let mut next_id = 1u32;
 		let rules = cfg.rules;
-		let decks =
-			deck::collections_for_setup(&rules, cfg.setup.starter_seeds,cfg.setup.deck_seed(cfg.seed), &mut next_id);
+		let decks = deck::collections_for_setup(
+			&rules,
+			cfg.setup.starter_seeds,
+			cfg.setup.deck_seed(cfg.seed),
+			&mut next_id,
+		);
 		Ok(Self {
 			rules,
 			seed: cfg.seed,

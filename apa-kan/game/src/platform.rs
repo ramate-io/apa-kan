@@ -152,10 +152,17 @@ fn publish_frame_tick(mut tick: Local<u32>) {
 	}
 }
 
-fn emit_startup_browser_url(mut loc: ResMut<BrowserLocation>) {
+fn emit_startup_browser_url(mut loc: ResMut<BrowserLocation>, cfg: Res<crate::ui::ConfigRes>) {
 	if let Some(href) = browser_href() {
 		loc.last = href.clone();
 		push_incoming_url(href);
+	} else if cfg.0.show_shell && cfg.0.match_id.is_none() && cfg.0.puzzle.is_none() {
+		// A native invite queued before startup takes priority over onboarding.
+		if let Ok(mut queue) = incoming_queue().lock() {
+			if queue.is_empty() {
+				queue.push_back(IncomingUrl { uri: "apakan://home".into() });
+			}
+		}
 	}
 }
 

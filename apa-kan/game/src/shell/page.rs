@@ -528,11 +528,12 @@ pub(super) fn build(
 	}
 	if !mobile {
 		c.entity(header).add_child(nav);
-		let space = c
-			.spawn(Node { width: px(if size.x >= 950. { 146. } else { 24. }), ..default() })
-			.id();
-		c.entity(header).add_child(space);
+	} else {
+		let spacer = c.spawn(Node { flex_grow: 1., ..default() }).id();
+		c.entity(header).add_child(spacer);
 	}
+	let help = button(c, font, "Help", ShellBtn::Lesson(Learn::Help), Style::Link);
+	c.entity(header).add_child(help);
 	let root = c
 		.spawn((
 			ShellRoot(shell.page),
