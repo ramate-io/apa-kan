@@ -104,10 +104,19 @@ fn match_snapshot(
 	cam: &super::camera::BoardCamera,
 	cameras: &Query<(&Camera, &GlobalTransform)>,
 ) -> serde_json::Value {
-	let status = play.game.status();
+	// Never publish private picks, click targets or cap warnings to the DOM.
+	let drafting = play
+		.remote
+		.as_ref()
+		.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting);
+	let provisional = play.remote.as_ref().is_some_and(|r| r.session.provisional().is_some());
+	let status = if provisional { crate::game::GameStatus::InProgress } else { play.game.status() };
 	let over = status.is_over();
-	let points: Vec<Vec2> =
-		if over || cam.intro_active() { Vec::new() } else { next_clicks(play, cfg, layout, cam) };
+	let points: Vec<Vec2> = if drafting || over || cam.intro_active() {
+		Vec::new()
+	} else {
+		next_clicks(play, cfg, layout, cam)
+	};
 	let clicks: Vec<serde_json::Value> = match cameras.iter().next() {
 		Some((camera, cam_tf)) => points
 			.iter()
@@ -139,8 +148,10 @@ fn match_snapshot(
 		"over": over,
 		"status": format!("{status:?}"),
 		"log": play.log,
-		"warning": play.warning,
-		"selection": format!("{:?}", play.selection),
+		"warning": if drafting { "" } else { play.warning.as_str() },
+		"selection": if drafting || provisional {String::new()} else {format!("{:?}", play.selection)},
+		"provisional": provisional,
+		"network": play.remote.as_ref().map(|r|r.status()),
 		"clicks": clicks,
 		"zoom": cam.view.zoom,
 		"pan": cam.view.pan,

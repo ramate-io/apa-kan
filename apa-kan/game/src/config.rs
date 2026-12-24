@@ -252,6 +252,14 @@ impl GameConfig {
 				"--public-url" => {
 					cfg.host.public_url = Some(require_value("--public-url", it.next())?);
 				}
+				"--join-game" => {
+					let id = require_value("--join-game", it.next())?;
+					if apa_kan_tx::game_id_of(&apa_kan_tx::game_stream(&id)).is_none() {
+						return Err("Invalid hosted game ID".into());
+					}
+					cfg.match_id = Some(id);
+					cfg.show_shell = true;
+				}
 				"--api-url" => {
 					cfg.host.api_url = Some(require_value("--api-url", it.next())?);
 				}
@@ -697,6 +705,7 @@ pub fn usage() -> &'static str {
 	   --games-log <path|off>                     Per-game JSONL (default: $XDG_DATA_HOME/apa-kan/logs or ~/.local/share/apa-kan/logs)\n\
 	   --no-games-log                             Disable play JSONL (on by default; also APA_KAN_GAME_LOG=off)\n\
 	   --public-url <url>                         Public origin for share links (also APAKAN_PUBLIC_URL)\n\
+	   --join-game <id>                           Open a hosted invitation with this game ID\n\
 	   --api-url <url>                            Platform API base for /game/<id> (also APAKAN_API_URL)\n\
 	   --seed <u64>                               Deal/shuffle seed (default: 1)\n\
 	   --deck-seed <u64>                          Collection generation seed (default: --seed)\n\
@@ -800,6 +809,14 @@ mod tests {
 		assert_eq!(cfg.bot2, Actor::Minimax);
 		assert_eq!(cfg.seed, 42);
 		assert_eq!(cfg.search, SearchConfig::exactplay());
+	}
+
+	#[test]
+	fn accepts_only_valid_hosted_ids() {
+		let cfg = GameConfig::parse(["--join-game", "abc-123"]).unwrap();
+		assert_eq!(cfg.match_id.as_deref(), Some("abc-123"));
+		assert!(cfg.show_shell);
+		assert!(GameConfig::parse(["--join-game", "a/b"]).is_err());
 	}
 
 	#[test]

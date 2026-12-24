@@ -159,13 +159,6 @@ pub fn deal_salt(stream: &str) -> Option<[u8; 32]> {
 	read(|i| i.seed.map(|s| apa_kan_tx::deal_salt(&s, stream)))
 }
 
-/// This device's ephemeral X25519 preview key for `stream` (hex; see
-/// `apa_kan_tx::preview`), while unlocked.
-pub fn preview_pk(stream: &str) -> Option<String> {
-	use apa_kan_tx::preview::{preview_public, preview_secret};
-	read(|i| i.seed.map(|s| preview_public(&preview_secret(&s, stream))))
-}
-
 #[cfg(test)]
 mod tests {
 	#![allow(clippy::unwrap_used)]

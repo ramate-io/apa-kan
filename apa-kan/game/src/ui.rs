@@ -62,6 +62,9 @@ fn insert_ui_font(app: &mut App) {
 }
 
 pub fn run_app(cfg: GameConfig) {
+	if let Some(id) = &cfg.match_id {
+		crate::platform::push_incoming_url(format!("/game/{id}"));
+	}
 	let width = cfg.width;
 	let height = cfg.height;
 	let play = play_state_from_config(&cfg);
@@ -79,16 +82,25 @@ pub fn run_app(cfg: GameConfig) {
 	}
 	let mut app = App::new();
 	app.add_plugins(
-		DefaultPlugins.set(WindowPlugin {
-			primary_window: Some(primary_window(&cfg, resolution)),
-			..default()
-		}),
+		DefaultPlugins
+			// ICE diagnostics may include raw candidate addresses.
+			.set(bevy::log::LogPlugin {
+				filter: format!(
+					"{},webrtc=off,webrtc_ice=off,webrtc_mdns=off,stun=off,turn=off,dtls=off",
+					bevy::log::DEFAULT_FILTER.trim_end_matches(',')
+				),
+				..default()
+			})
+			.set(WindowPlugin {
+				primary_window: Some(primary_window(&cfg, resolution)),
+				..default()
+			}),
 	)
 	.insert_resource(ClearColor(puzzle_clear_color(&cfg)))
 	// Keep ticking when the window/canvas is unfocused. Bevy's default drops to
 	// reactive low-power then; on the web the canvas usually is not focused
 	// (pointer events are prevent-defaulted), and the low-power wakeup could be
-	// lost, freezing bot turns, the clock and hosted-game polling until the
+	// lost, freezing bot turns, the clock and hosted-game delivery until the
 	// next input event.
 	.insert_resource(winit_settings())
 	.insert_resource(camera::BoardCamera::from_config(&cfg))
@@ -142,17 +154,21 @@ pub fn run_app(cfg: GameConfig) {
 		(
 			handle_start_match,
 			handle_leave_match,
-			(handle_game_deep_link, attach_remote_session).chain(),
+			handle_game_deep_link,
 			clear_division_on_game_link,
 			remote_sync,
-		),
+		)
+			.chain()
+			.before(sync_layout),
 	);
+	#[cfg(any(target_os = "android", target_os = "ios"))]
+	app.add_systems(Update, sync_mobile_wakeup.after(remote_sync));
 	insert_ui_font(&mut app);
 	app.run();
 }
 
 /// Phones sleep between input events; desktop and web keep ticking so bot
-/// turns, the clock and hosted-game polling never stall.
+/// turns, the clock and hosted-game delivery never stall.
 fn winit_settings() -> WinitSettings {
 	#[cfg(target_os = "android")]
 	{
@@ -164,6 +180,20 @@ fn winit_settings() -> WinitSettings {
 			focused_mode: UpdateMode::Continuous,
 			unfocused_mode: UpdateMode::Continuous,
 		}
+	}
+}
+
+// A socket callback does not wake a reactive window. Keep the foreground
+// game responsive and restore the platform's offline policy on exit.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn sync_mobile_wakeup(
+	play: Res<PlayState>,
+	mut settings: ResMut<WinitSettings>,
+	mut hosted: Local<bool>,
+) {
+	if *hosted != play.remote.is_some() {
+		*hosted = play.remote.is_some();
+		*settings = if *hosted { WinitSettings::continuous() } else { winit_settings() };
 	}
 }
 
@@ -204,7 +234,10 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	let screenshot = cfg.screenshot.clone();
 	let from_start = cfg.screenshot_from_start;
 	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
-	let (mut game, setup_session) = if let Some(spec) = cfg.puzzle.as_ref() {
+	let (mut game, setup_session) = if cfg.match_id.is_some() {
+		// Never draft, deal or log a placeholder match while waiting for the host.
+		(Game::empty(cfg.rules), None)
+	} else if let Some(spec) = cfg.puzzle.as_ref() {
 		match spec.build_game() {
 			Ok(g) => (g, None),
 			Err(err) => fatal(&err),
@@ -255,7 +288,8 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		log_meta: play_log_meta(cfg, screenshot.is_some()),
 		game_log: None,
 		remote: None,
-		outbox: None,
+		hosted_seq: None,
+		stamp_board: false,
 		last_board_node: None,
 		notice: None,
 	};
@@ -331,8 +365,9 @@ struct PlayState {
 	game_log: Option<GameLog>,
 	/// Server-hosted `/game/<id>` this match mirrors, if any.
 	remote: Option<remote::RemoteSession>,
-	/// Transaction for the move just played locally, waiting to be sent.
-	outbox: Option<apa_kan_tx::SignedTx>,
+	/// Last game action recorded in committed UI history, independent of ledger seq.
+	hosted_seq: Option<u64>,
+	stamp_board: bool,
 	/// Last ADD/MOVE landing, for camera follow.
 	last_board_node: Option<crate::board::NodeId>,
 	notice: Option<(String, f32)>,
@@ -369,6 +404,67 @@ struct SetupSession {
 }
 
 impl SetupSession {
+	// Only a prompt for this seat can open a hosted picker. Another seat
+	// committing or reconnecting must not erase the user's local selection.
+	fn hosted_prompt(
+		current: &mut Option<Self>,
+		player: Player,
+		seed: u64,
+		round: apa_kan_view::DraftRound,
+		public: [Vec<u8>; 2],
+	) -> bool {
+		use apa_kan_view::DraftRound;
+		let stage = match round {
+			DraftRound::Opening => SetupStage::Opening(player),
+			DraftRound::Extend => SetupStage::Extend(player),
+		};
+		if current.as_ref().is_some_and(|s| {
+			s.seed == seed
+				&& s.stage == stage
+				&& s.pick7
+					.iter()
+					.zip(&public)
+					.all(|(a, b)| a.iter().copied().eq(b.iter().copied().map(usize::from)))
+		}) {
+			return false;
+		}
+		let pick7 = match round {
+			DraftRound::Extend => public.map(|picks| picks.into_iter().map(usize::from).collect()),
+			DraftRound::Opening => [Vec::new(), Vec::new()],
+		};
+		*current = Some(Self {
+			rules: crate::game::RuleSet::default(),
+			seed,
+			cfg: SetupConfig::for_seed(seed),
+			decks: apa_kan_tx::bench_decks(seed),
+			pick7,
+			extend: [Vec::new(), Vec::new()],
+			selected: Vec::new(),
+			stage,
+		});
+		true
+	}
+
+	/// UI slots are relative to the displayed pool. Even in the second
+	/// round, signed picks use the original deck's indices in tap order.
+	fn bench_indices(&self) -> Result<Vec<u8>, String> {
+		let player = self
+			.actor_player()
+			.filter(|_| self.can_confirm())
+			.ok_or("Choose a legal bench first.")?;
+		let pool = self.pool_tiles();
+		let deck = &self.decks[player.index()];
+		self.selected
+			.iter()
+			.map(|&i| {
+				pool.get(i)
+					.and_then(|tile| deck.iter().position(|t| t.id == tile.id))
+					.and_then(|n| u8::try_from(n).ok())
+					.ok_or_else(|| "This tile is no longer available.".to_owned())
+			})
+			.collect()
+	}
+
 	fn begin(cfg: &GameConfig) -> Result<Self, String> {
 		let mut next_id = 1u32;
 		let mut rules = cfg.rules;
@@ -936,7 +1032,9 @@ fn try_click_setup(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 		match session.toggle(i) {
 			Ok(()) => {
 				play.warning.clear();
-				play.log = session.prompt();
+				if play.remote.is_none() {
+					play.log = session.prompt();
+				}
 			}
 			Err(err) => play.warning = err,
 		}
@@ -952,6 +1050,9 @@ fn hit_setup_grid(len: usize, layout: &ViewLayout, pos: Vec2) -> Option<usize> {
 }
 
 fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clock::TimeControl>) {
+	if play.remote.is_some() {
+		return;
+	}
 	let Some(session) = play.setup.take() else {
 		return;
 	};
@@ -1089,10 +1190,23 @@ fn retry_puzzle(play: &mut PlayState, cfg: &GameConfig) {
 }
 
 fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<SearchStats>) {
+	if let Some(r) = &mut play.remote {
+		if !r.session.incoming() {
+			remote::stamp("input");
+		}
+		match r.act(action) {
+			Ok(true) => present_hosted(play),
+			Ok(false) => {
+				play.selection = Selection::None;
+				play.warning.clear();
+			}
+			Err(err) => play.warning = err,
+		}
+		return;
+	}
 	let piece = bench_log::piece_for_action(&play.game, action);
 	let partner = bench_log::partner_for_action(&play.game, action);
 	let before = [Player::One, Player::Two].map(|p| play.game.capture_score(p));
-	let pending_tx = play.remote.as_ref().and_then(|r| r.transaction(action));
 	let mover = play.game.current_player();
 	let half = if play.game.rules().solo { None } else { play.game.half_position(action) };
 	let route = match action {
@@ -1101,12 +1215,6 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	};
 	match play.game.apply(action) {
 		Ok(outcome) => {
-			if let Some(tx) = pending_tx {
-				play.outbox = Some(tx);
-				if let Some(r) = play.remote.as_mut() {
-					r.inflight = true;
-				}
-			}
 			if !play.game.rules().solo {
 				let notes = crate::events::for_outcome(&outcome, &play.game, before);
 				if !notes.is_empty() {
@@ -1180,7 +1288,7 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 }
 
 fn play_log_meta(cfg: &GameConfig, screenshot: bool) -> Option<PlayLogMeta> {
-	if screenshot || cfg.games_log_off || cfg.puzzle.is_some() {
+	if screenshot || cfg.games_log_off || cfg.puzzle.is_some() || cfg.match_id.is_some() {
 		return None;
 	}
 	let path = cfg.games_log.clone().unwrap_or_else(|| play_log::new_path(cfg.seed));
@@ -1338,7 +1446,7 @@ fn bot_turn(
 	mut play: ResMut<PlayState>,
 	mut rng: ResMut<RngRes>,
 ) {
-	if cfg.screenshot.is_some() {
+	if cfg.screenshot.is_some() || play.remote.is_some() {
 		return;
 	}
 	if play.setup.is_some() {
@@ -1424,7 +1532,11 @@ fn bot_turn(
 }
 
 fn tick_clock(time: Res<Time>, mut play: ResMut<PlayState>) {
-	if play.setup.is_some() || play.game.clock().is_none() || play.game.status().is_over() {
+	if play.remote.is_some()
+		|| play.setup.is_some()
+		|| play.game.clock().is_none()
+		|| play.game.status().is_over()
+	{
 		return;
 	}
 	let ms = (time.delta_secs() * 1000.0).round() as u64;
@@ -1468,195 +1580,117 @@ fn handle_start_match(
 	screen.set(AppScreen::Match);
 }
 
-/// Attach `play` to the server-hosted game `id` when an API is configured.
-/// Without one, the seeded local stub stays (offline).
-fn attach_hosted_game(
+/// Present exactly the position validated by the session. Its tentative
+/// capture data is reversible. A promotion skips this function entirely.
+fn present_hosted(play: &mut PlayState) {
+	let Some(r) = &play.remote else { return };
+	let Some(game) = r.session.game().cloned() else { return };
+	let outcome = r.session.provisional().cloned();
+	show_hosted_position(play, game, outcome.as_ref());
+}
+
+fn show_hosted_position(
 	play: &mut PlayState,
-	cfg: &mut GameConfig,
-	host: &crate::host::HostConfig,
-	id: &str,
+	game: Game,
+	outcome: Option<&crate::game::ActionOutcome>,
 ) {
-	if host.api_url.is_none() || !remote::HTTP_AVAILABLE {
-		play.log = format!("Offline game {id}: seeded locally (no API configured).");
-		return;
-	}
-	let mut session = remote::RemoteSession::new(id.to_string(), remote::identity::account_hex());
-	// Derive this on every attachment, including refresh and hash navigation.
-	session.invite = Some(remote::game_link(host, id));
-	session.inflight = remote::request_view(host, id);
-	// The local seeded position is unrelated to the hosted deal.
-	play.game = Game::empty(cfg.rules);
-	play.history = visual::History::start(&play.game);
-	play.selection = Selection::None;
-	cfg.bot1 = crate::ai::Actor::Human;
-	cfg.bot2 = crate::ai::Actor::Human;
-	play.setup = None;
-	play.game_log = None;
-	play.log_meta = None;
-	play.log = format!("Loading game {id} from the server…");
-	play.remote = Some(session);
-	play.outbox = None;
-	play.fingerprint = 0;
-}
-
-/// After [`handle_game_deep_link`] builds the match, attach it to the
-/// server-hosted game when an API is configured. Also invoked at the end of
-/// the deep-link handler so a later hash-route rebuild cannot leave the local
-/// setup stub on screen.
-fn attach_remote_session(
-	mut links: MessageReader<IncomingUrl>,
-	mut play: ResMut<PlayState>,
-	mut cfg: ResMut<ConfigRes>,
-	host: Res<shell::HostRes>,
-) {
-	let mut last = None;
-	for IncomingUrl { uri } in links.read() {
-		let link = DeepLink::parse(uri);
-		if let Route::Game { id } = &link.route {
-			last = Some(id.clone());
+	play.flash = outcome
+		.map(visual::CaptureFlash::from_outcome)
+		.unwrap_or_else(visual::CaptureFlash::empty);
+	play.light = outcome.and_then(|o| {
+		let mut light = visual::CaptureLight::from_action(o.action, o)?;
+		if let Action::Move { from, to } = o.action {
+			light = light.with_route(play.game.move_path(from, to).unwrap_or_default());
 		}
-	}
-	let Some(id) = last else {
-		return;
+		Some(light)
+	});
+	play.light_t = 0.;
+	play.last_board_node = match outcome.map(|o| o.action) {
+		Some(
+			Action::Add { node, .. }
+			| Action::Move { to: node, .. }
+			| Action::Swap { to: node, .. },
+		) => Some(node),
+		_ => None,
 	};
-	attach_hosted_game(&mut play, &mut cfg.0, &host.0, &id);
+	play.game = game;
+	play.selection = Selection::None;
+	play.warning.clear();
+	play.notice = None;
+	play.fingerprint = 0;
+	play.stamp_board = true;
 }
 
-/// Send queued transactions, join an open seat from an invite link, poll
-/// while the other seat moves, and apply server replies.
+fn record_hosted_position(play: &mut PlayState, seq: u64, confirmed: &Game) {
+	match play.hosted_seq {
+		None => play.history = visual::History::start(confirmed),
+		Some(previous) if previous < seq => play.history.record("Hosted move", None, confirmed),
+		_ => return,
+	}
+	play.hosted_seq = Some(seq);
+}
+
 fn remote_sync(
-	time: Res<Time>,
+	time: Res<Time<Real>>,
 	host: Res<shell::HostRes>,
+	mut lifecycle: MessageReader<bevy::window::AppLifecycle>,
 	mut play: ResMut<PlayState>,
+	mut desk: ResMut<Desk>,
 	mut lobby: ResMut<shell::ShellState>,
 ) {
-	for ev in remote::drain_events() {
-		match ev {
-			remote::RemoteEvent::Created { view } => {
-				let link = remote::game_link(&host.0, &view.id);
-				share_invite(&link);
-				crate::platform::push_incoming_url(format!("/game/{}", view.id));
+	use bevy::window::AppLifecycle;
+	while let Some(created) = remote::created() {
+		match created {
+			Ok(id) => {
+				share_invite(&remote::game_link(&host.0, &id));
+				crate::platform::push_incoming_url(format!("/game/{id}"));
 			}
-			remote::RemoteEvent::View { id, view }
-			| remote::RemoteEvent::TxAccepted { id, view } => {
-				adopt_remote_view(&mut play, &id, &view);
-			}
-			remote::RemoteEvent::TxRejected { id, message } => {
-				if play.remote.as_ref().is_some_and(|r| r.id == id) {
-					play.warning =
-						format!("Server rejected the transaction: {message}. Reloading.");
-					if let Some(r) = play.remote.as_mut() {
-						// Force a full reload of the authoritative record.
-						r.loaded = false;
-						r.game_seq = None;
-						r.inflight = remote::request_view(&host.0, &id);
-					}
-				}
-			}
-			remote::RemoteEvent::Failed { id, message } => {
-				if id.is_empty() {
-					lobby.set_notice(format!("Could not create a hosted game: {message}"));
-				} else if let Some(r) = play.remote.as_mut().filter(|r| r.id == id) {
-					r.inflight = false;
-					play.warning = format!("Server: {message}");
-				}
-			}
+			Err(message) => lobby.set_notice(format!("Could not create a hosted game: {message}")),
 		}
 	}
-	if let Some(r) = play.remote.as_mut().filter(|r| r.wants_join()) {
-		r.join_sent = true;
-		if let Some(tx) = r.sign(apa_kan_tx::TxPayload::GameJoin {
-			label: String::new(),
-			preview_pk: remote::identity::preview_pk(&apa_kan_tx::game_stream(&r.id)),
-		}) {
-			r.inflight = true;
-			play.outbox = Some(tx);
+	let play = &mut *play;
+	let Some(r) = &mut play.remote else { return };
+	for event in lifecycle.read() {
+		match event {
+			AppLifecycle::WillSuspend | AppLifecycle::Suspended => r.session.cancel_reply(),
+			AppLifecycle::Running if r.loaded => r.resume(),
+			_ => {}
 		}
 	}
-	if let Some(r) = play.remote.as_mut().filter(|r| r.wants_reveal()) {
-		r.reveal_sent = true;
-		if let Some(tx) = r.reveal_tx() {
-			r.inflight = true;
-			play.outbox = Some(tx);
+	let update = r.tick(time.elapsed().as_millis() as u64);
+	let picker_changed = match (r.player(), r.bench_prompt()) {
+		(Some(player), Some((seed, round, public))) => {
+			SetupSession::hosted_prompt(&mut play.setup, player, seed, round, public)
 		}
-	}
-	if let Some(tx) = play.outbox.take() {
-		if !remote::submit(&host.0, &tx) {
-			if let Some(r) = play.remote.as_mut() {
-				r.inflight = false;
-			}
-			play.warning = "No API configured; move kept locally only.".into();
-		}
-	}
-	let Some(r) = play.remote.as_ref() else {
-		return;
+		_ => play.setup.take().is_some(),
 	};
-	if r.wants_poll(&play.game) {
-		let id = r.id.clone();
-		let wait = r.poll_wait - time.delta_secs();
-
-		if let Some(r) = play.remote.as_mut() {
-			if wait <= 0.0 {
-				r.poll_wait = remote::POLL_SECS;
-				r.inflight = remote::request_view(&host.0, &id);
-			} else {
-				r.poll_wait = wait;
+	if picker_changed {
+		desk.cancel_tap();
+		desk.enlarged = None;
+		play.warning.clear();
+		play.fingerprint = 0;
+	}
+	if let Some(confirmed) = update.committed {
+		if let Some(view) = r.session.view() {
+			play.log = format!(
+				"Game {} · {} vs {} · tx {}",
+				r.id, r.labels[0], r.labels[1], view.ledger.seq
+			);
+			if let Some(seq) = view.game.as_ref().map(|position| position.seq) {
+				record_hosted_position(play, seq, &confirmed);
 			}
 		}
 	}
-}
-
-fn adopt_remote_view(play: &mut PlayState, id: &str, view: &apa_kan_view::HostedGameView) {
-	let Some(r) = play.remote.as_mut().filter(|r| r.id == id) else {
-		return;
-	};
-	r.inflight = false;
-	match r.adopt(view) {
-		Ok(Some(game)) => {
-			let seat = match r.seat {
-				Some(s) => format!("you are seat {s}"),
-				None => "spectating".into(),
-			};
-			let labels = format!("{} vs {}", r.labels[0], r.labels[1]);
-			if play.history.entries.len() == 1 && play.game.turn_count() == game.turn_count() {
-				play.history = visual::History::start(&game);
-			} else if play.game.turn_count() != game.turn_count() {
-				play.history.record("Hosted move", None, &game);
-				play.notice = Some(("Opponent moved.".into(), 1.65));
-			}
-			play.game = game;
-			play.setup = None;
-			play.selection = Selection::None;
-			play.bot_thinking = false;
-			play.search1.advance(&play.game);
-			play.search2.advance(&play.game);
-			play.log = format!("Game {id} · {labels} · tx {} · {seat}", view.ledger.seq);
-			if play.warning.starts_with("Waiting") || play.warning.starts_with("Server") {
-				play.warning.clear();
-			}
-			play.fingerprint = 0;
-		}
-		Ok(None) => {
-			let note = match view.phase {
-				apa_kan_view::GamePhase::Open => {
-					Some("Waiting for the other seat to join…".to_string())
-				}
-				apa_kan_view::GamePhase::Revealing => {
-					Some("Waiting for the creator to deal…".to_string())
-				}
-				apa_kan_view::GamePhase::Cancelled => Some("This game was cancelled.".to_string()),
-				apa_kan_view::GamePhase::Finished => {
-					view.game.as_ref().map(|g| format!("Game over: {:?}", g.status))
-				}
-				apa_kan_view::GamePhase::Playing => None,
-			};
-			if let Some(n) = note {
-				if play.warning.is_empty() || play.warning.starts_with("Waiting") {
-					play.warning = n;
-				}
-			}
-		}
-		Err(err) => play.warning = format!("Could not replay game {id}: {err}"),
+	if update.present {
+		present_hosted(play);
+	}
+	if update.corrected {
+		desk.cancel_tap();
+		desk.enlarged = None;
+		play.notice = Some(("Position updated. Pending move cleared.".into(), 2.5));
+	}
+	if let Some(message) = update.warning {
+		play.warning = message;
 	}
 }
 
@@ -1695,7 +1729,7 @@ fn record_division_result(
 	mut division: ResMut<shell::DivisionMatch>,
 	mut lobby: ResMut<shell::ShellState>,
 ) {
-	if division.pending.is_none() || play.setup.is_some() {
+	if play.remote.is_some() || division.pending.is_none() || play.setup.is_some() {
 		return;
 	}
 	let Some(outcome) = shell::division_outcome(play.game.status()) else {
@@ -1712,14 +1746,13 @@ fn handle_leave_match(
 	mut screen: ResMut<NextState<AppScreen>>,
 	mut play: ResMut<PlayState>,
 	mut division: ResMut<shell::DivisionMatch>,
-	host: Res<shell::HostRes>,
 ) {
 	if leaves.read().next().is_none() {
 		return;
 	}
 	// Leaving a started hosted game resigns it: not finishing is a loss.
-	if let Some(tx) = play.remote.as_ref().and_then(|r| r.leave_tx(&play.game)) {
-		remote::submit(&host.0, &tx);
+	if let Some(mut r) = play.remote.take() {
+		r.leave();
 	}
 	// Leaving an unfinished Divisions match does not rate it.
 	division.pending = None;
@@ -1740,6 +1773,7 @@ fn handle_game_deep_link(
 	mut layout: ResMut<UiLayout>,
 	mut screen: ResMut<NextState<AppScreen>>,
 	host: Res<shell::HostRes>,
+	mut lobby: ResMut<shell::ShellState>,
 ) {
 	let mut id = None;
 	for IncomingUrl { uri } in links.read() {
@@ -1750,24 +1784,23 @@ fn handle_game_deep_link(
 	let Some(id) = id else {
 		return;
 	};
-	let hosted = host.0.api_url.is_some() && remote::HTTP_AVAILABLE;
+	if play.remote.as_ref().is_some_and(|r| r.id == id) {
+		return;
+	}
+	if host.0.api_url.is_none() || apa_kan_tx::game_id_of(&apa_kan_tx::game_stream(&id)).is_none() {
+		lobby.set_notice("Cannot open this invitation. Check the game link and server settings.");
+		return;
+	}
 	let mut next = base.0.clone();
 	next.puzzle = None;
 	*cam = camera::BoardCamera::from_config(&next);
 	*desk = Desk::default();
 	next.match_id = Some(id.clone());
-	next.seed = shell::seed_from_match_id(&id);
-	next.setup.deck_seed = Some(next.seed);
+	next.time_control = None;
 	next.show_shell = false;
 	next.bot1 = crate::ai::Actor::Human;
-	// A hosted game is two humans on a server deal; skip the local draft stub
-	// so the setup HUD cannot cover the attach / offline log.
-	if hosted {
-		next.bot2 = crate::ai::Actor::Human;
-		next.skip_setup = true;
-	} else {
-		next.bot2 = crate::ai::Actor::Greedy;
-	}
+	next.bot2 = crate::ai::Actor::Human;
+	next.skip_setup = true;
 	cfg.0 = next.clone();
 	*play = play_state_from_config(&next);
 	play.from_shell = true;
@@ -1780,7 +1813,7 @@ fn handle_game_deep_link(
 	);
 	replace_browser_route(&Route::Game { id: id.clone() });
 	screen.set(AppScreen::Match);
-	attach_hosted_game(&mut play, &mut cfg.0, &host.0, &id);
+	play.remote = Some(remote::RemoteSession::connect(&host.0, &id));
 }
 
 /// Advance the capture light-up; drop it after [`visual::CAPTURE_LIGHT_SECS`].
@@ -1936,6 +1969,10 @@ fn refresh_view(
 		return;
 	}
 	play.fingerprint = fp;
+	if play.stamp_board && play.history.is_live() && desk.show_board() {
+		play.stamp_board = false;
+		remote::stamp("display");
+	}
 	for e in existing.iter() {
 		commands.entity(e).try_despawn();
 	}
@@ -3359,4 +3396,88 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 		t.id.hash(&mut h);
 	}
 	h.finish()
+}
+
+#[cfg(test)]
+mod hosted_tests {
+	use super::*;
+
+	#[test]
+	fn hosted_bench_keeps_private_picks_and_submits_ordered_deck_indices() {
+		use apa_kan_view::DraftRound::{Extend, Opening};
+		let mut picker = None;
+		let player = Player::Two;
+		let seed = 19;
+		let empty = || [vec![], vec![]];
+		assert!(SetupSession::hosted_prompt(&mut picker, player, seed, Opening, empty()));
+		let Some(s) = picker.as_mut() else { panic!("missing opening prompt") };
+		let legal = |deck: &[Tile]| {
+			let Some(picks) = deck::find_legal_subset(deck, 11) else { panic!("invalid deck") };
+			picks.into_iter().map(|i| i as u8).collect::<Vec<_>>()
+		};
+		let mine = legal(&s.decks[1]);
+		let theirs = legal(&s.decks[0]);
+		let opening: Vec<_> = mine[..7].iter().rev().copied().collect();
+		assert!(s.bench_indices().is_err());
+		for &i in &opening {
+			assert!(s.toggle(usize::from(i)).is_ok());
+		}
+		assert_eq!(s.stage, SetupStage::Opening(player));
+		assert!(s.visible_bench(Player::One).is_empty());
+		assert!(!SetupSession::hosted_prompt(&mut picker, player, seed, Opening, empty()));
+		let Some(s) = picker.as_ref() else { panic!("opening lost") };
+		assert_eq!(s.bench_indices(), Ok(opening.clone()));
+
+		let public = [theirs[..7].to_vec(), opening];
+		assert!(SetupSession::hosted_prompt(&mut picker, player, seed, Extend, public.clone()));
+		let Some(s) = picker.as_mut() else { panic!("missing reserve prompt") };
+		assert!(s.selected.is_empty());
+		for p in [Player::One, Player::Two] {
+			let visible = indices_of(&s.decks[p.index()], &s.visible_bench(p));
+			assert!(visible.into_iter().eq(public[p.index()].iter().copied().map(usize::from)));
+		}
+		let pool = s.pool_tiles();
+		let reserve: Vec<_> = mine[7..].iter().rev().copied().collect();
+		for &i in &reserve {
+			let id = s.decks[1][usize::from(i)].id;
+			let Some(slot) = pool.iter().position(|tile| tile.id == id) else {
+				panic!("missing reserve tile");
+			};
+			assert!(s.toggle(slot).is_ok());
+		}
+		assert!(!SetupSession::hosted_prompt(&mut picker, player, seed, Extend, public));
+		let Some(s) = picker.as_ref() else { panic!("reserve lost") };
+		assert_eq!(s.bench_indices(), Ok(reserve));
+		assert_eq!(s.visible_bench(Player::One).len(), 7);
+		assert_eq!(s.visible_bench(player).len(), 11);
+		assert_eq!(s.stage, SetupStage::Extend(player));
+	}
+
+	#[test]
+	fn hosted_feedback_precedes_history_and_promotion_preserves_interaction() {
+		let cfg = GameConfig { match_id: Some("test".into()), ..default() };
+		let mut play = play_state_from_config(&cfg);
+		assert!(play.setup.is_none() && play.game_log.is_none());
+		assert_eq!(play.game.tiles().count(), 0);
+		let start = Game::new(Default::default(), 17);
+		record_hosted_position(&mut play, 0, &start);
+		show_hosted_position(&mut play, start.clone(), None);
+		let mut next = start;
+		let action = next.legal_actions()[0];
+		let Ok(outcome) = next.apply(action) else { panic!("legal action rejected") };
+		play.stamp_board = false;
+		show_hosted_position(&mut play, next.clone(), Some(&outcome));
+		assert!(play.stamp_board);
+		assert_eq!(play.history.entries.len(), 1);
+		assert_eq!(play.game.turn_count(), next.turn_count());
+		play.stamp_board = false;
+		play.light_t = 0.12;
+		play.selection = Selection::Bench(0);
+		record_hosted_position(&mut play, 1, &next);
+		record_hosted_position(&mut play, 1, &next);
+		assert_eq!(play.history.entries.len(), 2);
+		assert_eq!(play.selection, Selection::Bench(0));
+		assert_eq!(play.light_t, 0.12);
+		assert!(!play.stamp_board);
+	}
 }

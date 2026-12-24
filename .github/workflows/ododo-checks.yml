@@ -50,5 +50,7 @@ jobs:
           ODODO_TEST_URL: postgres://postgres:postgres@localhost:5432/migration_test
         run: |
           cargo test --locked -p apa-kan-tx -p apa-kan-server --lib
+          cargo test --locked -p apa-kan-server --test e2e_live --test e2e_games -- --test-threads=1
+          cargo test --locked -p apa-kan-net --tests
           cargo build --locked -p apa-kan-server --bins
           cargo check --locked -p apa-kan-admin --example verify_login

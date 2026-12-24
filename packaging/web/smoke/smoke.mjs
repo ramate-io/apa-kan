@@ -326,9 +326,10 @@ async function hostedJoin(browser) {
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
 	// Whoever has clicks moves; the other side must see the turn advance.
+	const movers = new Set();
 	let moved = 0;
 	const deadline = Date.now() + 120_000;
-	while (moved < 2 && Date.now() < deadline) {
+	while ((moved < 4 || movers.size < 2) && Date.now() < deadline) {
 		const [sa, sb] = [await snap(pa), await snap(pb)];
 		const mover = sa?.match?.clicks?.length ? pa : sb?.match?.clicks?.length ? pb : null;
 		if (!mover) {
@@ -339,10 +340,19 @@ async function hostedJoin(browser) {
 		const was = (await snap(other)).match;
 		await humanAction(mover, mover === pa ? "host move" : "guest move");
 		await waitSnap(other, (s) => JSON.stringify([s.match.turn, s.match.log, s.match.setup]) !== JSON.stringify([was.turn, was.log, was.setup]), "move to reach the other context", 30_000);
+		movers.add(mover);
 		moved++;
 		log(`hosted: ${mover === pa ? "host" : "guest"} moved and the other side saw it`);
 	}
-	if (moved < 2) throw new Error(`hosted: only ${moved} moves crossed between contexts`);
+	if (moved < 4 || movers.size < 2) throw new Error(`hosted: ${moved} moves from ${movers.size} seats`);
+	// The reader checkpoint may still serve a pre-WebSocket client.
+	if ((await snap(pa)).match.network != null) {
+		for (const player of [pa, pb]) {
+			await waitSnap(player, (s) => s.match?.network === "Server only" && !s.match.provisional,
+				"confirmed WebSocket delivery", 30_000);
+		}
+		log("both players confirmed server push");
+	}
 	await shot(pa, "13-host-after-moves");
 	await shot(pb, "14-guest-after-moves");
 	// Reopen the invite in the same guest context to recover the hosted position.

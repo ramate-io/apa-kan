@@ -319,10 +319,19 @@ fn lobby(commands: &mut Commands, font: &UiFont, shell: &ShellState, items: &mut
 			));
 		}
 		if shell.opponent == OpponentKind::Online {
+			items.push(choices(
+				commands,
+				font,
+				"Benches",
+				&[
+					("Auto-deal", ShellBtn::ManualBench(false), !shell.manual_bench),
+					("Pick 7 + 4", ShellBtn::ManualBench(true), shell.manual_bench),
+				],
+			));
 			items.push(copy(
 				commands,
 				font,
-				"Play creates a private match and copies an invite link for your opponent.",
+				"Play copies an invite link. Picks stay hidden until both players commit.",
 				MUTED,
 			));
 		} else {
@@ -622,6 +631,18 @@ pub(super) fn build(
 			));
 			let help = "Minimal tiles show dots or triangles in the center. Hold or double-click a tile to inspect it.";
 			items.push(copy(commands, font, help, MUTED));
+			let direct = crate::remote::direct_enabled();
+			items.push(choices(
+				commands,
+				font,
+				"New online games",
+				&[
+					("Server only", ShellBtn::Direct(false), !direct),
+					("Direct previews", ShellBtn::Direct(true), direct),
+				],
+			));
+			let privacy = "Both players must opt in. Your opponent may learn your IP address.";
+			items.push(copy(commands, font, privacy, MUTED));
 			items.push(caption(commands, font, "Account"));
 			items.push(copy(commands, font, &crate::keyguard::status_line(), INK));
 			for (action, label) in account_buttons() {
