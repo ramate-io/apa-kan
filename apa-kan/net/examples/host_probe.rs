@@ -89,7 +89,24 @@ impl Probe {
 			} else if phase == GamePhase::Playing {
 				let game = c.session.view().unwrap().game.as_ref().unwrap();
 				if game.to_move == self.seat {
-					let job = c.play(&self.key, game.legal[0]).unwrap();
+					// One greedy native seat and a first-legal browser opponent.
+					// This exercises real formations without a timing budget.
+					let action = if self.seat == 1 {
+						let position = c.session.game().unwrap();
+						let player = position.current_player();
+						*game
+							.legal
+							.iter()
+							.max_by_key(|&&action| {
+								let mut next = position.clone();
+								next.apply(action.into()).unwrap();
+								apa_kan_core::ai::evaluate(&next, player, 0)
+							})
+							.unwrap()
+					} else {
+						game.legal[0]
+					};
+					let job = c.play(&self.key, action).unwrap();
 					assert!(c.submit(self.key.sign_prepared(job).unwrap()));
 				}
 			}
@@ -121,7 +138,11 @@ fn main() {
 	println!("created");
 	let start = std::time::Instant::now();
 	for command in std::io::stdin().lines().map_while(Result::ok) {
-		if command == "verify" {
+		if command == "view" {
+			println!("{}", probe.view());
+			continue;
+		}
+		if command == "verify" || command == "audit" {
 			let log = ehttp::fetch_blocking(&ehttp::Request::get(format!(
 				"{base}/v1/games/{id}/txs?from=0"
 			)))
@@ -132,7 +153,10 @@ fn main() {
 			let state = apa_kan_tx::game::replay("apa-kan-local", &txs).unwrap().unwrap();
 			assert_eq!(Some(&state.view()), probe.client.session.view());
 			println!("{}", probe.view());
-			break;
+			if command == "verify" {
+				break;
+			}
+			continue;
 		}
 		println!("{}", probe.step(start.elapsed().as_millis() as u32, command == "play"));
 	}

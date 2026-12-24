@@ -131,7 +131,7 @@ pub(crate) fn apply(
 	)?;
 	let tiles = |i: usize, ids: &[u8]| ids.iter().map(|&j| decks[i][usize::from(j)]).collect();
 	let setup = SetupConfig::for_seed(seed);
-	let record = SetupRecord {
+	let mut record = SetupRecord {
 		pick7: [0, 1].map(|i| tiles(i, &draft.opening[i])),
 		extend: [0, 1].map(|i| tiles(i, picks[i])),
 		decks,
@@ -142,6 +142,9 @@ pub(crate) fn apply(
 		p2_deck: setup.p2_deck,
 		diagnostics: Default::default(),
 	};
+	if rules.is_pattern() {
+		record.refresh_bench_stats(rules);
+	}
 	Ok(Some(Game::from_setup_record(*rules, seed, record)))
 }
 
