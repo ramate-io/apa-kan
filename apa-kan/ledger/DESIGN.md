@@ -39,6 +39,7 @@ Payload types (tagged by `type`, namespaced by stream kind):
 
 | `type` | Fields | Allowed when |
 |---|---|---|
+| `game.create_starter_v1` | `seat` (1/2), `label`, `seed_commit`, optional `preview_pk` | `seq = 0` on a new `game/<id>`, signed 7+4 with personal starters |
 | `game.create_v3` | `manual_bench` (boolean), `seat` (1/2), `label`, `seed_commit`, optional `preview_pk` | `seq = 0` on a new `game/<id>` |
 | `game.create` or `game.create_draft` | Historical v1 creation fields | Replay of stored entries only |
 | `game.join` | `label`, optional `preview_pk` | open seat, signer not seated |
@@ -232,10 +233,12 @@ prev)` already makes every signed body single-use.
 
 ## State machine
 
-New games start with `game.create_v3`. Its signed tag fixes the Developed C
+New games start with `game.create_starter_v1` (personal deck) or
+`game.create_v3` (match-seeded deck). Each signed tag fixes the Developed C
 rules for the entire stream. Every subsequent entry links to that choice
-through `prev`. Setting `manual_bench` to true inserts
+through `prev`. The personal mode always requires
 [two bench rounds](#signed-bench-selection) between reveal and play.
+The match-seeded mode enables them when `manual_bench` is true.
 Either player can resign during the draft.
 
 Existing streams retain the original rules and deal. Their signed genesis
@@ -266,8 +269,9 @@ ID and ledger linkage when applying each incremental commit.
 
 ### Deal seed: commit-reveal
 
-Neither seat may pick the deal, and neither may see it before the other is
-committed:
+Both modes bind the game seed to the creation and join. Only match-seeded
+collections depend on the reveal. Personal starter collections are public
+as soon as the account identities are known.
 
 1. All creation variants carry `seed_commit = hex SHA3("apa-kan/deal-commit/v1" ‖
    len(stream) u64 LE ‖ stream ‖ salt)` for a 32-byte secret `salt`. The
@@ -309,8 +313,8 @@ ledger head differs (for example after another server instance commits).
 
 ## Views
 
-The hosted snapshot, position and record all carry the same `v` (1 or 3).
-Version 3 permits ADD, MOVE, SWAP and RECOVER. A pending `game.hold` lists
+The hosted snapshot, position and record all carry the same `v` (1, 3 or 4).
+Versions 3 and 4 permit ADD, MOVE, SWAP and RECOVER. A pending `game.hold` lists
 the claimant and every exact mask as canonical site numbers. The player
 identified by `game.to_move` has one reply to break all of them. Clients
 rebuild that state from the record when reconnecting.
@@ -331,12 +335,24 @@ The only write route is `POST /v1/tx`; it routes by stream prefix (`game/`,
 ## Signed bench selection
 
 The creator signs the setup mode before the other seat joins. Both modes
-use the same deal commitment and seed. In a draft, reveal makes the
-collections reproducible and public. Each player privately orders seven
+use the same deal commitment and seed.
+
+In projection 4 the starter v1 seed for each seat is the first eight bytes
+of SHA3-256(`ododo/starter/v1` ‖ raw 32-byte account ID) interpreted as
+little-endian u64. The original account ID survives signing key changes.
+[The generator](../core/src/deck.rs) independently samples a legal mixed
+27-tile collection for each seat, starting both deal counters at 1. The
+public seeds appear in `setup.starter_seeds` in seat order for replay.
+The fold derives them from the signed accounts, and reconnecting clients
+check the record against those accounts. This grants no economic assets.
+Any future change to the starter generator needs a new signed mode so
+existing users and records retain their original decks.
+
+Each player privately orders seven
 indices from their own full collection. The transaction [fold](../tx/src/draft.rs) binds a salted commitment
 to stream, deal seed, seat, round and ordered indices. Both commitments must
 land before either seat can reveal. The host verifies the opening, including
-a joint legal extension to eleven. In v3 the limits are 17 points including
+a joint legal extension to eleven. In v3 and v4 the limits are 17 points including
 emblems, five physical rings of each color and six each of zag, braid and bead.
 Both sets of seven become available before either player chooses four
 reserves. The same process repeats with four indices into the original

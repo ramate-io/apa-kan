@@ -96,7 +96,21 @@ struct Info {
 	chain: String,
 }
 
+#[derive(Clone, Copy)]
+enum Deal {
+	MatchSeeded { manual_bench: bool },
+	Starter,
+}
+
 pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
+	create(host, Deal::MatchSeeded { manual_bench })
+}
+
+pub fn request_starter_challenge(host: &HostConfig) -> bool {
+	create(host, Deal::Starter)
+}
+
+fn create(host: &HostConfig, deal: Deal) -> bool {
 	let (Some(info), Some(post), Some(signer)) =
 		(host.api("/v1/ledger"), host.api("/v1/tx"), identity::signer())
 	else {
@@ -127,12 +141,20 @@ pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
 				return None;
 			}
 			let seed_commit = seed_commitment(&stream, &identity::deal_salt(&stream)?);
-			let payload = TxPayload::GameCreateV3 {
-				manual_bench,
-				seat: 1,
-				label: String::new(),
-				seed_commit,
-				preview_pk: public,
+			let payload = match deal {
+				Deal::MatchSeeded { manual_bench } => TxPayload::GameCreateV3 {
+					manual_bench,
+					seat: 1,
+					label: String::new(),
+					seed_commit,
+					preview_pk: public,
+				},
+				Deal::Starter => TxPayload::GameCreateStarterV1 {
+					seat: 1,
+					label: String::new(),
+					seed_commit,
+					preview_pk: public,
+				},
 			};
 			signer.sign(&info.chain, &stream, 0, GENESIS_PREV, payload).ok()
 		};
@@ -150,7 +172,11 @@ pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
 				.filter(|r| r.ok)
 				.and_then(|r| serde_json::from_slice::<TxResponse>(&r.bytes).ok())
 				.filter(|r| {
-					r.view.v == apa_kan_view::GAME_SCHEMA
+					let version = match deal {
+						Deal::MatchSeeded { .. } => apa_kan_view::GAME_SCHEMA,
+						Deal::Starter => apa_kan_view::STARTER_GAME_SCHEMA,
+					};
+					r.view.v == version
 						&& r.view.id == id && Some(r.receipt.tx_id.clone()) == tx.id_hex().ok()
 				})
 				.map(|_| id)

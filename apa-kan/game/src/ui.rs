@@ -16,7 +16,7 @@ use bevy::winit::{UpdateMode, WinitSettings};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-mod art;
+pub(crate) mod art;
 mod camera;
 mod desk;
 mod feedback;
@@ -411,6 +411,7 @@ impl SetupSession {
 		seed: u64,
 		round: apa_kan_view::DraftRound,
 		public: [Vec<u8>; 2],
+		starter_seeds: Option<[u64; 2]>,
 	) -> bool {
 		use apa_kan_view::DraftRound;
 		let stage = match round {
@@ -419,6 +420,7 @@ impl SetupSession {
 		};
 		if current.as_ref().is_some_and(|s| {
 			s.seed == seed
+				&& s.cfg.starter_seeds == starter_seeds
 				&& s.rules == rules
 				&& s.stage == stage
 				&& s.pick7
@@ -432,11 +434,12 @@ impl SetupSession {
 			DraftRound::Extend => public.map(|picks| picks.into_iter().map(usize::from).collect()),
 			DraftRound::Opening => [Vec::new(), Vec::new()],
 		};
+		let cfg = SetupConfig { starter_seeds, ..SetupConfig::for_seed(seed) };
 		*current = Some(Self {
 			rules,
 			seed,
-			cfg: SetupConfig::for_seed(seed),
-			decks: apa_kan_tx::bench_decks(&rules, seed),
+			cfg,
+			decks: deck::collections_for_setup(&rules, starter_seeds, seed, &mut 1),
 			pick7,
 			extend: [Vec::new(), Vec::new()],
 			selected: Vec::new(),
@@ -469,7 +472,7 @@ impl SetupSession {
 		let mut next_id = 1u32;
 		let rules = cfg.rules;
 		let decks =
-			deck::generate_both_collections(&rules, cfg.setup.deck_seed(cfg.seed), &mut next_id);
+			deck::collections_for_setup(&rules, cfg.setup.starter_seeds,cfg.setup.deck_seed(cfg.seed), &mut next_id);
 		Ok(Self {
 			rules,
 			seed: cfg.seed,
@@ -696,6 +699,7 @@ impl SetupSession {
 			],
 			strategy: self.cfg.pick,
 			deck_seed: self.cfg.deck_seed(self.seed),
+			starter_seeds: self.cfg.starter_seeds,
 			diagnostics: crate::deck::DraftDiagnostics::default(),
 		};
 		record.refresh_bench_stats(&self.rules);
@@ -1243,6 +1247,12 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 			let pending = half.zip(play.light.clone());
 			let PlayState { history, game, .. } = &mut *play;
 			history.record(&desc, pending, game);
+			if game.rules().solo {
+				crate::shell::puzzles::record_completion(
+					game,
+					history.entries.iter().skip(1).filter(|e| !e.half).count(),
+				);
+			}
 			play.log = outcome.log_line.clone();
 			if outcome.removals.is_empty() {
 				play.last_removals.clear();
@@ -1660,13 +1670,17 @@ fn remote_sync(
 		}
 	}
 	let update = r.tick(time.elapsed().as_millis() as u64);
-	let picker_changed =
-		match (r.player(), r.bench_prompt(), r.session.view().and_then(|v| v.rule_set().ok())) {
-			(Some(player), Some((seed, round, public)), Some(rules)) => {
-				SetupSession::hosted_prompt(&mut play.setup, rules, player, seed, round, public)
-			}
-			_ => play.setup.take().is_some(),
-		};
+	let picker_changed = match (r.player(), r.bench_prompt(), r.session.view()) {
+		(Some(player), Some((seed, round, public)), Some(v)) => {
+			let (Ok(rules), Ok(seeds)) = (v.rule_set(), apa_kan_tx::starter_seeds(v.v, &v.seats))
+			else {
+				play.warning = "Incompatible hosted deck".into();
+				return;
+			};
+			SetupSession::hosted_prompt(&mut play.setup, rules, player, seed, round, public, seeds)
+		}
+		_ => play.setup.take().is_some(),
+	};
 	if picker_changed {
 		desk.cancel_tap();
 		desk.enlarged = None;
@@ -3494,14 +3508,30 @@ mod hosted_tests {
 
 	#[test]
 	fn hosted_bench_keeps_private_picks_and_submits_ordered_deck_indices() {
+		check_hosted_indices(None);
+		check_hosted_indices(Some([53, 89]));
+	}
+
+	fn check_hosted_indices(starter_seeds: Option<[u64; 2]>) {
 		use apa_kan_view::DraftRound::{Extend, Opening};
 		let rules = RuleSet::default();
 		let mut picker = None;
 		let player = Player::Two;
 		let seed = 19;
 		let empty = || [vec![], vec![]];
-		assert!(SetupSession::hosted_prompt(&mut picker, rules, player, seed, Opening, empty()));
+		assert!(SetupSession::hosted_prompt(
+			&mut picker,
+			rules,
+			player,
+			seed,
+			Opening,
+			empty(),
+			starter_seeds
+		));
 		let Some(s) = picker.as_mut() else { panic!("missing opening prompt") };
+		if let Some(seeds) = starter_seeds {
+			assert_eq!(s.decks, deck::starter_decks(&rules, seeds));
+		}
 		let legal = |deck: &[Tile]| {
 			let Some(picks) = with_bench_caps(&rules, || deck::find_legal_subset(deck, 11)) else {
 				panic!("invalid deck")
@@ -3517,7 +3547,15 @@ mod hosted_tests {
 		}
 		assert_eq!(s.stage, SetupStage::Opening(player));
 		assert!(s.visible_bench(Player::One).is_empty());
-		assert!(!SetupSession::hosted_prompt(&mut picker, rules, player, seed, Opening, empty()));
+		assert!(!SetupSession::hosted_prompt(
+			&mut picker,
+			rules,
+			player,
+			seed,
+			Opening,
+			empty(),
+			starter_seeds
+		));
 		let Some(s) = picker.as_ref() else { panic!("opening lost") };
 		assert_eq!(s.bench_indices(), Ok(opening.clone()));
 
@@ -3528,7 +3566,8 @@ mod hosted_tests {
 			player,
 			seed,
 			Extend,
-			public.clone()
+			public.clone(),
+			starter_seeds
 		));
 		let Some(s) = picker.as_mut() else { panic!("missing reserve prompt") };
 		assert!(s.selected.is_empty());
@@ -3545,7 +3584,15 @@ mod hosted_tests {
 			};
 			assert!(s.toggle(slot).is_ok());
 		}
-		assert!(!SetupSession::hosted_prompt(&mut picker, rules, player, seed, Extend, public));
+		assert!(!SetupSession::hosted_prompt(
+			&mut picker,
+			rules,
+			player,
+			seed,
+			Extend,
+			public,
+			starter_seeds
+		));
 		let Some(s) = picker.as_ref() else { panic!("reserve lost") };
 		assert_eq!(s.bench_indices(), Ok(reserve));
 		assert_eq!(s.visible_bench(Player::One).len(), 7);

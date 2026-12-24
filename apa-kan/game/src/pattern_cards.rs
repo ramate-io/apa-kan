@@ -1,12 +1,53 @@
 //! The live guide and PNG rendering use the same canonical site projection.
 
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
 use image::{Rgba, RgbaImage};
 
 use crate::board::{Board, NodeId};
 use crate::game::{Game, Player};
-use crate::pattern::Family;
+use crate::pattern::{nodes_to_bits, Family, PatternMask, PatternSet};
 use crate::pattern_catalog::{card_example, PatternBook};
 use crate::visual;
+
+pub fn family_title(family: Family) -> &'static str {
+	match family {
+		Family::LongCrescent => "Long Crescent",
+		Family::Twins => "Twins",
+		Family::Crown => "Crown",
+		Family::DoubleTriangle => "Double Triangle",
+		Family::Wheel => "Wheel",
+		Family::Fan => "Fan",
+	}
+}
+
+/// Every eligible placement, in engine order starting at the printed example
+/// when it is legal for this side. Never infer legality by rotating a diagram.
+pub fn placements(family: Family, side: Player) -> &'static [PatternMask] {
+	type Catalog = BTreeMap<Family, Vec<PatternMask>>;
+	static CATALOG: OnceLock<[Catalog; 2]> = OnceLock::new();
+	let catalog = CATALOG.get_or_init(|| {
+		let book = PatternBook::Developed;
+		#[allow(clippy::expect_used)]
+		let set = PatternSet::compile(&Board::rosette_8(), book)
+			.expect("the built-in board supports the printed pattern book");
+		[Player::One, Player::Two].map(|side| {
+			let mut families = Catalog::new();
+			for &mask in set.masks(side) {
+				families.entry(mask.family).or_default().push(mask);
+			}
+			for (&family, masks) in &mut families {
+				let example = nodes_to_bits(&card_example(family));
+				if let Some(start) = masks.iter().position(|m| m.bits == example) {
+					masks.rotate_left(start);
+				}
+			}
+			families
+		})
+	});
+	&catalog[side.index()][&family]
+}
 
 /// One family's printed card: glyph, color, instruction, and a sample pose.
 #[derive(Clone, Debug)]
@@ -65,31 +106,50 @@ pub fn live_book_cards(game: &Game) -> Option<[CardTemplate; 6]> {
 	Some(book_cards(book).map(|c| c.with_live_orientation(game)))
 }
 
+/// Shared projection keeps the featured board, the guide and its close-up
+/// precisely aligned with the engine's intersections and circle provenance.
+struct Projection {
+	board: Board,
+	scale: f32,
+	origin: (f32, f32),
+}
+impl Projection {
+	fn new(width: f32, height: f32) -> Self {
+		let board = Board::rosette_8();
+		let ([x0, y0], [x1, y1]) = board.aabb();
+		let scale = width.min(height) * 0.76 / (x1 - x0).max(y1 - y0) as f32;
+		let origin = (
+			width * 0.5 - (x1 + x0) as f32 * 0.5 * scale,
+			height * 0.52 + (y1 + y0) as f32 * 0.5 * scale,
+		);
+		Self { board, scale, origin }
+	}
+
+	fn point(&self, [x, y]: [f64; 2]) -> (f32, f32) {
+		(self.origin.0 + x as f32 * self.scale, self.origin.1 - y as f32 * self.scale)
+	}
+}
+
 /// Board-space node positions scaled into a card rectangle.
 pub fn mini_nodes(width: f32, height: f32) -> Vec<(NodeId, f32, f32)> {
-	let board = Board::rosette_8();
-	let mut min_x = f64::INFINITY;
-	let mut max_x = f64::NEG_INFINITY;
-	let mut min_y = f64::INFINITY;
-	let mut max_y = f64::NEG_INFINITY;
-	for id in 0..board.node_count() as NodeId {
-		let p = board.position(id);
-		min_x = min_x.min(p[0]);
-		max_x = max_x.max(p[0]);
-		min_y = min_y.min(p[1]);
-		max_y = max_y.max(p[1]);
-	}
-	let span = (max_x - min_x).max(max_y - min_y).max(1e-6);
-	let pad = 0.12;
-	let size = (width.min(height)) * (1.0 - 2.0 * pad);
-	let ox = width * 0.5;
-	let oy = height * 0.52;
-	(0..board.node_count() as NodeId)
+	let p = Projection::new(width, height);
+	(0..p.board.node_count() as NodeId)
 		.map(|id| {
-			let p = board.position(id);
-			let x = ox + ((p[0] - (min_x + max_x) * 0.5) / span) as f32 * size;
-			let y = oy - ((p[1] - (min_y + max_y) * 0.5) / span) as f32 * size;
+			let (x, y) = p.point(p.board.position(id));
 			(id, x, y)
+		})
+		.collect()
+}
+
+/// Projected centers and radii in printed-circle order.
+pub fn mini_circles(width: f32, height: f32) -> Vec<(f32, f32, f32)> {
+	let p = Projection::new(width, height);
+	p.board
+		.circles()
+		.iter()
+		.map(|c| {
+			let (x, y) = p.point(c.center);
+			(x, y, c.radius as f32 * p.scale)
 		})
 		.collect()
 }
@@ -302,6 +362,44 @@ mod tests {
 
 	use super::*;
 	use crate::game::RuleSet;
+
+	#[test]
+	fn catalog_matches_both_sides_including_printed_examples() {
+		let board = Board::rosette_8();
+		let set = PatternSet::compile(&board, PatternBook::Developed).unwrap();
+		for side in [Player::One, Player::Two] {
+			let mut seen = std::collections::BTreeSet::new();
+			for (family, count) in Family::ALL.into_iter().zip([24, 12, 5, 5, 4, 5]) {
+				let masks = placements(family, side);
+				assert_eq!(masks.len(), count);
+				if side == Player::One {
+					assert_eq!(masks[0].nodes(), card_example(family));
+				}
+				for mask in masks {
+					assert_eq!(mask.family, family);
+					assert!(set.masks(side).contains(mask));
+					assert!(seen.insert(mask.bits));
+					if family.is_printed_circle() {
+						let circle = board.circle_cycle(mask.provenance);
+						assert!(mask.nodes().iter().all(|id| circle.contains(id)));
+					}
+				}
+			}
+			assert_eq!(seen.len(), set.masks(side).len());
+		}
+	}
+
+	#[test]
+	fn projected_nodes_lie_on_their_printed_circles() {
+		let board = Board::rosette_8();
+		let nodes = mini_nodes(390., 420.);
+		for (i, (cx, cy, r)) in mini_circles(390., 420.).into_iter().enumerate() {
+			for &id in board.circle_cycle(i as u8) {
+				let (_, x, y) = nodes[id as usize];
+				assert!(((cx - x).hypot(cy - y) - r).abs() < 0.001);
+			}
+		}
+	}
 
 	#[test]
 	fn cards_include_both_sizes() {

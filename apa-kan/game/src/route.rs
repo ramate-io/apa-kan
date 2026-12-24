@@ -13,6 +13,7 @@ pub enum Route {
 	Home,
 	HeadToHead,
 	Puzzles,
+	Tiles,
 	Market,
 	Settings,
 	Game { id: String },
@@ -52,6 +53,7 @@ impl Route {
 		match head.to_ascii_lowercase().as_str() {
 			"h2h" | "head-to-head" | "headtohead" => Self::HeadToHead,
 			"puzzles" | "puzzle" => Self::Puzzles,
+			"tiles" => Self::Tiles,
 			"market" => Self::Market,
 			"settings" | "setting" => Self::Settings,
 			"game" => {
@@ -71,6 +73,7 @@ impl Route {
 			Self::Home => "/".into(),
 			Self::HeadToHead => "/h2h".into(),
 			Self::Puzzles => "/puzzles".into(),
+			Self::Tiles => "/tiles".into(),
 			Self::Market => "/market".into(),
 			Self::Settings => "/settings".into(),
 			Self::Game { id } => format!("/game/{id}"),

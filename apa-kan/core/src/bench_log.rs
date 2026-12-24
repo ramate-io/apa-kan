@@ -346,6 +346,9 @@ pub struct OpeningLog {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetupLog {
 	pub deck_seed: u64,
+	/// Per-account starter v1. Keeping this absent preserves old log bytes.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub starter_seeds: Option<[u64; 2]>,
 	/// Signed setup logs always include this zero, but omit both mixed archetypes.
 	pub deck_noise: u8,
 	pub pick: String,
@@ -368,6 +371,7 @@ impl SetupLog {
 	pub fn from_record(rec: &crate::deck::SetupRecord) -> Self {
 		Self {
 			deck_seed: rec.deck_seed,
+			starter_seeds: rec.starter_seeds,
 			deck_noise: 0,
 			pick: rec.strategy.name().into(),
 			p1_deck: tiles_to_log(&rec.decks[0]),
@@ -387,10 +391,10 @@ impl SetupLog {
 	}
 
 	pub fn to_validated_record(&self, rules: &RuleSet) -> Result<crate::deck::SetupRecord, String> {
-		use crate::deck::{generate_both_collections, validate_draft};
+		use crate::deck::{collections_for_setup, validate_draft};
 		let mut record = self.to_record()?;
 		if rules.is_pattern() {
-			let decks = generate_both_collections(rules, record.deck_seed, &mut 1);
+			let decks = collections_for_setup(rules, record.starter_seeds, record.deck_seed, &mut 1);
 			if record.decks != decks {
 				return Err("setup does not match the seeded mixed collections".into());
 			}
@@ -424,6 +428,7 @@ impl SetupLog {
 			extend: [tiles_from_log(&self.p1_extend)?, tiles_from_log(&self.p2_extend)?],
 			strategy: PickStrategy::parse(&self.pick)?,
 			deck_seed: self.deck_seed,
+			starter_seeds: self.starter_seeds,
 			diagnostics: self.draft.unwrap_or_default(),
 		})
 	}

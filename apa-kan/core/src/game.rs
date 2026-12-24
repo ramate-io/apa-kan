@@ -3380,6 +3380,7 @@ impl Game {
 				extend: [Vec::new(), Vec::new()],
 				strategy: setup.pick,
 				deck_seed: setup.deck_seed(seed),
+				starter_seeds: setup.starter_seeds,
 				diagnostics: crate::deck::DraftDiagnostics::default(),
 			}
 		};

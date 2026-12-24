@@ -5,6 +5,7 @@
 // hosted), waits for readiness, runs this script, then tears everything down.
 //
 // Env:
+//   SMOKE_STARTER "1" use personal decks and complete the signed 7+4 in hosted mode
 //   SMOKE_HOLD    "1" adds a deterministic hot-seat game through a confirmed Hold
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
@@ -154,7 +155,9 @@ async function clickButton(page, label) {
 	const b = s.buttons.find((b) => b.label.trim() === label) || s.buttons.find((b) => b.label.startsWith(label));
 	await page.mouse.click(b.x, b.y);
 	log(`clicked "${b.label}" at ${Math.round(b.x)},${Math.round(b.y)}`);
-	await page.waitForTimeout(250);
+	// SwiftShader can take longer than a fixed delay. Let Bevy process the press
+	// before another action targets a control that survived the transition.
+	await waitSnap(page, n => n.tick > s.tick + 1, "button press " + label);
 }
 
 // Click one legal human action (setup pick, confirm, or a board move).
@@ -216,16 +219,19 @@ async function localHold(browser) {
 	await load(page, "/", "hold");
 	await clickButton(page, "Head-to-Head");
 	await clickButton(page, "Local");
-	// At low frame rates, two presses in one frame can start a bot game.
-	const lobby = await waitSnap(page, s => s.buttons.some(b => b.label === "Play") &&
-		!s.buttons.some(b => b.label === "Greedy"), "local seats");
-	await clickButton(page, "Unclocked");
-	await waitSnap(page, s => s.frame > lobby.frame + 4, "clock selection");
-	await clickButton(page, "Play");
+	// The deterministic Crown fixture was recorded using the original seed.
+	await clickButton(page, "Choose deck");
+	await clickButton(page, "Classic deal");
+	await clickButton(page, "Lock in deck");
 	await waitSnap(page, s => s.match?.setup && s.match.clicks.length, "local draft");
 	await clickButton(page, "Patterns");
 	await waitSnap(page, s => s.buttons.some(b => b.label === "Close"), "guide open");
 	await pair("developed-guide");
+	await clickButton(page, "Crown");
+	await clickButton(page, "Next");
+	await clickButton(page, "P2");
+	await clickButton(page, "Previous");
+	await pair("developed-placement");
 	await clickButton(page, "Close");
 	await waitSnap(page, s => !s.buttons.some(b => b.label === "Close"), "guide closed");
 	// Two 7+4 drafts with four confirmations. Reveal also advances on a
@@ -269,11 +275,41 @@ async function offlineBotGame(browser) {
 	watch(page, "offline");
 	await load(page, "/", "offline");
 	await shot(page, "01-home");
+	await clickButton(page, "Playlists");
+	await shot(page, "01-playlists");
+	await clickButton(page, "Completed");
+	await shot(page, "01-completed");
+	await clickButton(page, "Tiles");
+	const pool = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "starter collection");
+	// Only portrait cards are this tall at 1280×800. Compare in display
+	// order, since the ECS query can return entities in a different order.
+	const faces = s => s.buttons.filter(b => b.label && b.h > 100)
+		.sort((a, b) => a.y - b.y || a.x - b.x).map(b => b.label);
+	const initial = faces(pool);
+	if (initial.length !== 27) throw new Error("incomplete collection: "+initial.length);
+	await shot(page, "01-collection");
+	await clickButton(page, initial[1]);
+	await clickButton(page, "Decks");
+	await waitSnap(page, s => s.buttons.some(b => b.label === "Use in Head-to-Head"), "saved deck");
+	await shot(page, "01-decks");
+	await page.reload();
+	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
+	await clickButton(page, "Tiles");
+	const restored = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "collection after reload");
+	if (JSON.stringify(initial) !== JSON.stringify(faces(restored))) throw new Error("starter changed on reload");
 	await clickButton(page, "Head-to-Head");
-	await waitSnap(page, (s) => s.buttons.some((b) => b.label.startsWith("Play")), "Head-to-Head page");
+	await waitSnap(page, (s) => s.buttons.some((b) => b.label === "Choose deck"), "Head-to-Head page");
 	await clickButton(page, "Bot");
 	await shot(page, "02-head-to-head");
-	await clickButton(page, "Play");
+	await clickButton(page, "Explore all");
+	await clickButton(page, "Next");
+	await clickButton(page, "Player 2");
+	await clickButton(page, "Previous");
+	await shot(page, "02-placements");
+	await clickButton(page, "Choose deck");
+	await waitSnap(page, s => s.buttons.some(b => b.label === "Lock in deck"), "preselected deck");
+	await shot(page, "02-lock-in");
+	await clickButton(page, "Lock in deck");
 	await waitSnap(page, (s) => s.screen === "match", "match screen");
 	await shot(page, "02b-draft");
 	const draft = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first draft tile");
@@ -349,6 +385,26 @@ async function offlineBotGame(browser) {
 	await ctx.close();
 }
 
+// The hosted smoke hook never exposes picks or suggested moves while drafting.
+// Visit each visible grid cell once until the client enables the lock button.
+// These are the same 1100 x 760 seats as hostedJoin below.
+async function signRound(page, n) {
+	const ready = s => s.buttons.some(b => b.label === "Lock in picks");
+	const top = 760 * (0.105 + 0.15) + 12, bottom = 760 - 20;
+	const split = 1100 * 0.62, step = (split - 32) / 7, rows = Math.ceil(n / 7);
+	let state = await waitSnap(page, s => s.match?.setup && !ready(s), "signed draft grid");
+	for (let i = 0; i < n && !ready(state); i++) {
+		const row = Math.floor(i / 7), cols = Math.min(7, n - 7 * row);
+		const x = split / 2 + (i % 7 - (cols - 1) / 2) * step;
+		const y = (top + bottom) / 2 + (row - (rows - 1) / 2) * step;
+		await page.mouse.click(x, y);
+		await page.waitForTimeout(360);
+		state = await waitSnap(page, s => s.frame > state.frame + 4, "pick resolved");
+	}
+	await clickButton(page, "Lock in picks");
+	await waitSnap(page, s => !s.buttons.some(b => b.label === "Lock in picks"), "picks submitted");
+}
+
 async function hostedJoin(browser) {
 	const a = await browser.newContext({ viewport: { width: 1100, height: 760 }, permissions: ["clipboard-read", "clipboard-write"] });
 	const b = await browser.newContext({ viewport: { width: 1100, height: 760 } });
@@ -364,9 +420,15 @@ async function hostedJoin(browser) {
 	});
 	await load(pa, "/", "host");
 	await clickButton(pa, "Head-to-Head");
-	await clickButton(pa, "Online");
+	await clickButton(pa, "Challenge");
 	await shot(pa, "10-host-online");
-	await clickButton(pa, "Play");
+	const starter = process.env.SMOKE_STARTER === "1";
+	if (!starter) {
+		await clickButton(pa, "Choose deck");
+		await clickButton(pa, "Classic deal");
+		await waitSnap(pa, s => s.buttons.some(b => b.label === "Auto-deal"), "classic challenge");
+	}
+	await clickButton(pa, "Create challenge");
 	const end = Date.now() + 30_000;
 	while (!invite && Date.now() < end) {
 		await pa.waitForTimeout(200);
@@ -378,6 +440,10 @@ async function hostedJoin(browser) {
 	await load(pb, invite, "guest");
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
+	if (starter) {
+		for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
+		await Promise.all([pa, pb].map(p => waitSnap(p, s => s.match && !s.match.setup, "signed draft finished")));
+	}
 	// Whoever has clicks moves; the other side must see the turn advance.
 	const movers = new Set();
 	let moved = 0;
@@ -419,6 +485,7 @@ async function hostedJoin(browser) {
 		return response.json();
 	};
 	const saved = await view();
+	if (starter && saved.v !== 4) throw new Error("expected personal starter version");
 	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
 	await pb.close();
 	const rejoined = await b.newPage();

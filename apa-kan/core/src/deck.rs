@@ -59,6 +59,9 @@ impl PickStrategy {
 pub struct SetupConfig {
 	/// RNG seed for collection sampling. `None` uses the game seed.
 	pub deck_seed: Option<u64>,
+	/// Personal starter v1 seeds in seat order. Absent for historical and
+	/// ordinary match-seeded deals. The game seed still controls play.
+	pub starter_seeds: Option<[u64; 2]>,
 	pub pick: PickStrategy,
 	/// Caps hill-climb steps (`nodes`) and rollout count (`iters`).
 	pub limit: SearchLimit,
@@ -73,6 +76,7 @@ impl Default for SetupConfig {
 	fn default() -> Self {
 		Self {
 			deck_seed: None,
+			starter_seeds: None,
 			pick: PickStrategy::default(),
 			limit: SearchLimit::calibrated(),
 
@@ -160,6 +164,7 @@ pub struct SetupRecord {
 	pub extend: [Vec<Tile>; 2],
 	pub strategy: PickStrategy,
 	pub deck_seed: u64,
+	pub starter_seeds: Option<[u64; 2]>,
 	pub diagnostics: DraftDiagnostics,
 }
 
@@ -721,6 +726,40 @@ fn repair_collection(
 		}
 	}
 	deck
+}
+
+/// Personal starter v1. Each seat samples as an independent first seat:
+/// the deal counter affects tile faces, so it must never start at the
+/// other player's final counter. Resolve rare id collisions *after* sampling
+/// so a tile's rules and character never depend on the opposing account.
+pub fn starter_decks(rules: &RuleSet, seeds: [u64; 2]) -> [Vec<Tile>; 2] {
+	let mut seen = std::collections::HashSet::new();
+	let mut free = 1;
+	[Player::One, Player::Two].map(|player| {
+		let mut rng = StdRng::seed_from_u64(seeds[player.index()] ^ 0xDEC0);
+		let mut deck =
+			generate_collection(player, rules.deck_size as usize, rules, &mut 1, &mut rng);
+		for tile in &mut deck {
+			if !seen.insert(tile.id) {
+				while !seen.insert(free) {
+					free += 1;
+				}
+				tile.id = free;
+			}
+		}
+		deck
+	})
+}
+
+pub fn collections_for_setup(rules: &RuleSet, seeds: Option<[u64;2]>, seed:u64, next_id: &mut u32) -> [Vec<Tile>;2] {
+ if let Some(pair) = seeds {
+  let decks = starter_decks(rules,pair);
+  if let Some(max) = decks.iter().flatten().map(|t| t.id).max() {
+   *next_id = (*next_id).max(max.saturating_add(1));
+  }
+  return decks;
+ }
+ generate_both_collections(rules, seed, next_id)
 }
 
 /// Both players draft from the same deal. P2 gets fresh IDs and, optionally,
@@ -1338,6 +1377,7 @@ fn empty_setup_record(
 		extend,
 		strategy: setup.pick,
 		deck_seed: seed,
+		starter_seeds: setup.starter_seeds,
 
 		diagnostics: DraftDiagnostics::default(),
 	}
@@ -1468,7 +1508,7 @@ pub fn deal_and_pick(
 ) -> SetupRecord {
 	reset_draft_counters();
 	let seed = setup.deck_seed(game_seed);
-	let decks = generate_both_collections(rules, seed, next_id);
+	let decks = collections_for_setup(rules, setup.starter_seeds, seed, next_id);
 	let cfg = SetupConfig { deck_seed: Some(seed), ..*setup };
 	pick_with_diagnostics(&decks, rules, &cfg)
 }

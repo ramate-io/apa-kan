@@ -300,6 +300,16 @@ async fn e2e_game_survives_server_restart() {
 #[tokio::test]
 #[allow(clippy::unwrap_used)]
 async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
+	signed_draft(false).await;
+}
+
+#[tokio::test]
+async fn personal_draft_reaches_play_and_replays_from_each_snapshot() {
+	signed_draft(true).await;
+}
+
+#[allow(clippy::unwrap_used)]
+async fn signed_draft(personal: bool) {
 	use apa_kan_core::deck::{find_legal_subset, with_bench_caps, BENCH_SIZE};
 	use apa_kan_tx::{bench_commitment, bench_decks, game::replay, live::CommittedTx, GameState};
 	use apa_kan_view::DraftRound;
@@ -316,12 +326,21 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 			stream,
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreateV3 {
-				manual_bench: true,
-				seat: 1,
-				label: "a".into(),
-				seed_commit: seed_commitment(stream, &SALT),
-				preview_pk: None,
+			if personal {
+				TxPayload::GameCreateStarterV1 {
+					seat: 1,
+					label: "a".into(),
+					seed_commit: seed_commitment(stream, &SALT),
+					preview_pk: None,
+				}
+			} else {
+				TxPayload::GameCreateV3 {
+					manual_bench: true,
+					seat: 1,
+					label: "a".into(),
+					seed_commit: seed_commitment(stream, &SALT),
+					preview_pk: None,
+				}
 			},
 		)
 		.unwrap();
@@ -337,7 +356,13 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 	let seed = v.draft.as_ref().unwrap().seed.unwrap();
 	let rules = v.rule_set().unwrap();
 	assert!(rules.is_pattern());
-	let decks = bench_decks(&rules, seed);
+	let decks = if personal {
+		assert_eq!(v.v, apa_kan_view::STARTER_GAME_SCHEMA);
+		let seeds = [&a, &b].map(|key| apa_kan_tx::starter_seed(key.account()));
+		apa_kan_tx::starter_decks(&rules, seeds)
+	} else {
+		bench_decks(&rules, seed)
+	};
 	let picks = decks.each_ref().map(|deck| {
 		with_bench_caps(&rules, || find_legal_subset(deck, BENCH_SIZE))
 			.unwrap()

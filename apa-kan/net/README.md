@@ -27,9 +27,11 @@ read -r -p 'Game ID from the invitation: ' game
 APAKAN_API_URL=http://127.0.0.1:3123 cargo run --locked -p apa-kan -- --join-game "$game"
 ```
 
-Choose **Head-to-Head → Casual → Online**. Select **Auto-deal** (default) or
-**Pick 7 + 4** and press **Play**. Copy only the ID after `apakan://game/`
-from terminal 2 into terminal 3. These processes get different guest accounts.
+Choose **Head-to-Head → Challenge → Choose deck**. Keep **Starter deck**
+for a personal 7+4 draft, or choose **Classic deal** for a match-seeded
+collection with **Auto-deal** or **Pick 7 + 4**. Press **Create challenge**.
+Copy only the ID after `apakan://game/` from terminal 2 into terminal 3.
+These processes get different guest accounts.
 For persistence, set a different private `APAKAN_KEY_FILE` per seat before
 launching and use `umask 077`. Never reuse a development key in production.
 
@@ -62,9 +64,12 @@ same-origin workers. A missing worker fails the move. Mobile builds can set
 
 ## Deployment and rollback
 
-The release manifest declares rules 3 and projection 3. Existing v1 environments need an explicit coordinated transition. The rollout gate rejects cross-version selection. Keep a reader that understands both versions after the first v3 creation. An earlier server cannot replay the new signed ledger.
+The release manifest declares rules 3, projection 4 and bench draft reader 2.
+Personal challenges start with `game.create_starter_v1` and require a v4-aware
+reader. Upgrade every reader before enabling these challenges. Existing
+`game.create_v3` streams keep their match-seeded collections. Existing v1 environments need an explicit coordinated transition. The rollout gate rejects cross-version selection. Keep a reader that understands both versions after the first v3 creation. An earlier server cannot replay the new signed ledger.
 
-* New games require a v3-aware host and client. Older servers cannot read
+* Match-seeded games require a v3-aware host and client. Older servers cannot read
   streams beginning with `game.create_v3`. Every reader of a shared ledger
   needs v3 support before the first such game. Keep the rollout compatibility
   gate in place. A host that only supports v1 cannot safely take over.

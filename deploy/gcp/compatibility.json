@@ -2,7 +2,7 @@
   "api": 1,
   "transaction": "apa-kan/tx/v1",
   "rules": 3,
-  "projection": 3,
+  "projection": 4,
   "epoch": 0,
-  "bench_draft": 1
+  "bench_draft": 2
 }

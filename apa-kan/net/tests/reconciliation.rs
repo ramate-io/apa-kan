@@ -583,12 +583,36 @@ fn legacy_draft_resumes_through_push_with_its_original_preview_keys() {
 	complete_benches(m);
 }
 
+#[test]
+fn personal_challenge_carries_both_decks_through_signed_picks_and_reconnect() {
+	let key = PreviewKey::fresh();
+	let m = Match::with_creation(
+		TxPayload::GameCreateStarterV1 {
+			seat: 1,
+			label: String::new(),
+			seed_commit: seed_commitment(STREAM, &[3; 32]),
+			preview_pk: Some(key.public()),
+		},
+		Some(PreviewKey::fresh().public()),
+	);
+	let view = m.state.view();
+	assert_eq!(view.v, apa_kan_view::STARTER_GAME_SCHEMA);
+	let entries: Vec<_> = m.log.iter().cloned().map(event).collect();
+	assert!(key.establish(&view, 1, &entries).is_some());
+	complete_benches(m);
+}
+
 fn complete_benches(mut m: Match) {
 	use apa_kan_view::DraftRound;
 	let mut clients = [m.client(0), m.client(1)];
 	let (seed, _, _) = clients[0].bench_prompt().unwrap();
 	let rules = m.state.view().rule_set().unwrap();
-	let game = apa_kan_core::Game::new(rules, seed);
+	let mut setup = apa_kan_core::deck::SetupConfig::for_seed(seed);
+	if m.state.view().v == apa_kan_view::STARTER_GAME_SCHEMA {
+		setup.starter_seeds =
+			Some(m.players.each_ref().map(|p| apa_kan_tx::starter_seed(p.account())));
+	}
+	let game = apa_kan_core::Game::new_with_setup(rules, seed, setup);
 	let canonical = game.setup_record().unwrap();
 	for round in [DraftRound::Opening, DraftRound::Extend] {
 		for (i, c) in clients.iter_mut().enumerate() {
@@ -632,6 +656,19 @@ fn complete_benches(mut m: Match) {
 	assert_eq!(m.state.phase, GamePhase::Playing);
 	assert_eq!(m.state.next_seq, 11);
 	assert_eq!(m.state.view().game.unwrap().record.rule_set().unwrap(), rules);
+	if setup.starter_seeds.is_some() {
+		let mut v = m.state.view();
+		let mut spectator = Session::new(v.id.clone(), String::new());
+		v.seats[0].as_mut().unwrap().account = "12".repeat(32);
+		assert!(spectator.snapshot(&v).is_err());
+		let mut record = m.state.view().game.unwrap().record;
+		assert_eq!(record.setup.starter_seeds, setup.starter_seeds);
+		record.v = apa_kan_view::GAME_SCHEMA;
+		assert!(record.replay().is_err());
+		record.v = apa_kan_view::STARTER_GAME_SCHEMA;
+		record.setup.starter_seeds.as_mut().unwrap().swap(0, 1);
+		assert!(record.replay().is_err());
+	}
 	m.assert_converged(&clients);
 	m.assert_converged(&[m.client(0), m.client(1)]);
 	for p in [apa_kan_core::Player::One, apa_kan_core::Player::Two] {

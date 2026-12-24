@@ -1,7 +1,4 @@
-//! Bevy navigation, match setup, puzzle launch, marketplace links and settings.
-//!
-//! Buttons follow issue #50. Tile/deck options that are not in core yet are
-//! labelled Coming Soon rather than invented.
+//! Responsive launch menus and the boundary between navigation and matches.
 
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
@@ -9,7 +6,10 @@ use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 
+mod collection;
+mod lobby;
 mod page;
+pub(crate) mod puzzles;
 pub(crate) use page::rosette;
 
 use crate::ai::Actor;
@@ -58,10 +58,9 @@ pub enum AppScreen {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ShellPage {
 	#[default]
-	Home,
-	HeadToHead,
 	Puzzles,
-	Market,
+	HeadToHead,
+	Tiles,
 	Settings,
 }
 
@@ -74,19 +73,10 @@ enum OpponentKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-enum TileKind {
-	#[default]
-	Iye,
-	Breakwalls,
-	Fences,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 enum DeckKind {
 	#[default]
-	PartHand,
-	Blind,
-	Randoms,
+	Starter,
+	Classic,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -94,7 +84,6 @@ enum RewardKind {
 	#[default]
 	Casual,
 	Divisions,
-	Wagers,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -110,12 +99,14 @@ pub struct ShellState {
 	page: ShellPage,
 	opponent: OpponentKind,
 	bot: Actor,
-	tile: TileKind,
+	puzzles: puzzles::PuzzleMenu,
+	collection: collection::Browser,
+	patterns: lobby::Guide,
 	deck: DeckKind,
 	reward: RewardKind,
 	clock: ClockKind,
 	manual_bench: bool,
-	show_rules: bool,
+	review: bool,
 	notice: String,
 	ladder: Ladder,
 }
@@ -123,15 +114,17 @@ pub struct ShellState {
 impl Default for ShellState {
 	fn default() -> Self {
 		Self {
-			page: ShellPage::Home,
+			page: ShellPage::Puzzles,
 			opponent: OpponentKind::Bot,
 			bot: Actor::Greedy,
-			tile: TileKind::Iye,
-			deck: DeckKind::PartHand,
+			puzzles: default(),
+			collection: default(),
+			patterns: default(),
+			deck: DeckKind::Starter,
 			reward: RewardKind::Casual,
 			clock: ClockKind::FiveMin,
 			manual_bench: false,
-			show_rules: false,
+			review: false,
 			notice: String::new(),
 			ladder: Ladder::default(),
 		}
@@ -147,6 +140,8 @@ pub struct StartMatch {
 pub struct LeaveMatch;
 
 #[derive(Component)]
+struct Frame;
+#[derive(Component)]
 struct ShellRoot(ShellPage);
 
 #[derive(Component, Clone, Copy)]
@@ -154,14 +149,17 @@ enum ShellBtn {
 	Page(ShellPage),
 	Opponent(OpponentKind),
 	Bot(Actor),
-	Tile(TileKind),
+	Puzzle(puzzles::PuzzleAction),
+	Guide(lobby::Action),
+	Browse(collection::Action),
 	Deck(DeckKind),
 	Reward(RewardKind),
 	Clock(ClockKind),
-	Rules,
+	Review(bool),
 	Characters(bool),
 	Direct(bool),
 	ManualBench(bool),
+	UseStarter,
 	Play,
 	PlayPuzzle(&'static str),
 	OpenMarket,
@@ -181,6 +179,14 @@ enum AccountAction {
 }
 
 pub fn plugin(app: &mut App) {
+	puzzles::register(app);
+	app.world()
+		.resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+		.insert_asset(
+			default(),
+			std::path::Path::new("menu-icons.png"),
+			&include_bytes!("../assets/menu-icons.png")[..],
+		);
 	let base = LobbyConfig::new(&app.world().resource::<crate::ui::ConfigRes>().0);
 	app.insert_resource(base)
 		.insert_resource(ShellState { ladder: Ladder::load(), ..ShellState::default() })
@@ -198,7 +204,7 @@ pub fn plugin(app: &mut App) {
 		.add_systems(Update, apply_keyguard_notices);
 }
 
-fn despawn_root(mut commands: Commands, roots: Query<Entity, With<ShellRoot>>) {
+fn despawn_root(mut commands: Commands, roots: Query<Entity, With<Frame>>) {
 	for e in &roots {
 		commands.entity(e).despawn();
 	}
@@ -212,7 +218,12 @@ fn rebuild_if_needed(
 	host: Res<HostRes>,
 	font: Res<UiFont>,
 	windows: Query<&Window, With<PrimaryWindow>>,
-	roots: Query<(Entity, &ShellRoot, &ScrollPosition)>,
+	roots: Query<(&ShellRoot, &ScrollPosition)>,
+	frames: Query<Entity, With<Frame>>,
+	assets: Res<AssetServer>,
+	mut images: ResMut<Assets<Image>>,
+	mut library: Local<collection::Library>,
+	base: Res<LobbyConfig>,
 	mut last: Local<Option<(u64, bool, Vec2)>>,
 ) {
 	let Ok(window) = windows.single() else { return };
@@ -223,13 +234,28 @@ fn rebuild_if_needed(
 	}
 	*last = Some(key);
 	let mut offset = Vec2::ZERO;
-	for (entity, root, scroll) in &roots {
+	for (root, scroll) in &roots {
 		if root.0 == shell.page {
 			offset = scroll.0;
 		}
+	}
+	for entity in &frames {
 		commands.entity(entity).despawn();
 	}
-	page::build(&mut commands, &shell, &host.0, &font, prefs.characters, size, offset);
+	if matches!(shell.page, ShellPage::HeadToHead | ShellPage::Tiles) {
+		library.refresh(&base.0.rules, &mut images);
+	}
+	page::build(
+		&mut commands,
+		&shell,
+		&host.0,
+		&font,
+		prefs.characters,
+		size,
+		offset,
+		&assets,
+		&library,
+	);
 }
 
 fn shell_fingerprint(shell: &ShellState) -> u64 {
@@ -238,13 +264,16 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.page as u8).hash(&mut h);
 	(shell.opponent as u8).hash(&mut h);
 	shell.bot.name().hash(&mut h);
-	(shell.tile as u8).hash(&mut h);
+	shell.puzzles.hash(&mut h);
+	shell.collection.hash(&mut h);
+	shell.patterns.hash(&mut h);
+	crate::identity::account().hash(&mut h);
 	(shell.deck as u8).hash(&mut h);
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
 	shell.manual_bench.hash(&mut h);
 	crate::remote::direct_enabled().hash(&mut h);
-	shell.show_rules.hash(&mut h);
+	shell.review.hash(&mut h);
 	shell.notice.hash(&mut h);
 	shell.ladder.elo.hash(&mut h);
 	shell.ladder.games().hash(&mut h);
@@ -345,12 +374,27 @@ fn handle_clicks(
 	if scroll.y != offset {
 		scroll.y = offset;
 	}
-	let action = if keys.just_pressed(KeyCode::Escape) && shell.page != ShellPage::Home {
-		Some(ShellBtn::Page(ShellPage::Home))
+	let action = if keys.just_pressed(KeyCode::Escape) {
+		Some(if shell.review {
+			ShellBtn::Review(false)
+		} else if shell.patterns.open {
+			ShellBtn::Guide(lobby::Action::Expand(false))
+		} else {
+			ShellBtn::Page(ShellPage::Puzzles)
+		})
 	} else if let Some(pos) = tap {
+		// A scrolled item can overlap the fixed navigation bar in layout space.
+		let y = bounds.size().y * bounds.inverse_scale_factor();
+		let mobile = bounds.size().x * bounds.inverse_scale_factor() < page::MOBILE_WIDTH;
+		let header = if mobile { page::MOBILE_HEADER } else { page::HEADER };
+		let nav = if mobile { pos.y >= header + y } else { pos.y < header };
 		buttons
 			.iter()
-			.find(|(_, _, node, xf)| node.contains_point(**xf, pos / node.inverse_scale_factor()))
+			.find(|(btn, _, node, xf)| {
+				(matches!(btn, ShellBtn::Page(_)) == nav)
+					&& (pos.y >= header || nav)
+					&& node.contains_point(**xf, pos / node.inverse_scale_factor())
+			})
 			.map(|(btn, ..)| *btn)
 	} else if mouse.just_pressed(MouseButton::Left) {
 		buttons
@@ -365,16 +409,48 @@ fn handle_clicks(
 			ShellBtn::Characters(on) => prefs.characters = on,
 			ShellBtn::ManualBench(on) => shell.manual_bench = on,
 			ShellBtn::Direct(on) => crate::remote::set_direct(on),
-			ShellBtn::Rules => shell.show_rules = !shell.show_rules,
+			ShellBtn::Review(on) => {
+				shell.review = on;
+				shell.notice.clear();
+				scroll.y = 0.;
+			}
+			ShellBtn::Puzzle(action) => {
+				shell.puzzles.apply(action);
+				scroll.y = 0.;
+			}
+			ShellBtn::Guide(action) => {
+				shell.patterns.apply(action);
+			}
+			ShellBtn::Browse(action) => {
+				shell.collection.apply(action);
+				if !matches!(action, collection::Action::Inspect(_))
+					|| (!shell.review
+						&& shell.collection.in_catalog()
+						&& page::content_width(bounds.size().x * bounds.inverse_scale_factor())
+							< 810.)
+				{
+					scroll.y = 0.;
+				}
+			}
+			ShellBtn::UseStarter => {
+				shell.deck = DeckKind::Starter;
+				shell.review = false;
+				shell.page = ShellPage::HeadToHead;
+				shell.notice.clear();
+				replace_browser_route(&Route::HeadToHead);
+			}
 			ShellBtn::Page(page) => {
 				shell.page = page;
-				shell.show_rules = false;
+				scroll.y = 0.;
+				shell.patterns.open = false;
+				shell.review = false;
 				shell.notice.clear();
 				replace_browser_route(&page_route(page));
 			}
 			ShellBtn::Opponent(OpponentKind::Online) => {
+				shell.opponent = OpponentKind::Online;
+				shell.reward = RewardKind::Casual;
 				if online_available(&host.0) {
-					shell.opponent = OpponentKind::Online;
 					shell.notice.clear();
 				} else {
 					shell.notice = OFFLINE_NOTICE.into();
@@ -382,6 +458,7 @@ fn handle_clicks(
 			}
 			ShellBtn::Opponent(kind) => {
 				shell.opponent = kind;
+				shell.reward = RewardKind::Casual;
 				shell.notice.clear();
 			}
 			ShellBtn::Bot(actor) => {
@@ -391,26 +468,14 @@ fn handle_clicks(
 				}
 				shell.notice.clear();
 			}
-			ShellBtn::Tile(TileKind::Iye) => {
-				shell.tile = TileKind::Iye;
+			ShellBtn::Deck(kind) => {
+				shell.deck = kind;
 				shell.notice.clear();
 			}
-			ShellBtn::Tile(_) => {
-				shell.notice = "Breakwalls and Fences are coming soon.".into();
-			}
-			ShellBtn::Deck(DeckKind::PartHand) => {
-				shell.deck = DeckKind::PartHand;
-				shell.notice.clear();
-			}
-			ShellBtn::Deck(_) => {
-				shell.notice = "Blind and Randoms decks are coming soon.".into();
-			}
-			ShellBtn::Reward(kind @ (RewardKind::Casual | RewardKind::Divisions)) => {
+			ShellBtn::Reward(kind) => {
 				shell.reward = kind;
+				shell.opponent = OpponentKind::Bot;
 				shell.notice.clear();
-			}
-			ShellBtn::Reward(RewardKind::Wagers) => {
-				shell.notice = "Wagers are coming soon.".into();
 			}
 			ShellBtn::Clock(kind) => {
 				shell.clock = kind;
@@ -438,7 +503,11 @@ fn handle_clicks(
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
 			{
-				if crate::remote::request_create(&host.0, shell.manual_bench) {
+				let created = match shell.deck {
+					DeckKind::Starter => crate::remote::request_starter_challenge(&host.0),
+					DeckKind::Classic => crate::remote::request_create(&host.0, shell.manual_bench),
+				};
+				if created {
 					division.pending = None;
 					shell.notice =
 						"Creating a hosted game… the invite link is copied when it is ready."
@@ -450,6 +519,7 @@ fn handle_clicks(
 			ShellBtn::Play => match start_cfg(&shell, &base.0) {
 				Ok((cfg, div)) => {
 					division.pending = div;
+					shell.review = false;
 					replace_browser_route(&Route::HeadToHead);
 					start.write(StartMatch { cfg });
 				}
@@ -492,10 +562,9 @@ impl ShellState {
 
 fn page_route(page: ShellPage) -> Route {
 	match page {
-		ShellPage::Home => Route::Home,
 		ShellPage::HeadToHead => Route::HeadToHead,
 		ShellPage::Puzzles => Route::Puzzles,
-		ShellPage::Market => Route::Market,
+		ShellPage::Tiles => Route::Tiles,
 		ShellPage::Settings => Route::Settings,
 	}
 }
@@ -506,15 +575,6 @@ fn start_cfg(
 	shell: &ShellState,
 	base: &GameConfig,
 ) -> Result<(GameConfig, Option<Division>), String> {
-	if shell.tile != TileKind::Iye {
-		return Err("Only Iye is playable in this build.".into());
-	}
-	if shell.deck != DeckKind::PartHand {
-		return Err("Only Part-hand is playable in this build.".into());
-	}
-	if shell.reward == RewardKind::Wagers {
-		return Err("Wagers are coming soon.".into());
-	}
 	let division = (shell.reward == RewardKind::Divisions).then(|| shell.ladder.division());
 	if division.is_none() && shell.opponent == OpponentKind::Online {
 		return Err(OFFLINE_NOTICE.into());
@@ -532,6 +592,12 @@ fn start_cfg(
 		cfg.seed = rand::random();
 		cfg.setup.deck_seed = Some(cfg.seed);
 		cfg.match_id = None;
+	}
+	if shell.deck == DeckKind::Starter {
+		cfg.seed = rand::random();
+		cfg.setup.deck_seed = Some(cfg.seed);
+		cfg.setup.starter_seeds =
+			Some([apa_kan_tx::starter_seed(crate::identity::account()), cfg.seed]);
 	}
 	cfg.time_control = match shell.clock {
 		ClockKind::Unclocked => None,
@@ -565,16 +631,19 @@ pub fn record_division(shell: &mut ShellState, outcome: Outcome) -> String {
 }
 
 pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
+	shell.review = false;
+	shell.patterns.open = false;
 	match &link.route {
-		Route::Home => shell.page = ShellPage::Home,
+		Route::Home | Route::Puzzles => shell.page = ShellPage::Puzzles,
 		Route::HeadToHead => {
 			shell.page = ShellPage::HeadToHead;
 			if let Some(v) = link.query.get("opponent") {
 				match v.as_str() {
 					"local" => shell.opponent = OpponentKind::Local,
 					"bot" => shell.opponent = OpponentKind::Bot,
-					"online" => {
+					"online" | "challenge" => {
 						shell.opponent = OpponentKind::Online;
+						shell.reward = RewardKind::Casual;
 					}
 					_ => {}
 				}
@@ -605,8 +674,13 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 				}
 			}
 		}
-		Route::Puzzles => shell.page = ShellPage::Puzzles,
-		Route::Market => shell.page = ShellPage::Market,
+		Route::Tiles | Route::Market => {
+			shell.page = ShellPage::Tiles;
+			shell.collection = default();
+			if link.route == Route::Market {
+				shell.collection.apply(collection::Action::Tab(collection::Tab::Market));
+			}
+		}
 		Route::Settings => shell.page = ShellPage::Settings,
 		Route::Game { .. } => {}
 	}
@@ -671,10 +745,47 @@ mod tests {
 		let (cfg, div) = start_cfg(&shell, &GameConfig::default()).unwrap();
 		assert!(div.is_none());
 		assert_eq!(cfg.bot2, shell.bot);
-		let wagers = ShellState { reward: RewardKind::Wagers, ..ShellState::default() };
-		assert!(start_cfg(&wagers, &GameConfig::default()).is_err());
+		let seeds = cfg.setup.starter_seeds.unwrap();
+		assert_eq!(seeds[0], apa_kan_tx::starter_seed(crate::identity::account()));
+		let (again, _) = start_cfg(&shell, &GameConfig::default()).unwrap();
+		assert_eq!(seeds[0], again.setup.starter_seeds.unwrap()[0]);
+		assert_ne!(seeds[1], again.setup.starter_seeds.unwrap()[1]);
+		let classic = ShellState { deck: DeckKind::Classic, ..shell };
+		assert!(start_cfg(&classic, &GameConfig::default())
+			.unwrap()
+			.0
+			.setup
+			.starter_seeds
+			.is_none());
 	}
 
+	#[test]
+	fn lock_in_uses_the_starter_shown_in_tiles() {
+		let s = ShellState::default();
+		let cfg = start_cfg(&s, &GameConfig::default()).unwrap().0;
+		let seed = apa_kan_tx::starter_seed(crate::identity::account());
+		let [expected, _] = crate::deck::starter_decks(&cfg.rules, [seed, seed]);
+		let [hand, guest] =
+			crate::deck::generate_both_collections(&cfg.rules, &cfg.setup, cfg.seed, &mut 1);
+		assert_eq!(hand, expected);
+		assert_eq!(hand.len(), 27);
+		assert!(hand.iter().all(|a| guest.iter().all(|b| a.id != b.id)));
+	}
+	#[test]
+	fn menu_routes_keep_the_starter_selected() {
+		let mut shell = ShellState::default();
+		for (link, page) in [
+			("/", ShellPage::Puzzles),
+			("#/tiles", ShellPage::Tiles),
+			("apakan://market", ShellPage::Tiles),
+			("#/h2h?opponent=challenge", ShellPage::HeadToHead),
+		] {
+			apply_link_to_shell(&mut shell, &DeepLink::parse(link));
+			assert_eq!(shell.page, page);
+			assert_eq!(shell.deck, DeckKind::Starter);
+		}
+		assert_eq!(shell.opponent, OpponentKind::Online);
+	}
 	#[test]
 	fn outcome_is_from_the_human_seat() {
 		assert_eq!(division_outcome(GameStatus::InProgress), None);

@@ -1,0 +1,365 @@
+//! Presentation of the account's playable pool. Nothing here creates tradable assets.
+use super::{page::*, *};
+use crate::game::{Emblem, RuleSet, Tile};
+use bevy::asset::RenderAssetUsages;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(super) enum Tab {
+	#[default]
+	Collection,
+	Decks,
+	Market,
+	Sleeves,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Action {
+	Tab(Tab),
+	Inspect(usize),
+	Filter(usize, usize),
+}
+
+#[derive(Clone, Default, Hash)]
+pub(super) struct Browser {
+	tab: Tab,
+	tile: usize,
+	filter: usize,
+}
+
+impl Browser {
+	pub(super) fn in_catalog(&self) -> bool {
+		self.tab == Tab::Collection
+	}
+	pub(super) fn apply(&mut self, a: Action) {
+		match a {
+			Action::Tab(t) => self.tab = t,
+			Action::Inspect(i) => self.tile = i,
+			Action::Filter(n, i) => {
+				self.filter = n;
+				self.tile = i;
+			}
+		}
+	}
+}
+
+struct Entry {
+	name: String,
+	tile: Tile,
+	image: Handle<Image>,
+}
+
+#[derive(Default)]
+pub(super) struct Library {
+	account: Option<apa_kan_account::AccountId>,
+	tiles: Vec<Entry>,
+}
+
+impl Library {
+	pub(super) fn refresh(&mut self, rules: &RuleSet, images: &mut Assets<Image>) {
+		let account = crate::identity::account();
+		if self.account == Some(account) {
+			return;
+		}
+		let seed = apa_kan_tx::starter_seed(account);
+		let [pool, _] = crate::deck::starter_decks(rules, [seed, seed]);
+		let atlas = image::load_from_memory_with_format(
+			include_bytes!("../../assets/character-atlas.png"),
+			image::ImageFormat::Png,
+		)
+		.ok()
+		.map(|a| a.to_rgba8());
+		let manifest = crate::characters::CharacterLibrary::load().ok();
+		self.tiles = pool
+			.into_iter()
+			.map(|tile| {
+				let name = manifest
+					.as_ref()
+					.and_then(|m| m.get_id(tile.character))
+					.map(|ch| ch.display_name.clone())
+					.unwrap_or_else(|| tile.character.as_str().to_owned());
+				let face = crate::render::menu_face(tile, atlas.as_ref());
+				let image = images.add(Image::from_dynamic(
+					image::DynamicImage::ImageRgba8(face),
+					true,
+					RenderAssetUsages::RENDER_WORLD,
+				));
+				Entry { name, tile, image }
+			})
+			.collect();
+		self.account = Some(account);
+	}
+
+	pub(super) fn face(&self, c: &mut Commands, i: usize, d: f32) -> Entity {
+		c.spawn((
+			ImageNode::new(self.tiles[i].image.clone()),
+			Node { width: px(d), height: px(d), flex_shrink: 0., ..default() },
+		))
+		.id()
+	}
+}
+
+fn gallery(
+	c: &mut Commands,
+	font: &UiFont,
+	state: &Browser,
+	lib: &Library,
+	w: f32,
+	names: bool,
+) -> Entity {
+	let cols =
+		if names { (w / 105.).floor().clamp(3., 6.) } else { (w / 74.).floor().clamp(5., 7.) };
+	let gap = if names { 6. } else { 3. };
+	let cell = ((w - gap * (cols - 1.)) / cols).floor() - 1.;
+	let size = (cell - 10.).min(if names { 96. } else { 82. });
+	let panel = c
+		.spawn(Node {
+			width: percent(100),
+			flex_wrap: FlexWrap::Wrap,
+			column_gap: px(gap),
+			row_gap: px(gap),
+			flex_shrink: 0.,
+			..default()
+		})
+		.id();
+	for (i, entry) in lib.tiles.iter().enumerate() {
+		if names && state.filter > 0 && entry.tile.n_rings as usize != state.filter {
+			continue;
+		}
+		let active = i == state.tile;
+		let paint = Paint { normal: if active { WASH } else { PAPER }, hover: WASH };
+		let card = c
+			.spawn((
+				Button,
+				ShellBtn::Browse(Action::Inspect(i)),
+				Node {
+					width: px(cell),
+					align_items: AlignItems::Center,
+					padding: UiRect::vertical(px(5)),
+					border: UiRect::all(px(1)),
+					border_radius: BorderRadius::all(px(10)),
+					..column(5.)
+				},
+				BorderColor::all(if active { TEAL } else { PAPER }),
+				BackgroundColor(paint.normal),
+				paint,
+			))
+			.id();
+		let face = lib.face(c, i, size);
+		c.entity(card).add_child(face);
+		if names {
+			let text = c
+				.spawn((
+					Text::new(&entry.name),
+					crate::ui::ui_text_font(font, if cell < 100. { 12. } else { 14. }),
+					TextColor(INK),
+					TextLayout::justify(Justify::Center),
+				))
+				.id();
+			c.entity(card).add_child(text);
+		}
+		c.entity(panel).add_child(card);
+	}
+	panel
+}
+
+fn description(c: &mut Commands, font: &UiFont, lib: &Library, i: usize, small: bool) -> Entity {
+	let panel = c.spawn(Node { align_items: AlignItems::Center, ..column(9.) }).id();
+	let entry = &lib.tiles[i];
+	let t = entry.tile;
+	let face = lib.face(c, i, if small { 94. } else { 201. });
+	let name = heading(c, font, &entry.name, if small { 25. } else { 36. });
+	let rings = t
+		.ring_colors()
+		.iter()
+		.enumerate()
+		.map(|(j, color)| {
+			if t.ring_type_at(j).is_normal() {
+				color.name().to_owned()
+			} else {
+				format!("{} {}", color.name(), t.ring_type_at(j).name())
+			}
+		})
+		.collect::<Vec<_>>()
+		.join("  ·  ");
+	let emblem = match t.emblem {
+		Emblem::None => "No emblem",
+		Emblem::Rosette => "Rosette",
+		Emblem::CrescentMoon => "Crescent Moon",
+		Emblem::TwoZagZs => "Two Zag Zs",
+		Emblem::Blocker => "Blocker",
+	};
+	let marks = format!(
+		"{} {}{}   ·   {}",
+		t.dots,
+		t.capture.name(),
+		if t.dots == 1 { "" } else { "s" },
+		emblem
+	);
+	let info = c
+		.spawn((
+			Text::new(format!("{rings}\n{marks}")),
+			crate::ui::ui_text_font(font, 15.),
+			TextColor(MUTED),
+			TextLayout::justify(Justify::Center),
+		))
+		.id();
+	let cost = caption(c, font, &format!("Draft cost   /   {}", t.cost()));
+	c.entity(panel).add_children(&[face, name, info, cost]);
+	panel
+}
+
+pub(super) fn review(
+	c: &mut Commands,
+	font: &UiFont,
+	s: &ShellState,
+	width: f32,
+	lib: &Library,
+) -> Entity {
+	let panel = c.spawn(column(16.)).id();
+	let classic = s.deck == DeckKind::Classic;
+	let online = s.opponent == OpponentKind::Online && s.reward == RewardKind::Casual;
+	let mut items = vec![
+		button(c, font, "‹   Head-to-Head", ShellBtn::Review(false), Style::Link),
+		heading(c, font, "Choose a deck", if width >= 810. { 49. } else { 37. }),
+		choices(
+			c,
+			font,
+			"Deck",
+			&[
+				("Starter deck", ShellBtn::Deck(DeckKind::Starter), !classic),
+				("Classic deal", ShellBtn::Deck(DeckKind::Classic), classic),
+			],
+		),
+	];
+	if classic && online {
+		items.push(choices(
+			c,
+			font,
+			"Benches",
+			&[
+				("Auto-deal", ShellBtn::ManualBench(false), !s.manual_bench),
+				("Pick 7 + 4", ShellBtn::ManualBench(true), s.manual_bench),
+			],
+		));
+	}
+	let hint = if classic {
+		"Both players use the original match deal."
+	} else {
+		"Your personal deck is ready. Pick seven tiles in secret, then four after the reveal. Spend up to 17 points in all."
+	};
+	items.push(copy(c, font, hint, MUTED));
+	items.push(button(
+		c,
+		font,
+		if online { "Create challenge" } else { "Lock in deck" },
+		ShellBtn::Play,
+		Style::Primary,
+	));
+	if online {
+		items.push(copy(c, font, "The invite link is copied when your game is ready.", MUTED));
+	}
+	c.entity(panel).add_children(&items);
+	let right = if classic {
+		let holder = c.spawn(Node { align_items: AlignItems::Center, ..column(16.) }).id();
+		let art = rosette(c, width.min(310.));
+		let text = caption(c, font, "Classic deal");
+		c.entity(holder).add_children(&[art, text]);
+		holder
+	} else {
+		pool(c, font, s, width, lib)
+	};
+	split(c, width, panel, right)
+}
+
+fn pool(c: &mut Commands, font: &UiFont, s: &ShellState, width: f32, lib: &Library) -> Entity {
+	let panel = c.spawn(column(14.)).id();
+	let title = caption(c, font, &format!("Starter deck   /   {} tiles", lib.tiles.len()));
+	let grid = gallery(
+		c,
+		font,
+		&s.collection,
+		lib,
+		if width >= 810. { width * 0.45 } else { width },
+		false,
+	);
+	let info = description(c, font, lib, s.collection.tile, true);
+	c.entity(panel).add_children(&[title, grid, info]);
+	panel
+}
+
+pub(super) fn build(
+	c: &mut Commands,
+	font: &UiFont,
+	s: &ShellState,
+	width: f32,
+	lib: &Library,
+	host: &HostConfig,
+) -> Entity {
+	let state = &s.collection;
+	let wide = width >= 810.;
+	let root = c.spawn(column(17.)).id();
+	let title = heading(c, font, "Tiles", if wide { 56. } else { 39. });
+	let mut options = vec![("Collection", Tab::Collection), ("Decks", Tab::Decks)];
+	if host.market_url != crate::host::DEFAULT_MARKET_URL || state.tab == Tab::Market {
+		options.push(("Market", Tab::Market));
+	}
+	if host.payment_url != crate::host::DEFAULT_PAYMENT_URL {
+		options.push(("Sleeves", Tab::Sleeves));
+	}
+	let options = options
+		.into_iter()
+		.map(|(name, t)| (name, ShellBtn::Browse(Action::Tab(t)), t == state.tab))
+		.collect::<Vec<_>>();
+	let nav = tabs(c, font, &options);
+	c.entity(root).add_children(&[title, nav]);
+	let body = match state.tab {
+		Tab::Collection => {
+			let catalog = c.spawn(column(13.)).id();
+			let mut opts =
+				vec![("All", ShellBtn::Browse(Action::Filter(0, state.tile)), state.filter == 0)];
+			for (i, name) in [(1, "1 ring"), (2, "2 rings"), (3, "3 rings")] {
+				if let Some(first) = lib.tiles.iter().position(|e| usize::from(e.tile.n_rings) == i)
+				{
+					opts.push((
+						name,
+						ShellBtn::Browse(Action::Filter(i, first)),
+						state.filter == i,
+					));
+				}
+			}
+			let filters = choices(c, font, "Starter tiles", &opts);
+			let grid = gallery(c, font, state, lib, if wide { width * 0.45 } else { width }, true);
+			c.entity(catalog).add_children(&[filters, grid]);
+			let detail = description(c, font, lib, state.tile, !wide);
+			if wide {
+				split(c, width, catalog, detail)
+			} else {
+				split(c, width, detail, catalog)
+			}
+		}
+		Tab::Decks => {
+			let left = c.spawn(column(17.)).id();
+			let hint="These 27 tiles are yours to draft in Head-to-Head. Your deck stays the same between games. Starter tiles cannot be traded.";
+			let items = [
+				caption(c, font, "Saved to this account"),
+				heading(c, font, "Starter deck", 37.),
+				copy(c, font, hint, MUTED),
+				button(c, font, "Use in Head-to-Head", ShellBtn::UseStarter, Style::Primary),
+			];
+			c.entity(left).add_children(&items);
+			let grid = pool(c, font, s, width, lib);
+			split(c, width, left, grid)
+		}
+		Tab::Market if host.market_url == crate::host::DEFAULT_MARKET_URL => {
+			copy(c, font, "The market is unavailable on this server.", MUTED)
+		}
+		Tab::Market => {
+			button(c, font, "Open market in a new tab", ShellBtn::OpenMarket, Style::Action)
+		}
+		Tab::Sleeves => {
+			button(c, font, "Open sleeves in a new tab", ShellBtn::OpenPay, Style::Action)
+		}
+	};
+	c.entity(root).add_child(body);
+	root
+}

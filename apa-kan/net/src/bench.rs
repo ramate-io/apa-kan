@@ -1,7 +1,9 @@
 //! Private, per-session bench selection. Only the commitment can leave this
 //! module until both seats have committed to their choices in the same round.
 use crate::Session;
-use apa_kan_tx::{bench_commitment, bench_decks, validate_bench_pick, TxPayload};
+use apa_kan_tx::{
+	bench_commitment, bench_decks, starter_decks, starter_seeds, validate_bench_pick, TxPayload,
+};
 use apa_kan_view::{BenchDraft, DraftRound, GamePhase};
 
 pub(crate) struct Selection {
@@ -46,7 +48,11 @@ impl Session {
 		let (d, i) = self.draft().ok_or("No draft")?;
 		let v = self.view().ok_or("No game")?;
 		let rules = v.rule_set()?;
-		validate_bench_pick(&rules, &bench_decks(&rules, seed)[i], &d.opening[i], round, &indices)
+		let decks = match starter_seeds(v.v, &v.seats)? {
+			Some(seeds) => starter_decks(&rules, seeds),
+			None => bench_decks(&rules, seed),
+		};
+		validate_bench_pick(&rules, &decks[i], &d.opening[i], round, &indices)
 			.map_err(|e| e.to_string())?;
 		let commitment = bench_commitment(
 			&v.ledger.stream,
