@@ -216,3 +216,44 @@ pub fn load_logs(path: &Path) -> Result<Vec<GameLog>, String> {
 		bench_log::decode_jsonl(&text)
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn all_effective_cells_and_schema_round_trip() -> Result<(), String> {
+		for book in [PatternBook::Classic, PatternBook::Developed] {
+			for capture in CaptureRule::ALL {
+				for permute in [false, true] {
+					let mut rules = RuleSet::pattern_maker(book, capture);
+					rules.mirror_palette = permute;
+					let game = Game::new(rules, 80300);
+					check_rules(&game, rules)?;
+					let log = begin(&game);
+					let replayed = bench_log::start_from_log(&log)?;
+					bench_log::assert_same_terminal(&game, &replayed)?;
+					assert_eq!(*replayed.rules(), rules);
+					let mut invalid = log;
+					invalid.pattern_masks_fp = Some("wrong".into());
+					assert!(bench_log::start_from_log(&invalid).is_err());
+				}
+			}
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn seed_prefix_and_rejected_overrides() -> Result<(), String> {
+		let parse = |extra: &str| {
+			Batch::parse(format!("--book developed --capture extremum --palette permute --seed 60300 --games 3 --games-log g.gz {extra}").split_whitespace().map(String::from),false)
+		};
+		let batch = parse("--jobs 2")?;
+		assert_eq!(batch.seeds().collect::<Vec<_>>(), [60300, 60301, 60302]);
+		assert!(batch.rules.mirror_palette);
+		assert!(parse("--games 2").is_err());
+		assert!(parse("--budget nodes:20").is_err());
+		assert!(parse("--jobs 0").is_err());
+		Ok(())
+	}
+}
