@@ -2,6 +2,7 @@
 // The real account entry, storage, signing and API run unchanged. At the Bevy
 // boundary, consume the one-shot handoff for a signed game.move in the page.
 // This is distinct from the canvas interaction test in smoke.mjs.
+import { randomBytes } from "node:crypto";
 import { strict as assert } from "node:assert";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -299,6 +300,43 @@ async function legacyLock(marker) {
 	db.close();
 }
 
+// CDP credential import does not carry the authenticator's PRF secret.
+// Model synchronization separately, with a synthetic provider in two clean
+// profiles. No real provider output is extracted, copied or recorded.
+async function simulatedSync() {
+	const original = await fixture(), fresh = await fixture();
+	const provider = {id: [...randomBytes(24)], output: [...randomBytes(32)]};
+	const install = ({id, output, account}) => {
+		const response = () => ({
+			rawId: Uint8Array.from(id).buffer,
+			response: {userHandle: account && Uint8Array.from(account).buffer},
+			getClientExtensionResults: () => ({prf:{results:{first:Uint8Array.from(output).buffer}}}),
+		});
+		navigator.credentials.create = navigator.credentials.get = async () => response();
+	};
+	await original.page.goto(origin);
+	await create(original.page);
+	const before = await original.page.evaluate(hostedMove);
+	await original.page.evaluate(install, provider);
+	await press(original.page,"backup");
+	await original.page.getByText("Encrypted backup confirmed", {exact:false}).waitFor();
+	await original.context.close();
+	await fresh.page.goto(origin + "/#/game/claim-invite");
+	await screen(fresh.page,"entry");
+	assert.equal(await state(fresh.page), "absent");
+	await fresh.page.evaluate(install, {...provider, account:[...Buffer.from(before.account,"hex")]});
+	await press(fresh.page,"claim");
+	await go(fresh.page,"restore");
+	await press(fresh.page,"restore");
+	await press(fresh.page,"accept");
+	await screen(fresh.page,"backup");
+	await press(fresh.page,"play");
+	same(before, await returned(fresh.page));
+	assert.equal(new URL(fresh.page.url()).hash, "#/game/claim-invite");
+	assert.equal(fresh.registrations(),0);
+	await fresh.context.close();
+}
+
 async function portable() {
 	const { context, page } = await fixture();
 	const auth = await authenticator(page, true);
@@ -408,7 +446,7 @@ async function portable() {
 
 try {
 	console.log("Chromium", browser.version(), "with virtual CTAP2.1");
-	for (const test of [storage, browserRestart, concurrentCreation, migration, unsupported, portable]) {
+	for (const test of [storage, browserRestart, concurrentCreation, migration, unsupported, portable, simulatedSync]) {
 		console.log("Testing", test.name);
 		await test();
 		assert.ok(!leak, "Sensitive material reached an unprotected channel");
