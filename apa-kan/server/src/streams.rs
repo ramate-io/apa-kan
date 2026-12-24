@@ -179,6 +179,7 @@ impl<M: Machine> Streams<M> {
 			tx_json: serde_json::to_string(tx).map_err(|e| host_err(e.to_string()))?,
 			committed_at_unix: now.unwrap_or_else(now_unix),
 		};
+		let started = std::time::Instant::now();
 		match self.ledger.append(&entry).await {
 			Ok(()) => {}
 			Err(LedgerError::Conflict { current, got }) => {
@@ -190,6 +191,7 @@ impl<M: Machine> Streams<M> {
 			}
 			Err(e) => return Err(ledger_err(e)),
 		}
+		tracing::debug!(target:"apakan_latency", append_us=started.elapsed().as_micros() as u64);
 		*state = Some(next.clone());
 		Ok((next, receipt))
 	}
