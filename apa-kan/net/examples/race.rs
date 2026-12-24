@@ -32,6 +32,9 @@ mod native {
 	const STREAM: &str = "game/bench";
 
 	pub fn run<P: PeerTransport>(direct: bool, peer: impl Fn() -> P) {
+		// Also sample turn-taking with a pause long enough to drain a
+		// previous SCTP send. Keep the burst and paced samples separate.
+		let paced = std::env::args().nth(2).as_deref() == Some("--paced");
 		let start = Instant::now();
 		let ms = || start.elapsed().as_millis() as u64;
 		let pause = || thread::sleep(Duration::from_micros(500));
@@ -103,7 +106,7 @@ mod native {
 			pause();
 		}
 		eprintln!("setup_us={}", setup.elapsed().as_micros());
-		println!("move,local_and_enqueue_us,sign_us,opponent_state_us,opponent_commit_us,both_confirmed_us,preview,corrections");
+		println!("move,local_and_enqueue_us,sign_us,opponent_state_us,opponent_commit_us,both_confirmed_us,preview,corrections,preview_tick_us");
 		let mut n = 0;
 		loop {
 			let view = clients[0].session.view().unwrap();
@@ -140,6 +143,15 @@ mod native {
 				eprintln!("host_recovery_us={}", timer.elapsed().as_micros());
 				reconnect = Some(timer);
 			}
+			if paced {
+				let wait = Instant::now();
+				while wait.elapsed() < Duration::from_millis(350) {
+					for j in 0..2 {
+						clients[j].tick(ms(), Some(&signers[j]));
+					}
+					pause();
+				}
+			}
 			let t = Instant::now();
 			let job = clients[i].play(&signers[i], action).unwrap();
 			let local = t.elapsed();
@@ -150,7 +162,7 @@ mod native {
 				(signed, before.elapsed())
 			}));
 			let (mut first, mut confirmed, mut sign) = (None, None, None);
-			let mut preview = false;
+			let mut preview = None;
 			let mut corrections = 0;
 			loop {
 				if worker.as_ref().is_some_and(|w| w.is_finished()) {
@@ -159,13 +171,14 @@ mod native {
 					assert!(clients[i].submit(signed));
 				}
 				for j in [1 - i, i] {
+					let drain = Instant::now();
 					let update = clients[j].tick(ms(), Some(&signers[j]));
 					if update.corrected {
-						corrections += 1
+						corrections += 1;
 					}
 					if j != i {
 						if clients[j].session.incoming() {
-							preview = true;
+							preview.get_or_insert(drain.elapsed());
 						}
 						if update.present {
 							first.get_or_insert(t.elapsed());
@@ -190,14 +203,15 @@ mod native {
 				pause();
 			}
 			println!(
-				"{n},{},{},{},{},{},{},{}",
+				"{n},{},{},{},{},{},{},{},{}",
 				local.as_micros(),
 				sign.unwrap().as_micros(),
 				first.unwrap().as_micros(),
 				confirmed.unwrap().as_micros(),
 				t.elapsed().as_micros(),
-				u8::from(preview),
-				corrections
+				u8::from(preview.is_some()),
+				corrections,
+				preview.map(|d| d.as_micros().to_string()).unwrap_or_default()
 			);
 			assert_eq!(corrections, 0);
 			if n == 24 && !polling {
@@ -212,8 +226,11 @@ mod native {
 					assert!(t.elapsed().as_secs() < 25, "peer did not recover");
 					pause();
 				}
+				if let Some(t) = peer_recovery.take() {
+					eprintln!("peer_recovery_us={}", t.elapsed().as_micros());
+				}
 			}
-			if polling && n == 24 {
+			if (polling || paced) && n == 24 {
 				break;
 			}
 		}
