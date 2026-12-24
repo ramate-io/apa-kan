@@ -8117,7 +8117,10 @@ impl Game {
 		if self.status.is_over() {
 			return;
 		}
-		if self.rules.is_capture_score() || self.rules.is_replacement_terminal() {
+		// Extinction (#129) skips cascade extras so restoration timing is
+		// not interrupted. Clean Capture / Breakthrough keep capture-simple's
+		// extra-turn machinery (#130 / #131).
+		if self.rules.is_capture_score() || self.rules.is_extinction() {
 			return;
 		}
 		if !self.rules.cascade_winner_swap {
