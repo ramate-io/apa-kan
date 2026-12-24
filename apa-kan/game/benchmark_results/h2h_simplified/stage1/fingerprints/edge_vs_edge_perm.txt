@@ -1,0 +1,4 @@
+# collection fingerprints (unique P1 hashes per cell)
+#   a: p1=150 p2=150
+#   b: p1=150 p2=150
+#   a vs b: shared_p1=150 drifted_p1=0 shared_p2=0 drifted_p2=300  (permute twins should drift P2; color-cap zeros drift both)

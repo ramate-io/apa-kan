@@ -1,13 +1,145 @@
 | cell | n | P1 W-D-L | med turns | p90 | ≤12 | ≤20 | obj | lock | elim | rep | lim | enemy/g | self/g | quiet_max |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| deck | 150 | 51-5-94 | 75.0 | 151.0 | 0 | 2 | 109 | 33 | 0 | 1 | 7 | 7.40 | 9.79 | 33.7 |
+| deck_perm | 150 | 76-2-72 | 71.0 | 120.0 | 0 | 0 | 130 | 17 | 0 | 1 | 2 | 7.59 | 10.31 | 29.4 |
+| edge | 150 | 70-12-68 | 120.0 | 200.0 | 3 | 5 | 21 | 87 | 1 | 0 | 41 | 3.68 | 4.53 | 75.0 |
+| edge_perm | 150 | 69-3-78 | 76.0 | 164.0 | 0 | 2 | 51 | 89 | 0 | 0 | 10 | 5.63 | 6.71 | 37.9 |
 | legacy | 150 | 66-7-77 | 99.0 | 200.0 | 1 | 1 | 81 | 47 | 0 | 2 | 20 | 6.38 | 7.95 | 48.0 |
+| legacy_perm | 150 | 87-2-61 | 66.0 | 147.0 | 1 | 2 | 120 | 25 | 0 | 0 | 5 | 7.39 | 9.10 | 31.8 |
+| simple | 150 | 70-7-73 | 79.0 | 190.0 | 1 | 3 | 47 | 87 | 0 | 1 | 15 | 5.25 | 6.57 | 45.7 |
+| simple_perm | 150 | 68-0-82 | 65.0 | 122.0 | 1 | 3 | 49 | 99 | 0 | 0 | 2 | 5.47 | 6.74 | 32.8 |
 
 | cell | pick_fail | resamples | repairs | extend_rep | color_skips | ring_skips | type_skips | color_tight | ring_tight | +ties | neutral | dropped |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
+| deck | 0 | 0 | 0 | 0 | 926 | 0 | 224 | 296 | 206 | 8798 | 8826 | 772 |
+| deck_perm | 0 | 0 | 0 | 0 | 905 | 0 | 221 | 298 | 210 | 9597 | 9735 | 748 |
+| edge | 0 | 0 | 0 | 0 | 0 | 0 | 200 | 0 | 260 | 110922 | 110958 | 2766 |
+| edge_perm | 0 | 0 | 0 | 0 | 0 | 0 | 200 | 0 | 260 | 43777 | 43845 | 1397 |
 | legacy | 0 | 0 | 0 | 0 | 0 | 0 | 200 | 0 | 264 | 37380 | 37412 | 1772 |
+| legacy_perm | 0 | 0 | 0 | 0 | 0 | 0 | 200 | 0 | 261 | 13692 | 13770 | 852 |
+| simple | 0 | 0 | 0 | 0 | 926 | 0 | 224 | 298 | 212 | 31718 | 31734 | 1093 |
+| simple_perm | 0 | 0 | 0 | 0 | 905 | 0 | 221 | 297 | 213 | 26369 | 26455 | 1089 |
 
 # collection fingerprints (unique P1 hashes per cell)
+#   deck: p1=150 p2=150
+#   deck_perm: p1=150 p2=150
+#   edge: p1=150 p2=150
+#   edge_perm: p1=150 p2=150
 #   legacy: p1=150 p2=150
+#   legacy_perm: p1=150 p2=150
+#   simple: p1=150 p2=150
+#   simple_perm: p1=150 p2=150
+#   deck vs deck_perm: shared_p1=150 drifted_p1=0 shared_p2=0 drifted_p2=300  (permute twins should drift P2; color-cap zeros drift both)
+#   deck vs edge: shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  (permute twins should drift P2; color-cap zeros drift both)
+#   deck vs edge_perm: shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  (permute twins should drift P2; color-cap zeros drift both)
+#   deck vs legacy: shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  (permute twins should drift P2; color-cap zeros drift both)
+#   deck vs legacy_perm: shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  (permute twins should drift P2; color-cap zeros drift both)
+#   deck vs simple: shared_p1=150 drifted_p1=0 shared_p2=150 drifted_p2=0  (permute twins should drift P2; color-cap zeros drift both)
+#   deck vs simple_perm: shared_p1=150 drifted_p1=0 shared_p2=0 drifted_p2=300  (permute twins should drift P2; color-cap zeros drift both)
+
+# cell deck
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 51-5-94
+# ends objective=109 lockout=33 elimination=0 repetition=1 limit=7  (denom: games)
+# end_reasons {"locked_out": 33, "repetition": 1, "score": 109, "turn_limit": 7}
+# turns median=75.0 p90=151.0 mean=87.21  (denom: games; completed player turns)
+# actions_per_turn mean=1.010  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=0 ended_by_turn20=2  (denom: games)
+# removals enemy/g=7.40 self/g=9.79 mutual_trades=994  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=94 mutual_actions=994  (denom: actions with a capture)
+# repeated_SWAP_pairs=202  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=33.73 quiet_turns=12103 total_turns=13082  (quiet = completed player turn with 0 enemy removals)
+# recover/g=7.45  (denom: games)
+# occupancy center_end=0.227 diamond_end=0.266  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=926 ring_cap_skips=0 type_cap_skips=224  (denom: games; from SetupLog.draft)
+# cap_saturation=298 color_tight=296 ring_tight=206  (denom: benches=300)
+# bench_shares singles=6.65 doubles=3.20 triples=1.15 colors=4.59  (denom: benches)
+# ties=5  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=8798 (tie_freq) neutral_edges=8826 dropped_support=772  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=433712379 truncated=13131 fallback=0 mm_depth_mean=5.16  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
+
+# cell deck_perm
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 76-2-72
+# ends objective=130 lockout=17 elimination=0 repetition=1 limit=2  (denom: games)
+# end_reasons {"locked_out": 17, "repetition": 1, "score": 130, "turn_limit": 2}
+# turns median=71.0 p90=120.0 mean=77.91  (denom: games; completed player turns)
+# actions_per_turn mean=1.013  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=0 ended_by_turn20=0  (denom: games)
+# removals enemy/g=7.59 self/g=10.31 mutual_trades=1027  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=90 mutual_actions=1027  (denom: actions with a capture)
+# repeated_SWAP_pairs=126  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=29.44 quiet_turns=10699 total_turns=11686  (quiet = completed player turn with 0 enemy removals)
+# recover/g=7.79  (denom: games)
+# occupancy center_end=0.180 diamond_end=0.271  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=905 ring_cap_skips=0 type_cap_skips=221  (denom: games; from SetupLog.draft)
+# cap_saturation=298 color_tight=298 ring_tight=210  (denom: benches=300)
+# bench_shares singles=6.63 doubles=3.22 triples=1.15 colors=4.59  (denom: benches)
+# ties=2  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=9597 (tie_freq) neutral_edges=9735 dropped_support=748  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=388735544 truncated=11773 fallback=0 mm_depth_mean=5.32  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
+
+# cell edge
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 70-12-68
+# ends objective=21 lockout=87 elimination=1 repetition=0 limit=41  (denom: games)
+# end_reasons {"elimination": 1, "locked_out": 87, "score": 21, "turn_limit": 41}
+# turns median=120.0 p90=200.0 mean=124.98  (denom: games; completed player turns)
+# actions_per_turn mean=1.002  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=3 ended_by_turn20=5  (denom: games)
+# removals enemy/g=3.68 self/g=4.53 mutual_trades=441  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=95 mutual_actions=441  (denom: actions with a capture)
+# repeated_SWAP_pairs=930  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=74.97 quiet_turns=18232 total_turns=18747  (quiet = completed player turn with 0 enemy removals)
+# recover/g=3.70  (denom: games)
+# occupancy center_end=0.640 diamond_end=0.512  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=0 ring_cap_skips=0 type_cap_skips=200  (denom: games; from SetupLog.draft)
+# cap_saturation=260 color_tight=0 ring_tight=260  (denom: benches=300)
+# bench_shares singles=6.50 doubles=3.24 triples=1.26 colors=2.85  (denom: benches)
+# ties=12  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=110922 (tie_freq) neutral_edges=110958 dropped_support=2766  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=613522424 truncated=18559 fallback=0 mm_depth_mean=4.98  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
+
+# cell edge_perm
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 69-3-78
+# ends objective=51 lockout=89 elimination=0 repetition=0 limit=10  (denom: games)
+# end_reasons {"locked_out": 89, "score": 51, "turn_limit": 10}
+# turns median=76.0 p90=164.0 mean=86.65  (denom: games; completed player turns)
+# actions_per_turn mean=1.005  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=0 ended_by_turn20=2  (denom: games)
+# removals enemy/g=5.63 self/g=6.71 mutual_trades=684  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=138 mutual_actions=684  (denom: actions with a capture)
+# repeated_SWAP_pairs=441  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=37.91 quiet_turns=12227 total_turns=12998  (quiet = completed player turn with 0 enemy removals)
+# recover/g=5.72  (denom: games)
+# occupancy center_end=0.380 diamond_end=0.469  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=0 ring_cap_skips=0 type_cap_skips=200  (denom: games; from SetupLog.draft)
+# cap_saturation=260 color_tight=0 ring_tight=260  (denom: benches=300)
+# bench_shares singles=6.51 doubles=3.23 triples=1.26 colors=2.88  (denom: benches)
+# ties=3  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=43777 (tie_freq) neutral_edges=43845 dropped_support=1397  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=426381125 truncated=12888 fallback=0 mm_depth_mean=5.40  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
 
 # cell legacy
 # n=150  (denominator: games in this cell)
@@ -29,6 +161,84 @@
 # ties=7  (denom: games; equal capture scores on a non-win)
 # edge_telemetry positive_ties=37380 (tie_freq) neutral_edges=37412 dropped_support=1772  (denom: directed scoring contacts / MOVE origins; read-only)
 # search nodes_sum=559422547 truncated=16935 fallback=0 mm_depth_mean=4.74  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
+
+# cell legacy_perm
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 87-2-61
+# ends objective=120 lockout=25 elimination=0 repetition=0 limit=5  (denom: games)
+# end_reasons {"locked_out": 25, "score": 120, "turn_limit": 5}
+# turns median=66.0 p90=147.0 mean=77.61  (denom: games; completed player turns)
+# actions_per_turn mean=1.013  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=1 ended_by_turn20=2  (denom: games)
+# removals enemy/g=7.39 self/g=9.10 mutual_trades=978  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=94 mutual_actions=978  (denom: actions with a capture)
+# repeated_SWAP_pairs=260  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=31.79 quiet_turns=10689 total_turns=11641  (quiet = completed player turn with 0 enemy removals)
+# recover/g=7.05  (denom: games)
+# occupancy center_end=0.227 diamond_end=0.290  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=0 ring_cap_skips=0 type_cap_skips=200  (denom: games; from SetupLog.draft)
+# cap_saturation=261 color_tight=0 ring_tight=261  (denom: benches=300)
+# bench_shares singles=6.50 doubles=3.24 triples=1.26 colors=2.88  (denom: benches)
+# ties=2  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=13692 (tie_freq) neutral_edges=13770 dropped_support=852  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=386965976 truncated=11718 fallback=0 mm_depth_mean=5.10  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
+
+# cell simple
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 70-7-73
+# ends objective=47 lockout=87 elimination=0 repetition=1 limit=15  (denom: games)
+# end_reasons {"locked_out": 87, "repetition": 1, "score": 47, "turn_limit": 15}
+# turns median=79.0 p90=190.0 mean=91.35  (denom: games; completed player turns)
+# actions_per_turn mean=1.004  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=1 ended_by_turn20=3  (denom: games)
+# removals enemy/g=5.25 self/g=6.57 mutual_trades=625  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=132 mutual_actions=625  (denom: actions with a capture)
+# repeated_SWAP_pairs=385  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=45.70 quiet_turns=12992 total_turns=13702  (quiet = completed player turn with 0 enemy removals)
+# recover/g=5.47  (denom: games)
+# occupancy center_end=0.320 diamond_end=0.434  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=926 ring_cap_skips=0 type_cap_skips=224  (denom: games; from SetupLog.draft)
+# cap_saturation=298 color_tight=298 ring_tight=212  (denom: benches=300)
+# bench_shares singles=6.62 doubles=3.23 triples=1.15 colors=4.59  (denom: benches)
+# ties=7  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=31718 (tie_freq) neutral_edges=31734 dropped_support=1093  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=450066834 truncated=13612 fallback=0 mm_depth_mean=5.35  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)
+# two_phase present=false skip=0 ADD=0 CLAIM=0 RECOVER=0 prep_wins=0  (n/a until #128)
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
+
+# cell simple_perm
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 68-0-82
+# ends objective=49 lockout=99 elimination=0 repetition=0 limit=2  (denom: games)
+# end_reasons {"locked_out": 99, "score": 49, "turn_limit": 2}
+# turns median=65.0 p90=122.0 mean=72.10  (denom: games; completed player turns)
+# actions_per_turn mean=1.005  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=1 ended_by_turn20=3  (denom: games)
+# removals enemy/g=5.47 self/g=6.74 mutual_trades=670  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=131 mutual_actions=670  (denom: actions with a capture)
+# repeated_SWAP_pairs=173  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=32.80 quiet_turns=10063 total_turns=10815  (quiet = completed player turn with 0 enemy removals)
+# recover/g=5.77  (denom: games)
+# occupancy center_end=0.240 diamond_end=0.454  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=905 ring_cap_skips=0 type_cap_skips=221  (denom: games; from SetupLog.draft)
+# cap_saturation=297 color_tight=297 ring_tight=213  (denom: benches=300)
+# bench_shares singles=6.61 doubles=3.23 triples=1.15 colors=4.59  (denom: benches)
+# ties=0  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=26369 (tie_freq) neutral_edges=26455 dropped_support=1089  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=355302688 truncated=10750 fallback=0 mm_depth_mean=5.77  (denom: completed search plies)
 # fingerprints p1_unique=150 p2_unique=150
 # extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
 # clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0  (n/a on Stage 1)

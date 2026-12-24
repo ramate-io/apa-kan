@@ -22,15 +22,20 @@ later explicit switch.
 
 ## Stage 1 treatments
 
+All eight cells are **done** (1,200 games, every gzip JSONL validate
+PASS) at `STAGE1_ENGINE_SHA` `8d679e3da8f633de42e5dcb2a46f771d54000b7a`.
+See `RESULTS.md`. Do not retune from these numbers.
+
 | Label | What changes vs Capture E (#119) | Status |
 |---|---|---|
-| `legacy` | nothing | **150 games done** (`--ruleset capture-e`) |
-| `edge` | `--channel-mode extremum` and resolved friendly support | wired; **fan-out** 150 games |
-| `deck` | `--bench-color-ring-cap 5 --bench-ring-cap 17`, zero color drift when the color cap is on | wired; **fan-out** 150 games |
-| `simple` | both (`--ruleset capture-simple`) | wired; **fan-out** 150 games |
-
-`legacy_perm` / `edge_perm` / `deck_perm` / `simple_perm` also remain for
-fan-out (`--mirror-palette permute`). See `RESULTS.md`.
+| `legacy` | nothing (`--ruleset capture-e`) | **150/150 PASS** |
+| `legacy_perm` | `--mirror-palette permute` | **150/150 PASS** |
+| `edge` | `--channel-mode extremum` | **150/150 PASS** (41 turn-limit stalls, 1 elimination; reported, not retuned) |
+| `edge_perm` | extremum + permute | **150/150 PASS** |
+| `deck` | `--bench-color-ring-cap 5 --bench-ring-cap 17`, zero color drift | **150/150 PASS** (P1 51-5-94) |
+| `deck_perm` | color-cap + permute | **150/150 PASS** |
+| `simple` | both (`--ruleset capture-simple`) | **150/150 PASS** |
+| `simple_perm` | capture-simple + permute | **150/150 PASS** |
 
 Adjudication for Stage 1: first to five opponent captures with a strict
 lead, self-captures worth zero, Capture E elimination, lockout, repetition,

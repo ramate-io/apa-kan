@@ -1,0 +1,29 @@
+# Stage 1 cross-cell collection fingerprints
+# Engine: STAGE1_ENGINE_SHA 8d679e3da8f633de42e5dcb2a46f771d54000b7a
+# Tool: apa-kan-h2h fingerprints --log A.jsonl.gz --against B.jsonl.gz
+# Plus exact P2 palette check: permute_palette 3-cycle g→b→o→g, p↔t, m fixed
+# on setup.p2_deck rings for every matching seed (150/150 per twin pair).
+
+## Hash-set comparisons (unique collection fingerprints)
+
+legacy vs edge:         shared_p1=150 drifted_p1=0 shared_p2=150 drifted_p2=0  PASS
+deck vs simple:         shared_p1=150 drifted_p1=0 shared_p2=150 drifted_p2=0  PASS
+
+legacy vs legacy_perm:  shared_p1=150 drifted_p1=0 shared_p2=0 drifted_p2=300  PASS (P1 match, P2 drift)
+edge vs edge_perm:      shared_p1=150 drifted_p1=0 shared_p2=0 drifted_p2=300  PASS
+deck vs deck_perm:      shared_p1=150 drifted_p1=0 shared_p2=0 drifted_p2=300  PASS
+simple vs simple_perm:  shared_p1=150 drifted_p1=0 shared_p2=0 drifted_p2=300  PASS
+
+legacy vs deck:         shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  PASS (color-cap zeros drift)
+legacy vs simple:       shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  PASS
+edge vs deck:           shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  PASS
+edge vs simple:         shared_p1=0 drifted_p1=300 shared_p2=0 drifted_p2=300  PASS
+
+## Exact P2 palette permutation (setup.p2_deck, seed-aligned)
+
+legacy vs legacy_perm:  P1_deck_identical=150/150  P2_exact_permute_palette=150/150  P2_fp_differs=150/150
+edge vs edge_perm:      P1_deck_identical=150/150  P2_exact_permute_palette=150/150  P2_fp_differs=150/150
+deck vs deck_perm:      P1_deck_identical=150/150  P2_exact_permute_palette=150/150  P2_fp_differs=150/150
+simple vs simple_perm:  P1_deck_identical=150/150  P2_exact_permute_palette=150/150  P2_fp_differs=150/150
+
+No unexpected mismatches.
