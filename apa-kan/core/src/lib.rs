@@ -24,6 +24,7 @@
 pub mod ai;
 pub mod bench_log;
 pub mod board;
+pub mod camera;
 pub mod canonical;
 pub mod character_pass;
 pub mod characters;
@@ -32,14 +33,17 @@ pub mod contact;
 pub mod core_pass;
 pub mod deck;
 pub mod game;
+pub mod grove_tree;
 pub mod h2h;
 pub mod h2h_pattern;
 pub mod pattern;
 pub mod pattern_catalog;
+pub mod puzzle;
 pub mod scenario;
 pub mod vocabulary;
 
 pub use board::{Board, NodeId};
+pub use camera::{CameraConfig, CameraEase, CameraView};
 pub use clock::{Clock, ClockTick, TimeControl};
 pub use contact::CaptureRule;
 pub use game::{
@@ -52,3 +56,4 @@ pub use pattern::{
 	PatternThreat, HOME_BOT, HOME_TOP,
 };
 pub use pattern_catalog::{PatternBook, CATALOG_VERSION, RING_I, RING_O, RING_S};
+pub use puzzle::PuzzleSpec;
