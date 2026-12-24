@@ -16,7 +16,15 @@ use bevy::winit::{UpdateMode, WinitSettings};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
+mod art;
+mod camera;
+mod desk;
+mod preferences;
+use desk::{handle_click, update_hud, Desk};
+pub(crate) use preferences::Preferences;
 mod smoke;
+
+use crate::tree_art;
 
 use crate::ai::{self, SearchLimit, SearchStats};
 use crate::bench_log::{self, GameLog};
@@ -25,7 +33,7 @@ use crate::config::GameConfig;
 use crate::deck::{
 	self, pick_from_pool, pick_plan, respects_type_cap, would_respect_cap, SetupConfig, SetupRecord,
 };
-use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile};
+use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, Game, Player, Tile};
 use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
 use crate::play_log;
 use crate::remote;
@@ -33,33 +41,24 @@ use crate::route::{DeepLink, Route};
 use crate::shell::{self, AppScreen, LeaveMatch, StartMatch};
 use crate::visual::{self, ArcBody, BraidLane, ViewLayout};
 
-/// SIL OFL Expletus Sans, same face as the wasm host page.
-const EXPLETUS_SANS: &[u8] = include_bytes!("../assets/fonts/ExpletusSans.ttf");
-
 #[derive(Resource, Clone)]
-pub(crate) struct UiFont(pub Handle<Font>);
+pub(crate) struct UiFont(pub Handle<Font>, Handle<Font>);
 
 pub(crate) fn ui_text_font(font: &UiFont, size: f32) -> TextFont {
-	TextFont::from_font_size(FontSize::Px(size))
-		.with_font(font.0.clone())
-		.with_font_weight(FontWeight::MEDIUM)
+	TextFont::from_font_size(FontSize::Px(size)).with_font(font.0.clone())
 }
-
 pub(crate) fn ui_title_font(font: &UiFont, size: f32) -> TextFont {
 	TextFont::from_font_size(FontSize::Px(size))
-		.with_font(font.0.clone())
-		.with_font_weight(FontWeight::SEMIBOLD)
+		.with_font(font.1.clone())
+		.with_font_weight(FontWeight::BOLD)
 }
-
-/// Insert [`UiFont`] while building the app. It must exist before the first
-/// `OnEnter(AppScreen::…)`, which Bevy runs ahead of `PreStartup`; loading it in
-/// a `Startup` system made the shell panic on a missing resource.
 fn insert_ui_font(app: &mut App) {
-	let handle = app
-		.world_mut()
-		.resource_mut::<Assets<Font>>()
-		.add(Font::from_bytes(EXPLETUS_SANS.to_vec()));
-	app.insert_resource(UiFont(handle));
+	let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
+	let body = fonts
+		.add(Font::from_bytes(include_bytes!("../assets/fonts/OpenSans-Regular.ttf").to_vec()));
+	let display = fonts
+		.add(Font::from_bytes(include_bytes!("../assets/fonts/LiberationSerif-Bold.ttf").to_vec()));
+	app.insert_resource(UiFont(body, display));
 }
 
 pub fn run_app(cfg: GameConfig) {
@@ -75,7 +74,9 @@ pub fn run_app(cfg: GameConfig) {
 		AppScreen::Match
 	};
 	let mut resolution = WindowResolution::new(width, height);
-	resolution.set_scale_factor_override(Some(1.0));
+	if cfg.screenshot.is_some() {
+		resolution.set_scale_factor_override(Some(1.0));
+	}
 	let mut app = App::new();
 	app.add_plugins(
 		DefaultPlugins.set(WindowPlugin {
@@ -83,17 +84,14 @@ pub fn run_app(cfg: GameConfig) {
 			..default()
 		}),
 	)
-	.insert_resource(ClearColor(Color::srgb(
-		visual::BG_RGB[0],
-		visual::BG_RGB[1],
-		visual::BG_RGB[2],
-	)))
+	.insert_resource(ClearColor(puzzle_clear_color(&cfg)))
 	// Keep ticking when the window/canvas is unfocused. Bevy's default drops to
 	// reactive low-power then; on the web the canvas usually is not focused
 	// (pointer events are prevent-defaulted), and the low-power wakeup could be
 	// lost, freezing bot turns, the clock and hosted-game polling until the
 	// next input event.
 	.insert_resource(winit_settings())
+	.insert_resource(camera::BoardCamera::from_config(&cfg))
 	.insert_resource(ConfigRes(cfg))
 	.insert_resource(play)
 	.insert_resource(RngRes(rng))
@@ -107,10 +105,16 @@ pub fn run_app(cfg: GameConfig) {
 	.insert_state(screen)
 	.insert_resource(host)
 	.add_plugins(PlatformPlugin)
+	.init_resource::<Preferences>()
+	.init_resource::<Desk>()
+	.add_plugins(art::plugin)
+	.add_systems(Last, preferences::save)
 	.add_plugins(shell::plugin)
 	.add_plugins(smoke::plugin)
+	.add_plugins(crate::toast::plugin)
+	.add_plugins(camera::plugin)
 	.add_systems(Startup, setup_camera)
-	.add_systems(OnEnter(AppScreen::Match), spawn_match_hud)
+	.add_systems(OnEnter(AppScreen::Match), |mut desk: ResMut<Desk>| *desk = Desk::default())
 	.add_systems(OnExit(AppScreen::Match), despawn_match_hud)
 	.add_systems(
 		Update,
@@ -122,6 +126,12 @@ pub fn run_app(cfg: GameConfig) {
 			tick_clock,
 			refresh_view,
 			update_hud,
+			puzzle_chrome,
+			puzzle_toasts,
+			sync_camera_follow,
+			camera::camera_input,
+			camera::follow_placed,
+			camera::apply_board_root,
 			screenshot_capture,
 			record_division_result,
 			prompt_passkey_after_game,
@@ -188,11 +198,20 @@ fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
 	}
 }
 
+fn puzzle_clear_color(cfg: &GameConfig) -> Color {
+	cfg.puzzle.as_ref().map_or(desk::PAPER, |p| rgb(p.theme.background))
+}
+
 fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	let screenshot = cfg.screenshot.clone();
 	let from_start = cfg.screenshot_from_start;
 	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
-	let (mut game, setup_session) = if screenshot.is_some() && !from_start {
+	let (mut game, setup_session) = if let Some(spec) = cfg.puzzle.as_ref() {
+		match spec.build_game() {
+			Ok(g) => (g, None),
+			Err(err) => fatal(&err),
+		}
+	} else if screenshot.is_some() && !from_start {
 		(visual::demo_midgame(), None)
 	} else if screenshot.is_some() || !interactive_setup {
 		match Game::start_with(cfg.rules, cfg.seed, cfg.scenario.as_ref(), cfg.setup) {
@@ -234,6 +253,8 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		game_log: None,
 		remote: None,
 		outbox: None,
+		last_board_node: None,
+		notice: None,
 	};
 	if play.setup.is_none() {
 		begin_play_log(&mut play);
@@ -307,6 +328,9 @@ struct PlayState {
 	remote: Option<remote::RemoteSession>,
 	/// Transaction for the move just played locally, waiting to be sent.
 	outbox: Option<apa_kan_tx::SignedTx>,
+	/// Last ADD/MOVE landing, for camera follow.
+	last_board_node: Option<crate::board::NodeId>,
+	notice: Option<(String, f32)>,
 }
 
 struct PlayLogMeta {
@@ -667,59 +691,165 @@ enum Selection {
 #[derive(Component)]
 struct DynamicView;
 
-#[derive(Component)]
-struct StatusHud;
-
-#[derive(Component)]
-struct TurnHud;
-
-#[derive(Component)]
-struct LogHud;
-
-#[derive(Component)]
-struct WarnHud;
-
-#[derive(Component)]
-struct HelpHud;
-
 fn setup_camera(mut commands: Commands) {
 	commands.spawn(Camera2d::default());
 }
 
-fn spawn_match_hud(mut commands: Commands, font: Res<UiFont>) {
-	spawn_hud_line(&mut commands, &font, StatusHud, 16.0, 8.0, 17.0, Color::srgb(0.92, 0.93, 0.90));
-	spawn_hud_line(&mut commands, &font, TurnHud, 16.0, 30.0, 15.0, Color::srgb(0.88, 0.90, 0.86));
-	spawn_hud_line(&mut commands, &font, LogHud, 16.0, 52.0, 15.0, Color::srgb(0.78, 0.82, 0.72));
-	spawn_hud_line(&mut commands, &font, WarnHud, 16.0, 74.0, 15.0, Color::srgb(0.95, 0.72, 0.28));
-	commands.spawn((
-		HelpHud,
-		Text::new(visual::HELP_TEXT),
-		ui_text_font(&font, 15.0),
-		TextColor(Color::srgb(0.70, 0.74, 0.68)),
-		TextLayout::no_wrap(),
-		Node {
-			position_type: PositionType::Absolute,
-			bottom: Val::Px(10.0),
-			left: Val::Px(16.0),
-			right: Val::Px(16.0),
-			height: Val::Px(22.0),
-			..default()
-		},
-	));
+#[derive(Component)]
+struct PuzzleHudRoot;
+
+#[derive(Component, Clone, Copy)]
+enum PuzzleBtn {
+	Home,
+	Recenter,
+	Retry,
+	GiveUp,
+}
+
+fn puzzle_chrome(
+	mut leave: MessageWriter<LeaveMatch>,
+	mut commands: Commands,
+	font: Res<UiFont>,
+	existing: Query<Entity, With<PuzzleHudRoot>>,
+	desk: Res<Desk>,
+	mut clicks: Query<(&Interaction, &PuzzleBtn), Changed<Interaction>>,
+	cfg: Res<ConfigRes>,
+	mut play: ResMut<PlayState>,
+	mut cam: ResMut<camera::BoardCamera>,
+	layout: Res<UiLayout>,
+	windows: Query<&Window>,
+	keys: Res<ButtonInput<KeyCode>>,
+) {
+	if !play.game.rules().solo || desk.covered() {
+		for e in &existing {
+			commands.entity(e).despawn();
+		}
+		return;
+	}
+	if existing.iter().next().is_none() {
+		let root = commands
+			.spawn((
+				PuzzleHudRoot,
+				Node {
+					position_type: PositionType::Absolute,
+					top: Val::Px(8.0),
+					right: Val::Px(8.0),
+					flex_direction: FlexDirection::Row,
+					column_gap: Val::Px(4.0),
+					..default()
+				},
+			))
+			.id();
+		for (btn, label) in [
+			(PuzzleBtn::Home, "Home"),
+			(PuzzleBtn::Recenter, "Recenter"),
+			(PuzzleBtn::Retry, "Retry"),
+			(PuzzleBtn::GiveUp, "Give up"),
+		] {
+			let child = commands
+				.spawn((
+					Button,
+					btn,
+					Node {
+						padding: UiRect::axes(Val::Px(8.0), Val::Px(11.0)),
+						border_radius: BorderRadius::all(Val::Px(4.0)),
+						..default()
+					},
+					BackgroundColor(Color::srgb(0.22, 0.28, 0.20)),
+				))
+				.with_children(|p| {
+					p.spawn((
+						Text::new(label),
+						ui_text_font(&font, 15.0),
+						TextColor(Color::srgb(0.93, 0.94, 0.88)),
+					));
+				})
+				.id();
+			commands.entity(root).add_child(child);
+		}
+	}
+	let vs = windows
+		.iter()
+		.next()
+		.map(|w| [w.width().max(1.0), w.height().max(1.0)])
+		.unwrap_or([1280.0, 900.0]);
+	for (interaction, btn) in &mut clicks {
+		if *interaction != Interaction::Pressed {
+			continue;
+		}
+		match btn {
+			PuzzleBtn::Home => {
+				leave.write(LeaveMatch);
+			}
+			PuzzleBtn::Recenter => {
+				camera::fit_now(&mut cam, &play, &layout, vs);
+			}
+			PuzzleBtn::Retry => {
+				retry_puzzle(&mut play, &cfg.0);
+				cam.fit_pending = true;
+			}
+			PuzzleBtn::GiveUp => play.game.fail_puzzle(),
+		}
+		play.fingerprint = 0;
+	}
+	if keys.just_pressed(KeyCode::KeyR) {
+		retry_puzzle(&mut play, &cfg.0);
+		cam.fit_pending = true;
+		play.fingerprint = 0;
+	}
+}
+
+fn puzzle_toasts(
+	play: Res<PlayState>,
+	mut toasts: ResMut<crate::toast::Toasts>,
+	mut seen: Local<String>,
+) {
+	if !play.game.rules().solo {
+		return;
+	}
+	let key = format!("{:?}", play.game.status());
+	if key == *seen {
+		return;
+	}
+	*seen = key;
+	use crate::puzzle::{is_crown_win, is_puzzle_fail};
+	use crate::toast::ToastKind;
+	if is_crown_win(play.game.status()) {
+		toasts.push("Crown complete!", ToastKind::Win);
+	} else if is_puzzle_fail(play.game.status()) {
+		toasts.push("No more ways to the crown.", ToastKind::Fail);
+	}
+}
+
+fn sync_camera_follow(
+	play: Res<PlayState>,
+	mut cam: ResMut<camera::BoardCamera>,
+	layout: Res<UiLayout>,
+	mut seen: Local<Option<crate::board::NodeId>>,
+) {
+	if play.game.rules().solo && play.last_board_node != *seen {
+		*seen = play.last_board_node;
+		if let Some(id) = play.last_board_node {
+			camera::note_placed(&mut cam, &layout.0, play.game.board().position(id));
+		}
+	}
 }
 
 fn despawn_match_hud(
 	mut commands: Commands,
 	hud: Query<
 		Entity,
-		Or<(
-			With<StatusHud>,
-			With<TurnHud>,
-			With<LogHud>,
-			With<WarnHud>,
-			With<HelpHud>,
-			With<DynamicView>,
-		)>,
+		// BoardRoot and the enlarged tile own their meshes. Removing a
+		// root recursively removes its children in the same command.
+		(
+			Without<ChildOf>,
+			Or<(
+				With<desk::Chrome>,
+				With<PuzzleHudRoot>,
+				With<DynamicView>,
+				With<camera::BoardRoot>,
+			)>,
+		),
 	>,
 ) {
 	for e in &hud {
@@ -727,169 +857,37 @@ fn despawn_match_hud(
 	}
 }
 
-fn spawn_hud_line<M: Component>(
-	commands: &mut Commands,
-	font: &UiFont,
-	marker: M,
-	left: f32,
-	top: f32,
-	size: f32,
-	color: Color,
+fn sync_layout(
+	windows: Query<&Window>,
+	mut layout: ResMut<UiLayout>,
+	mut play: ResMut<PlayState>,
+	mut clear: ResMut<ClearColor>,
+	cfg: Res<ConfigRes>,
+	desk: Res<Desk>,
+	time: Res<Time>,
 ) {
-	commands.spawn((
-		marker,
-		Text::new(""),
-		ui_text_font(font, size),
-		TextColor(color),
-		TextLayout::no_wrap(),
-		Node {
-			position_type: PositionType::Absolute,
-			top: Val::Px(top),
-			left: Val::Px(left),
-			right: Val::Px(16.0),
-			height: Val::Px(size + 4.0),
-			..default()
-		},
-	));
-}
-
-fn sync_layout(windows: Query<&Window>, mut layout: ResMut<UiLayout>, mut play: ResMut<PlayState>) {
-	let Some(window) = windows.iter().next() else {
-		return;
-	};
-	let next = ViewLayout::from_window_with_deck(
-		window.width(),
-		window.height(),
-		play.game.rules().bag_size as usize,
-	);
-	if (next.width - layout.width).abs() > 0.5 || (next.height - layout.height).abs() > 0.5 {
+	let Some(w) = windows.iter().next() else { return };
+	let next = desk::Layout::new(w.width(), w.height())
+		.view(play.game.rules().bag_size as usize, play.game.rules().solo);
+	if layout.0 != next {
 		layout.0 = next;
 		play.fingerprint = 0;
+	}
+	let col = if !desk.show_board() { desk::PAPER } else { puzzle_clear_color(&cfg) };
+	if clear.0 != col {
+		clear.0 = col
+	}
+	if let Some((_, ttl)) = &mut play.notice {
+		*ttl -= time.delta_secs();
+		if *ttl <= 0. {
+			play.notice = None;
+		}
 	}
 }
 
 fn world_v(layout: &ViewLayout, p: [f64; 2]) -> Vec2 {
 	let w = layout.board_to_world(p);
 	Vec2::new(w[0], w[1])
-}
-
-fn handle_click(
-	buttons: Res<ButtonInput<MouseButton>>,
-	windows: Query<&Window>,
-	cameras: Query<(&Camera, &GlobalTransform)>,
-	mut play: ResMut<PlayState>,
-	cfg: Res<ConfigRes>,
-	keys: Res<ButtonInput<KeyCode>>,
-	layout: Res<UiLayout>,
-	mut leave: MessageWriter<LeaveMatch>,
-) {
-	if keys.just_pressed(KeyCode::Escape) {
-		let setup_sel = play.setup.as_ref().is_some_and(|s| !s.selected.is_empty());
-		if play.selection != Selection::None || setup_sel {
-			if let Some(session) = play.setup.as_mut() {
-				session.selected.clear();
-			}
-			play.selection = Selection::None;
-			play.warning.clear();
-			return;
-		}
-		if play.from_shell {
-			leave.write(LeaveMatch);
-			return;
-		}
-		play.warning.clear();
-		return;
-	}
-	if play.setup.is_none() {
-		let step = if keys.just_pressed(KeyCode::ArrowLeft) {
-			Some(false)
-		} else if keys.just_pressed(KeyCode::ArrowRight) {
-			Some(true)
-		} else {
-			None
-		};
-		if let Some(fwd) = step {
-			step_history(&mut play, fwd);
-			return;
-		}
-	}
-	if !buttons.just_pressed(MouseButton::Left) {
-		return;
-	}
-	if play.setup.is_none() {
-		if let Some(pos) = click_world_pos(&windows, &cameras) {
-			let p = [pos.x, pos.y];
-			if in_rect(p, layout.history_back_rect()) {
-				step_history(&mut play, false);
-				return;
-			}
-			if in_rect(p, layout.history_fwd_rect()) {
-				step_history(&mut play, true);
-				return;
-			}
-			if !play.history.is_live() {
-				// Read-only: any other click returns to the live position
-				// without acting, so a stale board can never be played on.
-				play.history.go_live();
-				return;
-			}
-		}
-	}
-	if play.game.status().is_over() {
-		return;
-	}
-	if let Some(r) = play.remote.as_ref() {
-		if let Err(msg) = r.can_act(&play.game) {
-			play.warning = msg.to_string();
-			return;
-		}
-	}
-	let allow_setup = match play.setup.as_ref().map(|s| s.stage) {
-		Some(SetupStage::Reveal | SetupStage::Done) => true,
-		Some(SetupStage::Opening(p) | SetupStage::Extend(p)) => cfg.actor(p).is_human(),
-		None => false,
-	};
-	if play.setup.is_some() && !allow_setup {
-		return;
-	}
-	if play.setup.is_none() {
-		let actor = cfg.actor(play.game.current_player());
-		if !actor.is_human() {
-			return;
-		}
-	}
-	let Some(window) = windows.iter().next() else {
-		return;
-	};
-	let Some(cursor) = window.cursor_position() else {
-		return;
-	};
-	let Some((camera, cam_tf)) = cameras.iter().next() else {
-		return;
-	};
-	let world_pos = match camera.viewport_to_world_2d(cam_tf, cursor) {
-		Ok(p) => p,
-		Err(_) => return,
-	};
-	if play.setup.is_some() {
-		try_click_setup(&mut play, &layout.0, world_pos);
-		complete_setup_if_ready(&mut play, cfg.time_control);
-		return;
-	}
-	try_click(&mut play, &layout.0, world_pos);
-}
-
-fn click_world_pos(
-	windows: &Query<&Window>,
-	cameras: &Query<(&Camera, &GlobalTransform)>,
-) -> Option<Vec2> {
-	let cursor = windows.iter().next()?.cursor_position()?;
-	let (camera, cam_tf) = cameras.iter().next()?;
-	camera.viewport_to_world_2d(cam_tf, cursor).ok()
-}
-
-fn in_rect(p: [f32; 2], r: [f32; 4]) -> bool {
-	p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
 }
 
 fn step_history(play: &mut PlayState, forward: bool) {
@@ -910,16 +908,6 @@ fn try_click_setup(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 	let Some(session) = play.setup.as_mut() else {
 		return;
 	};
-	if hit_setup_confirm(layout, pos) {
-		match session.confirm_human() {
-			Ok(()) => {
-				play.warning.clear();
-				play.log = session.prompt();
-			}
-			Err(err) => play.warning = err,
-		}
-		return;
-	}
 	let pool_len = session.pool_tiles().len();
 	if let Some(i) = hit_setup_grid(pool_len, layout, pos) {
 		match session.toggle(i) {
@@ -932,24 +920,12 @@ fn try_click_setup(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 	}
 }
 
-fn hit_setup_confirm(layout: &ViewLayout, pos: Vec2) -> bool {
-	let p = layout.setup_confirm_pos();
-	pos.distance_squared(Vec2::new(p[0], p[1])) <= 52.0 * 52.0
-}
-
 fn hit_setup_grid(len: usize, layout: &ViewLayout, pos: Vec2) -> Option<usize> {
-	let r = layout.bench_tile_radius + 8.0;
-	let mut best = None;
-	let mut best_d = r * r;
-	for i in 0..len {
-		let p = layout.setup_grid_pos(i, len);
-		let d = pos.distance_squared(Vec2::new(p[0], p[1]));
-		if d <= best_d {
-			best_d = d;
-			best = Some(i);
-		}
-	}
-	best
+	let l = desk::Layout::new(layout.width, layout.height);
+	(0..len).find(|&i| {
+		let (p, r) = l.grid(i, len);
+		pos.distance(p) <= r + 4.
+	})
 }
 
 fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clock::TimeControl>) {
@@ -975,20 +951,9 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 	begin_play_log(play);
 }
 
-fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
+fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos: Vec2) {
 	let current = play.game.current_player();
-	if layout.in_graveyard_panel([pos.x, pos.y]) {
-		if play.game.legal_recovers().is_empty() {
-			play.warning = if play.game.graveyards_live() {
-				"Nothing to RECOVER right now.".into()
-			} else {
-				"No graveyard under these rules.".into()
-			};
-		} else {
-			apply_action(play, Action::Recover);
-		}
-		return;
-	}
+	let pos = hud_pos;
 	if let Some(idx) = hit_bench(&play.game, layout, current, pos) {
 		match play.selection {
 			Selection::Spawn(node) => {
@@ -1002,7 +967,7 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 		}
 		return;
 	}
-	if let Some(node) = hit_node(&play.game, layout, pos) {
+	if let Some(node) = hit_node(&play.game, layout, board_pos) {
 		match play.selection {
 			// Legal targets come from the engine (team spawn zones, suicide
 			// bans). Other empty spawn-zone nodes still try the ADD so the
@@ -1068,9 +1033,33 @@ fn apply_action(play: &mut PlayState, action: Action) {
 	apply_action_with_stats(play, action, None);
 }
 
+fn retry_puzzle(play: &mut PlayState, cfg: &GameConfig) {
+	let Some(spec) = cfg.puzzle.as_ref() else {
+		return;
+	};
+	match spec.build_game() {
+		Ok(game) => {
+			play.game = game;
+			play.selection = Selection::None;
+			play.log.clear();
+			play.warning.clear();
+			play.last_removals.clear();
+			play.flash = visual::CaptureFlash::empty();
+			play.light = None;
+			play.light_t = 0.0;
+			play.history = visual::History::start(&play.game);
+			play.fingerprint = 0;
+			play.bot_thinking = false;
+			play.last_board_node = None;
+		}
+		Err(err) => play.warning = err,
+	}
+}
+
 fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<SearchStats>) {
 	let piece = bench_log::piece_for_action(&play.game, action);
 	let partner = bench_log::partner_for_action(&play.game, action);
+	let before = [Player::One, Player::Two].map(|p| play.game.capture_score(p));
 	let pending_tx = play.remote.as_ref().and_then(|r| r.transaction(action));
 	let mover = play.game.current_player();
 	let half = play.game.half_position(action);
@@ -1084,6 +1073,25 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 				play.outbox = Some(tx);
 				if let Some(r) = play.remote.as_mut() {
 					r.inflight = true;
+				}
+			}
+			if !play.game.rules().solo {
+				let notes = crate::events::for_outcome(&outcome, &play.game, before);
+				if !notes.is_empty() {
+					let message =
+						notes.iter().map(|n| n.title.as_str()).collect::<Vec<_>>().join("  ");
+					play.notice = Some((message, 2.2));
+				} else if let Action::Add { node, .. } | Action::Move { to: node, .. } = action {
+					let piece = play
+						.game
+						.tile_at(node)
+						.map(|t| t.character.as_str())
+						.filter(|n| !n.is_empty() && *n != "faceless")
+						.map(|n| n.replace('-', " "))
+						.unwrap_or_else(|| "a tile".into());
+					let verb =
+						if matches!(action, Action::Add { .. }) { "placed" } else { "moved" };
+					play.notice = Some((format!("{} {verb} {piece}.", mover.label()), 1.65));
 				}
 			}
 			play.flash = visual::CaptureFlash::from_outcome(&outcome);
@@ -1117,6 +1125,12 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 			play.selection = Selection::None;
 			play.warning.clear();
 			play.bot_thinking = false;
+			play.last_board_node = match action {
+				Action::Add { node, .. }
+				| Action::Move { to: node, .. }
+				| Action::Swap { to: node, .. } => Some(node),
+				_ => play.last_board_node,
+			};
 			play.game.credit_increment(outcome.player);
 			play.search1.advance(&play.game);
 			play.search2.advance(&play.game);
@@ -1254,14 +1268,14 @@ fn update_add_warning(play: &mut PlayState) {
 
 fn hit_node(game: &Game, layout: &ViewLayout, pos: Vec2) -> Option<NodeId> {
 	let mut best = None;
-	let mut best_d = (layout.tile_radius + 8.0) * (layout.tile_radius + 8.0);
+	let mut best_d = f32::INFINITY;
 	for id in 0..game.board().node_count() as NodeId {
 		let p = world_v(layout, game.board().position(id));
 		let d = pos.distance_squared(p);
 		let rad = if game.tile_at(id).is_some() {
 			layout.tile_radius + 4.0
 		} else {
-			layout.node_radius + 10.0
+			(layout.tile_radius * 0.74).max(17.)
 		};
 		if d <= rad * rad && d < best_d {
 			best_d = d;
@@ -1272,21 +1286,12 @@ fn hit_node(game: &Game, layout: &ViewLayout, pos: Vec2) -> Option<NodeId> {
 }
 
 fn hit_bench(game: &Game, layout: &ViewLayout, player: Player, pos: Vec2) -> Option<usize> {
-	let deck = game.deck_slots(player);
-	let n = deck.len();
-	for (slot_i, slot) in deck.iter().enumerate() {
-		let DeckSlot::Live(tile) = slot else {
-			continue;
-		};
-		let p = layout.bench_pos(player, slot_i, n);
-		let p = Vec2::new(p[0], p[1]);
-		if pos.distance_squared(p)
-			<= (layout.bench_tile_radius + 6.0) * (layout.bench_tile_radius + 6.0)
-		{
-			return game.bench(player).iter().position(|t| t.id == tile.id);
-		}
-	}
-	None
+	let l = desk::Layout::new(layout.width, layout.height);
+	let bench = game.bench(player);
+	(0..bench.len()).find(|&i| {
+		let (p, r) = l.rack(player, i, bench.len(), game.rules().solo);
+		pos.distance(p) <= r + 2.
+	})
 }
 
 fn bot_turn(
@@ -1404,6 +1409,8 @@ fn handle_start_match(
 	mut rng: ResMut<RngRes>,
 	mut clock: ResMut<BotClock>,
 	mut layout: ResMut<UiLayout>,
+	mut cam: ResMut<camera::BoardCamera>,
+	mut clear: ResMut<ClearColor>,
 	mut screen: ResMut<NextState<AppScreen>>,
 ) {
 	let Some(next) = starts.read().map(|StartMatch { cfg }| cfg.clone()).last() else {
@@ -1419,6 +1426,8 @@ fn handle_start_match(
 		layout.height,
 		play.game.rules().bag_size as usize,
 	);
+	*cam = camera::BoardCamera::from_config(&next);
+	*clear = ClearColor(puzzle_clear_color(&next));
 	screen.set(AppScreen::Match);
 }
 
@@ -1435,7 +1444,13 @@ fn attach_hosted_game(
 		return;
 	}
 	let mut session = remote::RemoteSession::new(id.to_string(), remote::identity::account_hex());
+	// Derive this on every attachment, including refresh and hash navigation.
+	session.invite = Some(remote::game_link(host, id));
 	session.inflight = remote::request_view(host, id);
+	// The local seeded position is unrelated to the hosted deal.
+	play.game = Game::empty(cfg.rules);
+	play.history = visual::History::start(&play.game);
+	play.selection = Selection::None;
 	cfg.bot1 = crate::ai::Actor::Human;
 	cfg.bot2 = crate::ai::Actor::Human;
 	play.setup = None;
@@ -1470,10 +1485,6 @@ fn attach_remote_session(
 	attach_hosted_game(&mut play, &mut cfg.0, &host.0, &id);
 }
 
-/// Invite link from a just-created hosted game, carried into the session.
-#[derive(Default)]
-struct PendingInvite(Option<(String, String)>);
-
 /// Send queued transactions, join an open seat from an invite link, poll
 /// while the other seat moves, and apply server replies.
 fn remote_sync(
@@ -1481,14 +1492,12 @@ fn remote_sync(
 	host: Res<shell::HostRes>,
 	mut play: ResMut<PlayState>,
 	mut lobby: ResMut<shell::ShellState>,
-	mut invite: Local<PendingInvite>,
 ) {
 	for ev in remote::drain_events() {
 		match ev {
 			remote::RemoteEvent::Created { view } => {
 				let link = remote::game_link(&host.0, &view.id);
 				share_invite(&link);
-				invite.0 = Some((view.id.clone(), link));
 				crate::platform::push_incoming_url(format!("/game/{}", view.id));
 			}
 			remote::RemoteEvent::View { id, view }
@@ -1515,12 +1524,6 @@ fn remote_sync(
 					play.warning = format!("Server: {message}");
 				}
 			}
-		}
-	}
-	if let Some((id, link)) = invite.0.as_ref() {
-		if let Some(r) = play.remote.as_mut().filter(|r| &r.id == id) {
-			r.invite = Some(link.clone());
-			invite.0 = None;
 		}
 	}
 	if let Some(r) = play.remote.as_mut().filter(|r| r.wants_join()) {
@@ -1554,18 +1557,13 @@ fn remote_sync(
 	if r.wants_poll(&play.game) {
 		let id = r.id.clone();
 		let wait = r.poll_wait - time.delta_secs();
-		let waiting = r.invite.as_ref().map(|l| format!("Waiting for the other seat. Invite: {l}"));
+
 		if let Some(r) = play.remote.as_mut() {
 			if wait <= 0.0 {
 				r.poll_wait = remote::POLL_SECS;
 				r.inflight = remote::request_view(&host.0, &id);
 			} else {
 				r.poll_wait = wait;
-			}
-		}
-		if let Some(msg) = waiting {
-			if play.warning.is_empty() || play.warning.starts_with("Waiting") {
-				play.warning = msg;
 			}
 		}
 	}
@@ -1583,6 +1581,12 @@ fn adopt_remote_view(play: &mut PlayState, id: &str, view: &apa_kan_view::Hosted
 				None => "spectating".into(),
 			};
 			let labels = format!("{} vs {}", r.labels[0], r.labels[1]);
+			if play.history.entries.len() == 1 && play.game.turn_count() == game.turn_count() {
+				play.history = visual::History::start(&game);
+			} else if play.game.turn_count() != game.turn_count() {
+				play.history.record("Hosted move", None, &game);
+				play.notice = Some(("Opponent moved.".into(), 1.65));
+			}
 			play.game = game;
 			play.setup = None;
 			play.selection = Selection::None;
@@ -1672,6 +1676,9 @@ fn prompt_passkey_after_game(
 	mut lobby: ResMut<shell::ShellState>,
 	mut was_over: Local<bool>,
 ) {
+	if play.game.rules().solo {
+		return;
+	}
 	let over = play.setup.is_none() && shell::division_outcome(play.game.status()).is_some();
 	if over == *was_over {
 		return;
@@ -1710,6 +1717,9 @@ fn handle_leave_match(
 }
 
 fn handle_game_deep_link(
+	base: Res<shell::LobbyConfig>,
+	mut cam: ResMut<camera::BoardCamera>,
+	mut desk: ResMut<Desk>,
 	mut links: MessageReader<IncomingUrl>,
 	mut cfg: ResMut<ConfigRes>,
 	mut play: ResMut<PlayState>,
@@ -1729,7 +1739,10 @@ fn handle_game_deep_link(
 		return;
 	};
 	let hosted = host.0.api_url.is_some() && remote::HTTP_AVAILABLE;
-	let mut next = cfg.0.clone();
+	let mut next = base.0.clone();
+	next.puzzle = None;
+	*cam = camera::BoardCamera::from_config(&next);
+	*desk = Desk::default();
 	next.match_id = Some(id.clone());
 	next.seed = shell::seed_from_match_id(&id);
 	next.setup.deck_seed = Some(next.seed);
@@ -1782,6 +1795,7 @@ fn draw_capture_light(
 	layout: &ViewLayout,
 	game: &Game,
 	light: &visual::CaptureLight,
+	art: &art::TileArt,
 	t: f32,
 ) {
 	let board = game.board();
@@ -1838,29 +1852,37 @@ fn draw_capture_light(
 			visual::Z_HIGHLIGHT + 0.05,
 		);
 		if i == 0 && !light.cause_label.is_empty() {
-			commands.spawn((
-				DynamicView,
-				Text2d::new(light.cause_label.clone()),
-				TextFont { font_size: FontSize::Px(15.0), ..default() },
-				TextColor(rgb(visual::CAPTURE_CAUSE_RGB)),
-				Transform::from_translation((p + Vec2::Y * (r + 24.0)).extend(visual::Z_MARKER)),
-			));
+			let e = commands
+				.spawn((
+					DynamicView,
+					Text2d::new(light.cause_label.clone()),
+					TextFont { font_size: FontSize::Px(15.0), ..default() },
+					TextColor(rgb(visual::CAPTURE_CAUSE_RGB)),
+					Transform::from_translation(
+						(p + Vec2::Y * (r + 24.0)).extend(visual::Z_MARKER),
+					),
+				))
+				.id();
+			camera::attach_view(commands, e);
 		}
 	}
 	for &(node, tile) in &light.removed {
 		let p = world_v(layout, board.position(node));
 		// Soft halo behind the tile, then the tile itself, then hot rings.
-		commands.spawn((
-			DynamicView,
-			Mesh2d(meshes.add(Circle::new(r + 6.0 + 10.0 * s))),
-			MeshMaterial2d(
-				materials
-					.add(ColorMaterial::from(rgba(visual::CAPTURE_LIGHT_RGB, 0.20 + 0.35 * s))),
-			),
-			Transform::from_translation(p.extend(visual::Z_NODE + 0.5)),
-		));
+		let e = commands
+			.spawn((
+				DynamicView,
+				Mesh2d(meshes.add(Circle::new(r + 6.0 + 10.0 * s))),
+				MeshMaterial2d(
+					materials
+						.add(ColorMaterial::from(rgba(visual::CAPTURE_LIGHT_RGB, 0.20 + 0.35 * s))),
+				),
+				Transform::from_translation(p.extend(visual::Z_NODE + 0.5)),
+			))
+			.id();
+		camera::attach_view(commands, e);
 		if game.tile_at(node).is_none() {
-			spawn_tile_at(commands, meshes, materials, p, tile, false, false, r);
+			spawn_tile(commands, meshes, materials, p, tile, false, false, r, art);
 		}
 		spawn_ring(
 			commands,
@@ -1885,84 +1907,64 @@ fn draw_capture_light(
 	}
 }
 
-/// Lower-left history bar: back button, "LIVE" / "i/n" label, forward.
-fn draw_history_bar(
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	layout: &ViewLayout,
-	history: &visual::History,
-) {
-	let bar = layout.history_bar_rect();
-	let live = history.is_live();
-	spawn_filled_poly(
-		commands,
-		meshes,
-		materials,
-		&visual::rounded_rect_points(bar, 8.0),
-		rgb(if live { visual::GRAVEYARD_FILL_RGB } else { visual::HISTORY_ACTIVE_RGB }),
-		visual::Z_ARC - 0.5,
-	);
-	let can_back = history.entries.len() > 1 && history.view != Some(0);
-	for (rect, fwd, enabled) in
-		[(layout.history_back_rect(), false, can_back), (layout.history_fwd_rect(), true, !live)]
-	{
-		spawn_filled_poly(
-			commands,
-			meshes,
-			materials,
-			&visual::rounded_rect_points(rect, 8.0),
-			rgb(visual::GRAVEYARD_HEADER_RGB),
-			visual::Z_ARC - 0.45,
-		);
-		let col = if enabled { visual::GRAVEYARD_TITLE_RGB } else { visual::GRAVEYARD_EMPTY_RGB };
-		spawn_filled_poly(
-			commands,
-			meshes,
-			materials,
-			&visual::history_arrow(rect, fwd),
-			rgb(col),
-			visual::Z_ARC - 0.4,
-		);
-	}
-	let lp = layout.history_label_pos();
-	commands.spawn((
-		DynamicView,
-		Text2d::new(history.bar_label()),
-		TextFont { font_size: FontSize::Px(15.0), ..default() },
-		TextColor(rgb(if live {
-			visual::GRAVEYARD_EMPTY_RGB
-		} else {
-			visual::GRAVEYARD_TITLE_RGB
-		})),
-		Transform::from_translation(Vec2::new(lp[0], lp[1]).extend(visual::Z_MARKER)),
-	));
-}
-
 fn refresh_view(
+	desk: Res<Desk>,
+	art: Res<art::TileArt>,
 	mut commands: Commands,
 	mut play: ResMut<PlayState>,
 	layout: Res<UiLayout>,
 	font: Res<UiFont>,
 	existing: Query<Entity, With<DynamicView>>,
+	board_root: Query<Entity, With<camera::BoardRoot>>,
 	mut meshes: ResMut<Assets<Mesh>>,
 	mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-	let fp = view_fingerprint(&play, &layout.0);
-	if fp == play.fingerprint && existing.iter().next().is_some() {
+	let fp = view_fingerprint(&play, &layout.0) ^ desk.draw_key() ^ u64::from(art.characters);
+	if fp == play.fingerprint && (desk.covered() || existing.iter().next().is_some()) {
 		return;
 	}
 	play.fingerprint = fp;
 	for e in existing.iter() {
-		commands.entity(e).despawn();
+		commands.entity(e).try_despawn();
 	}
+	let root = board_root.iter().next().unwrap_or_else(|| {
+		commands
+			.spawn((camera::BoardRoot, Transform::default(), Visibility::Visible))
+			.id()
+	});
+	camera::set_board_parent(Some(root));
 	let layout = &layout.0;
 	let play = &*play;
 	// History view: draw the stored position instead of the live one.
 	let viewed = play.history.viewed();
 	let live = viewed.is_none();
 	let game: &Game = viewed.map(|e| &e.game).unwrap_or(&play.game);
-	let board = game.board().clone();
+	let l = desk::Layout::new(layout.width, layout.height);
+	let pieces = desk.pieces(play, l, layout);
+	camera::set_board_parent(None);
+	for (i, item) in pieces.iter().enumerate().filter(|(_, t)| !t.board) {
+		let flash = live
+			&& !desk.covered()
+			&& (play.flash.highlights_tile(item.tile.id, CaptureDest::Bench)
+				|| play.flash.highlights_tile(item.tile.id, CaptureDest::Owner));
+		spawn_tile(
+			&mut commands,
+			&mut meshes,
+			&mut materials,
+			item.pos,
+			item.tile,
+			item.selected || desk.highlighted(i),
+			flash,
+			item.r,
+			&art,
+		);
+	}
+	desk.draw_dialog(&mut commands, &mut meshes, &mut materials, l, &art);
+	if play.setup.is_some() || !desk.show_board() {
+		return;
+	}
+	camera::set_board_parent(Some(root));
+	let board = game.board();
 	// Legal landings under the current RuleSet (counted pass-through by
 	// default; graph hops when `--graph-hops` is on). Occupied pass-through
 	// nodes are never highlighted because they are never destinations.
@@ -1992,6 +1994,19 @@ fn refresh_view(
 		})
 		.collect();
 
+	let palette = game.palette();
+	if game.rules().solo && board.name() == "Grove Ascent" {
+		for poly in tree_art::world_polygons(layout) {
+			spawn_filled_tris(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				&poly.tris,
+				rgb(poly.color),
+				poly.z,
+			);
+		}
+	}
 	for arc in board.arcs() {
 		spawn_arc(
 			&mut commands,
@@ -2003,6 +2018,7 @@ fn refresh_view(
 			game.tile_at(arc.to),
 			board.center(),
 			game.rules(),
+			palette,
 		);
 	}
 
@@ -2022,10 +2038,73 @@ fn refresh_view(
 				visual::Z_NODE,
 			);
 		}
-		if game.tile_at(id).is_none() {
-			spawn_empty_node(&mut commands, &mut meshes, &mut materials, layout, p, mark);
+		if game.tile_at(id).is_none() && !game.rules().solo {
+			let target = add_targets.contains(&id) || dests.contains(&id);
+			let spawn =
+				matches!(mark, visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_));
+			let r = if target {
+				layout.tile_radius * 0.65
+			} else if spawn {
+				layout.spawn_radius
+			} else {
+				layout.node_radius
+			};
+			let border = if target {
+				Color::srgb(0.62, 0.32, 0.10)
+			} else if spawn {
+				Color::srgb(0.32, 0.51, 0.45)
+			} else {
+				Color::srgb(0.51, 0.63, 0.58)
+			};
+			for (k, (radius, col)) in [
+				(r, border),
+				(
+					(r - (layout.scale * 0.016).max(1.3)).max(1.),
+					if target { desk::GOLD } else { desk::PAPER },
+				),
+				(
+					if spawn || target || mark == visual::NodeMark::Center {
+						if target {
+							r * 0.20
+						} else {
+							r * 0.41
+						}
+					} else {
+						0.
+					},
+					border,
+				),
+			]
+			.into_iter()
+			.enumerate()
+			{
+				if radius <= 0. {
+					continue;
+				}
+				let e = commands
+					.spawn((
+						DynamicView,
+						Mesh2d(meshes.add(Circle::new(radius))),
+						MeshMaterial2d(materials.add(ColorMaterial::from(col))),
+						Transform::from_translation(p.extend(visual::Z_NODE + 0.05 * k as f32)),
+					))
+					.id();
+				camera::attach_view(&mut commands, e);
+			}
+		} else if game.tile_at(id).is_none() {
+			spawn_empty_node(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				layout,
+				p,
+				board.position(id),
+				mark,
+				palette,
+				game.crown_required_color(id),
+			);
 		}
-		if add_targets.contains(&id) {
+		if game.rules().solo && add_targets.contains(&id) {
 			spawn_ring(
 				&mut commands,
 				&mut meshes,
@@ -2037,7 +2116,7 @@ fn refresh_view(
 				visual::Z_HIGHLIGHT,
 			);
 		}
-		if dests.contains(&id) {
+		if game.rules().solo && dests.contains(&id) {
 			spawn_ring(
 				&mut commands,
 				&mut meshes,
@@ -2089,339 +2168,42 @@ fn refresh_view(
 		}
 	}
 
-	if play.setup.is_some() {
-		draw_setup_view(
+	for (i, t) in pieces.iter().enumerate().filter(|(_, t)| t.board) {
+		spawn_tile(
 			&mut commands,
 			&mut meshes,
 			&mut materials,
-			layout,
-			&font,
-			play.setup.as_ref().unwrap(),
+			t.pos,
+			t.tile,
+			t.selected || desk.highlighted(i),
+			false,
+			t.r,
+			&art,
 		);
-		return;
 	}
-
-	for id in 0..board.node_count() as NodeId {
-		if let Some(tile) = game.tile_at(id) {
-			let claimable = game.rules().capture_mode.allows_claim() && game.is_overwhelmed(id);
-			spawn_tile_at(
-				&mut commands,
-				&mut meshes,
-				&mut materials,
-				world_v(layout, board.position(id)),
-				tile,
-				matches!(play.selection, Selection::Piece(n) if n == id),
-				false,
-				layout.tile_radius,
-			);
-			if claimable {
-				spawn_label(
-					&mut commands,
-					&font,
-					world_v(layout, board.position(id))
-						+ Vec2::Y * (layout.tile_radius * 0.55 + 12.0),
-					"CLAIM",
-				);
-			} else if swap_partners.contains(&id) {
-				spawn_label(
-					&mut commands,
-					&font,
-					world_v(layout, board.position(id))
-						+ Vec2::Y * (layout.tile_radius * 0.55 + 12.0),
-					"SWAP",
-				);
-			}
-		} else if add_targets.contains(&id) {
-			// Inside the yellow target ring so the ring stays readable.
-			spawn_label(
-				&mut commands,
-				&font,
-				world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius * 0.5),
-				"ADD",
-			);
+	for (id, _) in game.tiles() {
+		let claim = game.rules().capture_mode.allows_claim() && game.is_overwhelmed(id);
+		if claim || swap_partners.contains(&id) {
+			let pos = world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius + 10.);
+			spawn_label(&mut commands, &font, pos, if claim { "CLAIM" } else { "SWAP" });
 		}
 	}
-
 	let pending = viewed.and_then(|e| e.pending.as_ref());
 	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
 	// A half position shows the tiles about to be captured, lit, and the cause.
 	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {
-		draw_capture_light(&mut commands, &mut meshes, &mut materials, layout, game, light, t);
-	}
-	draw_history_bar(&mut commands, &mut meshes, &mut materials, layout, &play.history);
-
-	draw_graveyard_panel(&mut commands, &mut meshes, &mut materials, layout, game, live);
-
-	for player in [Player::Two, Player::One] {
-		let deck = game.deck_slots(player);
-		let selected = game.current_player() == player;
-		let n = deck.len();
-		for (i, slot) in deck.iter().enumerate() {
-			let p = layout.bench_pos(player, i, n);
-			match slot {
-				DeckSlot::Empty => spawn_solid_token(
-					&mut commands,
-					&mut meshes,
-					&mut materials,
-					Vec2::new(p[0], p[1]),
-					player,
-					layout.bench_tile_radius,
-					0,
-					false,
-				),
-				DeckSlot::Live(tile) => {
-					let bench_i = game.bench(player).iter().position(|t| t.id == tile.id);
-					let highlight = selected
-						&& bench_i
-							.map(|idx| play.selection == Selection::Bench(idx))
-							.unwrap_or(false);
-					let just_captured = live
-						&& (play.flash.highlights_tile(tile.id, CaptureDest::Bench)
-							|| play.flash.highlights_tile(tile.id, CaptureDest::Owner));
-					spawn_tile_at(
-						&mut commands,
-						&mut meshes,
-						&mut materials,
-						Vec2::new(p[0], p[1]),
-						*tile,
-						highlight,
-						just_captured,
-						layout.bench_tile_radius,
-					);
-				}
-				DeckSlot::Spent(_) => {}
-			}
-		}
-		let tokens = game.budget_tokens(player);
-		let n = tokens.len();
-		for i in 0..n {
-			let p = layout.budget_stack_pos(player, i, n);
-			let just_captured = match tokens[i] {
-				BudgetToken::Captured(tile) => {
-					live && play.flash.highlights_tile(tile.id, CaptureDest::Tokens)
-				}
-				BudgetToken::Blank => false,
-			};
-			spawn_solid_token(
-				&mut commands,
-				&mut meshes,
-				&mut materials,
-				Vec2::new(p[0], p[1]),
-				player,
-				layout.bench_tile_radius,
-				i,
-				just_captured,
-			);
-		}
-	}
-}
-
-/// Left panel: graveyard piles, oldest first. Under the shared graveyard
-/// one pile; per-player piles otherwise; "off" when no graveyard rule.
-/// Clicking the panel RECOVERs (oldest tile) when that is legal.
-fn draw_graveyard_panel(
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	layout: &ViewLayout,
-	game: &Game,
-	live: bool,
-) {
-	let sections = visual::graveyard_sections(game);
-	let n = sections.len();
-	let can_recover = live && !game.legal_recovers().is_empty();
-	let me = game.current_player();
-	let font = layout.graveyard_font_px();
-	for (si, section) in sections.iter().enumerate() {
-		let rect = layout.graveyard_section_rect(si, n);
-		let corner = visual::GRAVEYARD_CORNER_PX;
-		// Body, header strip (rounded on top only: a square strip under the
-		// rounded top half), border.
-		let body = visual::rounded_rect_points(rect, corner);
-		spawn_filled_poly(
-			commands,
-			meshes,
-			materials,
-			&body,
-			rgb(visual::GRAVEYARD_FILL_RGB),
-			visual::Z_ARC - 0.5,
-		);
-		let head = layout.graveyard_header_rect(si, n);
-		spawn_filled_poly(
-			commands,
-			meshes,
-			materials,
-			&visual::rounded_rect_points(head, corner),
-			rgb(visual::GRAVEYARD_HEADER_RGB),
-			visual::Z_ARC - 0.45,
-		);
-		let half = [head[0], head[1], head[2], 0.5 * (head[1] + head[3])];
-		spawn_filled_poly(
-			commands,
-			meshes,
-			materials,
-			&visual::rounded_rect_points(half, 0.0),
-			rgb(visual::GRAVEYARD_HEADER_RGB),
-			visual::Z_ARC - 0.45,
-		);
-		let mut outline: Vec<[f64; 2]> =
-			body.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-		outline.push(outline[0]);
-		outline.push(outline[1]);
-		spawn_stroke(
-			commands,
-			meshes,
-			materials,
-			&outline,
-			1.5,
-			rgb(visual::GRAVEYARD_FRAME_RGB),
-			visual::Z_ARC - 0.4,
-		);
-		let la = layout.graveyard_label_anchor(si, n);
-		commands.spawn((
-			DynamicView,
-			Text2d::new(section.title.clone()),
-			TextFont { font_size: FontSize::Px(font), ..default() },
-			TextColor(rgb(visual::GRAVEYARD_TITLE_RGB)),
-			bevy::sprite::Anchor::CENTER_LEFT,
-			Transform::from_translation(Vec2::new(la[0], la[1]).extend(visual::Z_MARKER)),
-		));
-		let (bc, br) = layout.graveyard_badge(si, n);
-		let badge_rgb = if section.live && !section.tiles.is_empty() {
-			visual::GRAVEYARD_BADGE_RGB
-		} else {
-			visual::GRAVEYARD_FRAME_RGB
-		};
-		let label = section.count_label();
-		let bw = if label.len() > 2 { br * 1.1 } else { 0.0 };
-		spawn_filled_poly(
-			commands,
-			meshes,
-			materials,
-			&visual::rounded_rect_points([bc[0] - br - bw, bc[1] - br, bc[0] + br, bc[1] + br], br),
-			rgb(badge_rgb),
-			visual::Z_ARC - 0.35,
-		);
-		commands.spawn((
-			DynamicView,
-			Text2d::new(label),
-			TextFont { font_size: FontSize::Px((font - 2.0).max(9.0)), ..default() },
-			TextColor(rgb(visual::GRAVEYARD_TITLE_RGB)),
-			Transform::from_translation(
-				Vec2::new(bc[0] - 0.5 * bw, bc[1]).extend(visual::Z_MARKER),
-			),
-		));
-		let count = section.tiles.len();
-		let tr = layout.graveyard_tile_radius();
-		if count == 0 {
-			let g = layout.graveyard_grid_rect(si, n);
-			commands.spawn((
-				DynamicView,
-				Text2d::new(if section.live { "empty" } else { "no graveyard rule" }),
-				TextFont { font_size: FontSize::Px((font - 4.0).max(9.0)), ..default() },
-				TextColor(rgb(visual::GRAVEYARD_EMPTY_RGB)),
-				Transform::from_translation(
-					Vec2::new(0.5 * (g[0] + g[2]), g[3] - tr).extend(visual::Z_MARKER),
-				),
-			));
-		}
-		for (i, tile) in section.tiles.iter().enumerate() {
-			let p = layout.graveyard_tile_pos(si, n, i, count);
-			spawn_tile_at(
-				commands,
-				meshes,
-				materials,
-				Vec2::new(p[0], p[1]),
-				*tile,
-				false,
-				false,
-				tr,
-			);
-		}
-		// RECOVER takes the oldest tile of the mover's pile.
-		let mover_pile = n == 1 || (si == 0) == (me == Player::Two);
-		if can_recover && mover_pile && count > 0 {
-			let p = layout.graveyard_tile_pos(si, n, 0, count);
-			spawn_ring(
-				commands,
-				meshes,
-				materials,
-				Vec2::new(p[0], p[1]),
-				tr + 2.0,
-				tr + 4.5,
-				rgb(visual::HIGHLIGHT_RGB),
-				visual::Z_HIGHLIGHT,
-			);
-			let hp = layout.graveyard_hint_pos(si, n);
-			commands.spawn((
-				DynamicView,
-				Text2d::new("click to RECOVER"),
-				TextFont { font_size: FontSize::Px((font - 4.0).max(9.0)), ..default() },
-				TextColor(rgb(visual::HIGHLIGHT_RGB)),
-				Transform::from_translation(Vec2::new(hp[0], hp[1]).extend(visual::Z_MARKER)),
-			));
-		}
-	}
-}
-
-fn draw_setup_view(
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	layout: &ViewLayout,
-	font: &UiFont,
-	session: &SetupSession,
-) {
-	let pool = session.pool_tiles();
-	let n = pool.len();
-	for (i, tile) in pool.iter().enumerate() {
-		let p = layout.setup_grid_pos(i, n);
-		let selected = session.selected.contains(&i);
-		spawn_tile_at(
-			commands,
-			meshes,
-			materials,
-			Vec2::new(p[0], p[1]),
-			*tile,
-			selected,
-			false,
-			layout.bench_tile_radius,
+		draw_capture_light(
+			&mut commands,
+			&mut meshes,
+			&mut materials,
+			layout,
+			game,
+			light,
+			&art,
+			t,
 		);
 	}
-	for player in [Player::Two, Player::One] {
-		let bench = session.visible_bench(player);
-		let n = bench.len();
-		for (i, tile) in bench.iter().enumerate() {
-			let p = layout.bench_pos(player, i, n.max(1));
-			spawn_tile_at(
-				commands,
-				meshes,
-				materials,
-				Vec2::new(p[0], p[1]),
-				*tile,
-				false,
-				false,
-				layout.bench_tile_radius,
-			);
-		}
-	}
-	if !matches!(session.stage, SetupStage::Done) {
-		let p = layout.setup_confirm_pos();
-		let label = if session.can_confirm() { "CONFIRM" } else { "pick" };
-		spawn_label(commands, font, Vec2::new(p[0], p[1]), label);
-		if session.can_confirm() {
-			spawn_ring(
-				commands,
-				meshes,
-				materials,
-				Vec2::new(p[0], p[1]),
-				layout.bench_tile_radius + 4.0,
-				layout.bench_tile_radius + 8.0,
-				rgb(visual::HIGHLIGHT_RGB),
-				visual::Z_HIGHLIGHT,
-			);
-		}
-	}
+	camera::set_board_parent(None);
 }
 
 fn spawn_empty_node(
@@ -2430,22 +2212,63 @@ fn spawn_empty_node(
 	materials: &mut Assets<ColorMaterial>,
 	layout: &ViewLayout,
 	pos: Vec2,
+	board_pos: [f64; 2],
 	mark: visual::NodeMark,
+	palette: Option<crate::game::BoardPalette>,
+	crown_color: Option<crate::game::TileColor>,
 ) {
-	let (r, color) = match mark {
-		visual::NodeMark::OpenSpawn => (layout.spawn_radius, rgb(visual::SPAWN_RGB)),
-		visual::NodeMark::TeamSpawn(team) => {
-			(layout.spawn_radius, rgb(visual::team_spawn_rgb(team)))
-		}
-		visual::NodeMark::Center => (layout.node_radius + 1.5, rgb(visual::CENTER_RGB)),
-		visual::NodeMark::Plain => (layout.node_radius, rgb(visual::NODE_RGB)),
+	let r = match mark {
+		visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => layout.spawn_radius,
+		visual::NodeMark::Center => layout.node_radius + 1.5,
+		visual::NodeMark::Crown => layout.node_radius + 2.4,
+		visual::NodeMark::Rim => layout.node_radius + 1.2,
+		visual::NodeMark::Plain => layout.node_radius,
 	};
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Circle::new(r))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_translation(pos.extend(visual::Z_NODE)),
-	));
+	let color = rgb(visual::node_fill_rgb(mark, palette));
+	if mark == visual::NodeMark::Crown {
+		if let Some(leaf) = tree_art::crown_leaf_near(board_pos) {
+			let poly = grove_tree_leaf_world(layout, &leaf);
+			spawn_filled_poly(commands, meshes, materials, &poly, color, visual::Z_NODE);
+		} else {
+			let e = commands
+				.spawn((
+					DynamicView,
+					Mesh2d(meshes.add(Circle::new(r))),
+					MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+					Transform::from_translation(pos.extend(visual::Z_NODE)),
+				))
+				.id();
+			camera::attach_view(commands, e);
+		}
+		if let Some(need) = crown_color {
+			let pip = commands
+				.spawn((
+					DynamicView,
+					Mesh2d(meshes.add(Circle::new((layout.scale * 0.087).max(3.5)))),
+					MeshMaterial2d(materials.add(ColorMaterial::from(rgb(visual::tile_rgb(need))))),
+					Transform::from_translation(pos.extend(visual::Z_NODE + 0.1)),
+				))
+				.id();
+			camera::attach_view(commands, pip);
+		}
+		return;
+	}
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(r))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_translation(pos.extend(visual::Z_NODE)),
+		))
+		.id();
+	camera::attach_view(commands, e);
+}
+
+fn grove_tree_leaf_world(layout: &ViewLayout, leaf: &crate::grove_tree::Leaf) -> Vec<[f32; 2]> {
+	crate::grove_tree::leaf_polygon(leaf)
+		.iter()
+		.map(|p| layout.board_to_world(*p))
+		.collect()
 }
 
 fn spawn_arc(
@@ -2458,6 +2281,7 @@ fn spawn_arc(
 	to: Option<Tile>,
 	center: NodeId,
 	rules: &crate::game::RuleSet,
+	palette: Option<crate::game::BoardPalette>,
 ) {
 	let samples = arc.sample(visual::ARC_SAMPLES);
 	let pts: Vec<[f64; 2]> = samples
@@ -2467,7 +2291,8 @@ fn spawn_arc(
 			[f64::from(w[0]), f64::from(w[1])]
 		})
 		.collect();
-	let width = layout.arc_width;
+	let ink = art::ArcInk { solo: rules.solo, one_ended: from.is_some() != to.is_some() };
+	let width = if rules.solo { layout.arc_width } else { (layout.tile_radius * 0.082).max(1.8) };
 	let paint = visual::arc_paint_for_rules(from, to, rules);
 	let stripe_off = if visual::arc_touches_center(arc, center) {
 		f64::from(layout.stripe_off_center)
@@ -2498,8 +2323,12 @@ fn spawn_arc(
 				meshes,
 				materials,
 				&pts,
-				width,
-				rgb(visual::NEUTRAL_ARC_RGB),
+				if rules.solo { width } else { width * 0.85 },
+				if rules.solo {
+					rgb(visual::board_arc_rgb(palette))
+				} else {
+					Color::srgb_u8(178, 198, 187)
+				},
 				visual::Z_ARC,
 			);
 		}
@@ -2511,12 +2340,13 @@ fn spawn_arc(
 				materials,
 				&normal_pts,
 				w,
-				rgb(visual::tile_rgb(color)),
+				ink.color(color),
 				visual::Z_ARC,
 			);
 		}
 		ArcBody::Hitch { from, to } => {
 			spawn_hitch_diamond(
+				ink,
 				commands,
 				meshes,
 				materials,
@@ -2537,6 +2367,7 @@ fn spawn_arc(
 			let zag_w = width * visual::ZAG_STRAND_WIDTH_SCALE;
 			let teeth = visual::zag_teeth(arc);
 			spawn_stripe_strand(
+				ink,
 				commands,
 				meshes,
 				materials,
@@ -2550,6 +2381,7 @@ fn spawn_arc(
 				teeth,
 			);
 			spawn_stripe_strand(
+				ink,
 				commands,
 				meshes,
 				materials,
@@ -2580,7 +2412,7 @@ fn spawn_arc(
 						&thread.pts,
 						&thread.phase,
 						strand_w,
-						rgb(visual::tile_rgb(thread.color)),
+						ink.color(thread.color),
 						visual::Z_ARC,
 						visual::Z_ARC_OVER,
 					);
@@ -2588,6 +2420,7 @@ fn spawn_arc(
 			}
 			BraidLane::Failed { from, to } => {
 				spawn_hitch_diamond(
+					ink,
 					commands,
 					meshes,
 					materials,
@@ -2622,7 +2455,7 @@ fn spawn_arc(
 			materials,
 			&zig,
 			zag_w,
-			rgb(visual::tile_rgb(color)),
+			ink.color(color),
 			visual::Z_ARC_OVER + 0.02 * i as f32,
 		);
 	}
@@ -2638,7 +2471,7 @@ fn spawn_arc(
 			materials,
 			&zig,
 			zag_w,
-			rgb(visual::tile_rgb(color)),
+			ink.color(color),
 			visual::Z_ARC_OVER + 0.02 * (i + visual::MAX_TILE_ZAGS) as f32,
 		);
 	}
@@ -2655,11 +2488,12 @@ fn spawn_arc(
 			materials,
 			&zig,
 			zag_w,
-			rgb(visual::tile_rgb(color)),
+			ink.color(color),
 			visual::Z_ARC_OVER + 0.03 * i as f32,
 		);
 	}
 	spawn_bead_lane(
+		ink,
 		commands,
 		meshes,
 		materials,
@@ -2667,11 +2501,12 @@ fn spawn_arc(
 		&paint,
 		lanes[3].unwrap_or(0.0),
 		layout.scale,
-		layout.arc_width,
+		width,
 	);
 }
 
 fn spawn_bead_lane(
+	ink: art::ArcInk,
 	commands: &mut Commands,
 	meshes: &mut Assets<Mesh>,
 	materials: &mut Assets<ColorMaterial>,
@@ -2696,7 +2531,7 @@ fn spawn_bead_lane(
 	            z: f32| {
 		let line = visual::offset_polyline(pts, lane + off);
 		let tris = visual::bead_chain_triangles(&line, spacing, f64::from(bead_r), pinch);
-		spawn_filled_tris(commands, meshes, materials, &tris, rgb(visual::tile_rgb(color)), z);
+		spawn_filled_tris(commands, meshes, materials, &tris, ink.color(color), z);
 	};
 	if let Some(color) = paint.bead_match {
 		push(commands, meshes, materials, color, 0.0, z);
@@ -2721,6 +2556,7 @@ fn spawn_bead_lane(
 }
 
 fn spawn_hitch_diamond(
+	ink: art::ArcInk,
 	commands: &mut Commands,
 	meshes: &mut Assets<Mesh>,
 	materials: &mut Assets<ColorMaterial>,
@@ -2751,6 +2587,7 @@ fn spawn_hitch_diamond(
 	let to_weave = visual::braid_strand_count(to_braid) >= 2;
 	if from_weave {
 		spawn_hitch_braid(
+			ink,
 			commands,
 			meshes,
 			materials,
@@ -2763,6 +2600,7 @@ fn spawn_hitch_diamond(
 	}
 	if to_weave {
 		spawn_hitch_braid(
+			ink,
 			commands,
 			meshes,
 			materials,
@@ -2775,6 +2613,7 @@ fn spawn_hitch_diamond(
 	}
 	let mix = from_weave || to_weave;
 	spawn_hitch_half(
+		ink,
 		commands,
 		meshes,
 		materials,
@@ -2788,6 +2627,7 @@ fn spawn_hitch_diamond(
 		f64::from(braid_w),
 	);
 	spawn_hitch_half(
+		ink,
 		commands,
 		meshes,
 		materials,
@@ -2803,6 +2643,7 @@ fn spawn_hitch_diamond(
 }
 
 fn spawn_stripe_strand(
+	ink: art::ArcInk,
 	commands: &mut Commands,
 	meshes: &mut Assets<Mesh>,
 	materials: &mut Assets<ColorMaterial>,
@@ -2823,24 +2664,17 @@ fn spawn_stripe_strand(
 			materials,
 			&zig,
 			zag_w,
-			rgb(visual::tile_rgb(color)),
+			ink.color(color),
 			visual::Z_ARC_OVER,
 		);
 	} else {
 		let pts = visual::offset_polyline(centerline, offset);
-		spawn_stroke(
-			commands,
-			meshes,
-			materials,
-			&pts,
-			strand_w,
-			rgb(visual::tile_rgb(color)),
-			visual::Z_ARC,
-		);
+		spawn_stroke(commands, meshes, materials, &pts, strand_w, ink.color(color), visual::Z_ARC);
 	}
 }
 
 fn spawn_hitch_half(
+	ink: art::ArcInk,
 	commands: &mut Commands,
 	meshes: &mut Assets<Mesh>,
 	materials: &mut Assets<ColorMaterial>,
@@ -2875,20 +2709,13 @@ fn spawn_hitch_half(
 			continue;
 		};
 		let line = visual::offset_polyline(pts, offsets[k]);
-		spawn_stroke(
-			commands,
-			meshes,
-			materials,
-			&line,
-			strand_w,
-			rgb(visual::tile_rgb(c)),
-			visual::Z_ARC,
-		);
+		spawn_stroke(commands, meshes, materials, &line, strand_w, ink.color(c), visual::Z_ARC);
 		k += 1;
 	}
 }
 
 fn spawn_hitch_braid(
+	ink: art::ArcInk,
 	commands: &mut Commands,
 	meshes: &mut Assets<Mesh>,
 	materials: &mut Assets<ColorMaterial>,
@@ -2909,7 +2736,7 @@ fn spawn_hitch_braid(
 			&thread.pts,
 			&thread.phase,
 			strand_w,
-			rgb(visual::tile_rgb(thread.color)),
+			ink.color(thread.color),
 			visual::Z_ARC,
 			visual::Z_ARC_OVER,
 		);
@@ -2946,12 +2773,15 @@ fn spawn_stroke(
 		return;
 	}
 	let mesh = polyline_mesh(pts, width);
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(mesh)),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_xyz(0.0, 0.0, z),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(mesh)),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_xyz(0.0, 0.0, z),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn spawn_stroke_capped(
@@ -2966,12 +2796,15 @@ fn spawn_stroke_capped(
 	spawn_stroke(commands, meshes, materials, pts, width, color, z);
 	let cap = (width * 0.5).max(0.35);
 	for p in [pts.first(), pts.last()].into_iter().flatten() {
-		commands.spawn((
-			DynamicView,
-			Mesh2d(meshes.add(Circle::new(cap))),
-			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-			Transform::from_translation(Vec2::new(p[0] as f32, p[1] as f32).extend(z)),
-		));
+		let e = commands
+			.spawn((
+				DynamicView,
+				Mesh2d(meshes.add(Circle::new(cap))),
+				MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+				Transform::from_translation(Vec2::new(p[0] as f32, p[1] as f32).extend(z)),
+			))
+			.id();
+		camera::attach_view(commands, e);
 	}
 }
 
@@ -3000,12 +2833,15 @@ fn spawn_filled_tris(
 	if tris.is_empty() {
 		return;
 	}
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(tris_mesh(tris))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_xyz(0.0, 0.0, z),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(tris_mesh(tris))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_xyz(0.0, 0.0, z),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn tris_mesh(tris: &[[[f32; 2]; 3]]) -> Mesh {
@@ -3077,49 +2913,15 @@ fn spawn_ring(
 	if outer <= inner {
 		return;
 	}
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Annulus::new(inner, outer))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-		Transform::from_translation(pos.extend(z)),
-	));
-}
-
-fn spawn_solid_token(
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	pos: Vec2,
-	player: Player,
-	radius: f32,
-	stack_index: usize,
-	just_captured: bool,
-) {
-	let fill_z = visual::token_stack_fill_z(stack_index);
-	let rim_z = visual::token_stack_rim_z(stack_index);
-	let fill = rgb(visual::owner_fill_rgb(player));
-	// Color::srgb is alpha 1, so From<Color> already picks Opaque. Named
-	// here so a later tint cannot silently flip the stack back to Blend.
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Circle::new(radius))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
-		Transform::from_translation(pos.extend(fill_z)),
-	));
-	let rim = (radius * 0.10).max(1.4);
-	spawn_ring(
-		commands,
-		meshes,
-		materials,
-		pos,
-		(radius - rim).max(1.0),
-		radius,
-		rgb(visual::BLANK_TOKEN_RIM_RGB),
-		rim_z,
-	);
-	if just_captured {
-		spawn_capture_glow(commands, meshes, materials, pos, radius);
-	}
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Annulus::new(inner, outer))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+			Transform::from_translation(pos.extend(z)),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn spawn_capture_glow(
@@ -3152,7 +2954,7 @@ fn spawn_capture_glow(
 	);
 }
 
-fn spawn_tile_at(
+fn spawn_tile(
 	commands: &mut Commands,
 	meshes: &mut Assets<Mesh>,
 	materials: &mut Assets<ColorMaterial>,
@@ -3161,21 +2963,52 @@ fn spawn_tile_at(
 	highlight: bool,
 	just_captured: bool,
 	radius: f32,
+	art: &art::TileArt,
 ) {
-	let fill = rgb(visual::owner_fill_rgb(tile.owner));
-	let primary = rgb(visual::tile_rgb(tile.primary()));
+	let fill =
+		if art.solo { rgb(visual::owner_fill_rgb(tile.owner)) } else { art::owner(tile.owner) };
+	let primary = art.ring(tile.owner, tile.primary());
 	let z = visual::Z_TILE;
-	commands.spawn((
-		DynamicView,
-		Mesh2d(meshes.add(Circle::new(radius))),
-		MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
-		Transform::from_translation(pos.extend(z)),
-	));
-	let draw = visual::TileRingDraw::for_radius(radius);
+	let e = commands
+		.spawn((
+			DynamicView,
+			Mesh2d(meshes.add(Circle::new(radius))),
+			MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
+			Transform::from_translation(pos.extend(z)),
+		))
+		.id();
+	camera::attach_view(commands, e);
+	let mut draw = visual::TileRingDraw::for_radius(radius);
+	if !art.solo {
+		spawn_ring(
+			commands,
+			meshes,
+			materials,
+			pos,
+			radius * 0.96,
+			radius,
+			art::rim(tile.owner),
+			z + 0.01,
+		);
+		// Leave a paper gap between the rim and the outermost stroke. At
+		// bench scale the default pixel floors would merge adjacent rings.
+		draw.stroke = radius * 0.10;
+		draw.zag_stroke = radius * 0.066;
+		draw.bead_r = radius * 0.068;
+	}
 	let ring_half = draw.stroke * 0.5;
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_BEVY;
-	let notches = visual::tile_notches(tile, down);
+	let notches = if art.solo {
+		visual::tile_notches(tile, down)
+	} else {
+		art::notches(tile, art.characters)
+	};
+	if art.characters {
+		// Keep portraits inside every ring, including beads and zag peaks.
+		let fit = draw.character_fit_radius(tile, radius) - ring_half * 0.5;
+		art.portrait(commands, pos, tile, fit.min(radius * 0.67).max(0.0));
+	}
 	let strokes = tile.ring_strokes();
 	for k in 0..strokes {
 		if tile.stroke_is_braid(k) {
@@ -3200,15 +3033,19 @@ fn spawn_tile_at(
 						materials,
 						&zig,
 						draw.zag_stroke.max(0.45),
-						rgb(visual::tile_rgb(color)),
+						art.ring(tile.owner, color),
 						z,
 					);
 				}
 			} else if tile.stroke_is_bead(k) {
 				let bead_r = f64::from(draw.bead_r.max(0.7));
-				let pinch = f64::from(visual::bead_pinch(bead_r as f32));
+				let pinch = if art.solo {
+					f64::from(visual::bead_pinch(bead_r as f32))
+				} else {
+					bead_r * 0.48
+				};
 				let rr = f64::from(r - ring_half * 0.5);
-				let color = rgb(visual::tile_rgb(color));
+				let color = art.ring(tile.owner, color);
 				let tris = visual::bead_chain_notched(
 					center,
 					rr,
@@ -3224,14 +3061,17 @@ fn spawn_tile_at(
 					visual::tile_ring_notched(center, rr, &notches, visual::TILE_BEAD_SAMPLES)
 				{
 					for p in [rim.first(), rim.last()].into_iter().flatten() {
-						commands.spawn((
-							DynamicView,
-							Mesh2d(meshes.add(Circle::new(cap))),
-							MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-							Transform::from_translation(
-								Vec2::new(p[0] as f32, p[1] as f32).extend(z),
-							),
-						));
+						let e = commands
+							.spawn((
+								DynamicView,
+								Mesh2d(meshes.add(Circle::new(cap))),
+								MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+								Transform::from_translation(
+									Vec2::new(p[0] as f32, p[1] as f32).extend(z),
+								),
+							))
+							.id();
+						camera::attach_view(commands, e);
 					}
 				}
 			} else {
@@ -3246,8 +3086,8 @@ fn spawn_tile_at(
 						meshes,
 						materials,
 						&rim,
-						draw.stroke.max(1.2),
-						rgb(visual::tile_rgb(color)),
+						draw.stroke.max(0.8),
+						art.ring(tile.owner, color),
 						z,
 					);
 				}
@@ -3266,7 +3106,7 @@ fn spawn_tile_at(
 				let sweep = visual::polyline_angular_sweep(&rim, center);
 				let turns = visual::tile_braid_turns(r) * sweep / (2.0 * std::f64::consts::PI);
 				for thread in visual::braid_threads(&rim, amp, turns, tile.braid_colors()) {
-					let color = rgb(visual::tile_rgb(thread.color));
+					let color = art.ring(tile.owner, thread.color);
 					spawn_braid_strand(
 						commands,
 						meshes,
@@ -3280,31 +3120,39 @@ fn spawn_tile_at(
 					);
 					let cap = (w * 0.5).max(0.28);
 					for p in [thread.pts.first(), thread.pts.last()].into_iter().flatten() {
-						commands.spawn((
-							DynamicView,
-							Mesh2d(meshes.add(Circle::new(cap))),
-							MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-							Transform::from_translation(
-								Vec2::new(p[0] as f32, p[1] as f32)
-									.extend(visual::Z_TILE_RING + 0.08),
-							),
-						));
+						let e = commands
+							.spawn((
+								DynamicView,
+								Mesh2d(meshes.add(Circle::new(cap))),
+								MeshMaterial2d(materials.add(ColorMaterial::from(color))),
+								Transform::from_translation(
+									Vec2::new(p[0] as f32, p[1] as f32)
+										.extend(visual::Z_TILE_RING + 0.08),
+								),
+							))
+							.id();
+						camera::attach_view(commands, e);
 					}
 				}
 			}
 		}
 	}
+	let mark_ink =
+		if art.solo || art.characters { primary } else { art::owner(tile.owner.other()) };
 	for i in 0..marks {
-		let triangle = matches!(tile.capture, CaptureMark::Triangle);
-		let poly = draw.capture_mark_poly(
-			[pos.x, pos.y],
-			radius,
-			i,
-			marks,
-			visual::CAPTURE_DOWN_BEVY,
-			triangle,
-		);
-		spawn_filled_poly(commands, meshes, materials, &poly, primary, visual::Z_TILE_DOT);
+		let poly = if art.solo {
+			draw.capture_mark_poly(
+				[pos.x, pos.y],
+				radius,
+				i,
+				marks,
+				down,
+				matches!(tile.capture, CaptureMark::Triangle),
+			)
+		} else {
+			art::mark(tile, pos, radius, i, art.characters)
+		};
+		spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
 	}
 	let up = [-down[0], -down[1]];
 	let glyph = draw.emblem_glyph(tile.emblem, [pos.x, pos.y], radius, up);
@@ -3339,7 +3187,7 @@ fn spawn_tile_at(
 			pos,
 			radius + 2.0 * draw.scale,
 			radius + 5.0 * draw.scale,
-			rgb(visual::HIGHLIGHT_RGB),
+			if art.solo { rgb(visual::HIGHLIGHT_RGB) } else { Color::srgb_u8(14, 111, 102) },
 			visual::Z_HIGHLIGHT,
 		);
 	} else if just_captured {
@@ -3348,93 +3196,20 @@ fn spawn_tile_at(
 }
 
 fn spawn_label(commands: &mut Commands, font: &UiFont, pos: Vec2, text: &str) {
-	commands.spawn((
-		DynamicView,
-		Text2d::new(text),
-		ui_text_font(font, 12.0),
-		TextColor(Color::srgb(0.95, 0.86, 0.30)),
-		Transform::from_translation(pos.extend(visual::Z_MARKER)),
-	));
+	let e = commands
+		.spawn((
+			DynamicView,
+			Text2d::new(text),
+			ui_text_font(font, 12.0),
+			TextColor(Color::srgb(0.57, 0.20, 0.10)),
+			Transform::from_translation(pos.extend(visual::Z_MARKER)),
+		))
+		.id();
+	camera::attach_view(commands, e);
 }
 
 fn rgb(c: [f32; 3]) -> Color {
 	Color::srgb(c[0], c[1], c[2])
-}
-
-fn update_hud(
-	play: Res<PlayState>,
-	cfg: Res<ConfigRes>,
-	mut status: Query<
-		&mut Text,
-		(With<StatusHud>, Without<TurnHud>, Without<LogHud>, Without<WarnHud>, Without<HelpHud>),
-	>,
-	mut turn: Query<
-		&mut Text,
-		(With<TurnHud>, Without<StatusHud>, Without<LogHud>, Without<WarnHud>, Without<HelpHud>),
-	>,
-	mut log: Query<
-		&mut Text,
-		(With<LogHud>, Without<StatusHud>, Without<TurnHud>, Without<WarnHud>, Without<HelpHud>),
-	>,
-	mut warn: Query<
-		&mut Text,
-		(With<WarnHud>, Without<StatusHud>, Without<TurnHud>, Without<LogHud>, Without<HelpHud>),
-	>,
-	mut help: Query<
-		&mut Text,
-		(With<HelpHud>, Without<StatusHud>, Without<TurnHud>, Without<LogHud>, Without<WarnHud>),
-	>,
-) {
-	let viewed = play.history.viewed();
-	let g = viewed.map(|e| &e.game).unwrap_or(&play.game);
-	let a1 = cfg.bot1.name();
-	let a2 = cfg.bot2.name();
-	if let Some(mut t) = status.iter_mut().next() {
-		*t = Text::new(visual::format_title(a1, a2));
-	}
-	if let Some(mut t) = turn.iter_mut().next() {
-		*t = Text::new(if let Some(session) = play.setup.as_ref() {
-			session.prompt()
-		} else {
-			let mut line = visual::format_turn_line(g, cfg.actor(g.current_player()).name());
-			if let Some(ms) = g.remaining_ms(g.current_player()) {
-				line.push_str("  clock ");
-				line.push_str(&fmt_clock(ms));
-			}
-			if play.bot_thinking {
-				line.push_str("  thinking");
-			}
-			if let Some(id) = cfg.match_id.as_ref() {
-				line.push_str("  game ");
-				line.push_str(id);
-			}
-			line
-		});
-	}
-	if let Some(mut t) = log.iter_mut().next() {
-		*t = Text::new(if play.setup.is_some() {
-			play.log.clone()
-		} else if let Some(e) = viewed {
-			format!("HISTORY {}: {}", play.history.bar_label(), e.label)
-		} else {
-			visual::format_log_line(&play.log, &play.last_removals)
-		});
-	}
-	if let Some(mut t) = warn.iter_mut().next() {
-		*t = Text::new(if viewed.is_some() {
-			"Viewing history (read-only): < > or arrow keys to step, click elsewhere for live."
-				.to_string()
-		} else {
-			play.warning.clone()
-		});
-	}
-	if let Some(mut t) = help.iter_mut().next() {
-		*t = Text::new(if play.setup.is_some() {
-			visual::SETUP_HELP_TEXT.to_string()
-		} else {
-			visual::help_text(g.rules())
-		});
-	}
 }
 
 fn screenshot_capture(
@@ -3466,7 +3241,8 @@ fn screenshot_capture(
 		}
 		return;
 	}
-	if time.elapsed_secs() < 4.0 || shot.frames < 30 || views.iter().next().is_none() {
+	if time.elapsed_secs() < cfg.screenshot_wait || shot.frames < 8 || views.iter().next().is_none()
+	{
 		return;
 	}
 	commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));

@@ -334,7 +334,7 @@ struct FileDeck {
 }
 
 #[derive(Deserialize)]
-struct FileTile {
+pub struct FileTile {
 	#[serde(default)]
 	color: Option<String>,
 	#[serde(default)]
@@ -580,6 +580,22 @@ fn parse_file_rings(t: &FileTile) -> Result<(Vec<TileColor>, [RingType; 3]), Str
 		return Err("a braid occupies 2 or 3 ring slots".into());
 	}
 	Ok((out, types))
+}
+
+/// Puzzle hands reuse the scenario tile TOML shape (`colors`, `dots`, …).
+pub fn tile_spec_from_file(t: &FileTile) -> Result<TileSpec, String> {
+	let (rings, types) = parse_file_rings(t)?;
+	if t.dots.is_none() {
+		return Err("tile entries need dots".into());
+	}
+	Ok(spec_from_rings(
+		&rings,
+		types,
+		t.weight.unwrap_or(1),
+		t.dots.unwrap_or(1),
+		parse_file_capture(t)?,
+		parse_file_emblem(t)?,
+	))
 }
 
 fn spec_from_rings(

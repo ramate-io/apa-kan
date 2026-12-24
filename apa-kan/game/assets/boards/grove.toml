@@ -1,0 +1,46 @@
+# Geometry, spawn sites and crown constraints share the illustrated
+# paths in grove_tree.rs. Eight tiles for eight leaves.
+name = "Grove Ascent"
+board = "grove"
+description = "Start at a golden root. Fill all eight leaves, matching the colored dots."
+
+[theme]
+name = "tree-of-life"
+background = [0.071, 0.239, 0.212]
+spawn = [1.0, 0.757, 0.361]
+crown = [0.995, 0.853, 0.557]
+node = [0.047, 0.173, 0.157]
+arc = [0.29, 0.49, 0.40]
+rim = [0.949, 0.899, 0.765]
+
+[[hand]]
+colors = ["green"]
+dots = 1
+
+[[hand]]
+colors = ["green"]
+dots = 2
+
+[[hand]]
+colors = ["orange"]
+dots = 2
+
+[[hand]]
+colors = ["teal"]
+dots = 2
+
+[[hand]]
+colors = ["blue"]
+dots = 1
+
+[[hand]]
+colors = ["blue"]
+dots = 1
+
+[[hand]]
+colors = ["orange"]
+dots = 1
+
+[[hand]]
+colors = ["teal"]
+dots = 1

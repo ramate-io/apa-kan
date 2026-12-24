@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
 
 use super::{hit_bench, world_v, ConfigRes, PlayState, UiLayout};
-use crate::game::{Action, DeckSlot};
+use crate::game::Action;
 use crate::shell::AppScreen;
 
 pub(super) fn plugin(app: &mut App) {
@@ -44,16 +44,19 @@ fn enabled() -> bool {
 #[allow(clippy::too_many_arguments)]
 fn publish_snapshot(
 	mut frames: Local<u32>,
+	desk: Res<super::Desk>,
+	prefs: Res<super::Preferences>,
 	screen: Res<State<AppScreen>>,
 	buttons: Query<(&Interaction, &ComputedNode, &UiGlobalTransform, &Children)>,
 	texts: Query<&Text>,
 	play: Res<PlayState>,
 	cfg: Res<ConfigRes>,
 	layout: Res<UiLayout>,
+	cam: Res<super::camera::BoardCamera>,
 	cameras: Query<(&Camera, &GlobalTransform)>,
 ) {
 	*frames += 1;
-	if *frames % 10 != 0 {
+	if *frames % 4 != 0 {
 		return;
 	}
 	let mut out = serde_json::Map::new();
@@ -62,6 +65,9 @@ fn publish_snapshot(
 		AppScreen::Match => "match",
 	};
 	out.insert("screen".into(), screen_name.into());
+	out.insert("characters".into(), prefs.characters.into());
+	out.insert("details".into(), desk.enlarged.is_some().into());
+	out.insert("viewport".into(), serde_json::json!([layout.width, layout.height]));
 	out.insert("frame".into(), (*frames).into());
 	let mut list = Vec::new();
 	for (_, node, xf, children) in &buttons {
@@ -83,7 +89,7 @@ fn publish_snapshot(
 	}
 	out.insert("buttons".into(), list.into());
 	if *screen.get() == AppScreen::Match {
-		out.insert("match".into(), match_snapshot(&play, &cfg, &layout, &cameras));
+		out.insert("match".into(), match_snapshot(&play, &cfg, &layout, &cam, &cameras));
 	}
 	write(&serde_json::Value::Object(out).to_string());
 }
@@ -92,11 +98,13 @@ fn match_snapshot(
 	play: &PlayState,
 	cfg: &ConfigRes,
 	layout: &UiLayout,
+	cam: &super::camera::BoardCamera,
 	cameras: &Query<(&Camera, &GlobalTransform)>,
 ) -> serde_json::Value {
 	let status = play.game.status();
 	let over = status.is_over();
-	let points: Vec<Vec2> = if over { Vec::new() } else { next_clicks(play, cfg, layout) };
+	let points: Vec<Vec2> =
+		if over || cam.intro_active() { Vec::new() } else { next_clicks(play, cfg, layout, cam) };
 	let clicks: Vec<serde_json::Value> = match cameras.iter().next() {
 		Some((camera, cam_tf)) => points
 			.iter()
@@ -115,11 +123,23 @@ fn match_snapshot(
 		"warning": play.warning,
 		"selection": format!("{:?}", play.selection),
 		"clicks": clicks,
+		"zoom": cam.view.zoom,
+		"pan": cam.view.pan,
+		"solo": play.game.rules().solo,
+		"crown_filled": play.game.crown_progress().0,
+		"crown_total": play.game.crown_progress().1,
+		"intro": cam.intro_active(),
 	})
 }
 
 /// World points that make one legal action for the local human right now.
-fn next_clicks(play: &PlayState, cfg: &ConfigRes, layout: &UiLayout) -> Vec<Vec2> {
+fn next_clicks(
+	play: &PlayState,
+	cfg: &ConfigRes,
+	layout: &UiLayout,
+	cam: &super::camera::BoardCamera,
+) -> Vec<Vec2> {
+	let l = super::desk::Layout::new(layout.width, layout.height);
 	if let Some(session) = play.setup.as_ref() {
 		let human = match session.actor_player() {
 			Some(p) => cfg.actor(p).is_human(),
@@ -128,10 +148,7 @@ fn next_clicks(play: &PlayState, cfg: &ConfigRes, layout: &UiLayout) -> Vec<Vec2
 		if !human {
 			return Vec::new();
 		}
-		let confirm = || {
-			let p = layout.setup_confirm_pos();
-			vec![Vec2::new(p[0], p[1])]
-		};
+		let confirm = || vec![l.confirm()];
 		if session.can_confirm() {
 			return confirm();
 		}
@@ -142,41 +159,44 @@ fn next_clicks(play: &PlayState, cfg: &ConfigRes, layout: &UiLayout) -> Vec<Vec2
 			}
 			let mut probe = session.clone();
 			if probe.toggle(i).is_ok() {
-				let p = layout.setup_grid_pos(i, len);
-				return vec![Vec2::new(p[0], p[1])];
+				return vec![l.grid(i, len).0];
 			}
 		}
 		return Vec::new();
 	}
 	let current = play.game.current_player();
-	if !cfg.actor(current).is_human() {
+	if !cfg.actor(current).is_human()
+		|| play.remote.as_ref().is_some_and(|r| r.can_act(&play.game).is_err())
+	{
 		return Vec::new();
 	}
 	if play.selection != super::Selection::None {
 		// Clear a half-made selection first (clicking empty space resets it).
 		return Vec::new();
 	}
-	let node_pos = |id| world_v(layout, play.game.board().position(id));
+	let node_pos = |id| cam.to_world(world_v(layout, play.game.board().position(id)));
 	for action in play.game.legal_actions() {
 		match action {
 			Action::Move { from, to } => return vec![node_pos(from), node_pos(to)],
 			Action::Add { bench_index, node } => {
-				let Some(tile) = play.game.bench(current).get(bench_index).copied() else {
-					continue;
-				};
-				let deck = play.game.deck_slots(current);
-				let n = deck.len();
-				let Some(slot) =
-					deck.iter().position(|s| matches!(s, DeckSlot::Live(t) if t.id == tile.id))
-				else {
-					continue;
-				};
-				let p = layout.bench_pos(current, slot, n);
-				let bench = Vec2::new(p[0], p[1]);
+				let bench = l
+					.rack(
+						current,
+						bench_index,
+						play.game.bench(current).len(),
+						play.game.rules().solo,
+					)
+					.0;
 				if hit_bench(&play.game, layout, current, bench) != Some(bench_index) {
 					continue;
 				}
-				return vec![bench, node_pos(node)];
+				let dest = node_pos(node);
+				// Fitted trees can park a spawn on the P1 bench; skip those
+				// so the smoke driver does not click a tile instead of a node.
+				if play.game.rules().solo && dest.y < layout.p1_bench_top() + layout.tile_radius {
+					continue;
+				}
+				return vec![bench, dest];
 			}
 			_ => {}
 		}

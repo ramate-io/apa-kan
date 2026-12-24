@@ -4,9 +4,19 @@ A turn-based game of colors and adjacency on an 8-petal rosette, built with Rust
 
 Rules, bots, JSONL replay, and match clocks live in `apa-kan-core` (`apa-kan/core`). The `apa-kan` crate is the Bevy client (display and in-match UI) and depends on core; core does not depend on Bevy. Default games stay unclocked. Optional Fischer 5+0 / 2+1 clocks are a match axis, not a `RuleSet` knob.
 
+## Playing in the app
+
+**Head-to-Head** opens the match options. Choose Control or Capture for a casual local or bot game. Capture uses the capture-e rules. Open **Graveyard** below the benches to view the piles and recover the oldest eligible tile when allowed. Use the arrows to review moves and **Live** to resume. The current move or capture briefly appears below the turn heading.
+
+**Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
+
+Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
+
+**Puzzles → Grove Ascent** starts the solo Tree of Life puzzle. Begin at the roots and fill the eight leaves in the crown. Pinch or scroll to zoom, use the arrow keys or WASD to pan, and use **Recenter** or F to see the whole tree.
+
 ## How to play
 
-The board is a 25-node rosette: a **center**, then three rings of eight (inner, spawn, outer). The eight yellow nodes are **spawns** — that is where new tiles enter. No two spawns touch.
+The board is a 25-node rosette: a **center**, then three rings of eight (inner, spawn, outer). The eight **spawns** have a dot in the middle. When you choose a bench tile, legal landing spots turn gold. No two spawns touch.
 
 **Setup.** Both players start from the same 27-tile collection. Draft an 11-tile public bench: pick 7 in secret, reveal, then pick 4 more from your reserves with the opponent's 7 in view. Leftover reserves are out of the game. You also start with 7 spawn tokens. Each tile has 1–3 colored rings (its **weight** is that ring count). A ring is normal, zag (never matches), bead, or a woven **braid**. A lone heavy on a 1-ring tile is a one-slot braid.
 

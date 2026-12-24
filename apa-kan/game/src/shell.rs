@@ -1,9 +1,16 @@
-//! Bevy home, Head-to-Head lobby, and stub pages. No Dioxus chrome.
+//! Bevy navigation, match setup, puzzle launch, marketplace links and settings.
 //!
 //! Buttons follow issue #50. Tile/deck options that are not in core yet are
 //! labelled Coming Soon rather than invented.
 
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
+use bevy::window::PrimaryWindow;
+
+mod page;
+pub(crate) use page::rosette;
 
 use crate::ai::Actor;
 use crate::clock::TimeControl;
@@ -12,7 +19,7 @@ use crate::divisions::{Division, Ladder, Outcome};
 use crate::host::HostConfig;
 use crate::platform::{open_url, replace_browser_route, IncomingUrl};
 use crate::route::{DeepLink, Route};
-use crate::ui::{ui_text_font, ui_title_font, UiFont};
+use crate::ui::{Preferences, UiFont};
 
 /// Resolved deploy host (public URL, API URL, external links). See [`crate::host`].
 #[derive(Resource, Clone, Debug, Default)]
@@ -25,14 +32,21 @@ pub struct DivisionMatch {
 	pub pending: Option<Division>,
 }
 
-const BG: Color = Color::srgb(0.957, 0.933, 0.886); // #f4eee2
-const BG_ALT: Color = Color::srgb(0.929, 0.898, 0.831); // #ede5d4
-const PAPER: Color = Color::srgb(0.984, 0.969, 0.925); // #fbf7ec
-const INK: Color = Color::srgb(0.102, 0.102, 0.102); // #1a1a1a
-const MUTED: Color = Color::srgb(0.365, 0.341, 0.290); // #5d574a
-const PURPLE: Color = Color::srgb(0.431, 0.345, 0.514); // #6e5883
-const GREEN: Color = Color::srgb(0.239, 0.400, 0.322); // #3d6652
-const ORANGE: Color = Color::srgb(0.639, 0.361, 0.227); // #a35c3a
+/// A puzzle or hosted session replaces the live configuration. Always start
+/// the next game from the original lobby options, including CLI overrides.
+#[derive(Resource)]
+pub(crate) struct LobbyConfig(pub GameConfig);
+
+impl LobbyConfig {
+	fn new(config: &GameConfig) -> Self {
+		let mut base = config.clone();
+		if base.puzzle.take().is_some() || base.rules.solo {
+			base.rules = Default::default();
+			base.skip_setup = false;
+		}
+		Self(base)
+	}
+}
 
 #[derive(States, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum AppScreen {
@@ -100,6 +114,8 @@ pub struct ShellState {
 	deck: DeckKind,
 	reward: RewardKind,
 	clock: ClockKind,
+	capture: bool,
+	show_rules: bool,
 	notice: String,
 	ladder: Ladder,
 }
@@ -114,6 +130,8 @@ impl Default for ShellState {
 			deck: DeckKind::PartHand,
 			reward: RewardKind::Casual,
 			clock: ClockKind::FiveMin,
+			capture: false,
+			show_rules: false,
 			notice: String::new(),
 			ladder: Ladder::default(),
 		}
@@ -129,7 +147,7 @@ pub struct StartMatch {
 pub struct LeaveMatch;
 
 #[derive(Component)]
-struct ShellRoot;
+struct ShellRoot(ShellPage);
 
 #[derive(Component, Clone, Copy)]
 enum ShellBtn {
@@ -140,7 +158,11 @@ enum ShellBtn {
 	Deck(DeckKind),
 	Reward(RewardKind),
 	Clock(ClockKind),
+	Capture(bool),
+	Rules,
+	Characters(bool),
 	Play,
+	PlayPuzzle,
 	OpenMarket,
 	OpenLegal,
 	OpenPay,
@@ -158,27 +180,22 @@ enum AccountAction {
 }
 
 pub fn plugin(app: &mut App) {
-	app.insert_resource(ShellState { ladder: Ladder::load(), ..ShellState::default() })
+	let base = LobbyConfig::new(&app.world().resource::<crate::ui::ConfigRes>().0);
+	let capture = base.0.rules.is_capture_score();
+	app.insert_resource(base)
+		.insert_resource(ShellState { ladder: Ladder::load(), capture, ..ShellState::default() })
 		.init_resource::<HostRes>()
 		.init_resource::<DivisionMatch>()
 		.add_message::<StartMatch>()
 		.add_message::<LeaveMatch>()
-		.add_systems(OnEnter(AppScreen::Shell), spawn_root)
 		.add_systems(OnExit(AppScreen::Shell), despawn_root)
 		.add_systems(
 			Update,
-			(rebuild_if_needed, handle_clicks, apply_deep_links).run_if(in_state(AppScreen::Shell)),
+			(handle_clicks, apply_deep_links, rebuild_if_needed, page::hover)
+				.chain()
+				.run_if(in_state(AppScreen::Shell)),
 		)
 		.add_systems(Update, apply_keyguard_notices);
-}
-
-fn spawn_root(
-	mut commands: Commands,
-	shell: Res<ShellState>,
-	host: Res<HostRes>,
-	font: Res<UiFont>,
-) {
-	build_page(&mut commands, &shell, &host.0, &font);
 }
 
 fn despawn_root(mut commands: Commands, roots: Query<Entity, With<ShellRoot>>) {
@@ -187,23 +204,32 @@ fn despawn_root(mut commands: Commands, roots: Query<Entity, With<ShellRoot>>) {
 	}
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rebuild_if_needed(
 	mut commands: Commands,
 	shell: Res<ShellState>,
+	prefs: Res<Preferences>,
 	host: Res<HostRes>,
 	font: Res<UiFont>,
-	roots: Query<Entity, With<ShellRoot>>,
-	mut fingerprint: Local<u64>,
+	windows: Query<&Window, With<PrimaryWindow>>,
+	roots: Query<(Entity, &ShellRoot, &ScrollPosition)>,
+	mut last: Local<Option<(u64, bool, Vec2)>>,
 ) {
-	let fp = shell_fingerprint(&shell);
-	if *fingerprint == fp && roots.iter().next().is_some() {
+	let Ok(window) = windows.single() else { return };
+	let size = window.resolution.size();
+	let key = (shell_fingerprint(&shell), prefs.characters, size);
+	if *last == Some(key) && !roots.is_empty() {
 		return;
 	}
-	*fingerprint = fp;
-	for e in &roots {
-		commands.entity(e).despawn();
+	*last = Some(key);
+	let mut offset = Vec2::ZERO;
+	for (entity, root, scroll) in &roots {
+		if root.0 == shell.page {
+			offset = scroll.0;
+		}
+		commands.entity(entity).despawn();
 	}
-	build_page(&mut commands, &shell, &host.0, &font);
+	page::build(&mut commands, &shell, &host.0, &font, prefs.characters, size, offset);
 }
 
 fn shell_fingerprint(shell: &ShellState) -> u64 {
@@ -216,71 +242,13 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.deck as u8).hash(&mut h);
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
+	shell.capture.hash(&mut h);
+	shell.show_rules.hash(&mut h);
 	shell.notice.hash(&mut h);
 	shell.ladder.elo.hash(&mut h);
 	shell.ladder.games().hash(&mut h);
 	crate::keyguard::revision().hash(&mut h);
 	h.finish()
-}
-
-fn root_node() -> Node {
-	Node {
-		width: Val::Percent(100.0),
-		height: Val::Percent(100.0),
-		flex_direction: FlexDirection::Column,
-		align_items: AlignItems::Center,
-		justify_content: JustifyContent::FlexStart,
-		padding: UiRect::all(Val::Px(28.0)),
-		row_gap: Val::Px(12.0),
-		overflow: Overflow::scroll_y(),
-		..default()
-	}
-}
-
-fn build_page(commands: &mut Commands, shell: &ShellState, host: &HostConfig, font: &UiFont) {
-	let root = commands.spawn((ShellRoot, root_node(), BackgroundColor(BG))).id();
-	match shell.page {
-		ShellPage::Home => fill_home(commands, root, shell, font),
-		ShellPage::HeadToHead => fill_h2h(commands, root, shell, font),
-		ShellPage::Puzzles => fill_stub(
-			commands,
-			root,
-			font,
-			"Puzzles",
-			"Coming Soon. Chapter rewards are a later grant path; there is no puzzle runtime in this phase.",
-			&[],
-		),
-		ShellPage::Market => fill_stub(
-			commands,
-			root,
-			font,
-			"Market",
-			"Listings, sleeves, and purchases live outside the match view. Opens a new tab — no in-app browser.",
-			&[
-				(ShellBtn::OpenMarket, "Open market in a new tab"),
-				(ShellBtn::OpenPay, "Open payment in a new tab"),
-			],
-		),
-		ShellPage::Settings => {
-			let mut extra = account_buttons();
-			extra.push((ShellBtn::OpenLegal, "Open license in a new tab"));
-			fill_stub(
-				commands,
-				root,
-				font,
-				"Settings",
-				&format!(
-					"{}\n\n{}\nDivisions: {}\nThe source-available license opens in a new tab.",
-					crate::keyguard::status_line(),
-					host.summary(),
-					shell.ladder.summary()
-				),
-				&extra,
-			);
-			let notice = spawn_notice(commands, font, &shell.notice);
-			commands.entity(root).insert_children(1, &[notice]);
-		}
-	}
 }
 
 /// Account buttons for the current identity state.
@@ -311,358 +279,97 @@ fn apply_keyguard_notices(mut shell: ResMut<ShellState>) {
 	}
 }
 
-fn fill_home(commands: &mut Commands, root: Entity, shell: &ShellState, font: &UiFont) {
-	let mut children = Vec::new();
-	children.push(spawn_title(
-		commands,
-		font,
-		"Apa Kan",
-		"A turn-based game of colors and adjacency.",
-	));
-	if !shell.notice.is_empty() {
-		children.push(spawn_notice(commands, font, &shell.notice));
+/// Keep swipe scrolling over a button from activating it. TouchInput also
+/// handles a quick press and release delivered in a single browser frame.
+#[derive(Default)]
+struct Swipe {
+	start: Option<(u64, Vec2)>,
+	last_y: f32,
+	moved: bool,
+}
+
+impl Swipe {
+	fn update(&mut self, touch: &TouchInput, offset: &mut f32) -> Option<Vec2> {
+		if touch.phase == TouchPhase::Started {
+			self.start = Some((touch.id, touch.position));
+			self.last_y = touch.position.y;
+			self.moved = false;
+		}
+		let (id, start) = self.start?;
+		if id != touch.id {
+			return None;
+		}
+		self.moved |= touch.position.distance(start) > 8.0;
+		if self.moved {
+			*offset += self.last_y - touch.position.y;
+			self.last_y = touch.position.y;
+		}
+		if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Canceled) {
+			self.start = None;
+			if !self.moved && touch.phase == TouchPhase::Ended {
+				return Some(start);
+			}
+		}
+		None
 	}
-	children.push(spawn_full_btn(
-		commands,
-		font,
-		"Head-to-Head",
-		ShellBtn::Page(ShellPage::HeadToHead),
-		PURPLE,
-		true,
-	));
-	children.push(spawn_full_btn(
-		commands,
-		font,
-		"Puzzles — Coming Soon",
-		ShellBtn::Page(ShellPage::Puzzles),
-		BG_ALT,
-		false,
-	));
-	children.push(spawn_full_btn(
-		commands,
-		font,
-		"Market",
-		ShellBtn::Page(ShellPage::Market),
-		GREEN,
-		true,
-	));
-	children.push(spawn_full_btn(
-		commands,
-		font,
-		"Settings",
-		ShellBtn::Page(ShellPage::Settings),
-		ORANGE,
-		true,
-	));
-	commands.entity(root).add_children(&children);
 }
 
-fn fill_h2h(commands: &mut Commands, root: Entity, shell: &ShellState, font: &UiFont) {
-	let mut children = Vec::new();
-	children.push(spawn_title(
-		commands,
-		font,
-		"Head-to-Head",
-		"Pick axes, then play locally. Online and economy options stay visible but flagged Coming Soon.",
-	));
-	push_axis(
-		commands,
-		font,
-		&mut children,
-		"Tile option",
-		&[
-			("Iye", ShellBtn::Tile(TileKind::Iye), shell.tile == TileKind::Iye),
-			("Breakwalls — soon", ShellBtn::Tile(TileKind::Breakwalls), false),
-			("Fences — soon", ShellBtn::Tile(TileKind::Fences), false),
-		],
-	);
-	push_axis(
-		commands,
-		font,
-		&mut children,
-		"Deck option",
-		&[
-			("Part-hand", ShellBtn::Deck(DeckKind::PartHand), shell.deck == DeckKind::PartHand),
-			("Blind — soon", ShellBtn::Deck(DeckKind::Blind), false),
-			("Randoms — soon", ShellBtn::Deck(DeckKind::Randoms), false),
-		],
-	);
-	push_axis(
-		commands,
-		font,
-		&mut children,
-		"Reward",
-		&[
-			("Casual", ShellBtn::Reward(RewardKind::Casual), shell.reward == RewardKind::Casual),
-			(
-				"Divisions (offline)",
-				ShellBtn::Reward(RewardKind::Divisions),
-				shell.reward == RewardKind::Divisions,
-			),
-			("Wagers — soon", ShellBtn::Reward(RewardKind::Wagers), false),
-		],
-	);
-	if shell.reward == RewardKind::Divisions {
-		children.push(spawn_caption(commands, font, "Division"));
-		children.push(spawn_notice_colored(commands, font, &shell.ladder.summary(), INK));
-	} else {
-		push_opponent_axes(commands, font, &mut children, shell);
-	}
-	push_axis(
-		commands,
-		font,
-		&mut children,
-		"Time control",
-		&[
-			(
-				"Unclocked",
-				ShellBtn::Clock(ClockKind::Unclocked),
-				shell.clock == ClockKind::Unclocked,
-			),
-			("5-minute", ShellBtn::Clock(ClockKind::FiveMin), shell.clock == ClockKind::FiveMin),
-			("2 + 1", ShellBtn::Clock(ClockKind::TwoPlusOne), shell.clock == ClockKind::TwoPlusOne),
-		],
-	);
-	children.push(spawn_notice(commands, font, &shell.notice));
-	children.push(spawn_full_btn(commands, font, "Play", ShellBtn::Play, GREEN, true));
-	children.push(spawn_full_btn(
-		commands,
-		font,
-		"Back",
-		ShellBtn::Page(ShellPage::Home),
-		BG_ALT,
-		false,
-	));
-	commands.entity(root).add_children(&children);
-}
-
-fn push_opponent_axes(
-	commands: &mut Commands,
-	font: &UiFont,
-	out: &mut Vec<Entity>,
-	shell: &ShellState,
-) {
-	push_axis(
-		commands,
-		font,
-		out,
-		"Opponent",
-		&[
-			(
-				"Local",
-				ShellBtn::Opponent(OpponentKind::Local),
-				shell.opponent == OpponentKind::Local,
-			),
-			("Bot", ShellBtn::Opponent(OpponentKind::Bot), shell.opponent == OpponentKind::Bot),
-			(
-				"Online (invite link)",
-				ShellBtn::Opponent(OpponentKind::Online),
-				shell.opponent == OpponentKind::Online,
-			),
-		],
-	);
-	push_axis(
-		commands,
-		font,
-		out,
-		"Bot",
-		&[
-			("greedy", ShellBtn::Bot(Actor::Greedy), shell.bot == Actor::Greedy),
-			("minimax", ShellBtn::Bot(Actor::Minimax), shell.bot == Actor::Minimax),
-			("mcts", ShellBtn::Bot(Actor::Mcts), shell.bot == Actor::Mcts),
-		],
-	);
-}
-
-fn fill_stub(
-	commands: &mut Commands,
-	root: Entity,
-	font: &UiFont,
-	title: &str,
-	body: &str,
-	extra: &[(ShellBtn, &str)],
-) {
-	let mut children = Vec::new();
-	children.push(spawn_title(commands, font, title, body));
-	for (btn, label) in extra {
-		children.push(spawn_full_btn(commands, font, label, *btn, PURPLE, true));
-	}
-	children.push(spawn_full_btn(
-		commands,
-		font,
-		"Back",
-		ShellBtn::Page(ShellPage::Home),
-		BG_ALT,
-		false,
-	));
-	commands.entity(root).add_children(&children);
-}
-
-fn push_axis(
-	commands: &mut Commands,
-	font: &UiFont,
-	out: &mut Vec<Entity>,
-	caption: &str,
-	items: &[(&str, ShellBtn, bool)],
-) {
-	out.push(spawn_caption(commands, font, caption));
-	out.push(
-		commands
-			.spawn(Node {
-				width: Val::Percent(100.0),
-				max_width: Val::Px(640.0),
-				flex_direction: FlexDirection::Row,
-				column_gap: Val::Px(8.0),
-				flex_wrap: FlexWrap::Wrap,
-				..default()
-			})
-			.with_children(|parent| {
-				for (label, action, on) in items {
-					spawn_chip(parent, font, label, *action, *on);
-				}
-			})
-			.id(),
-	);
-}
-
-fn spawn_title(commands: &mut Commands, font: &UiFont, title: &str, sub: &str) -> Entity {
-	let title_font = ui_title_font(font, 42.0);
-	let sub_font = ui_text_font(font, 16.0);
-	commands
-		.spawn(Node {
-			width: Val::Percent(100.0),
-			max_width: Val::Px(640.0),
-			flex_direction: FlexDirection::Column,
-			row_gap: Val::Px(6.0),
-			margin: UiRect::bottom(Val::Px(8.0)),
-			..default()
-		})
-		.with_children(|parent| {
-			parent.spawn((Text::new(title.to_string()), title_font, TextColor(INK)));
-			parent.spawn((Text::new(sub.to_string()), sub_font, TextColor(MUTED)));
-		})
-		.id()
-}
-
-fn spawn_caption(commands: &mut Commands, font: &UiFont, text: &str) -> Entity {
-	commands
-		.spawn((
-			Text::new(text.to_string()),
-			ui_text_font(font, 14.0),
-			TextColor(MUTED),
-			Node {
-				width: Val::Percent(100.0),
-				max_width: Val::Px(640.0),
-				margin: UiRect::top(Val::Px(8.0)),
-				..default()
-			},
-		))
-		.id()
-}
-
-fn spawn_notice(commands: &mut Commands, font: &UiFont, text: &str) -> Entity {
-	spawn_notice_colored(commands, font, text, if text.is_empty() { MUTED } else { ORANGE })
-}
-
-fn spawn_notice_colored(
-	commands: &mut Commands,
-	font: &UiFont,
-	text: &str,
-	color: Color,
-) -> Entity {
-	commands
-		.spawn((
-			Text::new(text.to_string()),
-			ui_text_font(font, 15.0),
-			TextColor(color),
-			Node {
-				width: Val::Percent(100.0),
-				max_width: Val::Px(640.0),
-				min_height: Val::Px(22.0),
-				..default()
-			},
-		))
-		.id()
-}
-
-fn spawn_full_btn(
-	commands: &mut Commands,
-	font: &UiFont,
-	label: &str,
-	action: ShellBtn,
-	fill: Color,
-	light_text: bool,
-) -> Entity {
-	let color = if light_text { PAPER } else { INK };
-	let text_font = ui_title_font(font, 20.0);
-	commands
-		.spawn((
-			Button,
-			action,
-			Node {
-				width: Val::Percent(100.0),
-				max_width: Val::Px(640.0),
-				min_height: Val::Px(52.0),
-				padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
-				justify_content: JustifyContent::Center,
-				align_items: AlignItems::Center,
-				border_radius: BorderRadius::all(Val::Px(4.0)),
-				..default()
-			},
-			BackgroundColor(fill),
-		))
-		.with_children(|parent| {
-			parent.spawn((Text::new(label.to_string()), text_font, TextColor(color)));
-		})
-		.id()
-}
-
-fn spawn_chip(
-	parent: &mut ChildSpawnerCommands,
-	font: &UiFont,
-	label: &str,
-	action: ShellBtn,
-	on: bool,
-) {
-	parent
-		.spawn((
-			Button,
-			action,
-			Node {
-				flex_grow: 1.0,
-				min_height: Val::Px(40.0),
-				padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-				justify_content: JustifyContent::Center,
-				align_items: AlignItems::Center,
-				border_radius: BorderRadius::all(Val::Px(4.0)),
-				..default()
-			},
-			BackgroundColor(if on { PURPLE } else { BG_ALT }),
-		))
-		.with_children(|parent| {
-			parent.spawn((
-				Text::new(label.to_string()),
-				ui_text_font(font, 15.0),
-				TextColor(if on { PAPER } else { INK }),
-			));
-		});
-}
-
+#[allow(clippy::too_many_arguments)]
 fn handle_clicks(
 	mut shell: ResMut<ShellState>,
 	mut start: MessageWriter<StartMatch>,
-	base: Res<crate::ui::ConfigRes>,
+	base: Res<LobbyConfig>,
 	host: Res<HostRes>,
 	mut division: ResMut<DivisionMatch>,
-	mut interaction: Query<(&Interaction, &ShellBtn), Changed<Interaction>>,
+	mut prefs: ResMut<Preferences>,
+	buttons: Query<(&ShellBtn, &Interaction, &ComputedNode, &UiGlobalTransform)>,
+	mut roots: Query<(&mut ScrollPosition, &ComputedNode), With<ShellRoot>>,
+	mut wheel: MessageReader<MouseWheel>,
+	mut touches: MessageReader<TouchInput>,
+	mut swipe: Local<Swipe>,
+	mouse: Res<ButtonInput<MouseButton>>,
+	keys: Res<ButtonInput<KeyCode>>,
 ) {
-	for (interaction, btn) in &mut interaction {
-		if *interaction != Interaction::Pressed {
-			continue;
-		}
-		match *btn {
+	let Ok((mut scroll, bounds)) = roots.single_mut() else { return };
+	let mut offset = scroll.y;
+	for ev in wheel.read() {
+		offset -= ev.y * if ev.unit == MouseScrollUnit::Line { 38.0 } else { 1.0 };
+	}
+	let mut tap = None;
+	for touch in touches.read() {
+		tap = swipe.update(touch, &mut offset);
+	}
+	let limit = (bounds.content_size().y - bounds.size().y) * bounds.inverse_scale_factor();
+	let offset = offset.clamp(0.0, limit.max(0.0));
+	if scroll.y != offset {
+		scroll.y = offset;
+	}
+	let action = if keys.just_pressed(KeyCode::Escape) && shell.page != ShellPage::Home {
+		Some(ShellBtn::Page(ShellPage::Home))
+	} else if let Some(pos) = tap {
+		buttons
+			.iter()
+			.find(|(_, _, node, xf)| node.contains_point(**xf, pos / node.inverse_scale_factor()))
+			.map(|(btn, ..)| *btn)
+	} else if mouse.just_pressed(MouseButton::Left) {
+		buttons
+			.iter()
+			.find(|(_, interaction, ..)| **interaction == Interaction::Pressed)
+			.map(|(btn, ..)| *btn)
+	} else {
+		None
+	};
+	if let Some(btn) = action {
+		match btn {
+			ShellBtn::Characters(on) => prefs.characters = on,
+			ShellBtn::Capture(on) => {
+				shell.capture = on;
+				shell.notice.clear();
+			}
+			ShellBtn::Rules => shell.show_rules = !shell.show_rules,
 			ShellBtn::Page(page) => {
 				shell.page = page;
+				shell.show_rules = false;
 				shell.notice.clear();
 				replace_browser_route(&page_route(page));
 			}
@@ -690,22 +397,21 @@ fn handle_clicks(
 				shell.notice.clear();
 			}
 			ShellBtn::Tile(_) => {
-				shell.notice =
-					"Breakwalls and Fences are core transforms in a later milestone.".into();
+				shell.notice = "Breakwalls and Fences are coming soon.".into();
 			}
 			ShellBtn::Deck(DeckKind::PartHand) => {
 				shell.deck = DeckKind::PartHand;
 				shell.notice.clear();
 			}
 			ShellBtn::Deck(_) => {
-				shell.notice = "Blind and Randoms deck procedures are not in this build.".into();
+				shell.notice = "Blind and Randoms decks are coming soon.".into();
 			}
 			ShellBtn::Reward(kind @ (RewardKind::Casual | RewardKind::Divisions)) => {
 				shell.reward = kind;
 				shell.notice.clear();
 			}
 			ShellBtn::Reward(RewardKind::Wagers) => {
-				shell.notice = "Wagers wait on ratings and the market.".into();
+				shell.notice = "Wagers are coming soon.".into();
 			}
 			ShellBtn::Clock(kind) => {
 				shell.clock = kind;
@@ -728,7 +434,7 @@ fn handle_clicks(
 					&& shell.reward == RewardKind::Casual
 					&& crate::identity::is_locked() =>
 			{
-				shell.notice = "Account locked: Settings → Unlock with passkey.".into();
+				shell.notice = "Unlock your account with a passkey in Settings.".into();
 			}
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
@@ -750,6 +456,14 @@ fn handle_clicks(
 				}
 				Err(msg) => shell.notice = msg,
 			},
+			ShellBtn::PlayPuzzle => match start_puzzle_cfg(&base.0) {
+				Ok(cfg) => {
+					division.pending = None;
+					replace_browser_route(&Route::Puzzles);
+					start.write(StartMatch { cfg });
+				}
+				Err(msg) => shell.notice = msg,
+			},
 			ShellBtn::OpenMarket => {
 				let _ = open_url(&host.0.market_url);
 			}
@@ -764,7 +478,7 @@ fn handle_clicks(
 }
 
 const OFFLINE_NOTICE: &str =
-	"Online needs a server: set APAKAN_API_URL (or the apakan:api-url meta tag).";
+	"Online invitations need a connected server. Choose Local or Bot to play offline.";
 
 fn online_available(host: &HostConfig) -> bool {
 	host.api_url.is_some() && crate::remote::HTTP_AVAILABLE
@@ -800,13 +514,21 @@ fn start_cfg(
 		return Err("Only Part-hand is playable in this build.".into());
 	}
 	if shell.reward == RewardKind::Wagers {
-		return Err("Wagers wait on ratings and the market.".into());
+		return Err("Wagers are coming soon.".into());
 	}
 	let division = (shell.reward == RewardKind::Divisions).then(|| shell.ladder.division());
 	if division.is_none() && shell.opponent == OpponentKind::Online {
 		return Err(OFFLINE_NOTICE.into());
 	}
 	let mut cfg = base.clone();
+	if division.is_none() && shell.capture != cfg.rules.is_capture_score() {
+		use crate::game::RulesetPreset;
+		cfg.rules.apply_preset(if shell.capture {
+			RulesetPreset::CaptureE
+		} else {
+			RulesetPreset::Control
+		});
+	}
 	cfg.show_shell = false;
 	cfg.bot1 = Actor::Human;
 	cfg.bot2 = match (division, shell.opponent) {
@@ -861,7 +583,7 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 					"local" => shell.opponent = OpponentKind::Local,
 					"bot" => shell.opponent = OpponentKind::Bot,
 					"online" => {
-						shell.notice = "Online matchmaking is not in this web bring-up.".into();
+						shell.opponent = OpponentKind::Online;
 					}
 					_ => {}
 				}
@@ -878,6 +600,13 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 				match v.to_ascii_lowercase().as_str() {
 					"casual" => shell.reward = RewardKind::Casual,
 					"divisions" | "division" => shell.reward = RewardKind::Divisions,
+					_ => {}
+				}
+			}
+			if let Some(mode) = link.query.get("objective") {
+				match mode.as_str() {
+					"capture" => shell.capture = true,
+					"control" => shell.capture = false,
 					_ => {}
 				}
 			}
@@ -899,14 +628,39 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 	}
 }
 
-fn apply_deep_links(mut shell: ResMut<ShellState>, mut links: MessageReader<IncomingUrl>) {
+fn apply_deep_links(
+	mut shell: ResMut<ShellState>,
+	mut links: MessageReader<IncomingUrl>,
+	base: Res<LobbyConfig>,
+	mut start: MessageWriter<StartMatch>,
+) {
 	for IncomingUrl { uri } in links.read() {
 		let link = DeepLink::parse(uri);
 		if matches!(link.route, Route::Game { .. }) {
 			continue;
 		}
 		apply_link_to_shell(&mut shell, &link);
+		if matches!(link.route, Route::Puzzles) {
+			if let Some(name) = link.query.get("play") {
+				match start_puzzle_named(&base.0, name) {
+					Ok(cfg) => {
+						start.write(StartMatch { cfg });
+					}
+					Err(_) => shell.notice = "That puzzle is unavailable.".into(),
+				}
+			}
+		}
 	}
+}
+
+fn start_puzzle_cfg(base: &GameConfig) -> Result<GameConfig, String> {
+	start_puzzle_named(base, "grove")
+}
+
+fn start_puzzle_named(base: &GameConfig, name: &str) -> Result<GameConfig, String> {
+	let mut cfg = base.clone();
+	cfg.apply_puzzle(name)?;
+	Ok(cfg)
 }
 
 /// Seed a local match from `/game/<id>` until the server hosts real ids.
@@ -975,6 +729,52 @@ mod tests {
 			division_outcome(GameStatus::Draw { reason: EndReason::DoublePass }),
 			Some(Outcome::Draw)
 		);
+	}
+
+	#[test]
+	fn capture_lobby_has_a_graveyard_without_changing_the_ladder() {
+		let base = GameConfig::default();
+		let mut shell = ShellState::default();
+		apply_link_to_shell(&mut shell, &DeepLink::parse("#/h2h?objective=capture&opponent=local"));
+		let (capture, _) = start_cfg(&shell, &base).unwrap();
+		assert_eq!(capture.rules, crate::game::RuleSet::capture_e());
+		assert!(capture.rules.graveyard);
+		assert!(capture.bot2.is_human());
+		shell.reward = RewardKind::Divisions;
+		let (ranked, _) = start_cfg(&shell, &base).unwrap();
+		assert_eq!(ranked.rules, base.rules);
+	}
+
+	#[test]
+	fn puzzle_launch_never_replaces_the_regular_deal() {
+		let puzzle = start_puzzle_cfg(&GameConfig::default()).unwrap();
+		let base = LobbyConfig::new(&puzzle);
+		let (cfg, _) = start_cfg(&ShellState::default(), &base.0).unwrap();
+		assert!(!cfg.skip_setup && !cfg.rules.solo);
+		assert!(cfg.puzzle.is_none());
+	}
+
+	#[test]
+	fn swipe_over_a_button_scrolls_without_selecting() {
+		let mut swipe = Swipe::default();
+		let mut offset = 0.0;
+		let touch = |phase, y| TouchInput {
+			phase,
+			position: Vec2::new(50.0, y),
+			window: Entity::PLACEHOLDER,
+			force: None,
+			id: 1,
+		};
+		use TouchPhase::{Canceled, Ended, Moved, Started};
+		swipe.update(&touch(Started, 140.0), &mut offset);
+		swipe.update(&touch(Moved, 90.0), &mut offset);
+		assert_eq!(swipe.update(&touch(Ended, 60.0), &mut offset), None);
+		assert_eq!(offset, 80.0);
+		swipe.update(&touch(Started, 140.0), &mut offset);
+		assert_eq!(swipe.update(&touch(Canceled, 140.0), &mut offset), None);
+		swipe.update(&touch(Started, 140.0), &mut offset);
+		assert_eq!(swipe.update(&touch(Ended, 137.0), &mut offset), Some(Vec2::new(50.0, 140.0)));
+		assert_eq!(offset, 80.0);
 	}
 
 	#[test]
