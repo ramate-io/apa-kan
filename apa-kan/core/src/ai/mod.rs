@@ -908,7 +908,7 @@ mod tests {
 		assert!(game.is_overwhelmed(spawn));
 		game.set_current(Player::One);
 		let mut rng = StdRng::seed_from_u64(1);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
+		let action = choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
 		game.apply(action).unwrap();
 		assert_eq!(
 			game.status(),
@@ -1201,11 +1201,12 @@ mod tests {
 		game.pad_above_low_value();
 		game.set_current(Player::One);
 		let mut rng = StdRng::seed_from_u64(1);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
-		assert!(game.apply(action).is_ok());
+		let action = choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
+		assert!(game.apply(action).is_ok(), "chose {action:?}");
 		assert_eq!(
 			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::PetalMajority }
+			GameStatus::Won { winner: Player::One, reason: EndReason::PetalMajority },
+			"minimax must take the immediate petal majority, chose {action:?}"
 		);
 	}
 
