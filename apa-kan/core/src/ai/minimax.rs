@@ -8,7 +8,9 @@ use rand::Rng;
 use crate::game::{Action, Game, Player};
 
 use super::eval::{evaluate_legacy, evaluate_with, terminal_score, WIN};
-use super::search_move::{apply_move, cheap_order, is_tactical, legal_search_moves, SearchMove};
+use super::search_move::{
+	apply_move, cheap_order, is_tactical, legal_search_moves, PatternOrder, SearchMove,
+};
 use super::zobrist;
 use super::{count_repeats, HistoryTable, SearchConfig, SearchLimit, SearchStats, SearchTrace};
 
@@ -87,7 +89,7 @@ pub struct MinimaxState {
 	pub legacy: bool,
 	pub config: SearchConfig,
 	pub max_id_depth: u8,
-	/// Occupancy hash of an in-progress ID search so a later slice can resume.
+	/// Position key of an in-progress ID search so a later slice can resume.
 	ponder_hash: u64,
 	ponder_depth: u8,
 	ponder_best: Option<SearchMove>,
@@ -130,7 +132,6 @@ struct Ctx<'a> {
 	killers: &'a mut [[Option<SearchMove>; 2]; MAX_PLY],
 	history: &'a mut HistoryTable,
 	played: &'a [u64],
-	path: Vec<u64>,
 	path_occ: Vec<u64>,
 	last_move: Option<SearchMove>,
 	legacy: bool,
@@ -139,6 +140,23 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+	// Pattern Maker's core history travels with each cloned child. The
+	// occupancy-only path is a heuristic for the original control game.
+	fn enter(&mut self, game: &Game) {
+		if !game.rules().is_pattern() {
+			self.path_occ.push(zobrist::occupancy_hash(game));
+		}
+	}
+
+	fn repeats(&self, game: &Game) -> u16 {
+		if game.rules().is_pattern() {
+			let history = game.position_history();
+			return history.last().map_or(0, |&key| count_repeats(history, &[], key));
+		}
+		let key = self.path_occ.last().copied().unwrap_or_else(|| zobrist::occupancy_hash(game));
+		count_repeats(self.played, &self.path_occ, key)
+	}
+
 	fn yield_hit(&self) -> bool {
 		self.yield_at.is_some_and(|t| Instant::now() >= t)
 	}
@@ -205,7 +223,7 @@ pub fn search_with_yield(
 		SearchLimit::Time(d) => Stop::Time(Instant::now() + d),
 		SearchLimit::Work { nodes, .. } => Stop::Nodes(nodes),
 	};
-	let hash = zobrist::occupancy_hash(game);
+	let hash = zobrist::search_hash(game);
 	let resume = state.ponder_hash == hash && state.ponder_best.is_some();
 	let mut ctx = Ctx {
 		stop,
@@ -216,7 +234,6 @@ pub fn search_with_yield(
 		killers: &mut state.killers,
 		history: &mut state.history,
 		played,
-		path: Vec::with_capacity(16),
 		path_occ: Vec::with_capacity(16),
 		last_move: state.last_move,
 		legacy: state.legacy,
@@ -260,8 +277,7 @@ pub fn search_with_yield(
 			let Some((mut child, capture)) = child_pos(game, mv) else {
 				continue;
 			};
-			ctx.path.push(zobrist::hash(&child));
-			ctx.path_occ.push(zobrist::occupancy_hash(&child));
+			ctx.enter(&child);
 			let mut score = search_child(
 				&mut child,
 				me,
@@ -273,9 +289,11 @@ pub fn search_with_yield(
 				capture,
 				&mut ctx,
 			);
-			ctx.path.pop();
 			ctx.path_occ.pop();
-			if is_reverse(mv, ctx.last_move) && !center_relevant(game, mv) {
+			if !game.rules().is_pattern()
+				&& is_reverse(mv, ctx.last_move)
+				&& !center_relevant(game, mv)
+			{
 				score -= 6_000;
 			}
 			if ctx.abort {
@@ -334,7 +352,6 @@ fn value_at_depth(game: &Game, depth: u8, played: &[u64], config: SearchConfig) 
 		killers: &mut state.killers,
 		history: &mut state.history,
 		played,
-		path: Vec::with_capacity(16),
 		path_occ: Vec::with_capacity(16),
 		last_move: None,
 		legacy: false,
@@ -351,8 +368,7 @@ fn value_at_depth(game: &Game, depth: u8, played: &[u64], config: SearchConfig) 
 		let Some((mut child, capture)) = child_pos(game, mv) else {
 			continue;
 		};
-		ctx.path.push(zobrist::hash(&child));
-		ctx.path_occ.push(zobrist::occupancy_hash(&child));
+		ctx.enter(&child);
 		let score = search_child(
 			&mut child,
 			me,
@@ -364,7 +380,6 @@ fn value_at_depth(game: &Game, depth: u8, played: &[u64], config: SearchConfig) 
 			capture,
 			&mut ctx,
 		);
-		ctx.path.pop();
 		ctx.path_occ.pop();
 		if ctx.abort {
 			return None;
@@ -412,9 +427,9 @@ fn extract_pv(game: &Game, root: SearchMove, tt: &TranspositionTable, max: usize
 		return out;
 	}
 	let mut seen = std::collections::HashSet::new();
-	seen.insert(zobrist::hash(game));
+	seen.insert(zobrist::search_hash(game));
 	for _ in 1..max {
-		let h = zobrist::hash(&child);
+		let h = zobrist::search_hash(&child);
 		if !seen.insert(h) {
 			break;
 		}
@@ -430,10 +445,10 @@ fn extract_pv(game: &Game, root: SearchMove, tt: &TranspositionTable, max: usize
 		let Some(action) = mv.to_action(&child) else {
 			break;
 		};
+		out.push(action);
 		if apply_move(&mut child, mv).is_err() {
 			break;
 		}
-		out.push(action);
 	}
 	out
 }
@@ -441,7 +456,7 @@ fn extract_pv(game: &Game, root: SearchMove, tt: &TranspositionTable, max: usize
 fn child_pos(game: &Game, mv: SearchMove) -> Option<(Game, bool)> {
 	let mut child = game.clone();
 	let out = apply_move(&mut child, mv).ok()?;
-	let cap = is_tactical(game, mv, &out);
+	let cap = is_tactical(game, mv, &out) || child.pattern_hold().is_some();
 	Some((child, cap))
 }
 
@@ -475,11 +490,7 @@ fn negamax(
 		ctx.trace.max_ply = ply as u8;
 	}
 
-	let vis = *ctx.path.last().unwrap_or(&zobrist::hash(game));
-	let occ = *ctx.path_occ.last().unwrap_or(&zobrist::occupancy_hash(game));
-	let repeats = count_repeats(ctx.played, &ctx.path_occ, occ);
-	let hash = vis ^ u64::from(repeats).wrapping_mul(0xD1B5_4A32_D192_ED03);
-
+	let repeats = if game.rules().is_pattern() { 0 } else { ctx.repeats(game) };
 	if repeats >= 3 && ply > 0 {
 		return eval_now(game, ctx);
 	}
@@ -491,6 +502,7 @@ fn negamax(
 		return eval_now(game, ctx);
 	}
 
+	let hash = zobrist::search_hash(game) ^ u64::from(repeats).wrapping_mul(0xD1B5_4A32_D192_ED03);
 	let mut tt_move = None;
 	if ctx.config.transposition {
 		ctx.trace.tt_probes += 1;
@@ -545,8 +557,7 @@ fn negamax(
 		let Some((mut child, capture)) = child_pos(game, mv) else {
 			continue;
 		};
-		ctx.path.push(zobrist::hash(&child));
-		ctx.path_occ.push(zobrist::occupancy_hash(&child));
+		ctx.enter(&child);
 		let score = search_child(
 			&mut child,
 			me,
@@ -558,7 +569,6 @@ fn negamax(
 			capture,
 			ctx,
 		);
-		ctx.path.pop();
 		ctx.path_occ.pop();
 		if ctx.abort {
 			break;
@@ -714,17 +724,67 @@ fn quiesce(
 		note_terminal(&mut ctx.trace, term, ply);
 		return term;
 	}
-	let stand = eval_now(game, ctx);
-	if qply >= ctx.config.q_depth {
-		return stand;
+	// A pending Hold forces one complete reply. No stand-pat cutoff,
+	// capture cap, or target-square filter is valid for the defender.
+	// Extend once at the horizon so the last searched claim gets a reply.
+	let pending = game.pattern_hold().is_some();
+	if qply > ctx.config.q_depth {
+		return eval_now(game, ctx);
 	}
-	if stand >= beta {
-		return stand;
-	}
-	if stand > alpha {
-		alpha = stand;
+	if !pending {
+		let stand = eval_now(game, ctx);
+		if qply == ctx.config.q_depth || stand >= beta {
+			return stand;
+		}
+		alpha = alpha.max(stand);
 	}
 
+	let cap = if pending { usize::MAX } else { usize::from(ctx.config.q_capture_cap).max(1) };
+	// Lazy for Pattern Maker so a cutoff stops speculative applications.
+	// As in the original search, only accepted q-children count as nodes.
+	let hints = PatternOrder::new(game);
+	let mut moves = Vec::new();
+	let mut live = Vec::new();
+	if let Some(hints) = &hints {
+		moves = legal_search_moves(game);
+		moves.retain(|&mv| hints.may_be_tactical(game, mv));
+		moves.sort_by_cached_key(|&mv| -hints.score(game, mv));
+	} else {
+		live = control_captures(game);
+	}
+	let children = moves.into_iter().filter_map(|mv| {
+		let (child, tactical) = child_pos(game, mv)?;
+		(tactical || child.status().is_over()).then_some(child)
+	});
+	for mut child in children.chain(live).take(cap) {
+		if ctx.exhausted() {
+			break;
+		}
+		ctx.enter(&child);
+		let score = if let Some(term) = terminal_score(&child, me) {
+			note_terminal(&mut ctx.trace, term, ply + 1);
+			term
+		} else if child.current_player() == me {
+			quiesce(&mut child, alpha, beta, qply + 1, ply + 1, ctx)
+		} else {
+			-quiesce(&mut child, -beta, -alpha, qply + 1, ply + 1, ctx)
+		};
+		ctx.path_occ.pop();
+		if ctx.abort {
+			break;
+		}
+		if score > alpha {
+			alpha = score;
+		}
+		if alpha >= beta {
+			return alpha;
+		}
+	}
+	alpha
+}
+
+fn control_captures(game: &Game) -> Vec<Game> {
+	let me = game.current_player();
 	let moves = legal_search_moves(game);
 	let mut captures: Vec<(i32, SearchMove, Game)> = Vec::new();
 	for mv in moves {
@@ -748,42 +808,11 @@ fn quiesce(
 		captures.push((gain, mv, child));
 	}
 	captures.sort_by(|a, b| b.0.cmp(&a.0));
-	let cap = usize::from(ctx.config.q_capture_cap).max(1);
-	if captures.len() > cap {
-		captures.truncate(cap);
-	}
-	for (_, _, mut child) in captures {
-		if ctx.exhausted() {
-			break;
-		}
-		ctx.path.push(zobrist::hash(&child));
-		ctx.path_occ.push(zobrist::occupancy_hash(&child));
-		let score = if let Some(term) = terminal_score(&child, me) {
-			note_terminal(&mut ctx.trace, term, ply + 1);
-			term
-		} else if child.current_player() == me {
-			quiesce(&mut child, alpha, beta, qply + 1, ply + 1, ctx)
-		} else {
-			-quiesce(&mut child, -beta, -alpha, qply + 1, ply + 1, ctx)
-		};
-		ctx.path.pop();
-		ctx.path_occ.pop();
-		if ctx.abort {
-			break;
-		}
-		if score > alpha {
-			alpha = score;
-		}
-		if alpha >= beta {
-			return alpha;
-		}
-	}
-	alpha
+	captures.into_iter().map(|(_, _, child)| child).collect()
 }
 
 fn eval_now(game: &Game, ctx: &Ctx<'_>) -> i32 {
-	let h = zobrist::occupancy_hash(game);
-	let repeats = count_repeats(ctx.played, &ctx.path_occ, h);
+	let repeats = ctx.repeats(game);
 	let me = game.current_player();
 	if ctx.legacy {
 		evaluate_legacy(game, me, repeats)
@@ -932,10 +961,22 @@ fn order_moves(
 		}
 		return;
 	}
+	let hints = PatternOrder::new(game);
 	moves.sort_by_cached_key(|mv| {
-		let mut s = cheap_order(game, *mv, config);
-		let hint = capture_hint(game, *mv);
-		s += hint.saturating_mul(config.order_capture_scale) / 100;
+		let mut s = if let Some(hints) = &hints {
+			hints.score(game, *mv)
+		} else {
+			let mut key = cheap_order(game, *mv, config);
+			let hint = capture_hint(game, *mv);
+			key += hint.saturating_mul(config.order_capture_scale) / 100;
+			if ply == 0 && is_reverse(*mv, last_move) && !center_relevant(game, *mv) {
+				key -= 400_000;
+			}
+			if center_relevant(game, *mv) {
+				key += config.order_center_bonus;
+			}
+			key
+		};
 		if Some(*mv) == tt_move {
 			s += config.order_tt_bonus;
 		}
@@ -945,12 +986,6 @@ fn order_moves(
 			} else if killers[ply][1] == Some(*mv) {
 				s += config.order_killer_bonus.saturating_sub(10_000);
 			}
-		}
-		if ply == 0 && is_reverse(*mv, last_move) && !center_relevant(game, *mv) {
-			s -= 400_000;
-		}
-		if center_relevant(game, *mv) {
-			s += config.order_center_bonus;
 		}
 		s += history.get(*mv);
 		-s

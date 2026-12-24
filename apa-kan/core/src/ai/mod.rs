@@ -3,6 +3,8 @@
 mod eval;
 mod mcts;
 mod minimax;
+#[cfg(test)]
+mod pattern_tests;
 mod search_config;
 mod search_move;
 mod zobrist;
@@ -93,7 +95,7 @@ impl SearchLimit {
 }
 
 use eval::evaluate as eval_pos;
-use search_move::{apply_move, legal_search_moves as search_moves};
+use search_move::apply_move;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Actor {
@@ -324,7 +326,7 @@ impl Searcher {
 	}
 
 	pub fn observe(&mut self, game: &Game) {
-		let h = zobrist::occupancy_hash(game);
+		let h = zobrist::repeat_key(game);
 		if self.played_hashes.last().copied() != Some(h) {
 			self.played_hashes.push(h);
 		}
@@ -383,7 +385,7 @@ impl Searcher {
 			return Some(self.choose_with(game, actor, rng, limit));
 		}
 		self.observe(game);
-		let hash = occupancy_hash(game);
+		let hash = zobrist::search_hash(game);
 		let fresh = self.slice.as_ref().is_none_or(|j| j.hash != hash || j.actor != actor);
 		if fresh {
 			self.minimax.clear_ponder();
@@ -455,6 +457,7 @@ impl Searcher {
 		yield_at: Option<Instant>,
 	) -> Action {
 		self.observe(game);
+
 		self.stats = SearchStats::default();
 		self.trace = SearchTrace::default();
 		self.pv.clear();
@@ -462,10 +465,22 @@ impl Searcher {
 		if legal.is_empty() {
 			return Action::Pass;
 		}
+		let last_first = self.minimax.last_move;
 		let action = match actor {
 			Actor::Human => legal[0],
-			Actor::Random => legal[rng.gen_range(0..legal.len())],
-			Actor::Greedy => greedy(game, rng, &self.played_hashes),
+			Actor::Random => {
+				let turns = legal_search_moves(game);
+				if turns.is_empty() {
+					legal[rng.gen_range(0..legal.len())]
+				} else {
+					let turn = turns[rng.gen_range(0..turns.len())];
+					turn.to_action(game).unwrap_or(legal[0])
+				}
+			}
+			Actor::Greedy => {
+				let turn = greedy_turn(game, rng, &self.played_hashes);
+				turn.to_action(game).unwrap_or(legal[0])
+			}
 			Actor::Minimax | Actor::MinimaxLegacy => {
 				self.minimax.legacy = actor == Actor::MinimaxLegacy;
 				self.minimax.config = self.config;
@@ -493,7 +508,7 @@ impl Searcher {
 						&mut self.mcts,
 						game,
 						&self.played_hashes,
-						self.minimax.last_move,
+						last_first,
 						rng,
 						limit,
 						self.config,
@@ -502,7 +517,7 @@ impl Searcher {
 						&mut self.mcts,
 						game,
 						&self.played_hashes,
-						self.minimax.last_move,
+						last_first,
 						rng,
 						limit,
 						self.config,
@@ -510,16 +525,13 @@ impl Searcher {
 					),
 				};
 				self.stats = stats;
+
 				action
 			}
 		};
-		let action = if game.legal_actions().contains(&action) { action } else { legal[0] };
-		self.minimax.last_move = match action {
-			Action::Move { from, to } => Some(SearchMove::Move { from, to }),
-			Action::Swap { from, to } => Some(SearchMove::Swap { from, to }),
-			Action::Convert { node } => Some(SearchMove::Convert { node }),
-			_ => None,
-		};
+		let action = if legal.contains(&action) { action } else { legal[0] };
+		self.minimax.last_move =
+			(action != Action::Pass).then(|| SearchMove::from_action(game, action));
 		action
 	}
 }
@@ -534,35 +546,29 @@ pub fn choose_with(game: &Game, actor: Actor, rng: &mut impl Rng, limit: SearchL
 	searcher.choose_with(game, actor, rng, limit)
 }
 
-fn greedy(game: &Game, rng: &mut impl Rng, played: &[u64]) -> Action {
-	let moves = search_moves(game);
+fn greedy_turn(game: &Game, rng: &mut impl Rng, played: &[u64]) -> SearchMove {
+	let turns = legal_search_moves(game);
 	let me = game.current_player();
 	let mut best_score = i32::MIN;
-	let mut best: Vec<Action> = Vec::new();
-	for mv in moves {
+	let mut best: Vec<SearchMove> = Vec::new();
+	for turn in turns {
 		let mut child = game.clone();
-		if apply_move(&mut child, mv).is_err() {
+		if apply_move(&mut child, turn).is_err() {
 			continue;
 		}
-		let Some(action) = mv.to_action(game) else {
-			continue;
-		};
-		let repeats = count_repeats(
-			played,
-			&[zobrist::occupancy_hash(&child)],
-			zobrist::occupancy_hash(&child),
-		);
+		let h = zobrist::repeat_key(&child);
+		let repeats = count_repeats(played, &[h], h);
 		let score = eval_pos(&child, me, repeats);
 		if score > best_score {
 			best_score = score;
 			best.clear();
-			best.push(action);
+			best.push(turn);
 		} else if score == best_score {
-			best.push(action);
+			best.push(turn);
 		}
 	}
 	if best.is_empty() {
-		return game.legal_actions().into_iter().next().unwrap_or(Action::Pass);
+		return SearchMove::Pass;
 	}
 	best[rng.gen_range(0..best.len())]
 }
@@ -833,36 +839,6 @@ mod tests {
 	}
 
 	#[test]
-	fn minimax_takes_the_tied_match_point_capture_under_capture_b() {
-		use crate::game::{EndReason, GameStatus, Player, TileColor};
-
-		let mut game = Game::empty(RuleSet::capture_b());
-		let spawn = game.board().spawns()[0];
-		let nbs = game.board().neighbors(spawn).to_vec();
-		for (node, color) in [(nbs[0], TileColor::Green), (nbs[1], TileColor::Orange)] {
-			let t = game.alloc_tile(Player::One, color, 3, 1);
-			game.place_tile(node, t);
-		}
-		let weak = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
-		game.place_tile(spawn, weak);
-		let far = game.board().spawns()[4];
-		let t = game.alloc_tile(Player::Two, TileColor::Green, 3, 1);
-		game.place_tile(far, t);
-		assert!(game.is_overwhelmed(spawn));
-		game.set_capture_score_for_test(Player::One, 4);
-		game.set_capture_score_for_test(Player::Two, 4);
-		game.set_current(Player::One);
-		let mut rng = StdRng::seed_from_u64(1);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
-		game.apply(action).unwrap();
-		assert_eq!(
-			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::Score },
-			"minimax must see the 4-4 capture as a win, chose {action:?}"
-		);
-	}
-
-	#[test]
 	fn minimax_takes_immediate_control_win() {
 		use crate::game::{EndReason, GameStatus, Player, TileColor};
 
@@ -1083,11 +1059,15 @@ mod tests {
 		game.pad_above_low_value();
 		game.set_current(Player::One);
 		let mut rng = StdRng::seed_from_u64(1);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
-		assert!(game.apply(action).is_ok());
+		// Work, not wall time: cargo-core is debug and shares the runner with
+		// catalog tests, so 80ms often aborts before ID finishes the winning ADD.
+		let action = choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
+		assert!(game.apply(action).is_ok(), "apply {action:?}");
 		assert_eq!(
 			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::PetalMajority }
+			GameStatus::Won { winner: Player::One, reason: EndReason::PetalMajority },
+			"minimax should ADD the sixth inner petal, got {:?} after {action:?}",
+			game.status()
 		);
 	}
 

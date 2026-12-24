@@ -141,63 +141,22 @@ fn capture_bit_of(kind: u32) -> u8 {
 
 /// Legal actions with duplicate ADD kinds collapsed (one index per kind).
 pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
-	if game.status().is_over() {
-		return Vec::new();
-	}
-	let mut out = Vec::new();
-	let current = game.current_player();
-	let bench = game.bench(current);
-	// `budget()` is usable ADD permission (min(tokens, remaining deck)).
-	if game.budget(current) > 0 && !bench.is_empty() {
-		let mut seen = std::collections::HashSet::<u32>::new();
-		let dests: Vec<NodeId> = if game.rules().add_only_on_spawns {
-			game.add_spawns(current)
-				.iter()
-				.copied()
-				.filter(|&s| game.tile_at(s).is_none())
-				.collect()
-		} else {
-			(0..game.board().node_count() as NodeId)
-				.filter(|&id| game.tile_at(id).is_none())
-				.collect()
-		};
-		for (i, tile) in bench.iter().enumerate() {
-			let k = search_kind(*tile);
-			if !seen.insert(k) {
-				continue;
-			}
-			for &node in &dests {
-				if game.add_is_banned_suicide(i, node) {
-					continue;
-				}
-				out.push(SearchMove::Add { kind: k, node });
-			}
+	let actions = game.legal_actions();
+	let mut out = Vec::with_capacity(actions.len());
+	for action in actions {
+		let mv = SearchMove::from_action(game, action);
+		// A small bench and at most four home sites in Pattern Maker.
+		// Preserve core's stable order and the first index of each kind.
+		if !matches!(mv, SearchMove::Add { .. }) || !out.contains(&mv) {
+			out.push(mv);
 		}
-	}
-	for mv in game.legal_moves() {
-		out.push(SearchMove::from_action(game, mv));
-	}
-	for sw in game.legal_swaps() {
-		out.push(SearchMove::from_action(game, sw));
-	}
-	for conv in game.legal_converts() {
-		out.push(SearchMove::from_action(game, conv));
-	}
-	for claim in game.legal_claims() {
-		out.push(SearchMove::from_action(game, claim));
-	}
-	for rec in game.legal_recovers() {
-		out.push(SearchMove::from_action(game, rec));
-	}
-	if out.is_empty() && !game.rules().no_moves_loses {
-		out.push(SearchMove::Pass);
 	}
 	out
 }
 
 pub fn apply_move(game: &mut Game, mv: SearchMove) -> Result<crate::game::ActionOutcome, String> {
 	let action = mv.to_action(game).ok_or_else(|| "search move not applicable".to_string())?;
-	game.apply(action)
+	game.apply_search(action)
 }
 
 /// True when the action removed at least one tile (capture / overwhelm).
@@ -212,6 +171,9 @@ pub fn is_tactical(game: &Game, mv: SearchMove, outcome: &crate::game::ActionOut
 	if is_capture(outcome, game.current_player()) {
 		return true;
 	}
+	if game.rules().is_pattern() {
+		return game.pattern_hold().is_some() || !outcome.flips.is_empty();
+	}
 	match mv {
 		SearchMove::Swap { from, to } => {
 			let center = game.board().center();
@@ -222,8 +184,116 @@ pub fn is_tactical(game: &Game, mv: SearchMove, outcome: &crate::game::ActionOut
 	}
 }
 
+/// Geometric hints for legal moves, shared by the main tree and qsearch.
+/// A missing site is interesting only if the mover leaves the rest intact.
+/// All pending masks matter: touching their intersection can break them all
+/// directly, but local removals and flips can also defend from outside.
+#[derive(Default)]
+pub(super) struct PatternOrder {
+	// For each target, the occupied sites common to every way to fill it.
+	required: [u32; 32],
+	targets: u32,
+	blocks: u32,
+	pending: u32,
+	common: u32,
+	enemies: u32,
+	complete: bool,
+}
+
+impl PatternOrder {
+	pub(super) fn new(game: &Game) -> Option<Self> {
+		let set = game.pattern_set()?;
+		let me = game.current_player();
+		let mine = game.pattern_occupancy(me);
+		let enemies = game.pattern_occupancy(me.other());
+		let mut hints = Self { enemies, required: [u32::MAX; 32], ..Self::default() };
+		for m in set.masks(me) {
+			let missing = m.missing(mine);
+			if missing.is_power_of_two() {
+				hints.targets |= missing;
+				hints.required[missing.trailing_zeros() as usize] &= m.bits;
+			} else if missing == 0 {
+				hints.complete = true;
+			}
+		}
+		for m in set.masks(me.other()) {
+			let missing = m.missing(enemies);
+			if missing.is_power_of_two() {
+				hints.blocks |= missing;
+			}
+		}
+		if let Some(hold) = game.pattern_hold() {
+			hints.common = u32::MAX;
+			for m in &hold.masks {
+				hints.pending |= m.bits;
+				hints.common &= m.bits;
+			}
+		}
+		Some(hints)
+	}
+
+	pub(super) fn score(&self, game: &Game, mv: SearchMove) -> i32 {
+		let (dest, vacated) = match mv {
+			SearchMove::Move { from, to } | SearchMove::Swap { from, to } => (to, 1u32 << from),
+			SearchMove::Add { node, .. }
+			| SearchMove::Claim { node }
+			| SearchMove::Convert { node } => (node, 0),
+			SearchMove::Recover | SearchMove::Pass => return 0,
+		};
+		let target = 1u32 << dest;
+		let mut score = 0;
+		if self.common & target != 0 {
+			score += 700_000;
+		} else if self.pending & target != 0 {
+			score += 300_000;
+		}
+		if !matches!(mv, SearchMove::Claim { .. }) {
+			if self.targets & target != 0 && self.required[dest as usize] & vacated == 0 {
+				score += 450_000;
+			}
+			if self.blocks & target != 0 {
+				score += 100_000;
+			}
+		}
+		if self.enemies & target != 0 {
+			score += 75_000;
+		}
+		for &nb in game.board().neighbors(dest) {
+			let bit = 1u32 << nb;
+			if self.enemies & bit != 0 {
+				score += if self.pending & bit != 0 { 130_000 } else { 12_000 };
+			}
+		}
+		score
+	}
+
+	/// No local capture or surround is possible at an isolated landing.
+	/// Always resolve every candidate against a Hold, including RECOVER,
+	/// and allow an existing gifted shape to arm on any action.
+	pub(super) fn may_be_tactical(&self, game: &Game, mv: SearchMove) -> bool {
+		if self.pending != 0 || self.complete {
+			return true;
+		}
+		let (dest, origin) = match mv {
+			SearchMove::Move { from, to } => (to, Some(from)),
+			SearchMove::Add { node, .. } => (node, None),
+			SearchMove::Recover => return false,
+			_ => return true,
+		};
+		self.targets & (1u32 << dest) != 0
+			|| game
+				.board()
+				.neighbors(dest)
+				.iter()
+				.any(|&n| Some(n) != origin && game.tile_at(n).is_some())
+	}
+}
+
 /// Cheap move-ordering key (higher is searched first). Callers add TT/killer/history.
 pub fn cheap_order(game: &Game, mv: SearchMove, config: SearchConfig) -> i32 {
+	if let Some(hints) = PatternOrder::new(game) {
+		return hints.score(game, mv);
+	}
 	match mv {
 		SearchMove::Move { from, to } => {
 			let mut s = 50;
@@ -422,7 +492,7 @@ pub fn cheap_order(game: &Game, mv: SearchMove, config: SearchConfig) -> i32 {
 /// Fitted integers are `order_vacate_center`, `order_vacate_overwhelmed`,
 /// `order_center_threat`, and `order_claim_center`. `onto_center` / `off_center`
 /// are diagnostics only (not new tactics).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct OrderFitFeatures {
 	pub vacate_healthy: i8,
 	pub vacate_overwhelmed: i8,
@@ -436,6 +506,9 @@ pub struct OrderFitFeatures {
 /// `cheap_order` = `base` − vacate_healthy * vacate − vacate_overwhelmed * ow
 /// + center_threat * threat + claim_center * claim_center.
 pub fn order_fit_features(game: &Game, mv: SearchMove) -> OrderFitFeatures {
+	if let Some(hints) = PatternOrder::new(game) {
+		return OrderFitFeatures { base: hints.score(game, mv), ..OrderFitFeatures::default() };
+	}
 	let center = game.board().center();
 	let inner = game.board().inner_ring();
 	let mut vacate_healthy = 0i8;
@@ -642,6 +715,7 @@ mod tests {
 				draws: 0,
 				log_line: String::new(),
 				emblem: crate::game::EmblemTrigger::default(),
+				flips: Vec::new(),
 			}
 		));
 	}

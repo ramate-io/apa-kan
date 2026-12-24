@@ -1,12 +1,15 @@
 //! Heuristic evaluation. Positive is good for `me`.
 
 use super::SearchConfig;
-use crate::game::{Game, GameStatus, LowValueResolution, Player, Tile};
+use crate::game::{Game, GameStatus, LowValueResolution, Player};
 
 pub const WIN: i32 = 50_000;
 
 pub fn terminal_score(game: &Game, me: Player) -> Option<i32> {
 	match game.status() {
+		// Pattern Maker resolves lockout (including CLAIM and RECOVER),
+		// material and the older Hold together in Game::apply.
+		GameStatus::InProgress if game.rules().is_pattern() => None,
 		GameStatus::InProgress => {
 			if game.rules().no_moves_loses && !game.has_add_or_move() {
 				Some(lockout_terminal(game, me))
@@ -60,6 +63,9 @@ fn low_value_terminal(game: &Game, me: Player) -> i32 {
 pub fn evaluate_legacy(game: &Game, me: Player, repeat_count: u16) -> i32 {
 	if let Some(term) = terminal_score(game, me) {
 		return term;
+	}
+	if game.rules().is_pattern() {
+		return pattern_score(game, me, repeat_count, SearchConfig::exactplay());
 	}
 	let opp = me.other();
 	let mut material = 0i32;
@@ -202,6 +208,9 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 	if let Some(term) = terminal_score(game, me) {
 		return term;
 	}
+	if game.rules().is_pattern() {
+		return pattern_score(game, me, repeat_count, config);
+	}
 	let opp = me.other();
 	let mut material = 0i32;
 	let mut at_risk = 0i32;
@@ -336,14 +345,6 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 			- 22 * at_risk;
 
 	score += race_score(game, me, opp, config);
-	if game.rules().is_capture_score() {
-		let my_s = i32::from(game.capture_score(me));
-		let opp_s = i32::from(game.capture_score(opp));
-		score += config.eval_capture_score * (my_s - opp_s);
-		if config.eval_graveyard != 0 && game.graveyards_live() {
-			score += graveyard_score(game, me, opp) * config.eval_graveyard / 100;
-		}
-	}
 
 	if contact_pairs == 0 && my_board > 0 && opp_board > 0 {
 		score -= 70 * (material + presence).signum();
@@ -357,10 +358,7 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 		}
 	}
 
-	// Capture-score ends on the turn limit by comparing scores, so do not
-	// fade a lead toward 0 (that fade exists to discourage turtling into a
-	// 200-turn draw under control).
-	if !game.rules().is_capture_score() && score.abs() < WIN / 2 {
+	if score.abs() < WIN / 2 {
 		let rem = game.rules().turn_limit.saturating_sub(turn);
 		if rem <= 90 {
 			score = (i64::from(score) * i64::from(rem) / 90) as i32;
@@ -412,9 +410,7 @@ fn race_score(game: &Game, me: Player, opp: Player, config: SearchConfig) -> i32
 
 	let my_petals = i32::from(game.petal_count(me));
 	let opp_petals = i32::from(game.petal_count(opp));
-	if !game.rules().is_capture_score() {
-		s += 90 * my_petals - 110 * opp_petals;
-	}
+	s += 90 * my_petals - 110 * opp_petals;
 	if game.rules().petal_majority_win {
 		let n = i32::from(game.rules().petal_majority_n.max(1));
 		let need = i32::from(game.petal_majority_need());
@@ -510,42 +506,73 @@ fn can_reach_center(game: &Game, player: Player) -> bool {
 		.any(|&n| game.tile_at(n).map(|t| t.owner == player).unwrap_or(false))
 }
 
+/// Use the nearest eligible shape and count distinct one-away destinations
+/// (capped at two). Extra aliases or additional distant masks are worth zero.
+/// A geometric threat is only a hint. A resolved Hold earns a larger, bounded
+/// bonus, while mate scores come exclusively from GameStatus.
+fn pattern_progress(game: &Game, player: Player) -> i32 {
+	let Some(set) = game.pattern_set() else { return 0 };
+	geometric_progress(set.masks(player), game.pattern_occupancy(player))
+}
+
+fn geometric_progress(masks: &[crate::pattern::PatternMask], occupied: u32) -> i32 {
+	let mut best = 0;
+	let mut targets = 0;
+	for mask in masks {
+		let missing = mask.missing(occupied);
+		let score = match missing.count_ones() {
+			0 => 1_200,
+			1 => {
+				targets |= missing;
+				850
+			}
+			2 => 140,
+			3 => 30,
+			_ => 0,
+		};
+		best = best.max(score);
+	}
+	best + if targets.count_ones() >= 2 { 250 } else { 0 }
+}
+
+fn pattern_score(game: &Game, me: Player, repeats: u16, config: SearchConfig) -> i32 {
+	let opp = me.other();
+	let mut score = pattern_progress(game, me) - pattern_progress(game, opp);
+	if let Some(hold) = game.pattern_hold() {
+		score += if hold.player == me { 2400 } else { -2400 };
+	}
+
+	// Both sides have unlimited spawn and a shared FIFO. No token,
+	// center-control, petal or personal graveyard terms apply.
+	score += 120 * (game.bench(me).len() as i32 - game.bench(opp).len() as i32);
+	for (node, tile) in game.tiles() {
+		let sign = if tile.owner == me { 1 } else { -1 };
+		let mut value = 135 + 12 * i32::from(tile.weight) + 6 * i32::from(tile.dots);
+		if let Some((m, x)) = game.tile_score(node) {
+			value += 8 * (m - x) * config.eval_margin_scale / 100;
+		}
+		// Cheap mobility estimate only. Full path, opening and return
+		// legality are always taken from the core action generator.
+		if game.move_is_supported(node, tile) {
+			let empty = game
+				.board()
+				.neighbors(node)
+				.iter()
+				.filter(|&&n| game.tile_at(n).is_none())
+				.count();
+			value += 4 * empty as i32;
+		}
+		score += sign * value;
+	}
+	if repeats >= 2 {
+		score /= 2;
+	}
+	let remaining = game.rules().turn_limit.saturating_sub(game.turn_count()).min(90);
+	score.clamp(-WIN / 3, WIN / 3) * remaining as i32 / 90
+}
+
 /// Prefer a mixed capture-mark bench. All dots starve spawn tokens; all
 /// triangles starve later ADDs once the opening bench is spent.
-/// What the next RECOVER is worth to `player`: the bench value of the
-/// oldest tile in the pile it would take, plus the +1 usable budget a bench
-/// tile adds (unlimited spawn, or a token waiting on an empty-ish bench).
-fn recover_value(game: &Game, player: Player, pile: &[Tile]) -> i32 {
-	let Some(tile) = pile.first() else {
-		return 0;
-	};
-	let budget_up =
-		game.rules().unlimited_spawn || game.budget_token_count(player) > game.bench(player).len();
-	28 + 10 * i32::from(tile.weight)
-		+ 8 * i32::from(tile.emblem.cost())
-		+ if budget_up { 90 } else { 0 }
-}
-
-/// Recoverable material in the graveyard, from `me`'s side (before the
-/// `eval_graveyard` percent). A shared pile belongs to whoever RECOVERs
-/// first, so its oldest tile is credited to the side to move (and debited
-/// when the opponent is to move). Separate piles credit each owner's oldest
-/// tile. Discarded tiles are simply gone: they already left `material` /
-/// `bench_score` and are not in any pile.
-fn graveyard_score(game: &Game, me: Player, opp: Player) -> i32 {
-	if game.graveyard_is_shared() {
-		let to_move = game.current_player();
-		let v = recover_value(game, to_move, game.graveyard(to_move));
-		if to_move == me {
-			v
-		} else {
-			-v
-		}
-	} else {
-		recover_value(game, me, game.graveyard(me)) - recover_value(game, opp, game.graveyard(opp))
-	}
-}
-
 fn capture_mix_score(game: &Game, player: Player) -> i32 {
 	let bench = game.bench(player);
 	let n = bench.len() as i32;
@@ -1140,101 +1167,16 @@ mod tests {
 	}
 
 	#[test]
-	fn capture_score_win_is_near_mate() {
-		let mut game = Game::empty(RuleSet::default());
-		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::Score });
-		let s = evaluate(&game, Player::One, 0);
-		assert!(s > WIN / 2);
-		assert_eq!(evaluate(&game, Player::Two, 0), -s);
-		assert_eq!(terminal_score(&game, Player::One), Some(WIN));
-	}
+	fn distance_depends_on_missing_bits_and_ignores_aliases() {
+		use crate::pattern::{nodes_to_bits, Family, PatternMask};
 
-	#[test]
-	fn capture_score_weight_moves_the_leaf() {
-		use crate::game::{Objective, TileColor};
-		let mut rules = RuleSet::default();
-		rules.objective = Objective::CaptureScore;
-		rules.control_win = true;
-		let mut behind = Game::empty(rules);
-		let mut ahead = Game::empty(rules);
-		let spawn = behind.board().spawns()[0];
-		let other = behind.board().spawns()[4];
-		let p1 = behind.alloc_tile(Player::One, TileColor::Green, 3, 1);
-		let p2 = behind.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
-		behind.place_tile(spawn, p1);
-		behind.place_tile(other, p2);
-		ahead.place_tile(spawn, p1);
-		ahead.place_tile(other, p2);
-		behind.pad_above_low_value();
-		ahead.pad_above_low_value();
-		ahead.set_capture_score_for_test(Player::One, 3);
-		ahead.set_capture_score_for_test(Player::Two, 1);
-		let mut cfg = SearchConfig::enhanced();
-		cfg.eval_capture_score = 400;
-		let b = evaluate_with(&behind, Player::One, 0, cfg);
-		let a = evaluate_with(&ahead, Player::One, 0, cfg);
-		assert_eq!(a - b, 400 * 2);
-		cfg.eval_capture_score = 0;
-		assert_eq!(
-			evaluate_with(&ahead, Player::One, 0, cfg),
-			evaluate_with(&behind, Player::One, 0, cfg)
-		);
-	}
-
-	#[test]
-	fn shared_graveyard_credits_the_side_to_move() {
-		use crate::game::TileColor;
-		let rules = RuleSet::capture_e();
-		let mut empty = Game::empty(rules);
-		let spawn = empty.board().spawns()[0];
-		let other = empty.board().spawns()[4];
-		let p1 = empty.alloc_tile(Player::One, TileColor::Green, 3, 1);
-		let p2 = empty.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
-		empty.place_tile(spawn, p1);
-		empty.place_tile(other, p2);
-		empty.pad_above_low_value();
-		let mut pile = empty.clone();
-		let dead = pile.alloc_tile(Player::Two, TileColor::Orange, 2, 1);
-		pile.push_graveyard_for_test(Player::One, dead);
-		let mut cfg = SearchConfig::exactplay();
-		cfg.eval_graveyard = 0;
-		assert_eq!(
-			evaluate_with(&pile, Player::One, 0, cfg),
-			evaluate_with(&empty, Player::One, 0, cfg),
-			"weight 0: the pile is invisible"
-		);
-		cfg.eval_graveyard = 100;
-		empty.set_current(Player::One);
-		pile.set_current(Player::One);
-		let mine =
-			evaluate_with(&pile, Player::One, 0, cfg) - evaluate_with(&empty, Player::One, 0, cfg);
-		assert!(mine > 0, "P1 to move can RECOVER first: {mine}");
-		empty.set_current(Player::Two);
-		pile.set_current(Player::Two);
-		let theirs =
-			evaluate_with(&pile, Player::One, 0, cfg) - evaluate_with(&empty, Player::One, 0, cfg);
-		assert_eq!(theirs, -mine, "P2 to move gets the same tile");
-		cfg.eval_graveyard = 50;
-		let half =
-			evaluate_with(&pile, Player::Two, 0, cfg) - evaluate_with(&empty, Player::Two, 0, cfg);
-		assert_eq!(half, mine / 2);
-	}
-
-	#[test]
-	fn capture_score_does_not_use_control_geometry() {
-		use crate::game::{Objective, TileColor};
-		let mut control = RuleSet::default();
-		control.center_hold_win = false;
-		let mut score_rules = control;
-		score_rules.objective = Objective::CaptureScore;
-		let mut ctl = Game::empty(control);
-		let mut scr = Game::empty(score_rules);
-		let center = ctl.board().center();
-		let tile = ctl.alloc_tile(Player::One, TileColor::Green, 3, 1);
-		ctl.place_tile(center, tile);
-		scr.place_tile(center, tile);
-		ctl.pad_above_low_value();
-		scr.pad_above_low_value();
-		assert!(evaluate(&ctl, Player::One, 0) > evaluate(&scr, Player::One, 0));
+		let long = PatternMask::from_nodes(Family::LongCrescent, &[0, 1, 2, 4, 7], 0);
+		let short = PatternMask::from_nodes(Family::Crescent, &[1, 2, 4, 7], 0);
+		let three = nodes_to_bits(&[1, 2, 4]);
+		let four = three | 1;
+		let near = geometric_progress(&[short], three);
+		assert!(geometric_progress(&[long], three) < near);
+		assert_eq!(geometric_progress(&[long], four), near);
+		assert_eq!(geometric_progress(&[long, long, short], four), near);
 	}
 }
