@@ -8,7 +8,10 @@ use rand::Rng;
 use crate::game::{Action, Game, Player};
 
 use super::eval::{evaluate_legacy, evaluate_with, terminal_score, WIN};
-use super::search_move::{apply_move, cheap_order, is_tactical, legal_search_moves, SearchMove};
+use super::search_move::{
+	apply_search_turn, cheap_order_turn, is_tactical_turn, legal_search_turns, SearchMove,
+	SearchTurn,
+};
 use super::zobrist;
 use super::{count_repeats, HistoryTable, SearchConfig, SearchLimit, SearchStats, SearchTrace};
 
@@ -35,6 +38,9 @@ struct TTEntry {
 	kind: u16,
 	a: u8,
 	b: u8,
+	kind2: u16,
+	a2: u8,
+	b2: u8,
 }
 
 pub struct TranspositionTable {
@@ -62,14 +68,16 @@ impl TranspositionTable {
 		}
 	}
 
-	fn store(&mut self, hash: u64, depth: u8, score: i32, flag: Bound, best: Option<SearchMove>) {
+	fn store(&mut self, hash: u64, depth: u8, score: i32, flag: Bound, best: Option<SearchTurn>) {
 		let slot = hash as usize & self.mask;
 		let cur = &self.entries[slot];
 		if cur.hash == hash && cur.depth > depth {
 			return;
 		}
-		let (kind, a, b) = best.map(SearchMove::pack).unwrap_or((u16::MAX - 2, 0, 0));
-		self.entries[slot] = TTEntry { hash, score, depth, flag: flag as u8, kind, a, b };
+		let (kind, a, b, kind2, a2, b2) =
+			best.map(SearchTurn::pack).unwrap_or((u16::MAX - 2, 0, 0, u16::MAX - 2, 0, 0));
+		self.entries[slot] =
+			TTEntry { hash, score, depth, flag: flag as u8, kind, a, b, kind2, a2, b2 };
 	}
 }
 
@@ -81,16 +89,16 @@ impl Default for TranspositionTable {
 
 pub struct MinimaxState {
 	pub tt: TranspositionTable,
-	pub killers: [[Option<SearchMove>; 2]; MAX_PLY],
+	pub killers: [[Option<SearchTurn>; 2]; MAX_PLY],
 	pub history: HistoryTable,
-	pub last_move: Option<SearchMove>,
+	pub last_move: Option<SearchTurn>,
 	pub legacy: bool,
 	pub config: SearchConfig,
 	pub max_id_depth: u8,
 	/// Occupancy hash of an in-progress ID search so a later slice can resume.
 	ponder_hash: u64,
 	ponder_depth: u8,
-	ponder_best: Option<SearchMove>,
+	pub(crate) ponder_best: Option<SearchTurn>,
 	ponder_nodes: u64,
 }
 
@@ -127,12 +135,12 @@ struct Ctx<'a> {
 	abort: bool,
 	nodes: u64,
 	tt: &'a mut TranspositionTable,
-	killers: &'a mut [[Option<SearchMove>; 2]; MAX_PLY],
+	killers: &'a mut [[Option<SearchTurn>; 2]; MAX_PLY],
 	history: &'a mut HistoryTable,
 	played: &'a [u64],
 	path: Vec<u64>,
 	path_occ: Vec<u64>,
-	last_move: Option<SearchMove>,
+	last_move: Option<SearchTurn>,
 	legacy: bool,
 	config: SearchConfig,
 	trace: SearchTrace,
@@ -191,10 +199,10 @@ pub fn search_with_yield(
 	limit: SearchLimit,
 	yield_at: Option<Instant>,
 ) -> (Action, SearchStats, SearchTrace, Vec<Action>) {
-	let legal = legal_search_moves(game);
+	let legal = legal_search_turns(game);
 	let fallback = legal
 		.first()
-		.and_then(|m| m.to_action(game))
+		.and_then(|m| m.to_first_action(game))
 		.or_else(|| game.legal_actions().into_iter().next())
 		.unwrap_or(Action::Pass);
 	if legal.is_empty() {
@@ -275,7 +283,9 @@ pub fn search_with_yield(
 			);
 			ctx.path.pop();
 			ctx.path_occ.pop();
-			if is_reverse(mv, ctx.last_move) && !center_relevant(game, mv) {
+			if is_reverse(mv.first, ctx.last_move.map(|t| t.first))
+				&& !center_relevant(game, mv.first)
+			{
 				score -= 6_000;
 			}
 			if ctx.abort {
@@ -304,7 +314,7 @@ pub fn search_with_yield(
 	state.ponder_best = Some(best_move);
 	state.ponder_nodes = ctx.nodes;
 
-	let action = best_move.to_action(game).unwrap_or(fallback);
+	let action = best_move.to_first_action(game).unwrap_or(fallback);
 	let pv = extract_pv(game, best_move, ctx.tt, 16);
 	let stats = SearchStats {
 		depth: completed_depth,
@@ -320,7 +330,7 @@ pub fn search_with_yield(
 /// Used to check that TT / ordering / PVS / LMR match plain alpha-beta.
 #[cfg(test)]
 fn value_at_depth(game: &Game, depth: u8, played: &[u64], config: SearchConfig) -> Option<i32> {
-	let legal = legal_search_moves(game);
+	let legal = legal_search_turns(game);
 	if legal.is_empty() {
 		return terminal_score(game, game.current_player()).or(Some(0));
 	}
@@ -401,14 +411,19 @@ fn note_terminal(trace: &mut SearchTrace, term: i32, ply: usize) {
 	}
 }
 
-fn extract_pv(game: &Game, root: SearchMove, tt: &TranspositionTable, max: usize) -> Vec<Action> {
+fn extract_pv(game: &Game, root: SearchTurn, tt: &TranspositionTable, max: usize) -> Vec<Action> {
 	let mut out = Vec::new();
-	let Some(action) = root.to_action(game) else {
+	let Some(action) = root.to_first_action(game) else {
 		return out;
 	};
 	out.push(action);
+	if let Some(second) = root.second {
+		if let Some(a) = second.to_action(game) {
+			out.push(a);
+		}
+	}
 	let mut child = game.clone();
-	if apply_move(&mut child, root).is_err() {
+	if apply_search_turn(&mut child, root).is_err() {
 		return out;
 	}
 	let mut seen = std::collections::HashSet::new();
@@ -424,28 +439,33 @@ fn extract_pv(game: &Game, root: SearchMove, tt: &TranspositionTable, max: usize
 		let Some(e) = tt.probe(h) else {
 			break;
 		};
-		let Some(mv) = SearchMove::unpack(e.kind, e.a, e.b) else {
+		let Some(mv) = SearchTurn::unpack(e.kind, e.a, e.b, e.kind2, e.a2, e.b2) else {
 			break;
 		};
-		let Some(action) = mv.to_action(&child) else {
+		let Some(action) = mv.to_first_action(&child) else {
 			break;
 		};
-		if apply_move(&mut child, mv).is_err() {
+		out.push(action);
+		if let Some(second) = mv.second {
+			if let Some(a) = second.to_action(&child) {
+				out.push(a);
+			}
+		}
+		if apply_search_turn(&mut child, mv).is_err() {
 			break;
 		}
-		out.push(action);
 	}
 	out
 }
 
-fn child_pos(game: &Game, mv: SearchMove) -> Option<(Game, bool)> {
+fn child_pos(game: &Game, mv: SearchTurn) -> Option<(Game, bool)> {
 	let mut child = game.clone();
-	let out = apply_move(&mut child, mv).ok()?;
-	let cap = is_tactical(game, mv, &out);
+	let out = apply_search_turn(&mut child, mv).ok()?;
+	let cap = is_tactical_turn(game, mv, &out);
 	Some((child, cap))
 }
 
-fn order_root(ctx: &mut Ctx<'_>, game: &Game, moves: &mut [SearchMove], pv: Option<SearchMove>) {
+fn order_root(ctx: &mut Ctx<'_>, game: &Game, moves: &mut [SearchTurn], pv: Option<SearchTurn>) {
 	if !ctx.config.move_ordering {
 		return;
 	}
@@ -514,11 +534,11 @@ fn negamax(
 					_ => {}
 				}
 			}
-			tt_move = SearchMove::unpack(e.kind, e.a, e.b);
+			tt_move = SearchTurn::unpack(e.kind, e.a, e.b, e.kind2, e.a2, e.b2);
 		}
 	}
 
-	let mut moves = legal_search_moves(game);
+	let mut moves = legal_search_turns(game);
 	if moves.is_empty() {
 		return eval_now(game, ctx);
 	}
@@ -577,7 +597,10 @@ fn negamax(
 			}
 			if ctx.config.move_ordering {
 				store_killer(ctx.killers, ply, mv);
-				ctx.history.bump(mv, depth);
+				ctx.history.bump(mv.first, depth);
+				if let Some(second) = mv.second {
+					ctx.history.bump(second, depth);
+				}
 			}
 			break;
 		}
@@ -725,24 +748,24 @@ fn quiesce(
 		alpha = stand;
 	}
 
-	let moves = legal_search_moves(game);
-	let mut captures: Vec<(i32, SearchMove, Game)> = Vec::new();
+	let moves = legal_search_turns(game);
+	let mut captures: Vec<(i32, SearchTurn, Game)> = Vec::new();
 	for mv in moves {
 		let mut child = game.clone();
-		let Ok(out) = apply_move(&mut child, mv) else {
+		let Ok(out) = apply_search_turn(&mut child, mv) else {
 			continue;
 		};
-		if !is_tactical(game, mv, &out) {
+		if !is_tactical_turn(game, mv, &out) {
 			continue;
 		}
 		let mut gain = out.removals.iter().filter(|r| r.tile.owner != me).count() as i32;
-		if matches!(mv, SearchMove::Swap { from, to } if from == game.board().center() || to == game.board().center())
+		if matches!(mv.first, SearchMove::Swap { from, to } if from == game.board().center() || to == game.board().center())
 		{
 			gain = gain.saturating_add(2);
 		}
-		if matches!(mv, SearchMove::Convert { node } if node == game.board().center()) {
+		if matches!(mv.first, SearchMove::Convert { node } if node == game.board().center()) {
 			gain = gain.saturating_add(4);
-		} else if matches!(mv, SearchMove::Convert { .. }) {
+		} else if matches!(mv.first, SearchMove::Convert { .. }) {
 			gain = gain.saturating_add(3);
 		}
 		captures.push((gain, mv, child));
@@ -807,11 +830,11 @@ fn center_relevant(game: &Game, mv: SearchMove) -> bool {
 	}
 }
 
-fn store_killer(killers: &mut [[Option<SearchMove>; 2]; MAX_PLY], ply: usize, mv: SearchMove) {
+fn store_killer(killers: &mut [[Option<SearchTurn>; 2]; MAX_PLY], ply: usize, mv: SearchTurn) {
 	if ply >= MAX_PLY {
 		return;
 	}
-	if matches!(mv, SearchMove::Pass) {
+	if matches!(mv.first, SearchMove::Pass) && mv.second.is_none() {
 		return;
 	}
 	if killers[ply][0] != Some(mv) {
@@ -916,12 +939,12 @@ fn capture_hint(game: &Game, mv: SearchMove) -> i32 {
 
 fn order_moves(
 	game: &Game,
-	moves: &mut [SearchMove],
-	tt_move: Option<SearchMove>,
+	moves: &mut [SearchTurn],
+	tt_move: Option<SearchTurn>,
 	ply: usize,
-	killers: &[[Option<SearchMove>; 2]; MAX_PLY],
+	killers: &[[Option<SearchTurn>; 2]; MAX_PLY],
 	history: &HistoryTable,
-	last_move: Option<SearchMove>,
+	last_move: Option<SearchTurn>,
 	config: SearchConfig,
 ) {
 	if !config.move_ordering {
@@ -933,8 +956,8 @@ fn order_moves(
 		return;
 	}
 	moves.sort_by_cached_key(|mv| {
-		let mut s = cheap_order(game, *mv, config);
-		let hint = capture_hint(game, *mv);
+		let mut s = cheap_order_turn(game, *mv, config);
+		let hint = capture_hint(game, mv.first);
 		s += hint.saturating_mul(config.order_capture_scale) / 100;
 		if Some(*mv) == tt_move {
 			s += config.order_tt_bonus;
@@ -946,13 +969,17 @@ fn order_moves(
 				s += config.order_killer_bonus.saturating_sub(10_000);
 			}
 		}
-		if ply == 0 && is_reverse(*mv, last_move) && !center_relevant(game, *mv) {
+		let last_first = last_move.map(|t| t.first);
+		if ply == 0 && is_reverse(mv.first, last_first) && !center_relevant(game, mv.first) {
 			s -= 400_000;
 		}
-		if center_relevant(game, *mv) {
+		if center_relevant(game, mv.first) {
 			s += config.order_center_bonus;
 		}
-		s += history.get(*mv);
+		s += history.get(mv.first);
+		if let Some(second) = mv.second {
+			s += history.get(second) / 2;
+		}
 		-s
 	});
 }
@@ -991,12 +1018,12 @@ mod tests {
 			if mid.status().is_over() {
 				break;
 			}
-			let moves = legal_search_moves(&mid);
+			let moves = legal_search_turns(&mid);
 			if moves.is_empty() {
 				break;
 			}
 			let mv = moves[rng.gen_range(0..moves.len())];
-			let _ = apply_move(&mut mid, mv);
+			let _ = apply_search_turn(&mut mid, mv);
 		}
 		out.push(mid);
 		out
@@ -1011,7 +1038,7 @@ mod tests {
 			plain,
 			"depth={depth} cfg={} plain={plain} got={got} legal={}",
 			cfg.label(),
-			legal_search_moves(game).len()
+			legal_search_turns(game).len()
 		);
 	}
 

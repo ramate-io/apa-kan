@@ -18,7 +18,8 @@ use crate::game::{Action, Game, Player, RuleSet};
 pub use eval::{evaluate, evaluate_with, terminal_score, WIN};
 pub use search_config::SearchConfig;
 pub use search_move::{
-	cheap_order, legal_search_moves, order_fit_features, OrderFitFeatures, SearchMove,
+	apply_search_turn, cheap_order, legal_search_moves, legal_search_turns, order_fit_features,
+	OrderFitFeatures, SearchMove, SearchTurn,
 };
 pub use zobrist::{hash as visible_hash, occupancy_hash};
 
@@ -93,7 +94,7 @@ impl SearchLimit {
 }
 
 use eval::evaluate as eval_pos;
-use search_move::{apply_move, legal_search_moves as search_moves};
+use search_move::legal_search_moves as search_moves;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Actor {
@@ -280,6 +281,9 @@ pub struct Searcher {
 	pv: Vec<Action>,
 	config: SearchConfig,
 	slice: Option<SliceJob>,
+	/// Remaining main-phase MOVE/SWAP after a two-phase prep, so one search
+	/// budget covers the whole player turn.
+	pending: Option<SearchMove>,
 }
 
 impl Default for Searcher {
@@ -303,6 +307,7 @@ impl Searcher {
 			pv: Vec::new(),
 			config,
 			slice: None,
+			pending: None,
 		}
 	}
 
@@ -379,6 +384,9 @@ impl Searcher {
 		limit: SearchLimit,
 		slice: Duration,
 	) -> Option<Action> {
+		if self.pending.is_some() {
+			return Some(self.choose_inner(game, actor, rng, limit, None));
+		}
 		if !actor.thinks() {
 			return Some(self.choose_with(game, actor, rng, limit));
 		}
@@ -455,6 +463,17 @@ impl Searcher {
 		yield_at: Option<Instant>,
 	) -> Action {
 		self.observe(game);
+		if let Some(pending) = self.pending.take() {
+			if let Some(action) = pending.to_action(game) {
+				if game.legal_actions().contains(&action) {
+					self.stats = SearchStats::default();
+					self.trace = SearchTrace::default();
+					self.pv.clear();
+					self.minimax.last_move = Some(SearchTurn::single(pending));
+					return action;
+				}
+			}
+		}
 		self.stats = SearchStats::default();
 		self.trace = SearchTrace::default();
 		self.pv.clear();
@@ -462,10 +481,24 @@ impl Searcher {
 		if legal.is_empty() {
 			return Action::Pass;
 		}
+		let last_first = self.minimax.last_move.map(|t| t.first);
 		let action = match actor {
 			Actor::Human => legal[0],
-			Actor::Random => legal[rng.gen_range(0..legal.len())],
-			Actor::Greedy => greedy(game, rng, &self.played_hashes),
+			Actor::Random => {
+				let turns = legal_search_turns(game);
+				if turns.is_empty() {
+					legal[rng.gen_range(0..legal.len())]
+				} else {
+					let turn = turns[rng.gen_range(0..turns.len())];
+					self.pending = turn.second;
+					turn.to_first_action(game).unwrap_or(legal[0])
+				}
+			}
+			Actor::Greedy => {
+				let turn = greedy_turn(game, rng, &self.played_hashes);
+				self.pending = turn.second;
+				turn.to_first_action(game).unwrap_or(legal[0])
+			}
 			Actor::Minimax | Actor::MinimaxLegacy => {
 				self.minimax.legacy = actor == Actor::MinimaxLegacy;
 				self.minimax.config = self.config;
@@ -485,6 +518,7 @@ impl Searcher {
 				self.stats = stats;
 				self.trace = trace;
 				self.pv = pv;
+				self.pending = self.minimax.ponder_best.and_then(|t| t.second);
 				action
 			}
 			Actor::Mcts => {
@@ -493,7 +527,7 @@ impl Searcher {
 						&mut self.mcts,
 						game,
 						&self.played_hashes,
-						self.minimax.last_move,
+						last_first,
 						rng,
 						limit,
 						self.config,
@@ -502,7 +536,7 @@ impl Searcher {
 						&mut self.mcts,
 						game,
 						&self.played_hashes,
-						self.minimax.last_move,
+						last_first,
 						rng,
 						limit,
 						self.config,
@@ -510,15 +544,34 @@ impl Searcher {
 					),
 				};
 				self.stats = stats;
+				if game.uses_composite_search() && action.is_prep() {
+					let mut child = game.clone();
+					if child.apply(action).is_ok() && !child.status().is_over() {
+						self.pending = search_moves(&child).into_iter().find(|m| {
+							matches!(m, SearchMove::Move { .. } | SearchMove::Swap { .. })
+						});
+					}
+				}
 				action
 			}
 		};
-		let action = if game.legal_actions().contains(&action) { action } else { legal[0] };
+		let action = if game.legal_actions().contains(&action) {
+			action
+		} else {
+			self.pending = None;
+			legal[0]
+		};
+		if !(game.uses_composite_search() && action.is_prep()) {
+			self.pending = None;
+		}
 		self.minimax.last_move = match action {
-			Action::Move { from, to } => Some(SearchMove::Move { from, to }),
-			Action::Swap { from, to } => Some(SearchMove::Swap { from, to }),
-			Action::Convert { node } => Some(SearchMove::Convert { node }),
-			_ => None,
+			Action::Move { from, to } => Some(SearchTurn::single(SearchMove::Move { from, to })),
+			Action::Swap { from, to } => Some(SearchTurn::single(SearchMove::Swap { from, to })),
+			Action::Convert { node } => Some(SearchTurn::single(SearchMove::Convert { node })),
+			Action::Claim { node } => Some(SearchTurn::single(SearchMove::Claim { node })),
+			Action::Recover => Some(SearchTurn::single(SearchMove::Recover)),
+			Action::Add { .. } => Some(SearchTurn::single(SearchMove::from_action(game, action))),
+			Action::Pass => None,
 		};
 		action
 	}
@@ -534,35 +587,38 @@ pub fn choose_with(game: &Game, actor: Actor, rng: &mut impl Rng, limit: SearchL
 	searcher.choose_with(game, actor, rng, limit)
 }
 
-fn greedy(game: &Game, rng: &mut impl Rng, played: &[u64]) -> Action {
-	let moves = search_moves(game);
+fn greedy_turn(game: &Game, rng: &mut impl Rng, played: &[u64]) -> SearchTurn {
+	let turns = legal_search_turns(game);
 	let me = game.current_player();
 	let mut best_score = i32::MIN;
-	let mut best: Vec<Action> = Vec::new();
-	for mv in moves {
+	let mut best: Vec<SearchTurn> = Vec::new();
+	for turn in turns {
 		let mut child = game.clone();
-		if apply_move(&mut child, mv).is_err() {
+		if apply_search_turn(&mut child, turn).is_err() {
 			continue;
 		}
-		let Some(action) = mv.to_action(game) else {
-			continue;
-		};
-		let repeats = count_repeats(
-			played,
-			&[zobrist::occupancy_hash(&child)],
-			zobrist::occupancy_hash(&child),
-		);
+		let h = zobrist::occupancy_hash(&child);
+		let repeats = count_repeats(played, &[h], h);
 		let score = eval_pos(&child, me, repeats);
 		if score > best_score {
 			best_score = score;
 			best.clear();
-			best.push(action);
+			best.push(turn);
 		} else if score == best_score {
-			best.push(action);
+			best.push(turn);
 		}
 	}
 	if best.is_empty() {
-		return game.legal_actions().into_iter().next().unwrap_or(Action::Pass);
+		return legal_search_turns(game)
+			.into_iter()
+			.next()
+			.or_else(|| {
+				game.legal_actions()
+					.into_iter()
+					.next()
+					.map(|a| SearchTurn::single(SearchMove::from_action(game, a)))
+			})
+			.unwrap_or(SearchTurn::single(SearchMove::Pass));
 	}
 	best[rng.gen_range(0..best.len())]
 }

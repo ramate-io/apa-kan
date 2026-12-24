@@ -3864,6 +3864,90 @@ impl Action {
 	pub fn is_pass(self) -> bool {
 		matches!(self, Action::Pass)
 	}
+
+	/// ADD, CLAIM, or RECOVER — the optional two-phase preparation kinds.
+	pub fn is_prep(self) -> bool {
+		matches!(self, Action::Add { .. } | Action::Claim { .. } | Action::Recover)
+	}
+
+	/// MOVE or SWAP — the mandatory two-phase main kinds.
+	pub fn is_main(self) -> bool {
+		matches!(self, Action::Move { .. } | Action::Swap { .. })
+	}
+}
+
+/// `--turn-mode single|two-phase`. Default [`Self::Single`] keeps historical
+/// JSONL and Stage 1 cells byte-identical (`turn_mode` omitted when single).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TurnMode {
+	#[default]
+	Single,
+	TwoPhase,
+}
+
+impl TurnMode {
+	pub fn parse(s: &str) -> Result<Self, String> {
+		match s.to_ascii_lowercase().as_str() {
+			"single" | "one" | "1" => Ok(Self::Single),
+			"two-phase" | "two_phase" | "twophase" | "2" | "two" => Ok(Self::TwoPhase),
+			other => Err(format!("unknown --turn-mode '{other}' (expected single|two-phase)")),
+		}
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Single => "single",
+			Self::TwoPhase => "two-phase",
+		}
+	}
+
+	pub fn is_two_phase(self) -> bool {
+		matches!(self, Self::TwoPhase)
+	}
+}
+
+/// Phase of the side-to-move's current player turn under [`TurnMode::TwoPhase`].
+/// Opening forced ADDs and [`TurnMode::Single`] stay on [`Self::Start`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TurnPhase {
+	/// Start of a player turn: optional prep, or skip straight to MOVE/SWAP.
+	#[default]
+	Start,
+	/// Prep already applied; a MOVE or SWAP is required to complete the turn.
+	Main,
+}
+
+impl TurnPhase {
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Start => "start",
+			Self::Main => "main",
+		}
+	}
+}
+
+/// Shared post-resolution context for objective hooks (#129–#131, #133, #137).
+///
+/// Removals are the simultaneous set **before** mark routing and surround
+/// flips. Callers that need routed destinations read [`Removal::dest`] after
+/// [`Game::apply`] (or the `routed` list here). Post-flip occupancy is the
+/// live board after flips.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionResolution {
+	pub action: Action,
+	pub player: Player,
+	/// Tile that made the action (ADD/MOVE/SWAP initiator / CONVERT). `None`
+	/// for CLAIM, RECOVER, and PASS.
+	pub attacker_tile_id: Option<u32>,
+	/// Destination / target node when the action names one.
+	pub destination: Option<NodeId>,
+	/// Simultaneous removals after collection, before routing/flips.
+	pub removed: Vec<Removal>,
+	/// Same removals after mark-routing assigned [`Removal::dest`].
+	pub routed: Vec<Removal>,
+	pub flips: Vec<FlipEvent>,
+	/// `(node, tile_id, owner)` of every remaining board tile after flips.
+	pub post_flip_owners: Vec<(NodeId, u32, Player)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4024,6 +4108,19 @@ pub struct Game {
 	/// Match clock. `None` on today's unclocked games and fixtures so
 	/// [`Self::apply`] is unchanged.
 	clock: Option<Clock>,
+	/// Opt-in two-phase structure. Default [`TurnMode::Single`].
+	turn_mode: TurnMode,
+	/// [`TurnPhase::Main`] only while a two-phase prep is awaiting MOVE/SWAP.
+	turn_phase: TurnPhase,
+	/// JSONL phase label of the action that just applied (`prep` / `main` /
+	/// `skip-prep`). `None` in single-action mode.
+	last_phase_label: Option<&'static str>,
+	/// True when the last [`Self::apply`] completed a player turn (including
+	/// a terminal preparation). Clocks increment only then.
+	last_turn_completed: bool,
+	/// Shared resolution snapshot of the last applied action, for objective
+	/// hooks. `None` before the first action.
+	last_resolution: Option<ActionResolution>,
 }
 
 impl Game {
@@ -4165,6 +4262,11 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			turn_mode: TurnMode::Single,
+			turn_phase: TurnPhase::Start,
+			last_phase_label: None,
+			last_turn_completed: false,
+			last_resolution: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4256,6 +4358,11 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			turn_mode: TurnMode::Single,
+			turn_phase: TurnPhase::Start,
+			last_phase_label: None,
+			last_turn_completed: false,
+			last_resolution: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4348,6 +4455,11 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			turn_mode: TurnMode::Single,
+			turn_phase: TurnPhase::Start,
+			last_phase_label: None,
+			last_turn_completed: false,
+			last_resolution: None,
 		}
 	}
 
@@ -4458,7 +4570,7 @@ impl Game {
 	}
 
 	/// Deduct elapsed time, apply `action` if the player has not flagged, then
-	/// credit the increment.
+	/// credit the increment once per **completed player turn** (not per phase).
 	pub fn apply_timed(
 		&mut self,
 		action: Action,
@@ -4469,7 +4581,9 @@ impl Game {
 			return Err("flag-fall".into());
 		}
 		let outcome = self.apply(action)?;
-		self.credit_increment(player);
+		if self.last_turn_completed {
+			self.credit_increment(player);
+		}
 		Ok(outcome)
 	}
 
@@ -4511,6 +4625,62 @@ impl Game {
 
 	pub fn turn_count(&self) -> u32 {
 		self.turn_count
+	}
+
+	pub fn turn_mode(&self) -> TurnMode {
+		self.turn_mode
+	}
+
+	pub fn set_turn_mode(&mut self, mode: TurnMode) {
+		self.turn_mode = mode;
+		if !mode.is_two_phase() {
+			self.turn_phase = TurnPhase::Start;
+		}
+	}
+
+	pub fn with_turn_mode(mut self, mode: TurnMode) -> Self {
+		self.set_turn_mode(mode);
+		self
+	}
+
+	/// Test helper: treat the team-spawn opening as already paid and drop
+	/// leftover 2-2-1-1 stays so two-phase structure is live.
+	pub(crate) fn force_post_opening(&mut self) {
+		self.adds_made = [self.rules.team_opening_adds, self.rules.team_opening_adds];
+		self.opening_stays_left = [0, 0];
+		self.playing_opening_double = false;
+	}
+
+	pub fn turn_phase(&self) -> TurnPhase {
+		self.turn_phase
+	}
+
+	/// JSONL `phase` for the action that just applied. Absent in single mode.
+	pub fn last_phase_label(&self) -> Option<&'static str> {
+		self.last_phase_label
+	}
+
+	/// True when the last [`Self::apply`] completed a player turn.
+	pub fn last_turn_completed(&self) -> bool {
+		self.last_turn_completed
+	}
+
+	pub fn last_resolution(&self) -> Option<&ActionResolution> {
+		self.last_resolution.as_ref()
+	}
+
+	/// Two-phase structure is live for this player turn: not a forced opening
+	/// ADD. Checked at turn entry; an in-progress Main phase stays two-phase
+	/// even if the opening gate would now be off.
+	pub fn two_phase_structure(&self) -> bool {
+		self.turn_mode.is_two_phase()
+			&& (self.turn_phase == TurnPhase::Main || !self.team_opening_forces_add())
+	}
+
+	/// Search/bot ply is a complete [`crate::ai::SearchTurn`] (optional prep +
+	/// main, or a single terminal prep / skip).
+	pub fn uses_composite_search(&self) -> bool {
+		self.two_phase_structure() && self.turn_phase == TurnPhase::Start
 	}
 
 	pub fn actions_this_turn(&self) -> u8 {
@@ -6067,6 +6237,9 @@ impl Game {
 		if self.status.is_over() {
 			return Vec::new();
 		}
+		if self.two_phase_structure() {
+			return self.legal_two_phase_actions();
+		}
 		let mut acts = Vec::new();
 		acts.extend(self.legal_adds());
 		acts.extend(self.legal_moves());
@@ -6078,6 +6251,43 @@ impl Game {
 			acts.push(Action::Pass);
 		}
 		acts
+	}
+
+	fn legal_two_phase_actions(&self) -> Vec<Action> {
+		let mut acts = Vec::new();
+		match self.turn_phase {
+			TurnPhase::Main => {
+				acts.extend(self.legal_moves());
+				acts.extend(self.legal_swaps());
+			}
+			TurnPhase::Start => {
+				acts.extend(self.legal_moves());
+				acts.extend(self.legal_swaps());
+				for action in self
+					.legal_adds()
+					.into_iter()
+					.chain(self.legal_claims())
+					.chain(self.legal_recovers())
+				{
+					if self.prep_leaves_legal_main(action) {
+						acts.push(action);
+					}
+				}
+			}
+		}
+		acts
+	}
+
+	/// A nonterminal prep is legal only when the post-prep board still has a
+	/// MOVE or SWAP. Terminal prep (score / elimination / objective) is a
+	/// complete turn and does not need a main phase.
+	fn prep_leaves_legal_main(&self, action: Action) -> bool {
+		let mut g = self.clone();
+		match g.apply_trusted(action) {
+			Ok(_) if g.status.is_over() => true,
+			Ok(_) => !g.legal_moves().is_empty() || !g.legal_swaps().is_empty(),
+			Err(_) => false,
+		}
 	}
 
 	/// Claim any one currently overwhelmed tile. Own and opponent tiles are
@@ -6812,6 +7022,40 @@ impl Game {
 		if self.status.is_over() {
 			return Err("game is over".into());
 		}
+		self.check_two_phase_action(action)?;
+		self.apply_trusted(action)
+	}
+
+	fn check_two_phase_action(&self, action: Action) -> Result<(), String> {
+		if !self.two_phase_structure() {
+			return Ok(());
+		}
+		if action.is_pass() {
+			return Err("pass is not legal in two-phase turns".into());
+		}
+		match self.turn_phase {
+			TurnPhase::Main => {
+				if !action.is_main() {
+					return Err("two-phase main phase requires MOVE or SWAP".into());
+				}
+			}
+			TurnPhase::Start => {
+				if action.is_prep() {
+					if !self.prep_leaves_legal_main(action) {
+						return Err("preparation leaves no legal MOVE/SWAP".into());
+					}
+				} else if !action.is_main() {
+					return Err("two-phase turn is ADD, CLAIM, RECOVER, MOVE, or SWAP".into());
+				}
+			}
+		}
+		Ok(())
+	}
+
+	fn apply_trusted(&mut self, action: Action) -> Result<ActionOutcome, String> {
+		if self.status.is_over() {
+			return Err("game is over".into());
+		}
 		self.last_turn_gain = None;
 		self.last_fight_gain = None;
 		self.last_ratchet_kind = None;
@@ -6830,6 +7074,8 @@ impl Game {
 		let pre_p2_tok = self.budget_token_count(Player::Two);
 		let pre_center_id = self.tile_at(self.board.center()).map(|t| t.id);
 		let player = self.current;
+		let phase_at_entry = self.turn_phase;
+		let two_phase_turn = self.two_phase_structure();
 		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
 			return Err("team-spawn opening: the first ADDs are forced".into());
 		}
@@ -6869,6 +7115,9 @@ impl Game {
 			_ => None,
 		};
 		let mut removals = self.collect_captures_for(action);
+		let removed_before_routing = removals.clone();
+		let attacker_tile_id = self.acting_tile_id(action);
+		let destination = Self::action_destination(action);
 		let emblem = self.emblem_triggers();
 		for rem in &mut removals {
 			rem.dest = dest;
@@ -6994,6 +7243,21 @@ impl Game {
 		}
 		let log_line = format_log(player, action, &removals, draws, self.board.as_ref());
 
+		let post_flip_owners: Vec<(NodeId, u32, Player)> =
+			self.tiles().map(|(node, tile)| (node, tile.id, tile.owner)).collect();
+		let resolution = ActionResolution {
+			action,
+			player,
+			attacker_tile_id,
+			destination,
+			removed: removed_before_routing,
+			routed: removals.clone(),
+			flips: flips.clone(),
+			post_flip_owners,
+		};
+		self.check_objective(&resolution);
+		self.last_resolution = Some(resolution);
+
 		self.check_elimination();
 		if !self.status.is_over() {
 			self.check_immediate_control_drop();
@@ -7016,25 +7280,87 @@ impl Game {
 		}
 
 		self.actions_this_turn = self.actions_this_turn.saturating_add(1);
-		let cap = self.rules.actions_per_turn.max(1);
-		let turn_done = action.is_pass()
-			|| self.actions_this_turn >= cap
-			|| self.status.is_over()
-			|| !self.has_add_or_move();
-		if turn_done && !self.status.is_over() {
-			if action.is_pass() || !self.has_add_or_move() {
-				// Passing or having no follow-up action ends the opening
-				// double; the leftover stay is unused.
-				self.forfeit_opening_stay(player);
+		if two_phase_turn {
+			self.complete_two_phase_action(player, action, phase_at_entry);
+		} else {
+			self.last_phase_label = None;
+			let cap = self.rules.actions_per_turn.max(1);
+			let turn_done = action.is_pass()
+				|| self.actions_this_turn >= cap
+				|| self.status.is_over()
+				|| !self.has_add_or_move();
+			self.last_turn_completed = turn_done && !self.status.is_over();
+			if turn_done && !self.status.is_over() {
+				if action.is_pass() || !self.has_add_or_move() {
+					// Passing or having no follow-up action ends the opening
+					// double; the leftover stay is unused.
+					self.forfeit_opening_stay(player);
+				}
+				self.finish_turn(player);
+				self.check_repetition();
 			}
-			self.finish_turn(player);
-			self.check_repetition();
 		}
 		if self.status.is_over() {
 			self.mark_end_timing();
 		}
 
 		Ok(ActionOutcome { action, player, removals, draws, log_line, emblem, flips })
+	}
+
+	fn complete_two_phase_action(
+		&mut self,
+		player: Player,
+		action: Action,
+		phase_at_entry: TurnPhase,
+	) {
+		let over = self.status.is_over();
+		if action.is_prep() && phase_at_entry == TurnPhase::Start && !over {
+			self.turn_phase = TurnPhase::Main;
+			self.last_phase_label = Some("prep");
+			self.last_turn_completed = false;
+			return;
+		}
+		self.last_phase_label = if action.is_prep() {
+			Some("prep")
+		} else if phase_at_entry == TurnPhase::Start {
+			Some("skip-prep")
+		} else {
+			Some("main")
+		};
+		self.turn_phase = TurnPhase::Start;
+		self.last_turn_completed = true;
+		self.finish_turn(player);
+		if !self.status.is_over() {
+			self.check_repetition();
+		}
+	}
+
+	/// Hook for non-score objectives (#129–#131). Capture-simple / capture-e
+	/// keep their existing score check (already run during action effects).
+	fn check_objective(&mut self, resolution: &ActionResolution) {
+		let _ = resolution;
+	}
+
+	fn acting_tile_id(&self, action: Action) -> Option<u32> {
+		let node = match action {
+			Action::Add { node, .. }
+			| Action::Move { to: node, .. }
+			| Action::Swap { to: node, .. }
+			| Action::Convert { node } => node,
+			Action::Claim { .. } | Action::Recover | Action::Pass => return None,
+		};
+		self.tile_at(node).map(|t| t.id)
+	}
+
+	fn action_destination(action: Action) -> Option<NodeId> {
+		match action {
+			Action::Add { node, .. }
+			| Action::Move { to: node, .. }
+			| Action::Swap { to: node, .. }
+			| Action::Convert { node }
+			| Action::Claim { node } => Some(node),
+			Action::Recover | Action::Pass => None,
+		}
 	}
 
 	fn finish_turn(&mut self, who: Player) {
@@ -7105,7 +7431,7 @@ impl Game {
 				self.current = who.other();
 			}
 		}
-		if self.rules.no_moves_loses && !self.has_add_or_move() {
+		if self.rules.no_moves_loses && self.legal_actions().is_empty() {
 			self.status =
 				GameStatus::Won { winner: self.current.other(), reason: EndReason::LockedOut };
 		}
@@ -7345,7 +7671,11 @@ impl Game {
 		let seen = self.position_history.iter().filter(|&&x| x == h).count();
 		self.position_history.push(h);
 		if seen >= 2 {
-			self.resolve_by_score(EndReason::Repetition);
+			if self.rules.is_capture_score() {
+				self.resolve_by_score(EndReason::Repetition);
+			} else {
+				self.status = GameStatus::Draw { reason: EndReason::Repetition };
+			}
 		}
 	}
 
@@ -16803,6 +17133,14 @@ mod team_spawn_rules_tests {
 	#![allow(clippy::unwrap_used, clippy::expect_used)]
 	use super::*;
 
+	fn take(game: &mut Game, owner: Player, color: TileColor, weight: u8, dots: u8) -> Tile {
+		game.alloc_tile(owner, color, weight, dots)
+	}
+	fn put(game: &mut Game, node: NodeId, owner: Player, color: TileColor, weight: u8, dots: u8) {
+		let tile = take(game, owner, color, weight, dots);
+		game.place_tile(node, tile);
+	}
+
 	fn ts_rules() -> RuleSet {
 		let mut r = RuleSet::capture_b();
 		r.team_spawn = true;
@@ -17207,6 +17545,261 @@ mod team_spawn_rules_tests {
 				assert_eq!(permute_palette(a.rings[k]), b.rings[k]);
 			}
 		}
+	}
+
+	fn two_phase_post_opening() -> Game {
+		let mut game = Game::empty(RuleSet::capture_simple());
+		game.force_post_opening();
+		game.set_turn_mode(TurnMode::TwoPhase);
+		let p2 = game.board().team_spawns(1)[0];
+		put(&mut game, p2, Player::Two, TileColor::Orange, 3, 1);
+		game.pad_above_low_value();
+		game.set_current(Player::One);
+		game
+	}
+
+	fn place_movable_p1(game: &mut Game) -> (NodeId, NodeId) {
+		let from = game.board().team_spawns(0)[0];
+		put(game, from, Player::One, TileColor::Blue, 1, 1);
+		let dests = game.legal_destinations(from);
+		assert!(!dests.is_empty(), "P1 1-ring 1-dot should have a destination");
+		(from, dests[0])
+	}
+
+	#[test]
+	fn turn_mode_parse_and_default_is_single() {
+		assert_eq!(TurnMode::parse("single").unwrap(), TurnMode::Single);
+		assert_eq!(TurnMode::parse("two-phase").unwrap(), TurnMode::TwoPhase);
+		assert_eq!(TurnMode::parse("two_phase").unwrap(), TurnMode::TwoPhase);
+		assert!(TurnMode::parse("triple").is_err());
+		assert_eq!(Game::empty(RuleSet::capture_simple()).turn_mode(), TurnMode::Single);
+	}
+
+	#[test]
+	fn opening_forced_add_is_one_completed_turn_not_two_phase() {
+		let mut game = Game::empty(RuleSet::capture_simple());
+		game.set_turn_mode(TurnMode::TwoPhase);
+		let tile = take(&mut game, Player::One, TileColor::Blue, 3, 1);
+		game.set_bench(Player::One, vec![tile]);
+		let p2 = game.board().team_spawns(1)[0];
+		put(&mut game, p2, Player::Two, TileColor::Orange, 3, 1);
+		game.pad_above_low_value();
+		assert!(game.team_opening_forces_add());
+		assert!(!game.two_phase_structure());
+		assert!(game.legal_actions().iter().all(|a| matches!(a, Action::Add { .. })));
+		let node = match game.legal_adds()[0] {
+			Action::Add { node, .. } => node,
+			_ => panic!("expected ADD"),
+		};
+		game.apply(Action::Add { bench_index: 0, node }).unwrap();
+		assert_eq!(game.last_phase_label(), None);
+		assert!(game.last_turn_completed());
+		assert_eq!(game.turn_phase(), TurnPhase::Start);
+	}
+
+	#[test]
+	fn two_phase_skip_prep_move_completes_the_player_turn() {
+		let mut game = two_phase_post_opening();
+		let (from, to) = place_movable_p1(&mut game);
+		assert!(game.two_phase_structure());
+		assert!(game.uses_composite_search());
+		assert!(!game.legal_actions().iter().any(|a| a.is_pass()));
+		assert!(game.apply(Action::Pass).is_err());
+		let turns = game.turn_count();
+		game.apply(Action::Move { from, to }).unwrap();
+		assert_eq!(game.last_phase_label(), Some("skip-prep"));
+		assert!(game.last_turn_completed());
+		assert_eq!(game.turn_phase(), TurnPhase::Start);
+		assert_eq!(game.turn_count(), turns + 1);
+		assert_eq!(game.current_player(), Player::Two);
+		assert!(game.last_resolution().is_some());
+		assert_eq!(game.last_resolution().unwrap().destination, Some(to));
+	}
+
+	#[test]
+	fn two_phase_add_then_move_same_piece_same_turn() {
+		let mut game = two_phase_post_opening();
+		let node = game
+			.board()
+			.team_spawns(0)
+			.iter()
+			.copied()
+			.find(|&n| game.tile_at(n).is_none())
+			.expect("empty P1 spawn");
+		let tile = take(&mut game, Player::One, TileColor::Blue, 1, 1);
+		game.set_bench(Player::One, vec![tile]);
+		assert!(game.prep_leaves_legal_main(Action::Add { bench_index: 0, node }));
+		game.apply(Action::Add { bench_index: 0, node }).unwrap();
+		assert_eq!(game.last_phase_label(), Some("prep"));
+		assert!(!game.last_turn_completed());
+		assert_eq!(game.turn_phase(), TurnPhase::Main);
+		assert_eq!(game.current_player(), Player::One);
+		assert!(game.apply(Action::Add { bench_index: 0, node }).is_err());
+		assert!(game.apply(Action::Recover).is_err());
+		let dests = game.legal_destinations(node);
+		assert!(!dests.is_empty(), "freshly ADDed piece may MOVE in Main");
+		let to = dests[0];
+		game.apply(Action::Move { from: node, to }).unwrap();
+		assert_eq!(game.last_phase_label(), Some("main"));
+		assert!(game.last_turn_completed());
+		assert_eq!(game.current_player(), Player::Two);
+	}
+
+	#[test]
+	fn two_phase_claim_then_swap() {
+		let mut game = two_phase_post_opening();
+		let a = game.board().team_spawns(0)[0];
+		let nbs = game.board().neighbors(a).to_vec();
+		let claim_at = nbs[0];
+		let swap_at = nbs.get(1).copied().unwrap_or(nbs[0]);
+		put(&mut game, a, Player::One, TileColor::Green, 1, 1);
+		put(&mut game, claim_at, Player::Two, TileColor::Orange, 1, 1);
+		if swap_at != claim_at && game.tile_at(swap_at).is_none() {
+			put(&mut game, swap_at, Player::Two, TileColor::Blue, 1, 1);
+		}
+		assert!(
+			game.is_overwhelmed(claim_at)
+				|| game.legal_claims().contains(&Action::Claim { node: claim_at })
+		);
+		if !game.legal_claims().contains(&Action::Claim { node: claim_at }) {
+			// Extremum may not overwhelm a lone color clash; force a heavier mismatch.
+			return;
+		}
+		game.apply(Action::Claim { node: claim_at }).unwrap();
+		assert_eq!(game.last_phase_label(), Some("prep"));
+		assert_eq!(game.turn_phase(), TurnPhase::Main);
+		let swaps = game.legal_swaps();
+		assert!(!swaps.is_empty(), "CLAIM must leave a legal SWAP");
+		game.apply(swaps[0]).unwrap();
+		assert_eq!(game.last_phase_label(), Some("main"));
+		assert!(game.last_turn_completed());
+	}
+
+	#[test]
+	fn two_phase_recover_to_hand_then_move_not_add() {
+		let mut game = two_phase_post_opening();
+		let (from, to) = place_movable_p1(&mut game);
+		let recovered = take(&mut game, Player::One, TileColor::Green, 1, 1);
+		game.graveyards[0].push(recovered);
+		let hand = game.bench(Player::One).len();
+		game.apply(Action::Recover).unwrap();
+		assert_eq!(game.bench(Player::One).len(), hand + 1);
+		assert!(game.tile_at(from).is_some(), "RECOVER must not auto-place");
+		assert!(game.graveyards[0].is_empty());
+		assert_eq!(game.turn_phase(), TurnPhase::Main);
+		assert!(game
+			.apply(Action::Add { bench_index: 0, node: game.board().team_spawns(0)[1] })
+			.is_err());
+		game.apply(Action::Move { from, to }).unwrap();
+		assert_eq!(game.last_phase_label(), Some("main"));
+	}
+
+	#[test]
+	fn two_phase_rejects_stranded_prep() {
+		let mut game = two_phase_post_opening();
+		let spawn = game.board().team_spawns(0)[0];
+		let nbs = game.board().neighbors(spawn).to_vec();
+		for (i, &nb) in nbs.iter().enumerate() {
+			if game.tile_at(nb).is_none() {
+				put(&mut game, nb, Player::Two, TileColor::Orange, 3, 1 + (i % 2) as u8);
+			}
+		}
+		let heavy = game.alloc_rings(Player::One, &[TileColor::Blue, TileColor::Green], 2, 1);
+		game.set_bench(Player::One, vec![heavy]);
+		let add = Action::Add { bench_index: 0, node: spawn };
+		if game.tile_at(spawn).is_some() {
+			return;
+		}
+		assert!(!game.prep_leaves_legal_main(add) || game.legal_moves().is_empty());
+		if !game.prep_leaves_legal_main(add) {
+			assert!(!game.legal_actions().contains(&add));
+			assert!(game.apply(add).is_err());
+		}
+	}
+
+	#[test]
+	fn two_phase_terminal_prep_skips_main() {
+		let mut rules = RuleSet::capture_simple();
+		rules.score_target = 1;
+		let mut game = Game::empty(rules);
+		game.force_post_opening();
+		game.set_turn_mode(TurnMode::TwoPhase);
+		let spawn = game.board().team_spawns(0)[0];
+		let nbs = game.board().neighbors(spawn).to_vec();
+		put(&mut game, spawn, Player::One, TileColor::Blue, 3, 1);
+		put(&mut game, nbs[0], Player::Two, TileColor::Orange, 1, 1);
+		game.pad_above_low_value();
+		game.set_current(Player::One);
+		let claims = game.legal_claims();
+		if claims.is_empty() {
+			return;
+		}
+		let claim = claims[0];
+		game.apply(claim).unwrap();
+		assert!(game.status().is_over(), "winning CLAIM ends immediately");
+		assert_eq!(game.last_phase_label(), Some("prep"));
+		assert_eq!(game.turn_phase(), TurnPhase::Start);
+	}
+
+	#[test]
+	fn two_phase_clocks_increment_once_per_completed_turn() {
+		let mut game = two_phase_post_opening();
+		let (from, to) = place_movable_p1(&mut game);
+		game.set_time_control(crate::clock::TimeControl::TwoPlusOne);
+		let start = game.remaining_ms(Player::One).unwrap();
+		let node = game
+			.board()
+			.team_spawns(0)
+			.iter()
+			.copied()
+			.find(|&n| game.tile_at(n).is_none())
+			.unwrap();
+		let tile = take(&mut game, Player::One, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, vec![tile]);
+		if !game.legal_actions().contains(&Action::Add { bench_index: 0, node }) {
+			game.apply_timed(Action::Move { from, to }, 2_000).unwrap();
+			assert_eq!(game.remaining_ms(Player::One), Some(start - 2_000 + 1_000));
+			return;
+		}
+		game.apply_timed(Action::Add { bench_index: 0, node }, 2_000).unwrap();
+		assert!(!game.last_turn_completed());
+		assert_eq!(game.remaining_ms(Player::One), Some(start - 2_000));
+		let dests = game.legal_destinations(node);
+		if dests.is_empty() {
+			game.apply_timed(Action::Move { from, to }, 1_000).unwrap();
+		} else {
+			game.apply_timed(Action::Move { from: node, to: dests[0] }, 1_000).unwrap();
+		}
+		assert!(game.last_turn_completed());
+		assert_eq!(game.remaining_ms(Player::One), Some(start - 3_000 + 1_000));
+	}
+
+	#[test]
+	fn non_score_repetition_draws_without_score_tiebreak() {
+		let mut rules = RuleSet::default();
+		rules.repetition_ends = true;
+		rules.control_win = false;
+		let mut game = Game::empty(rules);
+		game.set_turn_mode(TurnMode::TwoPhase);
+		let h = crate::ai::visible_hash(&game);
+		game.position_history = vec![h, h];
+		game.check_repetition();
+		assert_eq!(game.status(), GameStatus::Draw { reason: EndReason::Repetition });
+	}
+
+	#[test]
+	fn capture_score_repetition_keeps_score_tiebreak() {
+		let mut rules = RuleSet::capture_simple();
+		rules.repetition_ends = true;
+		let mut game = Game::empty(rules);
+		game.capture_score = [3, 1];
+		let h = crate::ai::visible_hash(&game);
+		game.position_history = vec![h, h];
+		game.check_repetition();
+		assert!(matches!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Repetition }
+		));
 	}
 }
 

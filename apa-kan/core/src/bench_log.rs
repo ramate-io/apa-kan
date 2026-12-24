@@ -10,8 +10,8 @@ use crate::game::{
 	CaptureMode, ChannelMode, ColorDrift, Emblem, EmblemWeights, EndReason, EndgameRule, Game,
 	GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution, Objective,
 	PassThroughRingCmp, PathConstraint, Player, RatchetKind, RatchetTier, RingCountWeights,
-	RingType, RuleSet, SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind, ZagMismatchCount,
-	DOT_PERCENT_DEFAULT, SCORE_TARGET_DEFAULT,
+	RingType, RuleSet, SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind, TurnMode,
+	ZagMismatchCount, DOT_PERCENT_DEFAULT, SCORE_TARGET_DEFAULT,
 };
 
 /// XOR mixed into the game seed for the searcher's `StdRng` in `apa-kan-bench`.
@@ -1230,6 +1230,17 @@ fn dropped_support_at(game: &Game, node: crate::board::NodeId, tile: Tile) -> u8
 	n
 }
 
+/// Shared completed-player-turn id for a two-phase action pair. Omitted
+/// in single-action mode so historical JSONL stays byte-identical.
+fn two_phase_turn_id(game: &Game) -> Option<u32> {
+	game.last_phase_label()?;
+	Some(if game.last_turn_completed() {
+		game.turn_count()
+	} else {
+		game.turn_count().saturating_add(1)
+	})
+}
+
 impl ActionLog {
 	pub fn record(
 		action: Action,
@@ -1336,8 +1347,8 @@ impl ActionLog {
 			search_ms: 0,
 			search_truncated: false,
 			search_fallback: false,
-			phase: None,
-			turn_id: None,
+			phase: game_after.last_phase_label().map(str::to_string),
+			turn_id: two_phase_turn_id(game_after),
 			missing_marks: None,
 			restoration: None,
 			clean: None,
@@ -1814,8 +1825,8 @@ pub struct GameLog {
 	/// Always 0 / omitted: wall-clock averages would break jobs identity.
 	#[serde(default, skip_serializing)]
 	pub search_ms_avg: f64,
-	/// `single` or `two-phase`. Written as `single` on finish unless a
-	/// caller already set two-phase (#128).
+	/// `two-phase` when live. Omitted for `--turn-mode single` so historical
+	/// and Stage 1 JSONL stay byte-identical (missing defaults to `single`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub turn_mode: Option<String>,
 }
@@ -2085,9 +2096,10 @@ impl GameLog {
 		} else {
 			self.actions.iter().map(|a| a.search_ms as f64).sum::<f64>() / f64::from(ms_n)
 		};
-		if self.turn_mode.is_none() {
-			self.turn_mode = Some("single".into());
-		}
+		self.turn_mode = match live.turn_mode() {
+			TurnMode::Single => None,
+			TurnMode::TwoPhase => Some(TurnMode::TwoPhase.name().to_string()),
+		};
 		if let Some(setup) = &self.setup {
 			self.p1_collection_fp = Some(collection_fingerprint(&setup.p1_deck));
 			self.p2_collection_fp = Some(collection_fingerprint(&setup.p2_deck));
@@ -2242,6 +2254,9 @@ pub fn start_from_log(log: &GameLog) -> Result<Game, String> {
 	if let Some(name) = &log.time_control {
 		game.set_time_control(TimeControl::parse(name)?);
 	}
+	if let Some(mode) = &log.turn_mode {
+		game.set_turn_mode(TurnMode::parse(mode)?);
+	}
 	Ok(game)
 }
 
@@ -2270,7 +2285,7 @@ pub fn replay_center_captures(log: &GameLog) -> Result<(Game, u32, u32), String>
 			}
 		}
 		let outcome = game.apply(action).map_err(|e| format!("action {i} apply: {e}"))?;
-		if log.time_control.is_some() {
+		if log.time_control.is_some() && game.last_turn_completed() {
 			game.credit_increment(player);
 		}
 		for rem in &outcome.removals {

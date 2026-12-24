@@ -44,6 +44,9 @@ pub struct Zobrist {
 	opening_double_active: u64,
 	/// Appended so score-0 (control) hashes stay unchanged.
 	capture_score: [[u64; 32]; 2],
+	/// XORed only in [`crate::game::TurnPhase::Main`] so single-mode hashes
+	/// (always Start) stay unchanged.
+	two_phase_main: u64,
 	moved_this_turn_none: u64,
 	moved_this_turn_some: u64,
 	last_swap_none: [u64; 2],
@@ -81,6 +84,7 @@ impl Zobrist {
 			opening_stays: [[0; 4]; 2],
 			opening_double_active: 0,
 			capture_score: [[0; 32]; 2],
+			two_phase_main: 0,
 			moved_this_turn_none: next(),
 			moved_this_turn_some: next(),
 			last_swap_none: [next(), next()],
@@ -153,6 +157,7 @@ impl Zobrist {
 				z.capture_score[player][n] = next();
 			}
 		}
+		z.two_phase_main = next();
 		z
 	}
 }
@@ -328,6 +333,9 @@ pub fn hash(game: &Game) -> u64 {
 		ChannelMode::Additive => {}
 		ChannelMode::IndependentMax => h ^= mix_id(0xC8A4_4E10),
 		ChannelMode::Extremum => h ^= mix_id(0xC8A4_4E11),
+	}
+	if game.turn_phase() == crate::game::TurnPhase::Main {
+		h ^= z.two_phase_main;
 	}
 	h
 }

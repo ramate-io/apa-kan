@@ -491,7 +491,8 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 			} else if u32::from(act.capture) > 0 && act.self_capture == 0 {
 				s.clean_captures += 1;
 			}
-			if act.turn != last_turn_enemy {
+			let turn_key = act.turn_id.unwrap_or(act.turn);
+			if turn_key != last_turn_enemy {
 				if act.capture == 0 {
 					quiet_run += 1;
 					s.quiet_turns += 1;
@@ -499,7 +500,7 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 					quiet_max = quiet_max.max(quiet_run);
 					quiet_run = 0;
 				}
-				last_turn_enemy = act.turn;
+				last_turn_enemy = turn_key;
 			}
 			if act.mm_depth > 0 {
 				s.mm_depth.push(f64::from(act.mm_depth));
@@ -568,6 +569,14 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		}
 		if log.turn_mode.as_deref() == Some("two-phase") {
 			s.two_phase.present = true;
+		}
+		if log.end.status == "won" {
+			if let Some(last) = log.actions.last() {
+				if last.phase.as_deref() == Some("prep") {
+					s.two_phase.present = true;
+					s.two_phase.immediate_prep_wins += 1;
+				}
+			}
 		}
 		if matches!(reason, "extinction") {
 			s.extinction.present = true;
@@ -735,13 +744,14 @@ impl CellSummary {
 			self.clean.empty_diamond_defense
 		));
 		lines.push(format!(
-			"# two_phase present={} skip={} ADD={} CLAIM={} RECOVER={} prep_wins={}  (n/a until #128)",
+			"# two_phase present={} skip={} ADD={} CLAIM={} RECOVER={} prep_wins={} actions_per_turn={:.3}",
 			self.two_phase.present,
 			self.two_phase.skip,
 			self.two_phase.add,
 			self.two_phase.claim,
 			self.two_phase.recover,
-			self.two_phase.immediate_prep_wins
+			self.two_phase.immediate_prep_wins,
+			mean_f64(&self.actions_per_turn)
 		));
 		lines.push(format!(
 			"# threat inspected={} avert={} one_save={} none={} zugzwang={} unknown={}  (unknown = incomplete search, never counted as zugzwang)",
@@ -1115,11 +1125,12 @@ mod tests {
 		let back = bench_log::decode_jsonl_gz(&gz).unwrap();
 		assert_eq!(back.len(), 1);
 		replay_and_check(&back[0]).unwrap();
-		assert_eq!(back[0].turn_mode.as_deref(), Some("single"));
+		assert_eq!(back[0].turn_mode.as_deref(), None);
 		assert!(back[0].p1_collection_fp.is_some());
 		assert!(back[0].draft.is_some());
 		let json = bench_log::encode_jsonl(&back).unwrap();
 		assert!(!json.contains("search_ms"), "{json}");
+		assert!(!json.contains("turn_mode"), "{json}");
 	}
 
 	#[test]
@@ -1189,5 +1200,43 @@ mod tests {
 		assert!(text.contains("SetupLog.draft"));
 		assert!(text.contains("tie_freq"));
 		replay_and_check(&log).expect("replay");
+	}
+
+	#[test]
+	fn two_phase_summary_and_replay() {
+		use crate::game::{Action, Player, TileColor, TurnMode};
+		let mut game = crate::game::Game::empty(RuleSet::capture_simple());
+		game.set_turn_mode(TurnMode::TwoPhase);
+		game.force_post_opening();
+		let p2 = game.board().team_spawns(1)[0];
+		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+		game.place_tile(p2, opp);
+		let from = game.board().team_spawns(0)[0];
+		let mover = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+		game.place_tile(from, mover);
+		game.pad_above_low_value();
+		game.set_current(Player::One);
+		let dests = game.legal_destinations(from);
+		assert!(!dests.is_empty());
+		let mut log = GameLog::begin(1, "two-phase", "greedy", "greedy", 0, "default", &game);
+		log.p1_search = "exactplay".into();
+		log.p2_search = "exactplay".into();
+		log.budget_nodes = Some(64);
+		log.budget_iters = Some(6);
+		let action = Action::Move { from, to: dests[0] };
+		let piece = bench_log::piece_for_action(&game, action);
+		let outcome = game.apply(action).unwrap();
+		log.push_action_partner(action, piece, None, &outcome, &game);
+		log.finish(&game, bench_log::low_value_of(&game));
+		assert_eq!(log.turn_mode.as_deref(), Some("two-phase"));
+		assert_eq!(log.actions[0].phase.as_deref(), Some("skip-prep"));
+		assert!(log.actions[0].turn_id.is_some());
+		let json = bench_log::encode_jsonl(std::slice::from_ref(&log)).unwrap();
+		assert!(json.contains("two-phase"), "{json}");
+		let sum = summarize("two-phase-cell", std::slice::from_ref(&log));
+		assert!(sum.two_phase.present);
+		assert_eq!(sum.two_phase.skip, 1);
+		assert!(sum.render().contains("prep_wins="));
+		assert!(sum.render().contains("actions_per_turn="));
 	}
 }

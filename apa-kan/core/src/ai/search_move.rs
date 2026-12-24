@@ -144,6 +144,26 @@ pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
 	if game.status().is_over() {
 		return Vec::new();
 	}
+	if game.two_phase_structure() {
+		let mut out = Vec::new();
+		let mut seen = std::collections::HashSet::<(u32, crate::board::NodeId)>::new();
+		for action in game.legal_actions() {
+			match action {
+				Action::Add { bench_index, node } => {
+					let Some(tile) = game.bench(game.current_player()).get(bench_index) else {
+						continue;
+					};
+					let k = search_kind(*tile);
+					if !seen.insert((k, node)) {
+						continue;
+					}
+					out.push(SearchMove::Add { kind: k, node });
+				}
+				other => out.push(SearchMove::from_action(game, other)),
+			}
+		}
+		return out;
+	}
 	let mut out = Vec::new();
 	let current = game.current_player();
 	let bench = game.bench(current);
@@ -198,6 +218,108 @@ pub fn legal_search_moves(game: &Game) -> Vec<SearchMove> {
 pub fn apply_move(game: &mut Game, mv: SearchMove) -> Result<crate::game::ActionOutcome, String> {
 	let action = mv.to_action(game).ok_or_else(|| "search move not applicable".to_string())?;
 	game.apply(action)
+}
+
+/// One complete player turn for search: a single action, a skip-to-main
+/// MOVE/SWAP, optional prep + mandatory main, or a terminal prep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SearchTurn {
+	pub first: SearchMove,
+	pub second: Option<SearchMove>,
+}
+
+impl SearchTurn {
+	pub fn single(first: SearchMove) -> Self {
+		Self { first, second: None }
+	}
+
+	pub fn to_first_action(self, game: &Game) -> Option<Action> {
+		self.first.to_action(game)
+	}
+
+	pub fn pack(self) -> (u16, u8, u8, u16, u8, u8) {
+		let (k, a, b) = self.first.pack();
+		let (k2, a2, b2) = match self.second {
+			Some(mv) => mv.pack(),
+			None => (u16::MAX - 2, 0, 0),
+		};
+		(k, a, b, k2, a2, b2)
+	}
+
+	pub fn unpack(k: u16, a: u8, b: u8, k2: u16, a2: u8, b2: u8) -> Option<Self> {
+		let first = SearchMove::unpack(k, a, b)?;
+		let second = if k2 == u16::MAX - 2 { None } else { Some(SearchMove::unpack(k2, a2, b2)?) };
+		Some(Self { first, second })
+	}
+}
+
+/// Legal search children: complete [`SearchTurn`]s when two-phase is live at
+/// the start of a player turn; otherwise one [`SearchMove`] wrapped as a
+/// single-action turn (Stage 1 / `--turn-mode single` tree unchanged).
+pub fn legal_search_turns(game: &Game) -> Vec<SearchTurn> {
+	if !game.uses_composite_search() {
+		return legal_search_moves(game).into_iter().map(SearchTurn::single).collect();
+	}
+	let mut out = Vec::new();
+	for mv in legal_search_moves(game) {
+		match mv {
+			SearchMove::Move { .. } | SearchMove::Swap { .. } => {
+				out.push(SearchTurn::single(mv));
+			}
+			SearchMove::Add { .. } | SearchMove::Claim { .. } | SearchMove::Recover => {
+				let mut child = game.clone();
+				if apply_move(&mut child, mv).is_err() {
+					continue;
+				}
+				if child.status().is_over() {
+					out.push(SearchTurn::single(mv));
+					continue;
+				}
+				let mains: Vec<SearchMove> = legal_search_moves(&child)
+					.into_iter()
+					.filter(|m| matches!(m, SearchMove::Move { .. } | SearchMove::Swap { .. }))
+					.collect();
+				if mains.is_empty() {
+					continue;
+				}
+				for main in mains {
+					out.push(SearchTurn { first: mv, second: Some(main) });
+				}
+			}
+			SearchMove::Pass | SearchMove::Convert { .. } => {}
+		}
+	}
+	out
+}
+
+pub fn cheap_order_turn(game: &Game, turn: SearchTurn, config: SearchConfig) -> i32 {
+	let mut s = cheap_order(game, turn.first, config);
+	if let Some(second) = turn.second {
+		s += cheap_order(game, second, config) / 4;
+	}
+	s
+}
+
+pub fn is_tactical_turn(
+	game: &Game,
+	turn: SearchTurn,
+	outcome: &crate::game::ActionOutcome,
+) -> bool {
+	is_tactical(game, turn.first, outcome) || turn.second.is_some()
+}
+
+pub fn apply_search_turn(
+	game: &mut Game,
+	turn: SearchTurn,
+) -> Result<crate::game::ActionOutcome, String> {
+	let first_out = apply_move(game, turn.first)?;
+	let Some(second) = turn.second else {
+		return Ok(first_out);
+	};
+	if game.status().is_over() {
+		return Ok(first_out);
+	}
+	apply_move(game, second)
 }
 
 /// True when the action removed at least one tile (capture / overwhelm).
@@ -729,5 +851,36 @@ mod tests {
 		assert!(game.deck_slots(crate::game::Player::One).iter().any(|s| s
 			.tile()
 			.is_some_and(|t| t.id == opp_id && t.owner == crate::game::Player::One)));
+	}
+
+	#[test]
+	fn composite_search_turns_cover_prep_and_main() {
+		use crate::game::{Player, TileColor, TurnMode};
+		let mut game = Game::empty(RuleSet::capture_simple());
+		game.set_turn_mode(TurnMode::TwoPhase);
+		game.force_post_opening();
+		let p2 = game.board().team_spawns(1)[0];
+		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+		game.place_tile(p2, opp);
+		let from = game.board().team_spawns(0)[0];
+		let mover = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+		game.place_tile(from, mover);
+		game.pad_above_low_value();
+		game.set_current(Player::One);
+		assert!(game.uses_composite_search());
+		let turns = legal_search_turns(&game);
+		assert!(!turns.is_empty());
+		assert!(turns.iter().any(|t| t.second.is_none()
+			&& matches!(t.first, SearchMove::Move { .. } | SearchMove::Swap { .. })));
+		let tile = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, vec![tile]);
+		let turns = legal_search_turns(&game);
+		assert!(
+			turns
+				.iter()
+				.any(|t| matches!(t.first, SearchMove::Add { .. }) && t.second.is_some()),
+			"ADD prep must pair with a Main MOVE/SWAP"
+		);
+		assert!(!turns.iter().any(|t| matches!(t.first, SearchMove::Pass)));
 	}
 }
