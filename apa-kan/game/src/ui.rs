@@ -62,6 +62,9 @@ fn insert_ui_font(app: &mut App) {
 }
 
 pub fn run_app(cfg: GameConfig) {
+	if let Some(id) = &cfg.match_id {
+		crate::platform::push_incoming_url(format!("/game/{id}"));
+	}
 	let width = cfg.width;
 	let height = cfg.height;
 	let play = play_state_from_config(&cfg);

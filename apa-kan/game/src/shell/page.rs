@@ -632,9 +632,8 @@ pub(super) fn build(
 					("Direct previews", ShellBtn::Direct(true), direct),
 				],
 			));
-			items.push(copy(commands,font,
-                "Direct previews can make moves appear sooner. Both players must opt in. Your opponent may learn your IP address.",
-                MUTED));
+			let privacy = "Both players must opt in. Your opponent may learn your IP address.";
+			items.push(copy(commands, font, privacy, MUTED));
 			items.push(caption(commands, font, "Account"));
 			items.push(copy(commands, font, &crate::keyguard::status_line(), INK));
 			for (action, label) in account_buttons() {
