@@ -4,6 +4,9 @@ use super::*;
 use crate::events;
 use crate::puzzle::opponents::Kind;
 
+mod book;
+mod draft;
+
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
 const INK: Color = Color::srgb(0.078, 0.18, 0.169);
 const MUTED: Color = Color::srgb(0.247, 0.35, 0.32);
@@ -18,6 +21,7 @@ pub(super) struct Layout {
 	pub h: f32,
 	pub phone: bool,
 	header: f32,
+	strip: f32,
 	split: f32,
 	x: f32,
 	right: f32,
@@ -30,29 +34,35 @@ impl Layout {
 	pub fn new(w: f32, h: f32) -> Self {
 		let phone = w < 790. && h > w * 0.95;
 		let header = if phone || h < 580. { 56. } else { (h * 0.105).clamp(66., 92.) };
+		let strip = if phone { (h * 0.11).clamp(70., 102.) } else { (h * 0.15).clamp(74., 124.) };
 		let split = if phone { w } else { (w * 0.62).min(w - 306.).max(w * 0.46) };
 		let inset =
 			if phone { w * 0.049 } else { (w * 0.045).min((w - split - 264.).max(18.) / 2.) };
 		let x = if phone { inset } else { split + inset };
 		let right = w - inset;
 		let unit = if phone {
-			((h - header - 40.) / 720.).clamp(0.72, 1.)
+			((h - header - strip) / 780.).clamp(0.69, 1.)
 		} else {
 			((h - header - 40.) / 660.).clamp(0.48, 1.16)
 		};
-		let top = if phone { header + 8. } else { header + (h - header - 610. * unit) * 0.5 };
+		let top =
+			if phone { header + strip + 8. } else { header + (h - header - 610. * unit) * 0.5 };
 		let (board, diameter) = if phone {
 			let start = top + 136. * unit;
 			let end = h - 256. * unit;
 			(Vec2::new(w / 2., (start + end) * 0.5), (end - start).min(w * 0.95))
 		} else {
-			(Vec2::new(split / 2., (h + header) * 0.5), ((h - header) * 0.89).min(split * 0.91))
+			(
+				Vec2::new(split / 2., (h + header + strip) * 0.5),
+				((h - header - strip) * 0.94).min(split * 0.91),
+			)
 		};
 		Self {
 			w,
 			h,
 			phone,
 			header,
+			strip,
 			split,
 			x,
 			right,
@@ -144,9 +154,9 @@ impl Layout {
 		let cols = (if self.phone { 5 } else { 7 }).min(n.max(1));
 		let rows = n.div_ceil(cols).max(1);
 		let (top, end) = if self.phone {
-			(self.header + 91., self.h - 182.)
+			(self.top + 116., self.h - 164.)
 		} else {
-			(self.header + 28., self.h - 28.)
+			(self.header + self.strip + 12., self.h - 20.)
 		};
 		let step = ((self.split - 32.) / cols as f32)
 			.min((end - top) / rows as f32)
@@ -157,7 +167,7 @@ impl Layout {
 			self.split / 2. + (i as f32 % cols as f32 - (len - 1) as f32 / 2.) * step,
 			(top + end) / 2. + (row as f32 - (rows - 1) as f32 / 2.) * step,
 		);
-		(self.world(pos), step * 0.39)
+		(self.world(pos), step * 0.36)
 	}
 	pub fn confirm(&self) -> Vec2 {
 		self.world(Vec2::new(
@@ -206,6 +216,7 @@ pub(super) enum Panel {
 	#[default]
 	Board,
 	Graveyard,
+	Patterns,
 	Help,
 	Leave,
 }
@@ -471,28 +482,39 @@ impl Paint<'_, '_, '_> {
 		let l = self.l;
 		let mid = l.header / 2.;
 		let m = if l.phone { 14. } else { l.w * 0.045 };
-		let size = if l.phone { 28. } else { 40. };
+		let size = if l.phone || l.w < 640. { 28. } else { 40. };
 		let logo = shell::rosette(self.c, size);
 		self.c.spawn((Chrome, area(m, mid - size / 2., size, size))).add_child(logo);
+		let rules = match_rules(play);
 		let fs = if l.phone { 23. } else { 33. };
-		self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Ododo", INK, true, Justify::Left);
-		if let Some(book) = visual::format_book_line(shown(play).rules()) {
-			let x = if l.phone { m } else { m + 186. };
-			let available = if l.phone { l.w - 2. * m } else { l.w - m - x - 340. };
-			let y = if l.phone { l.header - 12. } else { mid - 9. };
+		let show_word = if l.phone { l.w >= 444. } else { l.w >= 630. };
+		if show_word {
+			self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Ododo", INK, true, Justify::Left);
+		}
+		if let Some(book) = rules.pattern_book {
+			let x = m + if show_word {
+				if l.phone {
+					112.
+				} else {
+					162.
+				}
+			} else {
+				size + 6.
+			};
+			self.button(x, mid, 78., "Patterns", Command::Open(Panel::Patterns), false);
+			self.pattern_strip(book, shown(play));
+		} else if !l.phone && l.w > 850. {
+			self.line(m + 192., mid - 13., 1., 26., RULE);
 			self.text(
-				x,
-				y,
-				available,
-				(available * 1.75 / book.len() as f32).min(15.),
-				book,
-				TEAL,
+				m + 211.,
+				mid - 10.,
+				170.,
+				16.,
+				"Legacy Control",
+				MUTED,
 				false,
 				Justify::Left,
 			);
-		} else if !l.phone && l.w > 850. {
-			self.line(m + 192., mid - 13., 1., 26., RULE);
-			self.text(m + 211., mid - 10., 150., 16., "Head-to-Head", MUTED, false, Justify::Left);
 		}
 		let close = l.w - m - 46.;
 		let inspect = if l.phone { 74. } else { 110. };
@@ -543,105 +565,7 @@ impl Paint<'_, '_, '_> {
 			self.line(l.split, l.top, 1., 610. * l.unit, RULE);
 		}
 		if let Some(s) = &play.setup {
-			let (x, y, width) = if l.phone {
-				(l.x, l.header + 7., l.right - l.x)
-			} else {
-				(l.x, l.top, l.right - l.x)
-			};
-			let title = match s.stage {
-				SetupStage::Reveal => "Bench reveal".into(),
-				SetupStage::Done => "Ready".into(),
-				_ => format!("Choose {} tiles", s.need()),
-			};
-			let player = s.actor_player().unwrap_or(Player::One);
-			let step = if matches!(s.stage, SetupStage::Extend(_)) { "RESERVES" } else { "DRAFT" };
-			let label = if s.need() > 0 {
-				format!("{}   /   {step}     {} of {}", player.label(), s.selected.len(), s.need())
-			} else {
-				"BOTH PLAYERS".into()
-			};
-			self.text(x, y, width, 13., label, TEAL, false, Justify::Left);
-			let scale = if l.phone { 0.68 } else { l.unit.min(1.) };
-			self.text(x, y + 20. * scale, width, 43. * scale, title, INK, true, Justify::Left);
-			let hint = if self.desk.inspecting {
-				"Choose a tile to enlarge."
-			} else if !play.warning.is_empty() {
-				&play.warning
-			} else if matches!(s.stage, SetupStage::Reveal) {
-				"Review both benches before choosing reserves."
-			} else if let Some(r) = &play.remote {
-				if !r.online {
-					"Reconnecting. Your picks stay here."
-				} else if r
-					.session
-					.view()
-					.and_then(|v| v.draft.as_ref())
-					.is_some_and(|d| d.commitments[player.index()].is_some())
-				{
-					"Repeat your original picks in order."
-				} else if matches!(s.stage, SetupStage::Opening(_)) {
-					"Both players choose seven in secret."
-				} else {
-					"Both openings are public. Pick four more."
-				}
-			} else if s.can_confirm() {
-				"Ready to confirm."
-			} else if l.phone {
-				"Tap to select. Hold to inspect."
-			} else {
-				if s.rules.is_pattern() {
-					"17 rings, 5 per color, 6 per special type."
-				} else {
-					"Tap to select. Up to six rings of each special type."
-				}
-			};
-			self.text(
-				x,
-				y + 77. * scale,
-				width,
-				if l.phone { 13. } else { 15. },
-				hint,
-				if play.warning.is_empty() { MUTED } else { RUST },
-				false,
-				Justify::Left,
-			);
-			let confirm_y = if l.phone { l.h - 36. } else { l.top + 582. * l.unit };
-			if s.can_confirm() {
-				let text = if play.remote.is_some() { "Lock in picks" } else { "Confirm" };
-				self.button(x, confirm_y, width, text, Command::Confirm, true);
-			} else {
-				self.text(
-					x,
-					confirm_y - 10.,
-					width,
-					15.,
-					format!("{} left to choose", s.need().saturating_sub(s.selected.len())),
-					MUTED,
-					false,
-					Justify::Center,
-				);
-			}
-			if l.phone {
-				for p in [Player::One, Player::Two] {
-					let py = l.h - if p == Player::One { 94. } else { 143. };
-					self.text(12., py - 9., 36., 13., p.label(), MUTED, false, Justify::Left);
-				}
-			} else {
-				for p in [Player::One, Player::Two] {
-					let py = l.player_y(p);
-					self.line(x, py, width, 1., RULE);
-					self.text(
-						x,
-						py + 12. * l.unit,
-						width,
-						24. * scale,
-						format!("{} bench", p.label()),
-						INK,
-						true,
-						Justify::Left,
-					);
-				}
-			}
+			self.draft(play, s);
 		}
 	}
 	fn player(&mut self, p: Player, g: &Game, label: &str) {
@@ -969,7 +893,8 @@ impl Paint<'_, '_, '_> {
 		}
 		if !play.history.is_live() {
 			self.button(l.right - 148., foot, 60., "Live", Command::Live, false);
-		} else if !g.rules().no_moves_loses
+		} else if !g.rules().is_pattern()
+			&& !g.rules().no_moves_loses
 			&& can_act(play, cfg)
 			&& g.legal_actions().contains(&Action::Pass)
 		{
@@ -978,6 +903,16 @@ impl Paint<'_, '_, '_> {
 		self.button(l.right - 88., foot, 44., "‹", Command::Back, false);
 		self.button(l.right - 44., foot, 44., "›", Command::Forward, false);
 	}
+}
+
+// The board is a placeholder until the signed draft finishes. Prefer the
+// authenticated rules even between prompts and on reconnect.
+fn match_rules(play: &PlayState) -> RuleSet {
+	play.setup
+		.as_ref()
+		.map(|s| s.rules)
+		.or_else(|| play.remote.as_ref()?.session.view()?.rule_set().ok())
+		.unwrap_or(*shown(play).rules())
 }
 
 fn title(s: &str) -> String {
@@ -1067,9 +1002,18 @@ impl Paint<'_, '_, '_> {
 			);
 			let emblem = match tile.emblem {
 				crate::game::Emblem::CrescentMoon => "Crescent moon".into(),
-				crate::game::Emblem::TwoZagZs => "Two zags".into(),
+				crate::game::Emblem::TwoZagZs => "Two Zag Zs".into(),
 				e => title(e.name()),
 			};
+			if play.setup.as_ref().is_some_and(|s| s.rules.is_pattern()) {
+				let delta = tile.emblem.cost();
+				let cost = format!(
+					"Cost +{}   ·   {} rings   ·   Emblem {delta:+}",
+					tile.cost(),
+					tile.n_rings
+				);
+				self.text(x, h * 0.615, w, 14., cost, TEAL, false, Justify::Center);
+			}
 			let rows = match role {
 				Some(Kind::Fixed) => {
 					[("Rings", rings), ("Marks", marks), ("Movement", "Stays in place".into())]
@@ -1114,7 +1058,14 @@ impl Paint<'_, '_, '_> {
 			}
 			return;
 		}
+		let rules = match_rules(play);
 		let heading = match self.desk.panel {
+			Panel::Patterns => {
+				if let Some(book) = rules.pattern_book {
+					self.pattern_guide(book, x, w, top);
+				}
+				return;
+			}
 			Panel::Graveyard => "Graveyard",
 			Panel::Help => "How to play",
 			Panel::Leave => "Leave game?",
