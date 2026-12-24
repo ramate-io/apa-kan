@@ -50,7 +50,7 @@ fn play(rules: RuleSet, seed: u64) -> Result<GameLog, String> {
 		p2_search: SearchConfig::exactplay(),
 		..SetupConfig::same_deck()
 	};
-	let mut game = Game::start_with(rules, seed, None, setup)?;
+	let mut game = Game::new_with_setup(rules, seed, setup);
 	let mut log =
 		GameLog::begin(1, "minimax vs minimax", "minimax", "minimax", 0, "default", &game);
 	log.budget_nodes = LIMIT.nodes();

@@ -12,7 +12,6 @@ use crate::clock::TimeControl;
 use crate::deck::{PickStrategy, SetupConfig};
 use crate::game::RuleSet;
 use crate::puzzle::PuzzleSpec;
-use crate::scenario::Scenario;
 
 #[derive(Clone, Debug)]
 pub struct GameConfig {
@@ -33,7 +32,6 @@ pub struct GameConfig {
 	pub width: u32,
 	pub height: u32,
 	pub rules: RuleSet,
-	pub scenario: Option<Scenario>,
 	pub setup: SetupConfig,
 	pub search: SearchConfig,
 	/// Bevy home / H2H lobby instead of jumping into a match.
@@ -69,7 +67,6 @@ impl Default for GameConfig {
 			width: 1280,
 			height: 900,
 			rules: RuleSet::default(),
-			scenario: None,
 			setup: SetupConfig {
 				pick: PickStrategy::Search,
 				limit: crate::ai::SearchLimit::Work { nodes: 33000, iters: 650 },

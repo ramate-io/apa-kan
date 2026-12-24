@@ -244,10 +244,7 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	} else if screenshot.is_some() && !from_start {
 		(visual::demo_midgame(), None)
 	} else if screenshot.is_some() || !interactive_setup {
-		match Game::start_with(cfg.rules, cfg.seed, cfg.scenario.as_ref(), cfg.setup) {
-			Ok(g) => (g, None),
-			Err(err) => fatal(&err),
-		}
+		(Game::new_with_setup(cfg.rules, cfg.seed, cfg.setup), None)
 	} else {
 		match SetupSession::begin(cfg) {
 			Ok(session) => (Game::empty(cfg.rules), Some(session)),
@@ -379,7 +376,6 @@ struct PlayLogMeta {
 	p1: String,
 	p2: String,
 	search: String,
-	scenario: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -468,32 +464,8 @@ impl SetupSession {
 
 	fn begin(cfg: &GameConfig) -> Result<Self, String> {
 		let mut next_id = 1u32;
-		let mut rules = cfg.rules;
-		if let Some(s) = cfg.scenario.as_ref() {
-			if s.generative {
-				rules.identical_bags = s.mirror;
-			}
-		}
-		let decks = if let Some(s) = cfg.scenario.as_ref() {
-			if s.generative {
-				deck::generate_both_collections(&rules, &cfg.setup, cfg.seed, &mut next_id)
-			} else {
-				let game = Game::from_scenario_with(rules, cfg.seed, s, cfg.setup)?;
-				let rec = game.setup_record().cloned().ok_or("scenario produced no setup")?;
-				return Ok(Self {
-					rules,
-					seed: cfg.seed,
-					cfg: cfg.setup,
-					decks: rec.decks,
-					pick7: [Vec::new(), Vec::new()],
-					extend: [Vec::new(), Vec::new()],
-					selected: Vec::new(),
-					stage: SetupStage::Opening(Player::One),
-				});
-			}
-		} else {
-			deck::generate_both_collections(&rules, &cfg.setup, cfg.seed, &mut next_id)
-		};
+		let rules = cfg.rules;
+		let decks = deck::generate_both_collections(&rules, &cfg.setup, cfg.seed, &mut next_id);
 		Ok(Self {
 			rules,
 			seed: cfg.seed,
@@ -1313,11 +1285,6 @@ fn play_log_meta(cfg: &GameConfig, screenshot: bool) -> Option<PlayLogMeta> {
 		p1: p1.to_string(),
 		p2: p2.to_string(),
 		search: cfg.search.label(),
-		scenario: cfg
-			.scenario
-			.as_ref()
-			.map(|s| s.name.clone())
-			.unwrap_or_else(|| "default".into()),
 	})
 }
 
@@ -1334,7 +1301,7 @@ fn begin_play_log(play: &mut PlayState) {
 		meta.p1.clone(),
 		meta.p2.clone(),
 		meta.think_ms,
-		meta.scenario.clone(),
+		"default",
 		&play.game,
 	);
 	log.p1_search = meta.search.clone();

@@ -15,7 +15,7 @@ use web_time::Instant;
 
 use rand::Rng;
 
-use crate::game::{Action, Game, Player, RuleSet};
+use crate::game::{Action, Game};
 
 pub use eval::{evaluate, evaluate_with, terminal_score, WIN};
 pub use search_config::SearchConfig;
@@ -574,163 +574,6 @@ pub fn count_repeats(history: &[u64], path: &[u64], hash: u64) -> u16 {
 	n.min(usize::from(u16::MAX)) as u16
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct BranchingReport {
-	pub add_n: u64,
-	pub add_sum: u64,
-	pub add_max: u32,
-	pub move_n: u64,
-	pub move_sum: u64,
-	pub move_max: u32,
-	pub claim_n: u64,
-	pub claim_sum: u64,
-	pub claim_max: u32,
-	pub swap_n: u64,
-	pub swap_sum: u64,
-	pub swap_max: u32,
-	pub convert_n: u64,
-	pub convert_sum: u64,
-	pub convert_max: u32,
-	pub all_n: u64,
-	pub all_sum: u64,
-	pub all_max: u32,
-	pub games: u32,
-}
-
-impl BranchingReport {
-	pub fn add_avg(&self) -> f64 {
-		if self.add_n == 0 {
-			0.0
-		} else {
-			self.add_sum as f64 / self.add_n as f64
-		}
-	}
-
-	pub fn move_avg(&self) -> f64 {
-		if self.move_n == 0 {
-			0.0
-		} else {
-			self.move_sum as f64 / self.move_n as f64
-		}
-	}
-
-	pub fn claim_avg(&self) -> f64 {
-		if self.claim_n == 0 {
-			0.0
-		} else {
-			self.claim_sum as f64 / self.claim_n as f64
-		}
-	}
-
-	pub fn swap_avg(&self) -> f64 {
-		if self.swap_n == 0 {
-			0.0
-		} else {
-			self.swap_sum as f64 / self.swap_n as f64
-		}
-	}
-
-	pub fn convert_avg(&self) -> f64 {
-		if self.convert_n == 0 {
-			0.0
-		} else {
-			self.convert_sum as f64 / self.convert_n as f64
-		}
-	}
-
-	pub fn all_avg(&self) -> f64 {
-		if self.all_n == 0 {
-			0.0
-		} else {
-			self.all_sum as f64 / self.all_n as f64
-		}
-	}
-
-	fn record(&mut self, game: &Game) {
-		let adds = game.legal_adds().len() as u32;
-		let moves = game.legal_moves().len() as u32;
-		let all = game.legal_actions().len() as u32;
-		if adds > 0 {
-			self.add_n += 1;
-			self.add_sum += u64::from(adds);
-			self.add_max = self.add_max.max(adds);
-		}
-		if moves > 0 {
-			self.move_n += 1;
-			self.move_sum += u64::from(moves);
-			self.move_max = self.move_max.max(moves);
-		}
-		let claims = game.legal_claims().len() as u32;
-		if claims > 0 {
-			self.claim_n += 1;
-			self.claim_sum += u64::from(claims);
-			self.claim_max = self.claim_max.max(claims);
-		}
-		let swaps = game.legal_swaps().len() as u32;
-		if swaps > 0 {
-			self.swap_n += 1;
-			self.swap_sum += u64::from(swaps);
-			self.swap_max = self.swap_max.max(swaps);
-		}
-		let converts = game.legal_converts().len() as u32;
-		if converts > 0 {
-			self.convert_n += 1;
-			self.convert_sum += u64::from(converts);
-			self.convert_max = self.convert_max.max(converts);
-		}
-		self.all_n += 1;
-		self.all_sum += u64::from(all);
-		self.all_max = self.all_max.max(all);
-	}
-}
-
-/// Average and max legal-action branching over real greedy/random games.
-pub fn sample_branching(games: u32, seed: u64, rules: RuleSet) -> BranchingReport {
-	sample_branching_on(games, seed, rules, None)
-}
-
-pub fn sample_branching_on(
-	games: u32,
-	seed: u64,
-	rules: RuleSet,
-	scenario: Option<&crate::scenario::Scenario>,
-) -> BranchingReport {
-	use rand::rngs::StdRng;
-	use rand::SeedableRng;
-
-	let mut report = BranchingReport { games, ..BranchingReport::default() };
-	let pairings = [
-		(Actor::Greedy, Actor::Random),
-		(Actor::Random, Actor::Greedy),
-		(Actor::Greedy, Actor::Greedy),
-	];
-	for n in 0..games.max(1) {
-		let (p1, p2) = pairings[n as usize % pairings.len()];
-		let seed = seed.wrapping_add(u64::from(n).wrapping_mul(997));
-		let mut game = Game::start(rules, seed, scenario).unwrap_or_else(|e| {
-			panic!("scenario deal failed: {e}");
-		});
-		let mut rng = StdRng::seed_from_u64(seed ^ 0xB4A7);
-		let mut guard = 0u32;
-		while !game.status().is_over() {
-			report.record(&game);
-			guard += 1;
-			if guard > rules.turn_limit.saturating_mul(4) + 8 {
-				break;
-			}
-			let actor = match game.current_player() {
-				Player::One => p1,
-				Player::Two => p2,
-			};
-			let action = choose(&game, actor, &mut rng, Duration::from_millis(1));
-			if game.apply(action).is_err() {
-				break;
-			}
-		}
-	}
-	report
-}
-
 #[cfg(test)]
 mod tests {
 	#![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -1229,14 +1072,6 @@ mod tests {
 		game.shuffle_bags(&mut rng);
 		assert_eq!(before, kinds(&game, Player::One));
 		assert_eq!(game.bag_len(Player::One), 6);
-	}
-
-	#[test]
-	fn branching_sample_sees_adds() {
-		let report = sample_branching(2, 1, RuleSet::legacy_control());
-		assert!(report.add_n > 0);
-		assert!(report.add_max >= 8);
-		assert!(report.all_avg() > 0.0);
 	}
 
 	#[test]

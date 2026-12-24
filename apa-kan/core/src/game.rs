@@ -3105,6 +3105,7 @@ impl RuleSet {
 			..Self::legacy_control()
 		}
 	}
+	#[cfg(any(test, feature = "test-helpers"))]
 	pub fn additive() -> Self {
 		Self { braid_scoring: BraidScoring::Current, ..Self::legacy_control() }
 	}
@@ -3364,83 +3365,6 @@ impl Game {
 
 	pub fn new_with_setup(rules: RuleSet, seed: u64, setup: crate::deck::SetupConfig) -> Self {
 		Self::new_on(Arc::new(Board::rosette_8()), rules, seed, setup)
-	}
-
-	pub fn start(
-		rules: RuleSet,
-		seed: u64,
-		scenario: Option<&crate::scenario::Scenario>,
-	) -> Result<Self, String> {
-		Self::start_with(rules, seed, scenario, crate::deck::SetupConfig::for_seed(seed))
-	}
-
-	pub fn start_with(
-		rules: RuleSet,
-		seed: u64,
-		scenario: Option<&crate::scenario::Scenario>,
-		setup: crate::deck::SetupConfig,
-	) -> Result<Self, String> {
-		if let Some(book) = rules.pattern_book {
-			PatternSet::compile(&Board::rosette_8(), book).map_err(|e| e.to_string())?;
-		}
-		match scenario {
-			Some(s) => Self::from_scenario_with(rules, seed, s, setup),
-			None => Ok(Self::new_with_setup(rules, seed, setup)),
-		}
-	}
-
-	/// Opening deal from a named or file-backed [`crate::scenario::Scenario`].
-	pub fn from_scenario(
-		rules: RuleSet,
-		seed: u64,
-		scenario: &crate::scenario::Scenario,
-	) -> Result<Self, String> {
-		Self::from_scenario_with(rules, seed, scenario, crate::deck::SetupConfig::for_seed(seed))
-	}
-
-	pub fn from_scenario_with(
-		mut rules: RuleSet,
-		seed: u64,
-		scenario: &crate::scenario::Scenario,
-		setup: crate::deck::SetupConfig,
-	) -> Result<Self, String> {
-		if rules.is_pattern() {
-			return Err(
-				"Pattern Maker requires a shared mixed collection and cannot use scenarios".into(),
-			);
-		}
-		if scenario.generative {
-			rules.identical_bags = scenario.mirror;
-			return Ok(Self::new_with_setup(rules, seed, setup));
-		}
-
-		let (bags, benches) = crate::scenario::materialize(scenario, seed)?;
-		let mut next_tile_id = 1u32;
-		let to_tiles = |owner: Player, kinds: Vec<crate::scenario::TileSpec>, next_id: &mut u32| {
-			kinds
-				.into_iter()
-				.map(|spec| {
-					let id = *next_id;
-					*next_id += 1;
-					Tile::with_typed_rings(id, owner, &spec.parts(), spec.weight, spec.dots)
-						.with_capture(spec.capture)
-						.with_emblem(spec.emblem)
-				})
-				.collect::<Vec<_>>()
-		};
-		let p1_bag = to_tiles(Player::One, bags[0].clone(), &mut next_tile_id);
-		let p2_bag = to_tiles(Player::Two, bags[1].clone(), &mut next_tile_id);
-		let p1_bench = to_tiles(Player::One, benches[0].clone(), &mut next_tile_id);
-		let p2_bench = to_tiles(Player::Two, benches[1].clone(), &mut next_tile_id);
-		let mut p1_col = p1_bench;
-		p1_col.extend(p1_bag);
-		let mut p2_col = p2_bench;
-		p2_col.extend(p2_bag);
-		if p1_col.is_empty() || p2_col.is_empty() {
-			return Err("scenario produced an empty collection".into());
-		}
-		let record = crate::deck::pick_from_collections([p1_col, p2_col], &rules, &setup, seed);
-		Ok(Self::from_setup_record(rules, seed, record))
 	}
 
 	pub fn new_on(
