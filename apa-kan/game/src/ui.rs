@@ -846,6 +846,11 @@ fn handle_click(
 			&& play.game.two_phase_structure()
 			&& play.game.turn_phase() == TurnPhase::Start
 		{
+			if play.game.must_add_binds() {
+				play.skip_prep = false;
+				play.warning = crate::game::MUST_ADD_REQUIRED.into();
+				return;
+			}
 			play.skip_prep = !play.skip_prep;
 			play.selection = Selection::None;
 			play.warning = if play.skip_prep {
@@ -1031,7 +1036,10 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 }
 
 fn skipping_prep(play: &PlayState) -> bool {
-	play.skip_prep && play.game.two_phase_structure() && play.game.turn_phase() == TurnPhase::Start
+	play.skip_prep
+		&& play.game.two_phase_structure()
+		&& play.game.turn_phase() == TurnPhase::Start
+		&& !play.game.must_add_binds()
 }
 
 fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
@@ -1086,6 +1094,10 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				return;
 			}
 			Selection::Piece(from) => {
+				if play.game.must_add_binds() {
+					play.warning = crate::game::MUST_ADD_REQUIRED.into();
+					return;
+				}
 				if play.game.legal_destinations(from).contains(&node) {
 					apply_action(play, Action::Move { from, to: node });
 					return;
@@ -1111,7 +1123,11 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 			}
 			if tile.owner == current {
 				play.selection = Selection::Piece(node);
-				play.warning.clear();
+				if play.game.must_add_binds() {
+					play.warning = crate::game::MUST_ADD_REQUIRED.into();
+				} else {
+					play.warning.clear();
+				}
 				return;
 			}
 		} else if play.game.add_target_nodes().contains(&node) {
@@ -1287,6 +1303,36 @@ fn record_play_action(
 
 fn update_add_warning(play: &mut PlayState) {
 	let player = play.game.current_player();
+	if play.game.must_add_binds() {
+		let names: Vec<String> =
+			play.game.must_add_satisfying_tiles().iter().map(|t| t.kind_label()).collect();
+		let why = if names.is_empty() {
+			crate::game::MUST_ADD_REQUIRED.to_string()
+		} else {
+			format!("MUST ADD a surviving tile onto an empty home node ({})", names.join(", "))
+		};
+		match play.selection {
+			Selection::Spawn(node) => {
+				play.warning = format!("{why}. Spawn {node}.");
+			}
+			Selection::Bench(idx) => {
+				if let Some(tile) = play.game.bench(player).get(idx).copied() {
+					let targets = play.game.add_target_nodes_for(idx);
+					play.warning = if targets.is_empty() {
+						format!(
+							"{} cannot satisfy MUST ADD. Use: {}.",
+							tile.kind_label(),
+							names.join(", ")
+						)
+					} else {
+						format!("{why}. Selected {}.", tile.kind_label())
+					};
+				}
+			}
+			_ => play.warning = why,
+		}
+		return;
+	}
 	match play.selection {
 		Selection::Spawn(node) => {
 			let killers: Vec<String> = play
@@ -2052,7 +2098,7 @@ fn refresh_view(
 	// Pink rings on legal SWAP partners only. Under NormalOnly that is
 	// empty unless the selected tile is a 1-ring normal.
 	let swap_partners: Vec<NodeId> = match play.selection {
-		Selection::Piece(n) => game.legal_swap_partners(n),
+		Selection::Piece(n) if !game.must_add_binds() => game.legal_swap_partners(n),
 		_ => Vec::new(),
 	};
 	// ADD markers follow the engine's legal ADDs for the selected bench
