@@ -53,6 +53,7 @@ pub struct Session {
 	generation: Option<u64>,
 	tentative: Option<Tentative>,
 	conflicts: u8,
+	pub(crate) selection: Option<crate::bench::Selection>,
 }
 
 impl Session {
@@ -65,6 +66,7 @@ impl Session {
 			generation: None,
 			tentative: None,
 			conflicts: 0,
+			selection: None,
 		}
 	}
 
@@ -306,7 +308,9 @@ impl Session {
 			}
 			Some(game)
 		} else if self.confirmed.is_some()
-			|| matches!(v.phase, GamePhase::Playing | GamePhase::Finished)
+			|| v.phase == GamePhase::Playing
+			|| (v.phase == GamePhase::Finished
+				&& !(v.draft.is_some() && v.result.as_ref().is_some_and(|r| r.reason == "resign")))
 		{
 			return Err("Missing position".into());
 		} else {
@@ -343,6 +347,7 @@ impl Session {
 		}
 		self.confirmed = position;
 		self.view = Some(next);
+		self.reconcile_bench();
 		change
 	}
 }

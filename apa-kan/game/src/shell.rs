@@ -115,6 +115,7 @@ pub struct ShellState {
 	reward: RewardKind,
 	clock: ClockKind,
 	capture: bool,
+	manual_bench: bool,
 	show_rules: bool,
 	notice: String,
 	ladder: Ladder,
@@ -131,6 +132,7 @@ impl Default for ShellState {
 			reward: RewardKind::Casual,
 			clock: ClockKind::FiveMin,
 			capture: false,
+			manual_bench: false,
 			show_rules: false,
 			notice: String::new(),
 			ladder: Ladder::default(),
@@ -162,6 +164,7 @@ enum ShellBtn {
 	Rules,
 	Characters(bool),
 	Direct(bool),
+	ManualBench(bool),
 	Play,
 	PlayPuzzle(&'static str),
 	OpenMarket,
@@ -244,6 +247,7 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
 	shell.capture.hash(&mut h);
+	shell.manual_bench.hash(&mut h);
 	crate::remote::direct_enabled().hash(&mut h);
 	shell.show_rules.hash(&mut h);
 	shell.notice.hash(&mut h);
@@ -364,6 +368,7 @@ fn handle_clicks(
 	if let Some(btn) = action {
 		match btn {
 			ShellBtn::Characters(on) => prefs.characters = on,
+			ShellBtn::ManualBench(on) => shell.manual_bench = on,
 			ShellBtn::Direct(on) => crate::remote::set_direct(on),
 			ShellBtn::Capture(on) => {
 				shell.capture = on;
@@ -442,7 +447,7 @@ fn handle_clicks(
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
 			{
-				if crate::remote::request_create(&host.0) {
+				if crate::remote::request_create(&host.0, shell.manual_bench) {
 					division.pending = None;
 					shell.notice =
 						"Creating a hosted game… the invite link is copied when it is ready."

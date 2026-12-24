@@ -44,14 +44,37 @@ impl Probe {
 			update.warning
 		);
 		let Some(view) = c.session.view() else { return "null".into() };
-		let h = &view.ledger;
+		let h = view.ledger.clone();
 		let state = json!({
 			"seq": h.seq, "head": h.head, "ready": c.push && c.online,
 			"gets": c.host.snapshot_count(), "done": view.phase == GamePhase::Finished,
 			"moves": view.game.as_ref().map(|g| g.seq),
 		});
 		if act && c.online && c.push && !c.pending() {
-			let setup = match (view.phase, self.seat) {
+			let phase = view.phase;
+			let setup = match (phase, self.seat) {
+				(GamePhase::Drafting, seat) => {
+					// Alternate submissions so any extra GET here is unexpected.
+					// Both clients choose from their own local core instance.
+					if (h.seq - 3) % 2 != u64::from(seat - 1) {
+						return state.to_string();
+					}
+					if let Some((seed, round, _)) = c.session.bench_prompt() {
+						let game = apa_kan_core::Game::new(Default::default(), seed);
+						let deal = game.setup_record().unwrap();
+						let i = usize::from(seat - 1);
+						let picks = match round {
+							apa_kan_view::DraftRound::Opening => &deal.pick7[i],
+							apa_kan_view::DraftRound::Extend => &deal.extend[i],
+						};
+						let indices = picks
+							.iter()
+							.map(|t| deal.decks[i].iter().position(|x| x.id == t.id).unwrap() as u8)
+							.collect();
+						c.session.choose_bench(indices, rand::random()).unwrap();
+					}
+					c.session.bench_transaction()
+				}
 				(GamePhase::Open, 2) => {
 					Some(TxPayload::GameJoin { label: String::new(), preview_pk: None })
 				}
@@ -63,8 +86,8 @@ impl Probe {
 			if let Some(payload) = setup {
 				let tx = self.key.sign(&h.chain, &h.stream, h.seq, &h.head, payload).unwrap();
 				assert!(c.submit(tx));
-			} else if view.phase == GamePhase::Playing {
-				let game = view.game.as_ref().unwrap();
+			} else if phase == GamePhase::Playing {
+				let game = c.session.view().unwrap().game.as_ref().unwrap();
 				if game.to_move == self.seat {
 					let action = if game.seq >= 12 && game.legal.contains(&ActionWire::Pass) {
 						ActionWire::Pass
@@ -89,11 +112,20 @@ fn main() {
 	let id = args.next().unwrap();
 	let mut probe = Probe::new(&base, &id, 1);
 	let stream = game_stream(&id);
-	let create = TxPayload::GameCreate {
-		seat: 1,
-		label: String::new(),
-		seed_commit: seed_commitment(&stream, &SALT),
-		preview_pk: None,
+	let create = if args.next().as_deref() == Some("--draft") {
+		TxPayload::GameCreateDraft {
+			seat: 1,
+			label: String::new(),
+			seed_commit: seed_commitment(&stream, &SALT),
+			preview_pk: None,
+		}
+	} else {
+		TxPayload::GameCreate {
+			seat: 1,
+			label: String::new(),
+			seed_commit: seed_commitment(&stream, &SALT),
+			preview_pk: None,
+		}
 	};
 	let tx = probe.key.sign("apa-kan-local", &stream, 0, GENESIS_PREV, create).unwrap();
 	let mut req = ehttp::Request::post(format!("{base}/v1/tx"), serde_json::to_vec(&tx).unwrap());

@@ -44,6 +44,7 @@ mod host;
 #[cfg(feature = "host")]
 pub use host::HttpWebSocketHost;
 
+mod bench;
 mod session;
 pub use session::{Change, Session};
 pub mod simulation;

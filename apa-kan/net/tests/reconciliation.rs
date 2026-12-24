@@ -34,6 +34,10 @@ impl Match {
 	}
 
 	fn with_keys([one, two]: [Option<String>; 2]) -> Self {
+		Self::setup(one, two, false)
+	}
+
+	fn setup(one: Option<String>, two: Option<String>, manual: bool) -> Self {
 		let players =
 			[1, 2].map(|i| std::sync::Arc::new(TxSigner::from_seed(&Seed::from_bytes([i; 32]))));
 		let mut log = vec![];
@@ -41,11 +45,20 @@ impl Match {
 		for (actor, payload) in [
 			(
 				0,
-				TxPayload::GameCreate {
-					seat: 1,
-					label: "".into(),
-					seed_commit: seed_commitment(STREAM, &[3; 32]),
-					preview_pk: one,
+				if manual {
+					TxPayload::GameCreateDraft {
+						seat: 1,
+						label: String::new(),
+						seed_commit: seed_commitment(STREAM, &[3; 32]),
+						preview_pk: one,
+					}
+				} else {
+					TxPayload::GameCreate {
+						seat: 1,
+						label: "".into(),
+						seed_commit: seed_commitment(STREAM, &[3; 32]),
+						preview_pk: one,
+					}
 				},
 			),
 			(1, TxPayload::GameJoin { label: "".into(), preview_pk: two }),
@@ -460,4 +473,66 @@ fn encrypted_reply_is_private_through_jitter_and_recovery() {
 		assert!(!matches!(request, Request::Submit(_)));
 	}
 	m.assert_converged(&[a.session, b.session]);
+}
+
+#[test]
+fn simultaneous_benches_rebase_without_early_disclosure() {
+	use apa_kan_view::DraftRound;
+	let mut m = Match::setup(None, None, true);
+	let mut clients = [m.client(0), m.client(1)];
+	let (seed, _, _) = clients[0].bench_prompt().unwrap();
+	let game = apa_kan_core::Game::new(Default::default(), seed);
+	let canonical = game.setup_record().unwrap();
+	for round in [DraftRound::Opening, DraftRound::Extend] {
+		for (i, c) in clients.iter_mut().enumerate() {
+			assert_eq!(c.bench_prompt().unwrap().1, round);
+			assert!(c.choose_bench(vec![0; 7], [0; 32]).is_err());
+			let picks = match round {
+				DraftRound::Opening => &canonical.pick7[i],
+				DraftRound::Extend => &canonical.extend[i],
+			};
+			let indices = picks
+				.iter()
+				.rev()
+				.map(|t| canonical.decks[i].iter().position(|x| x.id == t.id).unwrap() as u8)
+				.collect();
+			c.choose_bench(indices, rand::random()).unwrap();
+			assert!(c.bench_prompt().is_none());
+		}
+		for reveal in [false, true] {
+			let sign = |m: &Match, i: usize, c: &Session| {
+				let payload = c.bench_transaction().unwrap();
+				assert_eq!(matches!(payload, TxPayload::GameBenchReveal { .. }), reveal);
+				m.players[i]
+					.sign(CHAIN, STREAM, m.state.next_seq, &m.state.head, payload)
+					.unwrap()
+			};
+			let stale = sign(&m, 1, &clients[1]);
+			let first = m.append(sign(&m, 0, &clients[0]));
+			clients[0].commit(&first).unwrap();
+			assert!(clients[0].bench_transaction().is_none());
+			assert!(GameState::apply(Some(&m.state), &stale, &stale.id().unwrap()).is_err());
+			clients[1].interrupt();
+			clients[1].snapshot(&m.state.view()).unwrap();
+			let retry = sign(&m, 1, &clients[1]);
+			assert_eq!(retry.body.payload, stale.body.payload);
+			let second = m.append(retry);
+			for c in &mut clients {
+				c.commit(&second).unwrap();
+			}
+		}
+	}
+	assert_eq!(m.state.phase, GamePhase::Playing);
+	assert_eq!(m.state.next_seq, 11);
+	m.assert_converged(&clients);
+	for p in [apa_kan_core::Player::One, apa_kan_core::Player::Two] {
+		let i = p.index();
+		let expected: Vec<_> = canonical.pick7[i]
+			.iter()
+			.rev()
+			.chain(canonical.extend[i].iter().rev())
+			.copied()
+			.collect();
+		assert_eq!(clients[i].game().unwrap().bench(p), expected);
+	}
 }

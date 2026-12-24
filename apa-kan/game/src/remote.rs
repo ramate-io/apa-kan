@@ -12,7 +12,7 @@ use apa_kan_net::{Client, HttpWebSocketHost, Session, Update, WebRtcPeer};
 use apa_kan_tx::{
 	game_stream, preview::PreviewKey, seed_commitment, TxPayload, TxResponse, GENESIS_PREV,
 };
-use apa_kan_view::{GamePhase, Seat};
+use apa_kan_view::{DraftRound, GamePhase, Seat};
 use std::sync::{
 	atomic::{AtomicBool, Ordering},
 	Mutex, OnceLock,
@@ -97,7 +97,7 @@ struct Info {
 	chain: String,
 }
 
-pub fn request_create(host: &HostConfig) -> bool {
+pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
 	let (Some(info), Some(post), Some(signer)) =
 		(host.api("/v1/ledger"), host.api("/v1/tx"), identity::signer())
 	else {
@@ -127,11 +127,21 @@ pub fn request_create(host: &HostConfig) -> bool {
 			if !std::sync::Arc::ptr_eq(&identity::signer()?, &signer) {
 				return None;
 			}
-			let payload = TxPayload::GameCreate {
-				seat: 1,
-				label: String::new(),
-				seed_commit: seed_commitment(&stream, &identity::deal_salt(&stream)?),
-				preview_pk: public,
+			let seed_commit = seed_commitment(&stream, &identity::deal_salt(&stream)?);
+			let payload = if manual_bench {
+				TxPayload::GameCreateDraft {
+					seat: 1,
+					label: String::new(),
+					seed_commit,
+					preview_pk: public,
+				}
+			} else {
+				TxPayload::GameCreate {
+					seat: 1,
+					label: String::new(),
+					seed_commit,
+					preview_pk: public,
+				}
 			};
 			signer.sign(&info.chain, &stream, 0, GENESIS_PREV, payload).ok()
 		};
@@ -222,6 +232,16 @@ impl RemoteSession {
 	pub fn status(&self) -> &'static str {
 		if !self.online {
 			"Reconnecting"
+		} else if self.phase == GamePhase::Drafting {
+			if self.signer().is_none() {
+				"Unlock your account"
+			} else if self.bench_prompt().is_some() {
+				"Choose your bench"
+			} else if self.live.pending() {
+				"Confirming bench"
+			} else {
+				"Waiting for opponent’s bench"
+			}
 		} else if self.session.queued().is_some() {
 			"Reply queued privately"
 		} else if self.session.incoming() {
@@ -298,8 +318,26 @@ impl RemoteSession {
 		self.live.submit(tx)
 	}
 
+	pub fn bench_prompt(&self) -> Option<(u64, DraftRound, [Vec<u8>; 2])> {
+		self.session.bench_prompt()
+	}
+
+	pub fn choose_bench(&mut self, indices: Vec<u8>) -> Result<(), String> {
+		let (_, round, _) = self.bench_prompt().ok_or("No selection due")?;
+		self.signer().ok_or("Unlock your playing account in Settings.")?;
+		// Separate namespaces from game/<id> and from each other. After a
+		// restart the original device can re-enter the same ordered choices.
+		let stage = match round {
+			DraftRound::Opening => "opening",
+			DraftRound::Extend => "extend",
+		};
+		let salt = identity::deal_salt(&format!("bench/v1/{stage}/{}", self.id))
+			.ok_or("Account locked")?;
+		self.session.choose_bench(indices, salt)
+	}
+
 	pub fn leave(&mut self) {
-		if self.seat.is_some() && self.phase == GamePhase::Playing {
+		if self.seat.is_some() && matches!(self.phase, GamePhase::Playing | GamePhase::Drafting) {
 			self.setup_or_leave(TxPayload::GameResign);
 		}
 	}
@@ -319,6 +357,10 @@ impl RemoteSession {
 			return;
 		}
 		let payload = match (view.phase, self.seat) {
+			(GamePhase::Drafting, Some(_)) => {
+				let Some(payload) = self.session.bench_transaction() else { return };
+				payload
+			}
 			(GamePhase::Open, None) => {
 				TxPayload::GameJoin { label: String::new(), preview_pk: self.live.preview_public() }
 			}

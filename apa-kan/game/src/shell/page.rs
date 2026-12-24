@@ -319,10 +319,19 @@ fn lobby(commands: &mut Commands, font: &UiFont, shell: &ShellState, items: &mut
 			));
 		}
 		if shell.opponent == OpponentKind::Online {
+			items.push(choices(
+				commands,
+				font,
+				"Benches",
+				&[
+					("Auto-deal", ShellBtn::ManualBench(false), !shell.manual_bench),
+					("Pick 7 + 4", ShellBtn::ManualBench(true), shell.manual_bench),
+				],
+			));
 			items.push(copy(
 				commands,
 				font,
-				"Play creates a private match and copies an invite link for your opponent.",
+				"Play copies an invite link. Picks stay hidden until both players commit.",
 				MUTED,
 			));
 		} else {

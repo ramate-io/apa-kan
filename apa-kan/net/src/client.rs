@@ -214,7 +214,7 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 		if !self.push
 			|| !self.online
 			|| self.auth_sent
-			|| !matches!(v.phase, GamePhase::Playing | GamePhase::Revealing)
+			|| !matches!(v.phase, GamePhase::Playing | GamePhase::Revealing | GamePhase::Drafting)
 			|| !v.seats.iter().all(|s| s.as_ref().is_some_and(|s| s.preview_pk.is_some()))
 		{
 			return;

@@ -26,7 +26,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 
-def play(native, page, base, game, web):
+def play(native, page, base, game, web, draft):
     assert native.stdout.readline().strip() == "created"
     # Start at a real local document so Chromium can classify its address space.
     # Serve only the compiled test module and WASM locally via Playwright.
@@ -59,7 +59,7 @@ def play(native, page, base, game, web):
             for state in [one, two]:
                 assert state["ready"] and state["gets"] == 1
             if one["done"] and two["done"]:
-                assert one == two and one["seq"] == one["moves"] + 3
+                assert one == two and one["seq"] == one["moves"] + (11 if draft else 3)
                 assert command("verify") == json.loads(page.evaluate("player.view()"))
                 print("NoPeer native/browser", one["moves"], "moves,", one["seq"],
                       "commits, one initial GET each, both match verified replay")
@@ -73,16 +73,18 @@ if __name__ == "__main__":
     parser.add_argument("native", type=pathlib.Path)
     parser.add_argument("web", type=pathlib.Path)
     parser.add_argument("--port", type=int, default=34165)
+    parser.add_argument("--draft", action="store_true", help="sign and replay the full 7 + 4 selection")
     args = parser.parse_args()
     base = f"http://127.0.0.1:{args.port}"
     game = secrets.token_hex(12)
     with sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=shutil.which("chromium"))
         print("Chromium", browser.version, flush=True)
-        with subprocess.Popen([args.native, base, game], stdin=subprocess.PIPE,
+        command = [args.native, base, game] + (["--draft"] if args.draft else [])
+        with subprocess.Popen(command, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as native:
             try:
-                play(native, browser.new_page(), base, game, args.web)
+                play(native, browser.new_page(), base, game, args.web, args.draft)
             finally:
                 native.stdin.close()
         browser.close()
