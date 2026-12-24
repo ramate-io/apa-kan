@@ -3,12 +3,12 @@
 use apa_kan_account::Seed;
 use apa_kan_net::{
 	simulation::{Request, SimHost, SimPeer},
-	HostEvent, HostTransport, NoPeer, PeerEvent, PeerTransport, Session,
+	Client, HostEvent, HostTransport, NoPeer, PeerEvent, PeerTransport, Session,
 };
 use apa_kan_tx::{
 	game::replay,
-	live::{CommittedTx, ServerFrame, Signal},
-	preview::Preview,
+	live::{ClientFrame, CommittedTx, ServerFrame, Signal},
+	preview::{Preview, PreviewKey, COUNTER_LEN},
 	seed_commitment, GameState, SignedTx, TxPayload, TxSigner, GENESIS_PREV,
 };
 use apa_kan_view::{ActionWire, GamePhase};
@@ -30,6 +30,10 @@ struct Match {
 
 impl Match {
 	fn new() -> Self {
+		Self::with_keys([None, None])
+	}
+
+	fn with_keys([one, two]: [Option<String>; 2]) -> Self {
 		let players =
 			[1, 2].map(|i| std::sync::Arc::new(TxSigner::from_seed(&Seed::from_bytes([i; 32]))));
 		let mut log = vec![];
@@ -41,10 +45,10 @@ impl Match {
 					seat: 1,
 					label: "".into(),
 					seed_commit: seed_commitment(STREAM, &[3; 32]),
-					preview_pk: None,
+					preview_pk: one,
 				},
 			),
-			(1, TxPayload::GameJoin { label: "".into(), preview_pk: None }),
+			(1, TxPayload::GameJoin { label: "".into(), preview_pk: two }),
 			(0, TxPayload::GameReveal { salt: hex::encode([3; 32]) }),
 		] {
 			let tx = players[actor].sign(CHAIN, STREAM, log.len() as u64, &head, payload).unwrap();
@@ -358,4 +362,102 @@ fn setup_via_push_and_bounded_simulated_transports() {
 	}
 	assert!(!host.schedule(1, HostEvent::Disconnected));
 	assert!(matches!(host.poll(0), Some(HostEvent::Unavailable)));
+}
+
+type SimClient = Client<SimHost, SimPeer>;
+
+fn send_and_commit(
+	m: &mut Match,
+	actor: &mut SimClient,
+	job: apa_kan_tx::PreparedTx,
+) -> CommittedTx {
+	assert!(actor.submit(m.players[m.actor()].sign_prepared(job).unwrap()));
+	let Some(Request::Submit(tx)) = actor.host.take() else { panic!("missing signed move") };
+	m.append(tx)
+}
+
+#[test]
+fn encrypted_reply_is_private_through_jitter_and_recovery() {
+	// Only the one-shot keys (and thus the deal) vary. Every deal has a 2–2
+	// opening. The fault schedule and choice of legal action are deterministic.
+	let keys = [PreviewKey::fresh(), PreviewKey::fresh()];
+	let mut m = Match::with_keys(keys.each_ref().map(|key| Some(key.public())));
+	let pair = |i: usize, key| {
+		let mut c = Client::new(m.client(i), SimHost::default(), SimPeer::default(), Some(key));
+		let signer = Some(m.players[i].as_ref());
+		c.host.schedule(1, HostEvent::Frame(ServerFrame::Ready(m.state.view().ledger)));
+		c.tick(1, signer);
+		assert!(matches!(c.host.take(), Some(Request::History(0))));
+		c.host
+			.schedule(3, HostEvent::History(m.log.iter().cloned().map(event).collect()));
+		c.tick(5, signer);
+		assert!(matches!(c.host.take(), Some(Request::Frame(ClientFrame::Direct { .. }))));
+		c.host
+			.schedule(9, HostEvent::Frame(ServerFrame::Paired { generation: GENERATION }));
+		c.tick(10, signer);
+		assert!(c.online && c.direct);
+		c
+	};
+	let [first_key, second_key] = keys;
+	let (mut a, mut b) = (pair(0, first_key), pair(1, second_key));
+
+	// Peer failure between preparing and submitting must leave the host live.
+	let first = a.play(&m.players[0], m.action(0)).unwrap();
+	let (_, dropped) = a.peer.take().unwrap();
+	for c in [&mut a, &mut b] {
+		c.peer_failed();
+		assert!(c.online && c.push && !c.direct);
+	}
+	let one = send_and_commit(&mut m, &mut a, first);
+	let push = |e| HostEvent::Frame(ServerFrame::Commit(Box::new(e)));
+	for (i, c) in [&mut a, &mut b].into_iter().enumerate() {
+		c.host.schedule([57, 38][i], push(one.clone()));
+		c.host
+			.schedule(63, HostEvent::Frame(ServerFrame::Paired { generation: GENERATION + 1 }));
+		let update = c.tick(68, Some(&m.players[i]));
+		assert_eq!(update.present, i == 1);
+		assert!(matches!(c.host.take(), Some(Request::Subscribe(_))));
+		assert!(c.direct && !c.pending());
+	}
+	let second = a.play(&m.players[0], m.action(0)).unwrap();
+	let (generation, packet) = a.peer.take().unwrap();
+	assert_eq!(generation, GENERATION + 1);
+	assert!(packet[..COUNTER_LEN] > dropped[..COUNTER_LEN]);
+	assert!(!b.peer.deliver(GENERATION, PeerEvent::Packet(dropped)));
+	assert!(b.peer.deliver(generation, PeerEvent::Packet(packet.clone())));
+	assert!(b.tick(74, Some(&m.players[1])).present);
+	let reply = ActionWire::from(b.session.game().unwrap().legal_actions()[0]);
+	b.session.queue(reply).unwrap();
+	let two = send_and_commit(&mut m, &mut a, second);
+	b.host.schedule(129, push(two.clone()));
+	b.peer.deliver(generation, PeerEvent::Packet(packet));
+	for now in [78, 101, 128] {
+		let u = b.tick(now, Some(&m.players[1]));
+		assert!(!u.present && u.reply.is_none() && !b.pending());
+		assert!(b.host.take().is_none() && b.peer.take().is_none());
+	}
+	let u = b.tick(130, Some(&m.players[1]));
+	assert!(!u.present && u.reply == Some(reply));
+	assert!(matches!(b.host.take(), Some(Request::Subscribe(_))));
+	let third = b.play(&m.players[1], u.reply.unwrap()).unwrap();
+	assert_eq!(third.body().prev, two.hash);
+	assert!(b.peer.take().is_some());
+	let three = send_and_commit(&mut m, &mut b, third);
+	b.host.schedule(146, push(three));
+	b.tick(151, Some(&m.players[1]));
+
+	// Seat one lost the HTTP acknowledgement and both pushes after append.
+	a.host.schedule(152, HostEvent::Unknown { id: two.hash });
+	assert!(a.tick(153, Some(&m.players[0])).corrected);
+	assert!(!a.online && !a.direct && !a.push);
+	assert!(a.play(&m.players[0], m.action(0)).is_err());
+	a.host.schedule(416, HostEvent::Snapshot(Box::new(m.state.view())));
+	a.host
+		.schedule(449, HostEvent::Frame(ServerFrame::Ready(m.state.view().ledger)));
+	a.tick(450, Some(&m.players[0]));
+	assert!(a.online && a.push && !a.pending());
+	while let Some(request) = a.host.take() {
+		assert!(!matches!(request, Request::Submit(_)));
+	}
+	m.assert_converged(&[a.session, b.session]);
 }
