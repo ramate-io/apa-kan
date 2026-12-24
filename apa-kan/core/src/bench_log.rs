@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::clock::{ClockTick, TimeControl};
-use crate::deck::{DeckArchetype, DraftDiagnostics, PickStrategy};
+use crate::deck::{DraftDiagnostics, PickStrategy};
 use crate::game::{
 	Action, ActionOutcome, CaptureMark, Emblem, EndReason, Game, GameStatus, LowValueResolution,
 	Player, RatchetKind, RatchetTier, RingType, RuleSet, Tile, TileColor, TurnGainKind,
@@ -47,11 +47,11 @@ fn skip_zero_u64(v: &u64) -> bool {
 }
 
 fn default_mixed() -> String {
-	DeckArchetype::Mixed.name().to_string()
+	"mixed".to_string()
 }
 
-fn skip_mixed(v: &String) -> bool {
-	v == DeckArchetype::Mixed.name()
+fn is_mixed(v: &str) -> bool {
+	v == "mixed"
 }
 
 fn default_triangle() -> String {
@@ -346,6 +346,7 @@ pub struct OpeningLog {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetupLog {
 	pub deck_seed: u64,
+	/// Signed setup logs always include this zero, but omit both mixed archetypes.
 	pub deck_noise: u8,
 	pub pick: String,
 	pub p1_deck: Vec<TileLog>,
@@ -354,9 +355,9 @@ pub struct SetupLog {
 	pub p2_pick7: Vec<TileLog>,
 	pub p1_extend: Vec<TileLog>,
 	pub p2_extend: Vec<TileLog>,
-	#[serde(default = "default_mixed", skip_serializing_if = "skip_mixed")]
+	#[serde(default = "default_mixed", skip_serializing_if = "is_mixed")]
 	pub p1_arch: String,
-	#[serde(default = "default_mixed", skip_serializing_if = "skip_mixed")]
+	#[serde(default = "default_mixed", skip_serializing_if = "is_mixed")]
 	pub p2_arch: String,
 	/// Draft counters and per-bench cap stats. Absent on older logs.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,7 +368,7 @@ impl SetupLog {
 	pub fn from_record(rec: &crate::deck::SetupRecord) -> Self {
 		Self {
 			deck_seed: rec.deck_seed,
-			deck_noise: rec.deck_noise,
+			deck_noise: 0,
 			pick: rec.strategy.name().into(),
 			p1_deck: tiles_to_log(&rec.decks[0]),
 			p2_deck: tiles_to_log(&rec.decks[1]),
@@ -375,8 +376,8 @@ impl SetupLog {
 			p2_pick7: tiles_to_log(&rec.pick7[1]),
 			p1_extend: tiles_to_log(&rec.extend[0]),
 			p2_extend: tiles_to_log(&rec.extend[1]),
-			p1_arch: rec.p1_deck.name().into(),
-			p2_arch: rec.p2_deck.name().into(),
+			p1_arch: default_mixed(),
+			p2_arch: default_mixed(),
 			draft: (rec.diagnostics != DraftDiagnostics::default()).then_some(rec.diagnostics),
 		}
 	}
@@ -386,20 +387,11 @@ impl SetupLog {
 	}
 
 	pub fn to_validated_record(&self, rules: &RuleSet) -> Result<crate::deck::SetupRecord, String> {
-		use crate::deck::{generate_both_collections, validate_draft, SetupConfig};
+		use crate::deck::{generate_both_collections, validate_draft};
 		let mut record = self.to_record()?;
 		if rules.is_pattern() {
-			let decks = generate_both_collections(
-				rules,
-				&SetupConfig::same_deck(),
-				record.deck_seed,
-				&mut 1,
-			);
-			if record.decks != decks
-				|| record.deck_noise != 0
-				|| record.p1_deck != DeckArchetype::Mixed
-				|| record.p2_deck != DeckArchetype::Mixed
-			{
+			let decks = generate_both_collections(rules, record.deck_seed, &mut 1);
+			if record.decks != decks {
 				return Err("setup does not match the seeded mixed collections".into());
 			}
 			for (i, deck) in decks.iter().enumerate() {
@@ -423,15 +415,15 @@ impl SetupLog {
 	}
 
 	pub fn to_record(&self) -> Result<crate::deck::SetupRecord, String> {
+		if self.deck_noise != 0 || !is_mixed(&self.p1_arch) || !is_mixed(&self.p2_arch) {
+			return Err("expected mixed collections with zero noise".into());
+		}
 		Ok(crate::deck::SetupRecord {
 			decks: [tiles_from_log(&self.p1_deck)?, tiles_from_log(&self.p2_deck)?],
 			pick7: [tiles_from_log(&self.p1_pick7)?, tiles_from_log(&self.p2_pick7)?],
 			extend: [tiles_from_log(&self.p1_extend)?, tiles_from_log(&self.p2_extend)?],
 			strategy: PickStrategy::parse(&self.pick)?,
 			deck_seed: self.deck_seed,
-			deck_noise: self.deck_noise,
-			p1_deck: DeckArchetype::parse(&self.p1_arch)?,
-			p2_deck: DeckArchetype::parse(&self.p2_arch)?,
 			diagnostics: self.draft.unwrap_or_default(),
 		})
 	}
@@ -1076,7 +1068,7 @@ pub struct GameLog {
 	/// Final elapsed time if the side to move flagged before making a move.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub flag_elapsed_ms: Option<u64>,
-	/// `braid vs bead`, `mixed vs mixed`, …
+	/// Historical matchup label for logs with a draft.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub deck_matchup: Option<String>,
 	#[serde(default, skip_serializing_if = "skip_zero_u32")]
@@ -1176,9 +1168,7 @@ impl GameLog {
 			final_state: None,
 			flag_elapsed_ms: None,
 			time_control: live.clock().map(|c| c.time_control().name().to_string()),
-			deck_matchup: live
-				.setup_record()
-				.map(|r| format!("{} vs {}", r.p1_deck.name(), r.p2_deck.name())),
+			deck_matchup: live.setup_record().map(|_| "mixed vs mixed".into()),
 			bead_contrib_captures: 0,
 			bead_needed_captures: 0,
 			spawn_two_ring_single_bead: 0,
@@ -1938,6 +1928,26 @@ mod tests {
 			assert_eq!(RulesLog(doc.clone()).to_rules().unwrap(), r);
 			doc["turn_limit"] = 100.into();
 			assert!(RulesLog(doc).to_rules().is_err());
+		}
+	}
+
+	#[test]
+	fn mixed_setup_metadata_is_canonical_for_both_rulesets() {
+		for rules in [RuleSet::legacy_control(), RuleSet::default()] {
+			let setup = SetupLog::from_game(&Game::new(rules, 42)).unwrap();
+			let json = serde_json::to_value(setup).unwrap();
+			assert_eq!(json["deck_noise"], 0);
+			assert!(json.get("p1_arch").is_none() && json.get("p2_arch").is_none());
+			for (field, value) in [
+				("deck_noise", 1.into()),
+				("p1_arch", "braid".into()),
+				("p2_arch", "default".into()),
+			] {
+				let mut altered = json.clone();
+				altered[field] = value;
+				let log: SetupLog = serde_json::from_value(altered).unwrap();
+				assert!(log.to_validated_record(&rules).is_err());
+			}
 		}
 	}
 

@@ -7,15 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai::{evaluate_with, SearchConfig, SearchLimit};
 use crate::game::{
-	base_color_weights, color_drift_zero, sample_tile_from_rules,
-	sample_tile_from_rules_with_colors, BraidScoring, EmblemWeights, Game, Player, RingType,
-	RuleSet, Tile, TileColor, BAG_SIZE, MAX_COLOR_RINGS,
+	base_color_weights, color_drift_zero, sample_tile_from_rules_with_colors, BraidScoring, Game,
+	Player, RingType, RuleSet, Tile, TileColor, BAG_SIZE, MAX_COLOR_RINGS,
 };
 
-/// Maximum collection size (historical 27 unique 3-color kinds).
-pub const DECK_SIZE_MAX: usize = BAG_SIZE;
-/// Default collection size. CLI `--deck-size` / `--bag-size`.
-pub const DECK_SIZE_DEFAULT: usize = BAG_SIZE;
 /// First simultaneous pick from the collection. Revealed to the opponent.
 pub const BENCH_OPENING: usize = 7;
 /// Second pick from reserves, made with knowledge of the opponent's 7.
@@ -38,215 +33,6 @@ pub enum PickStrategy {
 	Search,
 	/// Rank tiles and take the first legal set. No hill-climb, no rollouts.
 	Greedy,
-}
-
-/// Collection-generation bias. Picking (7+4) still uses [`PickStrategy`].
-///
-/// Generation uses the same ring/color/zag/braid/bead process as the default
-/// deal, with the numerators below, then retries until a quota is met so the
-/// intelligent picker actually sees the intended opportunities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum DeckArchetype {
-	/// Default noisy mix: `braid_numer=1`, `bead_numer=1`, `zag_numer` from
-	/// the live rules (zags on).
-	#[default]
-	Mixed,
-	/// Strong braid opportunities: `braid_numer=5`, `bead_numer=0`, zags on.
-	/// Multi-braid tiles (2–3 slots) and leftover braid+normal packing.
-	BraidHeavy,
-	/// Strong bead opportunities: `bead_numer=5`, `braid_numer=0`, zags on.
-	/// Collector: many bead tiles. Light election stuffed (`bead_numer=5`);
-	/// singles are allowed.
-	BeadHeavy,
-	/// Collector: many Crescent Moon tiles. Default ring mix, emblem weights
-	/// stuffed toward crescent (`none=1,crescent=20`, others 0).
-	Crescent,
-	/// Collector: many Two Zag Zs tiles. Emblem weights `none=1,zs=20`.
-	Zs,
-	/// Collector: emblem-heavy braid/bead mix. Crescent and Zs stuffed, plus
-	/// a modest braid/bead light-election bump.
-	EmblemMix,
-	/// Collector: many Blocker tiles. Emblem weights `none=1,blocker=20`.
-	Blocker,
-	/// Collector: many Rosette tiles. Emblem weights `none=1,rosette=20`.
-	Rosette,
-}
-
-/// Braid roll used for [`DeckArchetype::BraidHeavy`]. Per-slot heavy chance
-/// 7/7 so every 2–3 ring tile clusters into a braid (1-ring tiles never
-/// braid under consecutive-heavy clustering).
-pub const ARCHETYPE_BRAID_NUMER: u8 = 7;
-/// Bead roll used for [`DeckArchetype::BeadHeavy`]. Bead weight 5 in the
-/// light election.
-pub const ARCHETYPE_BEAD_NUMER: u8 = 5;
-/// Minimum braid rings in a 27-tile braid-heavy collection.
-pub const BRAID_HEAVY_MIN_RINGS: u8 = 10;
-/// Minimum bead rings in a 27-tile bead-heavy collection.
-pub const BEAD_HEAVY_MIN_RINGS: u8 = 10;
-/// At least this many 2+ bead tiles in a bead-heavy collection.
-pub const BEAD_HEAVY_MIN_STACKED: usize = 2;
-/// At least this many tiles whose braid occupies 2–3 slots.
-pub const BRAID_HEAVY_MIN_MULTI: usize = 2;
-/// Minimum Crescent Moon tiles in a crescent collector collection.
-pub const CRESCENT_MIN_TILES: usize = 8;
-/// Minimum Two Zag Zs tiles in a zs collector collection.
-pub const ZS_MIN_TILES: usize = 8;
-/// Minimum of each emblem in an emblem-mix collection.
-pub const EMBLEM_MIX_MIN_EACH: usize = 4;
-/// Stuffed crescent generation weight (paired with `none=1`).
-pub const ARCHETYPE_CRESCENT_WEIGHT: u16 = 20;
-/// Stuffed Two Zag Zs generation weight.
-pub const ARCHETYPE_ZS_WEIGHT: u16 = 20;
-/// Minimum Blocker tiles in a blocker collector collection.
-pub const BLOCKER_MIN_TILES: usize = 8;
-/// Minimum Rosette tiles in a rosette collector collection.
-pub const ROSETTE_MIN_TILES: usize = 8;
-/// Stuffed Blocker generation weight.
-pub const ARCHETYPE_BLOCKER_WEIGHT: u16 = 20;
-/// Stuffed Rosette generation weight.
-pub const ARCHETYPE_ROSETTE_WEIGHT: u16 = 20;
-
-impl DeckArchetype {
-	pub fn parse(s: &str) -> Result<Self, String> {
-		match s.to_ascii_lowercase().as_str() {
-			"mixed" | "noise" | "noisy" | "default" => Ok(Self::Mixed),
-			"braid" | "braid-heavy" | "braid_heavy" | "braids" => Ok(Self::BraidHeavy),
-			"bead" | "bead-heavy" | "bead_heavy" | "beads" => Ok(Self::BeadHeavy),
-			"crescent" | "moon" | "crescent-moon" => Ok(Self::Crescent),
-			"zs" | "zz" | "two-zs" | "two-zag-zs" => Ok(Self::Zs),
-			"emblem" | "emblems" | "emblem-mix" | "emblem_mix" => Ok(Self::EmblemMix),
-			"blocker" | "block" | "blockers" => Ok(Self::Blocker),
-			"rosette" | "rose" | "rosettes" => Ok(Self::Rosette),
-			other => Err(format!(
-				"unknown deck archetype '{other}' (expected mixed|braid|bead|crescent|zs|emblem|blocker|rosette)"
-			)),
-		}
-	}
-
-	pub fn name(self) -> &'static str {
-		match self {
-			Self::Mixed => "mixed",
-			Self::BraidHeavy => "braid",
-			Self::BeadHeavy => "bead",
-			Self::Crescent => "crescent",
-			Self::Zs => "zs",
-			Self::EmblemMix => "emblem",
-			Self::Blocker => "blocker",
-			Self::Rosette => "rosette",
-		}
-	}
-
-	pub fn label(self) -> &'static str {
-		match self {
-			Self::Mixed => "mixed",
-			Self::BraidHeavy => "braid-heavy",
-			Self::BeadHeavy => "bead-heavy",
-			Self::Crescent => "crescent",
-			Self::Zs => "zs",
-			Self::EmblemMix => "emblem-mix",
-			Self::Blocker => "blocker",
-			Self::Rosette => "rosette",
-		}
-	}
-
-	/// Sampling numerators overlaid on `base`. Zag chance is never changed
-	/// (standing rule: zags on).
-	pub fn sampling_rules(self, base: &RuleSet) -> RuleSet {
-		let mut rules = *base;
-		match self {
-			Self::Mixed => {}
-			Self::BraidHeavy => {
-				rules.braid_numer = ARCHETYPE_BRAID_NUMER;
-				rules.bead_numer = 0;
-				// Stuffed heavy coin is for 2–3 slot groups. 1-ring fall-through
-				// keeps a legal 11-tile bench under the 6-braid-ring cap.
-				rules.allow_single_braids = false;
-			}
-			Self::BeadHeavy => {
-				rules.bead_numer = ARCHETYPE_BEAD_NUMER;
-				rules.braid_numer = 0;
-			}
-			Self::Crescent => {
-				rules.emblem_weights = EmblemWeights {
-					none: 1,
-					crescent: ARCHETYPE_CRESCENT_WEIGHT,
-					zs: 0,
-					blocker: 0,
-					rosette: 0,
-				};
-			}
-			Self::Zs => {
-				rules.emblem_weights = EmblemWeights {
-					none: 1,
-					crescent: 0,
-					zs: ARCHETYPE_ZS_WEIGHT,
-					blocker: 0,
-					rosette: 0,
-				};
-			}
-			Self::EmblemMix => {
-				rules.emblem_weights = EmblemWeights {
-					none: 1,
-					crescent: ARCHETYPE_CRESCENT_WEIGHT,
-					zs: ARCHETYPE_ZS_WEIGHT,
-					blocker: 0,
-					rosette: 0,
-				};
-				rules.braid_numer = 2;
-				rules.bead_numer = 2;
-			}
-			Self::Blocker => {
-				rules.emblem_weights = EmblemWeights {
-					none: 1,
-					crescent: 0,
-					zs: 0,
-					blocker: ARCHETYPE_BLOCKER_WEIGHT,
-					rosette: 0,
-				};
-			}
-			Self::Rosette => {
-				rules.emblem_weights = EmblemWeights {
-					none: 1,
-					crescent: 0,
-					zs: 0,
-					blocker: 0,
-					rosette: ARCHETYPE_ROSETTE_WEIGHT,
-				};
-			}
-		}
-		rules
-	}
-
-	pub fn meets_quota(self, tiles: &[Tile]) -> bool {
-		match self {
-			Self::Mixed => true,
-			Self::BraidHeavy => {
-				let rings = braid_ring_count(tiles);
-				let multi = tiles.iter().filter(|t| t.braid_ring_count() >= 2).count();
-				rings >= BRAID_HEAVY_MIN_RINGS && multi >= BRAID_HEAVY_MIN_MULTI
-			}
-			Self::BeadHeavy => {
-				let rings = bead_ring_count(tiles);
-				let stacked = tiles.iter().filter(|t| t.bead_ring_count() >= 2).count();
-				rings >= BEAD_HEAVY_MIN_RINGS && stacked >= BEAD_HEAVY_MIN_STACKED
-			}
-			Self::Crescent => {
-				tiles.iter().filter(|t| t.emblem.is_crescent()).count() >= CRESCENT_MIN_TILES
-			}
-			Self::Zs => tiles.iter().filter(|t| t.emblem.is_two_zag_zs()).count() >= ZS_MIN_TILES,
-			Self::EmblemMix => {
-				let moons = tiles.iter().filter(|t| t.emblem.is_crescent()).count();
-				let zs = tiles.iter().filter(|t| t.emblem.is_two_zag_zs()).count();
-				moons >= EMBLEM_MIX_MIN_EACH && zs >= EMBLEM_MIX_MIN_EACH
-			}
-			Self::Blocker => {
-				tiles.iter().filter(|t| t.emblem.is_blocker()).count() >= BLOCKER_MIN_TILES
-			}
-			Self::Rosette => {
-				tiles.iter().filter(|t| t.emblem.is_rosette()).count() >= ROSETTE_MIN_TILES
-			}
-		}
-	}
 }
 
 impl PickStrategy {
@@ -273,17 +59,9 @@ impl PickStrategy {
 pub struct SetupConfig {
 	/// RNG seed for collection sampling. `None` uses the game seed.
 	pub deck_seed: Option<u64>,
-	/// 0 = mirrored copy when `identical_bags`; 100 = every mirrored tile is
-	/// independently resampled. Ignored when bags are already independent.
-	pub deck_noise: u8,
 	pub pick: PickStrategy,
 	/// Caps hill-climb steps (`nodes`) and rollout count (`iters`).
 	pub limit: SearchLimit,
-	/// P1 collection bias. Default mixed (the usual noisy deal).
-	pub p1_deck: DeckArchetype,
-	/// P2 collection bias. When this differs from [`Self::p1_deck`], the
-	/// collections are generated independently even if `identical_bags`.
-	pub p2_deck: DeckArchetype,
 	/// Per-seat leaf eval used by search-pick rollouts. Defaults to
 	/// [`SearchConfig::exactplay`]. Heuristic/greedy pick ignore this
 	/// (no pick-phase bonuses).
@@ -295,11 +73,9 @@ impl Default for SetupConfig {
 	fn default() -> Self {
 		Self {
 			deck_seed: None,
-			deck_noise: 0,
-			pick: PickStrategy::Heuristic,
+			pick: PickStrategy::default(),
 			limit: SearchLimit::calibrated(),
-			p1_deck: DeckArchetype::Mixed,
-			p2_deck: DeckArchetype::Mixed,
+
 			p1_search: SearchConfig::default(),
 			p2_search: SearchConfig::default(),
 		}
@@ -309,28 +85,6 @@ impl Default for SetupConfig {
 impl SetupConfig {
 	pub fn for_seed(seed: u64) -> Self {
 		Self { deck_seed: Some(seed), ..Self::default() }
-	}
-
-	/// Both players begin with the identical 27-tile collection (mixed
-	/// archetype, zero noise). Draft 7+4 may still differ by picker.
-	pub fn same_deck() -> Self {
-		Self {
-			deck_noise: 0,
-			p1_deck: DeckArchetype::Mixed,
-			p2_deck: DeckArchetype::Mixed,
-			..Self::default()
-		}
-	}
-
-	pub fn with_seed(mut self, seed: u64) -> Self {
-		self.deck_seed = Some(seed);
-		self
-	}
-
-	pub fn apply_same_deck(&mut self) {
-		self.deck_noise = 0;
-		self.p1_deck = DeckArchetype::Mixed;
-		self.p2_deck = DeckArchetype::Mixed;
 	}
 
 	pub fn deck_seed(self, game_seed: u64) -> u64 {
@@ -406,9 +160,6 @@ pub struct SetupRecord {
 	pub extend: [Vec<Tile>; 2],
 	pub strategy: PickStrategy,
 	pub deck_seed: u64,
-	pub deck_noise: u8,
-	pub p1_deck: DeckArchetype,
-	pub p2_deck: DeckArchetype,
 	pub diagnostics: DraftDiagnostics,
 }
 
@@ -887,33 +638,19 @@ pub fn find_legal_subset(tiles: &[Tile], k: usize) -> Option<Vec<usize>> {
 pub fn generate_collection(
 	owner: Player,
 	size: usize,
-	rules: &RuleSet,
-	next_id: &mut u32,
-	rng: &mut impl Rng,
-) -> Vec<Tile> {
-	generate_archetype_collection(owner, size, rules, DeckArchetype::Mixed, next_id, rng)
-}
-
-/// Sample a collection biased toward `archetype`, then pick as usual.
-pub fn generate_archetype_collection(
-	owner: Player,
-	size: usize,
 	base: &RuleSet,
-	archetype: DeckArchetype,
 	next_id: &mut u32,
 	rng: &mut impl Rng,
 ) -> Vec<Tile> {
-	let mut rules = archetype.sampling_rules(base);
+	let mut rules = *base;
 	if base.bench_color_ring_cap > 0 {
 		// Diagonal color-drift (default 160) collapses a 27-tile collection
 		// onto one color, so a max-5-per-color 11-bench cannot exist.
 		rules.color_drift = color_drift_zero();
 	}
-	let size = size.clamp(1, DECK_SIZE_MAX);
+	let size = size.clamp(1, BAG_SIZE);
 	let want = BENCH_SIZE.min(size);
 	let _caps = BenchCapGuard::install(base);
-	let mut best: Option<Vec<Tile>> = None;
-	let mut best_score = -1i32;
 	for attempt in 0..128 {
 		if attempt > 0 {
 			COLLECTION_RESAMPLES.with(|c| c.set(c.get().saturating_add(1)));
@@ -929,22 +666,12 @@ pub fn generate_archetype_collection(
 				&mut color_w,
 			));
 		}
-		if !has_legal_subset(&deck, want) {
-			continue;
-		}
-		if archetype.meets_quota(&deck) {
+		if has_legal_subset(&deck, want) {
 			return deck;
 		}
-		let score = i32::from(braid_ring_count(&deck)) + i32::from(bead_ring_count(&deck));
-		if score > best_score {
-			best_score = score;
-			best = Some(deck);
-		}
 	}
-	best.unwrap_or_else(|| {
-		COLLECTION_REPAIRS.with(|c| c.set(c.get().saturating_add(1)));
-		repair_collection(owner, size, &rules, next_id, rng, want)
-	})
+	COLLECTION_REPAIRS.with(|c| c.set(c.get().saturating_add(1)));
+	repair_collection(owner, size, &rules, next_id, rng, want)
 }
 
 fn repair_collection(
@@ -996,79 +723,25 @@ fn repair_collection(
 	deck
 }
 
-fn mirror_tile(src: Tile, owner: Player, next_id: &mut u32) -> Tile {
-	let id = *next_id;
-	*next_id += 1;
-	Tile { id, owner, ..src }
-}
-
-/// Apply `--deck-noise`: independently resample that many percent of tiles.
-pub fn apply_deck_noise(
-	base: &[Tile],
-	owner: Player,
-	noise: u8,
-	rules: &RuleSet,
-	next_id: &mut u32,
-	rng: &mut impl Rng,
-) -> Vec<Tile> {
-	let _caps = BenchCapGuard::install(rules);
-	let noise = noise.min(100);
-	if noise == 0 {
-		return base.iter().copied().map(|t| mirror_tile(t, owner, next_id)).collect();
-	}
-	let mut out = Vec::with_capacity(base.len());
-	for &src in base {
-		if rng.gen_range(0..100u8) < noise {
-			out.push(sample_tile_from_rules(owner, rules, next_id, rng));
-		} else {
-			out.push(mirror_tile(src, owner, next_id));
-		}
-	}
-	let want = BENCH_SIZE.min(out.len());
-	if !has_legal_subset(&out, want) {
-		if let Some(idx) = find_legal_subset(base, want) {
-			for i in idx {
-				if i < out.len() {
-					out[i] = mirror_tile(base[i], owner, next_id);
-				}
-			}
-		}
-	}
-	out
-}
-
+/// Both players draft from the same deal. P2 gets fresh IDs and, optionally,
+/// a fixed palette permutation. Mirroring consumes no random draws.
 pub fn generate_both_collections(
 	rules: &RuleSet,
-	setup: &SetupConfig,
-	game_seed: u64,
+	deck_seed: u64,
 	next_id: &mut u32,
 ) -> [Vec<Tile>; 2] {
-	let _caps = BenchCapGuard::install(rules);
-	let mut setup = *setup;
-	if rules.is_pattern() {
-		setup.apply_same_deck();
-	}
-	let size = (rules.deck_size as usize).clamp(1, DECK_SIZE_MAX);
-	let mut rng = StdRng::seed_from_u64(setup.deck_seed(game_seed) ^ 0xDEC0);
-	let p1 =
-		generate_archetype_collection(Player::One, size, rules, setup.p1_deck, next_id, &mut rng);
-	let same_arch = setup.p1_deck == setup.p2_deck;
-	let p2 = if rules.identical_bags && same_arch {
-		let sample = setup.p2_deck.sampling_rules(rules);
-		let mut p2 =
-			apply_deck_noise(&p1, Player::Two, setup.deck_noise, &sample, next_id, &mut rng);
+	let mut rng = StdRng::seed_from_u64(deck_seed ^ 0xDEC0);
+	let p1 = generate_collection(Player::One, rules.deck_size as usize, rules, next_id, &mut rng);
+	let mut p2 = p1.clone();
+	for tile in &mut p2 {
+		tile.id = *next_id;
+		*next_id += 1;
+		tile.owner = Player::Two;
 		if rules.mirror_palette {
-			for t in p2.iter_mut() {
-				// Keep unused slots equal to the first color, as in Tile::with_typed_rings.
-				for c in &mut t.rings {
-					*c = crate::game::permute_palette(*c);
-				}
-			}
+			// Unused slots also carry the first color.
+			tile.rings = tile.rings.map(crate::game::permute_palette);
 		}
-		p2
-	} else {
-		generate_archetype_collection(Player::Two, size, rules, setup.p2_deck, next_id, &mut rng)
-	};
+	}
 	[p1, p2]
 }
 
@@ -1665,9 +1338,7 @@ fn empty_setup_record(
 		extend,
 		strategy: setup.pick,
 		deck_seed: seed,
-		deck_noise: setup.deck_noise,
-		p1_deck: setup.p1_deck,
-		p2_deck: setup.p2_deck,
+
 		diagnostics: DraftDiagnostics::default(),
 	}
 }
@@ -1684,11 +1355,7 @@ fn pick_with_diagnostics(
 	setup: &SetupConfig,
 ) -> SetupRecord {
 	let _caps = BenchCapGuard::install(rules);
-	let mut config = *setup;
-	if rules.is_pattern() {
-		config.apply_same_deck();
-	}
-	let mut rec = pick_setup_inner(decks, rules, &config);
+	let mut rec = pick_setup_inner(decks, rules, setup);
 	if rules.is_pattern() {
 		for (p, deck) in decks.iter().enumerate() {
 			let n = repair_extend_only(deck, &rec.pick7[p], &mut rec.extend[p]);
@@ -1800,26 +1467,10 @@ pub fn deal_and_pick(
 	next_id: &mut u32,
 ) -> SetupRecord {
 	reset_draft_counters();
-	let decks = generate_both_collections(rules, setup, game_seed, next_id);
-	let mut cfg = *setup;
-	if cfg.deck_seed.is_none() {
-		cfg.deck_seed = Some(game_seed);
-	}
+	let seed = setup.deck_seed(game_seed);
+	let decks = generate_both_collections(rules, seed, next_id);
+	let cfg = SetupConfig { deck_seed: Some(seed), ..*setup };
 	pick_with_diagnostics(&decks, rules, &cfg)
-}
-
-/// Draft from already-materialized collections (scenario files).
-pub fn pick_from_collections(
-	decks: [Vec<Tile>; 2],
-	rules: &RuleSet,
-	setup: &SetupConfig,
-	game_seed: u64,
-) -> SetupRecord {
-	let mut cfg = *setup;
-	if cfg.deck_seed.is_none() {
-		cfg.deck_seed = Some(game_seed);
-	}
-	pick_setup(&decks, rules, &cfg)
 }
 
 #[cfg(test)]
@@ -1989,7 +1640,7 @@ mod tests {
 	#[test]
 	fn default_deal_is_27_then_11_bench() {
 		let rules = RuleSet::default();
-		assert_eq!(rules.deck_size as usize, DECK_SIZE_DEFAULT);
+		assert_eq!(rules.deck_size as usize, BAG_SIZE);
 		assert_eq!(rules.starting_bench_size, 0);
 		let mut next = 1u32;
 		let setup = SetupConfig::for_seed(1);
@@ -2013,24 +1664,6 @@ mod tests {
 	}
 
 	#[test]
-	fn same_deck_mode_mirrors_the_full_27_tile_start() {
-		let mut rules = RuleSet::default();
-		rules.identical_bags = true;
-		rules.deck_size = DECK_SIZE_DEFAULT as u8;
-		let setup = SetupConfig::same_deck().with_seed(17);
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 17, &mut next);
-		assert_eq!(rec.decks[0].len(), 27);
-		assert_eq!(rec.decks[1].len(), 27);
-		let k1: Vec<_> = rec.decks[0].iter().map(|t| t.collection_kind()).collect();
-		let k2: Vec<_> = rec.decks[1].iter().map(|t| t.collection_kind()).collect();
-		assert_eq!(k1, k2, "same-deck: identical 27-tile collections");
-		assert_eq!(setup.deck_noise, 0);
-		assert_eq!(setup.p1_deck, DeckArchetype::Mixed);
-		assert_eq!(setup.p2_deck, DeckArchetype::Mixed);
-	}
-
-	#[test]
 	fn picking_is_deterministic_per_seed() {
 		let rules = RuleSet::default();
 		let setup = SetupConfig::for_seed(42);
@@ -2039,19 +1672,6 @@ mod tests {
 		let a = deal_and_pick(&rules, &setup, 42, &mut a_id);
 		let b = deal_and_pick(&rules, &setup, 42, &mut b_id);
 		assert_eq!(a, b);
-	}
-
-	#[test]
-	fn noise_makes_independent_collections() {
-		let mut rules = RuleSet::legacy_control();
-		rules.identical_bags = true;
-		let mut setup = SetupConfig::for_seed(9);
-		setup.deck_noise = 100;
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 9, &mut next);
-		let k1: Vec<_> = rec.decks[0].iter().map(|t| kind_key(*t)).collect();
-		let k2: Vec<_> = rec.decks[1].iter().map(|t| kind_key(*t)).collect();
-		assert_ne!(k1, k2, "100% noise should resample the mirrored copy");
 	}
 
 	#[test]
@@ -2077,122 +1697,6 @@ mod tests {
 		assert_eq!(PickStrategy::parse("search").unwrap(), PickStrategy::Search);
 		assert_eq!(PickStrategy::parse("greedy").unwrap(), PickStrategy::Greedy);
 		assert!(PickStrategy::parse("random").is_err());
-	}
-
-	#[test]
-	fn parse_deck_archetype() {
-		assert_eq!(DeckArchetype::parse("mixed").unwrap(), DeckArchetype::Mixed);
-		assert_eq!(DeckArchetype::parse("braid-heavy").unwrap(), DeckArchetype::BraidHeavy);
-		assert_eq!(DeckArchetype::parse("bead").unwrap(), DeckArchetype::BeadHeavy);
-		assert_eq!(DeckArchetype::parse("crescent").unwrap(), DeckArchetype::Crescent);
-		assert_eq!(DeckArchetype::parse("zs").unwrap(), DeckArchetype::Zs);
-		assert_eq!(DeckArchetype::parse("emblem").unwrap(), DeckArchetype::EmblemMix);
-		assert_eq!(DeckArchetype::parse("blocker").unwrap(), DeckArchetype::Blocker);
-		assert_eq!(DeckArchetype::parse("rosette").unwrap(), DeckArchetype::Rosette);
-		assert!(DeckArchetype::parse("zag").is_err());
-	}
-
-	#[test]
-	fn braid_heavy_collection_meets_quota_and_picker_stays_under_cap() {
-		let rules = RuleSet::legacy_control();
-		let mut setup = SetupConfig::for_seed(13);
-		setup.p1_deck = DeckArchetype::BraidHeavy;
-		setup.p2_deck = DeckArchetype::BraidHeavy;
-		setup.pick = PickStrategy::Search;
-		setup.limit = SearchLimit::work(48, 2);
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 13, &mut next);
-		assert!(DeckArchetype::BraidHeavy.meets_quota(&rec.decks[0]));
-		assert!(braid_ring_count(&rec.decks[0]) >= BRAID_HEAVY_MIN_RINGS);
-		assert_eq!(bead_ring_count(&rec.decks[0]), 0, "braid-heavy rolls beads off");
-		assert!(respects_type_cap(&rec.bench(Player::One)));
-		assert!(braid_ring_count(&rec.bench(Player::One)) > 0);
-	}
-
-	#[test]
-	fn bead_heavy_collection_has_stacked_groups() {
-		let rules = RuleSet::legacy_control();
-		let mut setup = SetupConfig::for_seed(21);
-		setup.p1_deck = DeckArchetype::BeadHeavy;
-		setup.p2_deck = DeckArchetype::BeadHeavy;
-		setup.pick = PickStrategy::Search;
-		setup.limit = SearchLimit::work(48, 2);
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 21, &mut next);
-		assert!(DeckArchetype::BeadHeavy.meets_quota(&rec.decks[0]));
-		assert_eq!(braid_ring_count(&rec.decks[0]), 0, "bead-heavy rolls braids off");
-		assert!(rec.decks[0].iter().filter(|t| t.bead_ring_count() >= 2).count() >= 2);
-		assert!(respects_type_cap(&rec.bench(Player::One)));
-		assert!(bead_ring_count(&rec.bench(Player::One)) > 0);
-	}
-
-	#[test]
-	fn differing_archetypes_are_independent_even_when_bags_would_mirror() {
-		let mut rules = RuleSet::legacy_control();
-		rules.identical_bags = true;
-		let mut setup = SetupConfig::for_seed(8);
-		setup.p1_deck = DeckArchetype::BraidHeavy;
-		setup.p2_deck = DeckArchetype::BeadHeavy;
-		setup.pick = PickStrategy::Greedy;
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 8, &mut next);
-		assert!(DeckArchetype::BraidHeavy.meets_quota(&rec.decks[0]));
-		assert!(DeckArchetype::BeadHeavy.meets_quota(&rec.decks[1]));
-		assert!(braid_ring_count(&rec.decks[0]) > bead_ring_count(&rec.decks[0]));
-		assert!(bead_ring_count(&rec.decks[1]) > braid_ring_count(&rec.decks[1]));
-	}
-
-	#[test]
-	fn crescent_collection_is_stuffed_with_moons() {
-		let rules = RuleSet::legacy_control();
-		let mut setup = SetupConfig::for_seed(11);
-		setup.p1_deck = DeckArchetype::Crescent;
-		setup.p2_deck = DeckArchetype::Zs;
-		setup.pick = PickStrategy::Greedy;
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 11, &mut next);
-		assert!(DeckArchetype::Crescent.meets_quota(&rec.decks[0]));
-		assert!(DeckArchetype::Zs.meets_quota(&rec.decks[1]));
-		assert!(
-			rec.decks[0].iter().filter(|t| t.emblem.is_crescent()).count() >= CRESCENT_MIN_TILES
-		);
-		assert!(rec.decks[1].iter().filter(|t| t.emblem.is_two_zag_zs()).count() >= ZS_MIN_TILES);
-		assert_eq!(
-			rec.decks[0].iter().filter(|t| t.emblem.is_crescent()).next().unwrap().cost(),
-			rec.decks[0].iter().filter(|t| t.emblem.is_crescent()).next().unwrap().n_rings + 1
-		);
-	}
-
-	#[test]
-	fn emblem_mix_has_both_glyphs_and_braid_bead() {
-		let rules = RuleSet::legacy_control();
-		let mut setup = SetupConfig::for_seed(17);
-		setup.p1_deck = DeckArchetype::EmblemMix;
-		setup.p2_deck = DeckArchetype::EmblemMix;
-		setup.pick = PickStrategy::Greedy;
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 17, &mut next);
-		assert!(DeckArchetype::EmblemMix.meets_quota(&rec.decks[0]));
-		assert!(rec.decks[0]
-			.iter()
-			.any(|t| t.braid_ring_count() >= 2 || t.bead_ring_count() >= 2));
-	}
-
-	#[test]
-	fn blocker_and_rosette_collections_are_stuffed() {
-		let rules = RuleSet::legacy_control();
-		let mut setup = SetupConfig::for_seed(19);
-		setup.p1_deck = DeckArchetype::Blocker;
-		setup.p2_deck = DeckArchetype::Rosette;
-		setup.pick = PickStrategy::Greedy;
-		let mut next = 1u32;
-		let rec = deal_and_pick(&rules, &setup, 19, &mut next);
-		assert!(DeckArchetype::Blocker.meets_quota(&rec.decks[0]));
-		assert!(DeckArchetype::Rosette.meets_quota(&rec.decks[1]));
-		let rose = rec.decks[1].iter().find(|t| t.emblem.is_rosette()).unwrap();
-		assert_eq!(rose.cost(), rose.n_rings.saturating_sub(1));
-		let wall = rec.decks[0].iter().find(|t| t.emblem.is_blocker()).unwrap();
-		assert_eq!(wall.cost(), wall.n_rings + 1);
 	}
 
 	fn green(id: u32) -> Tile {
@@ -2662,8 +2166,7 @@ mod tests {
 	fn mirror_palette_permute_stays_legal_under_color_cap() {
 		let mut rules = RuleSet::pattern_maker();
 		rules.mirror_palette = true;
-		let mut setup = SetupConfig::same_deck().with_seed(5);
-		setup.apply_same_deck();
+		let setup = SetupConfig::for_seed(5);
 		let mut next = 1u32;
 		let rec = deal_and_pick(&rules, &setup, 5, &mut next);
 		let _g = BenchCapGuard::install(&rules);

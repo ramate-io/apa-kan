@@ -70,7 +70,7 @@ impl Default for GameConfig {
 			setup: SetupConfig {
 				pick: PickStrategy::Search,
 				limit: crate::ai::SearchLimit::Work { nodes: 33000, iters: 650 },
-				..SetupConfig::same_deck()
+				..SetupConfig::default()
 			},
 			search: SearchConfig::default(),
 			show_shell: cfg!(any(target_arch = "wasm32", target_os = "android", target_os = "ios")),

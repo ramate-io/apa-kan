@@ -468,7 +468,8 @@ impl SetupSession {
 	fn begin(cfg: &GameConfig) -> Result<Self, String> {
 		let mut next_id = 1u32;
 		let rules = cfg.rules;
-		let decks = deck::generate_both_collections(&rules, &cfg.setup, cfg.seed, &mut next_id);
+		let decks =
+			deck::generate_both_collections(&rules, cfg.setup.deck_seed(cfg.seed), &mut next_id);
 		Ok(Self {
 			rules,
 			seed: cfg.seed,
@@ -695,9 +696,6 @@ impl SetupSession {
 			],
 			strategy: self.cfg.pick,
 			deck_seed: self.cfg.deck_seed(self.seed),
-			deck_noise: self.cfg.deck_noise,
-			p1_deck: self.cfg.p1_deck,
-			p2_deck: self.cfg.p2_deck,
 			diagnostics: crate::deck::DraftDiagnostics::default(),
 		};
 		record.refresh_bench_stats(&self.rules);

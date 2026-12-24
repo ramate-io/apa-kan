@@ -1,6 +1,6 @@
 //! Signed 7+4 bench selection. Picks stay local until both commitments for
 //! their round are durable. The order of each player's picks is significant.
-use apa_kan_core::deck::{self, SetupConfig, SetupRecord, BENCH_EXTEND, BENCH_OPENING};
+use apa_kan_core::deck::{self, SetupRecord, BENCH_EXTEND, BENCH_OPENING};
 use apa_kan_core::game::Tile;
 use apa_kan_core::{Game, RuleSet};
 use apa_kan_view::{BenchDraft, DraftRound, Seat};
@@ -39,7 +39,7 @@ pub fn bench_commitment(
 /// Core's unfiltered collections in absolute index order.
 pub fn bench_decks(rules: &RuleSet, seed: u64) -> [Vec<Tile>; 2] {
 	let mut next_id = 1;
-	deck::generate_both_collections(rules, &SetupConfig::for_seed(seed), seed, &mut next_id)
+	deck::generate_both_collections(rules, seed, &mut next_id)
 }
 
 fn invalid(reason: &str) -> TxError {
@@ -130,16 +130,12 @@ pub(crate) fn apply(
 		picks[other],
 	)?;
 	let tiles = |i: usize, ids: &[u8]| ids.iter().map(|&j| decks[i][usize::from(j)]).collect();
-	let setup = SetupConfig::for_seed(seed);
 	let record = SetupRecord {
 		pick7: [0, 1].map(|i| tiles(i, &draft.opening[i])),
 		extend: [0, 1].map(|i| tiles(i, picks[i])),
 		decks,
-		strategy: setup.pick,
+		strategy: Default::default(),
 		deck_seed: seed,
-		deck_noise: setup.deck_noise,
-		p1_deck: setup.p1_deck,
-		p2_deck: setup.p2_deck,
 		diagnostics: Default::default(),
 	};
 	Ok(Some(Game::from_setup_record(*rules, seed, record)))

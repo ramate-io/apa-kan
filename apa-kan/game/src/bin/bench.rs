@@ -49,7 +49,7 @@ fn play(rules: RuleSet, seed: u64) -> Result<GameLog, String> {
 		limit: LIMIT,
 		p1_search: SearchConfig::exactplay(),
 		p2_search: SearchConfig::exactplay(),
-		..SetupConfig::same_deck()
+		..SetupConfig::default()
 	};
 	let mut game = Game::new_with_setup(rules, seed, setup);
 	let mut log =

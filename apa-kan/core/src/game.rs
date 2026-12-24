@@ -2768,8 +2768,6 @@ pub struct RuleSet {
 	/// refund. Dot dest always benches self-captures. CLI:
 	/// `--self-capture-budget on|off`.
 	pub self_capture_budget: bool,
-	/// Both players receive the same shuffled [`Self::deck_size`]-tile collection. Default true.
-	pub identical_bags: bool,
 	/// Fill the collection by sampling [`Self::deck_size`] tiles (historical name: one-of-each
 	/// 27-kind). Default true. False leaves an empty collection.
 	pub bag_one_of_each_kind: bool,
@@ -3011,7 +3009,6 @@ impl RuleSet {
 			bag_size: BAG_SIZE_DEFAULT as u8,
 			deck_size: BAG_SIZE as u8,
 			self_capture_budget: true,
-			identical_bags: true,
 			bag_one_of_each_kind: true,
 			max_rings: MAX_COLOR_RINGS,
 			zag_numer: ZAG_NUMER_DEFAULT,
@@ -3077,7 +3074,6 @@ impl RuleSet {
 			cascade_winner_swap: false,
 			ratchet_cascade: false,
 			bag_one_of_each_kind: false,
-			identical_bags: false,
 			endgame_rule: EndgameRule::LowValue,
 			..Self::legacy_control()
 		}
@@ -3384,9 +3380,6 @@ impl Game {
 				extend: [Vec::new(), Vec::new()],
 				strategy: setup.pick,
 				deck_seed: setup.deck_seed(seed),
-				deck_noise: setup.deck_noise,
-				p1_deck: setup.p1_deck,
-				p2_deck: setup.p2_deck,
 				diagnostics: crate::deck::DraftDiagnostics::default(),
 			}
 		};
@@ -9544,7 +9537,7 @@ mod tests {
 
 	#[test]
 	fn color_drift_across_a_collection_leans_toward_fewer_colors() {
-		use crate::deck::{generate_archetype_collection, DeckArchetype};
+		use crate::deck::generate_collection;
 		let mut zero_rules = RuleSet::legacy_control();
 		zero_rules.color_drift = color_drift_zero();
 		let mut strong_rules = RuleSet::legacy_control();
@@ -9555,24 +9548,10 @@ mod tests {
 		for seed in 0..decks {
 			let mut rng = StdRng::seed_from_u64(u64::from(seed) + 11);
 			let mut next = 1u32;
-			let z = generate_archetype_collection(
-				Player::One,
-				27,
-				&zero_rules,
-				DeckArchetype::Mixed,
-				&mut next,
-				&mut rng,
-			);
+			let z = generate_collection(Player::One, 27, &zero_rules, &mut next, &mut rng);
 			let mut rng = StdRng::seed_from_u64(u64::from(seed) + 11);
 			next = 1;
-			let s = generate_archetype_collection(
-				Player::One,
-				27,
-				&strong_rules,
-				DeckArchetype::Mixed,
-				&mut next,
-				&mut rng,
-			);
+			let s = generate_collection(Player::One, 27, &strong_rules, &mut next, &mut rng);
 			let distinct = |tiles: &[Tile]| {
 				let mut m = 0u8;
 				for t in tiles {
@@ -9598,7 +9577,7 @@ mod tests {
 	/// the RFC keep-last hysteresis — not a second mechanism.
 	#[test]
 	fn color_drift_diagonal_0_40_160_reduces_multicolor() {
-		use crate::deck::{generate_archetype_collection, DeckArchetype};
+		use crate::deck::generate_collection;
 		let weights = RingCountWeights { singles: 4, doubles: 3, triples: 2 };
 		let decks_n = 400u32;
 		let mut prev_multi = f64::INFINITY;
@@ -9613,14 +9592,7 @@ mod tests {
 			for seed in 0..decks_n {
 				let mut rng = StdRng::seed_from_u64(u64::from(seed) + 100);
 				let mut next = 1u32;
-				let deck = generate_archetype_collection(
-					Player::One,
-					27,
-					&rules,
-					DeckArchetype::Mixed,
-					&mut next,
-					&mut rng,
-				);
+				let deck = generate_collection(Player::One, 27, &rules, &mut next, &mut rng);
 				let mut m = 0u8;
 				for t in &deck {
 					let dc = t.distinct_color_count();
@@ -9667,14 +9639,9 @@ mod tests {
 	#[test]
 	fn same_deck_both_players_start_with_identical_27_tile_collections() {
 		let rules = RuleSet::legacy_control();
-		assert!(rules.identical_bags, "same-deck is the live default");
 		assert_eq!(rules.deck_size as usize, BAG_SIZE);
-		let setup = crate::deck::SetupConfig::same_deck();
-		assert_eq!(setup.deck_noise, 0);
-		assert_eq!(setup.p1_deck, crate::deck::DeckArchetype::Mixed);
-		assert_eq!(setup.p2_deck, crate::deck::DeckArchetype::Mixed);
 		for seed in [1u64, 7, 42, 99] {
-			let game = Game::new_with_setup(rules, seed, setup.with_seed(seed));
+			let game = Game::new(rules, seed);
 			let p1 = game.collection(Player::One);
 			let p2 = game.collection(Player::Two);
 			assert_eq!(p1.len(), 27, "seed {seed}");
@@ -14520,9 +14487,7 @@ mod tests {
 	fn mirror_palette_permutes_p2_colors() {
 		let mut r = RuleSet::pattern_maker();
 		r.mirror_palette = true;
-		let mut setup = crate::deck::SetupConfig::for_seed(5);
-		setup.apply_same_deck();
-		let game = Game::new_with_setup(r, 5, setup);
+		let game = Game::new(r, 5);
 		let rec = game.setup_record().unwrap();
 		assert_eq!(rec.decks[0].len(), rec.decks[1].len());
 		for (a, b) in rec.decks[0].iter().zip(&rec.decks[1]) {
