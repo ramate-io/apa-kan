@@ -33,6 +33,7 @@ pub mod deck;
 pub mod game;
 pub mod h2h;
 pub mod pattern;
+pub mod pattern_catalog;
 pub mod scenario;
 pub mod vocabulary;
 
@@ -48,4 +49,9 @@ pub use pattern::{
 	printed_circle_cycles, skip0_cycle, Bits, Family, PatternGeometryError, PatternHit,
 	PatternMask, PatternReason, PatternReport, PatternSet, PatternThreat, EXAMPLE_CIRCLE, HOME_BOT,
 	HOME_TOP,
+};
+pub use pattern_catalog::{
+	all_triples, bits_to_array4, board_automorphisms, book_rng_seed, resolve_pattern_book,
+	select_random_book, Catalog, PatternBook, PatternBookSpec, BRAID_SEED, CATALOG_VERSION,
+	CHALLENGER_TRIPLE, DEFAULT_TRIPLE, RING_I, RING_O, RING_S,
 };

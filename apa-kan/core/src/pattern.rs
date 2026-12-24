@@ -117,6 +117,46 @@ impl Family {
 	pub fn is_printed_circle(self) -> bool {
 		matches!(self, Family::Crescent | Family::Twins)
 	}
+
+	/// ASCII mark for HUD / cards (Bevy default font is ASCII-only).
+	pub fn glyph(self) -> &'static str {
+		match self {
+			Family::Crescent => "C",
+			Family::Twins => "Y",
+			Family::Constellation => "*",
+			Family::Crown => "^",
+			Family::Wheel => "O",
+			Family::Bridge => "=",
+			Family::Braid => "~",
+		}
+	}
+
+	/// Family color for illustrated cards (sRGB 0..1). Distinct by hue, not
+	/// only lightness, so a grayscale print still separates via the glyph.
+	pub fn rgb(self) -> [f32; 3] {
+		match self {
+			Family::Crescent => [0.95, 0.72, 0.18],
+			Family::Twins => [0.22, 0.72, 0.78],
+			Family::Constellation => [0.72, 0.48, 0.96],
+			Family::Crown => [0.92, 0.28, 0.38],
+			Family::Wheel => [0.96, 0.52, 0.16],
+			Family::Bridge => [0.32, 0.78, 0.42],
+			Family::Braid => [0.38, 0.52, 0.94],
+		}
+	}
+
+	/// One-line card caption, shorter than [`Self::instruction`].
+	pub fn short_instruction(self) -> &'static str {
+		match self {
+			Family::Crescent => "Four in a row on one printed circle (skip 0).",
+			Family::Twins => "Two split pairs on one printed circle (skip 0).",
+			Family::Constellation => "Every other node of I, S or O.",
+			Family::Crown => "Three outer tips plus the inner under the middle.",
+			Family::Wheel => "Four consecutive inner nodes (wraps).",
+			Family::Bridge => "Inner+outer of two opposite spokes.",
+			Family::Braid => "Run of three plus a spur (orbit of 2-4-7-24).",
+		}
+	}
 }
 
 /// Crescent `111100` on a skip-0 6-cycle (#133).
@@ -1058,6 +1098,18 @@ mod play {
 		assert_eq!(back, RuleSet::capture_simple());
 		assert_eq!(RuleSet::capture_e().objective, Objective::CaptureScore);
 		assert_eq!(RuleSet::default().objective, Objective::Control);
+		assert_ne!(RuleSet::pattern_book(), RuleSet::pattern_pairs());
+		assert_eq!(RulesetPreset::parse("pattern-book").unwrap(), RulesetPreset::PatternBook);
+		let mut pairs = RuleSet::pattern_pairs();
+		pairs.apply_preset(RulesetPreset::PatternBook);
+		assert_eq!(pairs, RuleSet::pattern_book());
+		let mut book = RuleSet::pattern_book();
+		book.apply_preset(RulesetPreset::PatternPairs);
+		assert_eq!(book, RuleSet::pattern_pairs());
+		assert!(RuleSet::pattern_pairs().pattern_book.is_none());
+		assert!(RuleSet::capture_simple().pattern_book.is_none());
+		assert!(RuleSet::capture_e().pattern_book.is_none());
+		assert!(RuleSet::default().pattern_book.is_none());
 	}
 
 	#[test]

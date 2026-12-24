@@ -278,6 +278,9 @@ impl GameConfig {
 			cfg.rules.identical_bags = false;
 		}
 		validate_rule_flags(&cfg.rules)?;
+		if cfg.rules.pattern_book_random {
+			crate::pattern_catalog::resolve_pattern_book(&mut cfg.rules, cfg.seed);
+		}
 		if cfg.setup.deck_seed.is_none() {
 			cfg.setup.deck_seed = Some(cfg.seed);
 		}
@@ -626,6 +629,24 @@ where
 				false => PathConstraint::NoNodeRevisit,
 			};
 		}
+		"--pattern-book" => {
+			let raw = require_value(arg, it.next())?;
+			match crate::pattern_catalog::PatternBook::parse_spec(&raw)? {
+				crate::pattern_catalog::PatternBookSpec::Random => {
+					if rules.pattern_book.is_none() {
+						rules.apply_preset(crate::game::RulesetPreset::PatternBook);
+					}
+					rules.pattern_book_random = true;
+				}
+				crate::pattern_catalog::PatternBookSpec::Explicit(book) => {
+					if rules.pattern_book.is_none() {
+						rules.apply_preset(crate::game::RulesetPreset::PatternBook);
+					}
+					rules.pattern_book = Some(book);
+					rules.pattern_book_random = false;
+				}
+			}
+		}
 		_ => return Ok(false),
 	}
 	Ok(true)
@@ -698,8 +719,9 @@ pub fn usage() -> &'static str {
 	   --ratchet-cascade <on|off>                 Count non-winning control-cascade drops as ratchets when --cascade-winner-swap is on (default: on)\n\
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
-	   --objective <control|capture-score|pattern> Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. pattern: two disjoint pairs on one printed circle\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|pattern-pairs>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). pattern-pairs = capture-simple with the two-pairs printed-circle objective (no capture-score victory). Later flags override (default: control)\n\
+	   --objective <control|capture-score|pattern> Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. pattern: two disjoint pairs on one printed circle, or a public three-card book under --ruleset pattern-book\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|pattern-pairs|pattern-book>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). pattern-pairs = capture-simple with the two-pairs printed-circle objective (no capture-score victory). pattern-book = pattern-pairs with three public cards (default crescent,twins,constellation). Later flags override (default: control)\n\
+	   --pattern-book <a,b,c|random>              Three canonical cards for --ruleset pattern-book (default: crescent,twins,constellation). random draws uniformly from the 35 unordered triples using a stream derived from --seed (does not perturb the deal). IDs are sorted; unknown, repeated, or equivalent cards (e.g. cross=constellation) are rejected.\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -1211,6 +1233,76 @@ mod tests {
 			crate::game::RuleSet::capture_e().objective,
 			crate::game::Objective::CaptureScore
 		);
+	}
+
+	#[test]
+	fn ruleset_pattern_book_default_and_overrides() {
+		use crate::pattern_catalog::PatternBook;
+		let cfg = GameConfig::parse(["--ruleset", "pattern-book"]).unwrap();
+		assert_eq!(cfg.rules, crate::game::RuleSet::pattern_book());
+		assert_eq!(cfg.rules.objective, crate::game::Objective::Pattern);
+		assert_eq!(cfg.rules.pattern_book.unwrap().id(), "constellation,crescent,twins");
+		assert!(!cfg.rules.pattern_book_random);
+		let shuffled = GameConfig::parse([
+			"--ruleset",
+			"pattern-book",
+			"--pattern-book",
+			"twins,crescent,constellation",
+		])
+		.unwrap();
+		assert_eq!(shuffled.rules.pattern_book.unwrap(), PatternBook::default_book());
+		let chall = GameConfig::parse([
+			"--ruleset",
+			"pattern-book",
+			"--pattern-book",
+			"bridge,constellation,wheel",
+		])
+		.unwrap();
+		assert_eq!(chall.rules.pattern_book.unwrap(), PatternBook::challenger());
+		let rnd = GameConfig::parse([
+			"--ruleset",
+			"pattern-book",
+			"--pattern-book",
+			"random",
+			"--seed",
+			"1",
+		])
+		.unwrap();
+		assert!(!rnd.rules.pattern_book_random, "UI parse freezes random before draft");
+		assert_eq!(rnd.rules.pattern_book.unwrap(), crate::pattern_catalog::select_random_book(1));
+		assert!(GameConfig::parse([
+			"--ruleset",
+			"pattern-book",
+			"--pattern-book",
+			"crescent,twins"
+		])
+		.is_err());
+		let alias = GameConfig::parse([
+			"--ruleset",
+			"pattern-book",
+			"--pattern-book",
+			"crescent,twins,cross",
+		])
+		.unwrap();
+		assert_eq!(alias.rules.pattern_book.unwrap(), PatternBook::default_book());
+		assert!(GameConfig::parse([
+			"--ruleset",
+			"pattern-book",
+			"--pattern-book",
+			"crescent,constellation,cross"
+		])
+		.is_err());
+		assert!(GameConfig::parse([
+			"--ruleset",
+			"pattern-book",
+			"--pattern-book",
+			"moon,twins,crown"
+		])
+		.is_err());
+		let back =
+			GameConfig::parse(["--ruleset", "pattern-book", "--ruleset", "pattern-pairs"]).unwrap();
+		assert_eq!(back.rules, crate::game::RuleSet::pattern_pairs());
+		assert!(back.rules.pattern_book.is_none());
 	}
 
 	#[test]

@@ -136,7 +136,7 @@ fn usage() -> &'static str {
 	   --emblem-weights, --emblems, --blocker-blocks,\n\
 	   --path-constraint, --no-repeated-edge, --turn-limit,\n\
 	   --ruleset, --objective, --score-target, --unlimited-spawn, --graveyard, --mark-capture-routing, --no-immediate-return, --repetition-ends,\n\
-	   --bench-ring-cap, --bench-color-ring-cap, --mirror-palette, --turn-mode\n\
+	   --pattern-book, --bench-ring-cap, --bench-color-ring-cap, --mirror-palette, --turn-mode\n\
 	   --print-board <file|default>   list a board file's node ids and spawn zones, then exit\n\
 	   -h, --help\n"
 }
@@ -3585,6 +3585,25 @@ mod tests {
 		assert_eq!(pairs.rules, apa_kan::game::RuleSet::pattern_pairs());
 		assert_eq!(pairs.turn_mode, apa_kan::game::TurnMode::Single);
 		assert_eq!(pairs.rules.objective, apa_kan::game::Objective::Pattern);
+		let book = parse(vec!["--ruleset".to_string(), "pattern-book".to_string()]).unwrap();
+		assert_eq!(book.rules, apa_kan::game::RuleSet::pattern_book());
+		assert_eq!(book.rules.pattern_book.unwrap().id(), "constellation,crescent,twins");
+		let chall = parse(vec![
+			"--ruleset".to_string(),
+			"pattern-book".to_string(),
+			"--pattern-book".to_string(),
+			"wheel,bridge,constellation".to_string(),
+		])
+		.unwrap();
+		assert_eq!(chall.rules.pattern_book.unwrap().id(), "bridge,constellation,wheel");
+		let rnd = parse(vec![
+			"--ruleset".to_string(),
+			"pattern-book".to_string(),
+			"--pattern-book".to_string(),
+			"random".to_string(),
+		])
+		.unwrap();
+		assert!(rnd.rules.pattern_book_random, "bench leaves random for per-game seed");
 		assert_eq!(simple.rules.bench_color_ring_cap, 5);
 		assert_eq!(simple.rules.bench_ring_cap, 17);
 		let two = parse(vec![

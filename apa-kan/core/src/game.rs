@@ -3367,6 +3367,14 @@ pub struct RuleSet {
 	/// from the board does. ADD, CLAIM and RECOVER are never blocked.
 	/// 0 = off. `--no-return-turns`.
 	pub no_return_turns: u8,
+	/// Public three-card book for `--ruleset pattern-book`. `None` on every
+	/// other ruleset, including `--ruleset pattern-pairs` (fixed crescent+twins).
+	/// Canonical sorted IDs; card order never affects rules or search.
+	pub pattern_book: Option<crate::pattern_catalog::PatternBook>,
+	/// When true, [`Game::new`] draws the book from a stream derived from the
+	/// match seed and then clears this flag. Replay logs store the resolved
+	/// triple, never this flag, so random games do not reroll.
+	pub pattern_book_random: bool,
 }
 
 /// Matched-neighborhood move rule (MMM): a piece may MOVE only if
@@ -3528,6 +3536,11 @@ pub enum RulesetPreset {
 	/// terminal: no capture-score victory / eval / tiebreak. Does not change
 	/// live defaults or capture-simple.
 	PatternPairs,
+	/// [`Self::PatternPairs`] with a three-card public book in place of the
+	/// fixed crescent+twins mask set. `--ruleset pattern-book`. Default
+	/// `--pattern-book crescent,twins,constellation`. Does not change live
+	/// defaults, capture-simple, or pattern-pairs.
+	PatternBook,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3556,8 +3569,9 @@ impl RulesetPreset {
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
 			"capture-simple" | "capture_simple" | "simple" => Ok(Self::CaptureSimple),
 			"pattern-pairs" | "pattern_pairs" | "pattern" | "pairs" => Ok(Self::PatternPairs),
+			"pattern-book" | "pattern_book" | "book" => Ok(Self::PatternBook),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|pattern-pairs)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|pattern-pairs|pattern-book)"
 			)),
 		}
 	}
@@ -3573,6 +3587,7 @@ impl RulesetPreset {
 			Self::CaptureF2 => "capture-f2",
 			Self::CaptureSimple => "capture-simple",
 			Self::PatternPairs => "pattern-pairs",
+			Self::PatternBook => "pattern-book",
 		}
 	}
 
@@ -3593,6 +3608,7 @@ impl RulesetPreset {
 				| Self::CaptureF2
 				| Self::CaptureSimple
 				| Self::PatternPairs
+				| Self::PatternBook
 		)
 	}
 
@@ -3606,6 +3622,7 @@ impl RulesetPreset {
 				| Self::CaptureF2
 				| Self::CaptureSimple
 				| Self::PatternPairs
+				| Self::PatternBook
 		)
 	}
 
@@ -3614,7 +3631,9 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE | Self::CaptureSimple | Self::PatternPairs => MarkCaptureRouting::E,
+			Self::CaptureE | Self::CaptureSimple | Self::PatternPairs | Self::PatternBook => {
+				MarkCaptureRouting::E
+			}
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3628,13 +3647,14 @@ impl RuleSet {
 		let capture = preset.is_capture();
 		let c = preset.has_capture_c_bundle();
 		let dd = preset.has_capture_d_bundle();
-		self.objective = if matches!(preset, RulesetPreset::PatternPairs) {
-			Objective::Pattern
-		} else if capture {
-			Objective::CaptureScore
-		} else {
-			d.objective
-		};
+		self.objective =
+			if matches!(preset, RulesetPreset::PatternPairs | RulesetPreset::PatternBook) {
+				Objective::Pattern
+			} else if capture {
+				Objective::CaptureScore
+			} else {
+				d.objective
+			};
 		self.score_target = if capture { CAPTURE_B_SCORE_TARGET } else { d.score_target };
 		self.unlimited_spawn = capture;
 		self.opening_double = if capture { false } else { d.opening_double };
@@ -3664,10 +3684,20 @@ impl RuleSet {
 		// Capture-simple owns extremum + the per-color draft cap. Other
 		// presets reset both so `--ruleset capture-simple --ruleset capture-e`
 		// is the legacy additive comparator again. Later flags still override.
-		let simple = matches!(preset, RulesetPreset::CaptureSimple | RulesetPreset::PatternPairs);
+		let simple = matches!(
+			preset,
+			RulesetPreset::CaptureSimple | RulesetPreset::PatternPairs | RulesetPreset::PatternBook
+		);
 		self.channel_mode = if simple { ChannelMode::Extremum } else { d.channel_mode };
 		self.bench_color_ring_cap =
 			if simple { CAPTURE_SIMPLE_COLOR_RING_CAP } else { d.bench_color_ring_cap };
+		if matches!(preset, RulesetPreset::PatternBook) {
+			self.pattern_book = Some(crate::pattern_catalog::PatternBook::default_book());
+			self.pattern_book_random = false;
+		} else {
+			self.pattern_book = None;
+			self.pattern_book_random = false;
+		}
 	}
 
 	/// [`RuleSet::default`] with [`RulesetPreset::CaptureC`] applied.
@@ -3720,6 +3750,14 @@ impl RuleSet {
 	pub fn pattern_pairs() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::PatternPairs);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::PatternBook`] applied:
+	/// pattern-pairs plus the default public triple (#134).
+	pub fn pattern_book() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::PatternBook);
 		r
 	}
 
@@ -3805,6 +3843,8 @@ impl Default for RuleSet {
 			no_suicide_add: false,
 			strict_suicide_add: false,
 			no_return_turns: 0,
+			pattern_book: None,
+			pattern_book_random: false,
 		}
 	}
 }
@@ -4182,6 +4222,9 @@ fn compile_optional_pattern_set(
 	if !rules.is_pattern() {
 		return None;
 	}
+	if let Some(book) = rules.pattern_book {
+		return crate::pattern_catalog::Catalog::compile_book(board, book).ok().map(Arc::new);
+	}
 	crate::pattern::PatternSet::compile_pairs(board).ok().map(Arc::new)
 }
 
@@ -4209,7 +4252,13 @@ impl Game {
 		setup: crate::deck::SetupConfig,
 	) -> Result<Self, String> {
 		if rules.is_pattern() {
-			crate::pattern::PatternSet::compile_pairs(&Board::rosette_8())?;
+			let mut resolved = rules;
+			crate::pattern_catalog::resolve_pattern_book(&mut resolved, seed);
+			if let Some(book) = resolved.pattern_book {
+				crate::pattern_catalog::Catalog::compile_book(&Board::rosette_8(), book)?;
+			} else {
+				crate::pattern::PatternSet::compile_pairs(&Board::rosette_8())?;
+			}
 		}
 		match scenario {
 			Some(s) => Self::from_scenario_with(rules, seed, s, setup),
@@ -4227,13 +4276,13 @@ impl Game {
 	}
 
 	pub fn from_scenario_with(
-		rules: RuleSet,
+		mut rules: RuleSet,
 		seed: u64,
 		scenario: &crate::scenario::Scenario,
 		setup: crate::deck::SetupConfig,
 	) -> Result<Self, String> {
+		crate::pattern_catalog::resolve_pattern_book(&mut rules, seed);
 		if scenario.generative {
-			let mut rules = rules;
 			rules.identical_bags = scenario.mirror;
 			return Ok(Self::new_with_setup(rules, seed, setup));
 		}
@@ -4343,10 +4392,11 @@ impl Game {
 
 	pub fn new_on(
 		board: Arc<Board>,
-		rules: RuleSet,
+		mut rules: RuleSet,
 		seed: u64,
 		setup: crate::deck::SetupConfig,
 	) -> Self {
+		crate::pattern_catalog::resolve_pattern_book(&mut rules, seed);
 		let n = board.node_count();
 		let pattern_set = compile_optional_pattern_set(&board, &rules);
 		let mut next_tile_id = 1u32;
@@ -4537,9 +4587,8 @@ impl Game {
 		}
 	}
 
-	/// #134 books swap the compiled set without constructing a new [`Game`].
-	#[allow(dead_code)]
-	pub(crate) fn attach_pattern_set(&mut self, set: Option<Arc<crate::pattern::PatternSet>>) {
+	/// Swap the compiled mask set without constructing a new [`Game`] (#134 books).
+	pub fn attach_pattern_set(&mut self, set: Option<Arc<crate::pattern::PatternSet>>) {
 		self.pattern_set = set.or_else(|| compile_optional_pattern_set(&self.board, &self.rules));
 		self.pattern_report = None;
 	}
@@ -7186,7 +7235,7 @@ impl Game {
 		}
 		if self.rules.is_pattern() && self.pattern_set.is_none() {
 			return Err(
-				"pattern-pairs: unsupported board geometry (need generating-circle skip-0 6-cycles; concentric rings are not printed circles)"
+				"pattern: unsupported board geometry (need generating-circle skip-0 6-cycles on rosette-8; concentric rings are not printed circles)"
 					.into(),
 			);
 		}
