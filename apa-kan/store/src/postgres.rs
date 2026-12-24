@@ -448,16 +448,21 @@ impl RatingRepo for PostgresStore {
 	}
 
 	async fn get_rating(&self, account_id: &AccountId) -> Result<Option<RatingRow>, StoreError> {
-		let row = sqlx::query("SELECT elo_milli, games FROM ratings WHERE account_id = $1")
-			.bind(account_id.as_bytes().as_slice())
-			.fetch_optional(&self.pool)
-			.await
-			.map_err(|e| StoreError::Storage(e.to_string()))?;
-		Ok(row.map(|row| RatingRow {
-			account_id: *account_id,
-			elo_milli: row.get(0),
-			games: row.get::<i64, _>(1) as u32,
-		}))
+		let row = sqlx::query_as::<_, (i32, i32)>(
+			"SELECT elo_milli, games FROM ratings WHERE account_id = $1",
+		)
+		.bind(account_id.as_bytes().as_slice())
+		.fetch_optional(&self.pool)
+		.await
+		.map_err(|e| StoreError::Storage(e.to_string()))?;
+		row.map(|(elo_milli, games)| {
+			Ok(RatingRow {
+				account_id: *account_id,
+				elo_milli,
+				games: u32::try_from(games).map_err(|e| StoreError::Storage(e.to_string()))?,
+			})
+		})
+		.transpose()
 	}
 }
 
@@ -1107,6 +1112,15 @@ mod tests {
 	async fn maybe_store() -> Option<PostgresStore> {
 		let url = std::env::var("APA_KAN_POSTGRES_URL").ok()?;
 		Some(PostgresStore::connect(&url).await.expect("postgres"))
+	}
+
+	#[tokio::test]
+	async fn postgres_rating_round_trip_when_available() {
+		let Some(store) = maybe_store().await else { return };
+		let id = AccountId::from_bytes(apa_kan_account::Seed::random().0);
+		store.upsert_default_rating(&id, 1_500_000).await.unwrap();
+		let rating = store.get_rating(&id).await.unwrap().unwrap();
+		assert_eq!((rating.elo_milli, rating.games), (1_500_000, 0));
 	}
 
 	#[tokio::test]
