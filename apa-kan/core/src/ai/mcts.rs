@@ -92,7 +92,7 @@ impl MctsTree {
 			*self = Self::new_with(game, last_move, config);
 			return;
 		}
-		let h = zobrist::hash(game);
+		let h = zobrist::search_hash(game);
 		if self.nodes.get(self.root).map(|n| n.hash) == Some(h) {
 			return;
 		}
@@ -237,9 +237,9 @@ fn make_root_with(
 		parent: None,
 		action: pending.map(Edge::Tile),
 		hash: if let Some(kind) = pending {
-			zobrist::hash(game) ^ mix_kind(kind)
+			zobrist::search_hash(game) ^ mix_kind(kind)
 		} else {
-			zobrist::hash(game)
+			zobrist::search_hash(game)
 		},
 		to_move: game.current_player(),
 		children: Vec::new(),
@@ -716,7 +716,7 @@ fn iterate(
 		if state.status().is_over() {
 			break;
 		}
-		if count_repeats(played, &[], zobrist::occupancy_hash(&state)) >= 3 {
+		if count_repeats(played, &[], zobrist::repeat_key(&state)) >= 3 {
 			break;
 		}
 		if !tree.nodes[idx].children.is_empty() && !should_expand(&tree.nodes[idx], config) {
@@ -754,7 +754,7 @@ fn iterate(
 		};
 		let hash = match child_pending {
 			Some(kind) => tree.nodes[idx].hash ^ mix_kind(kind),
-			None => zobrist::hash(&state),
+			None => zobrist::search_hash(&state),
 		};
 		let prior = tree.nodes[idx].priors.get(&edge).copied().unwrap_or_else(|| {
 			if config.mcts_move_priors {
@@ -815,7 +815,7 @@ fn iterate(
 			let dest_node = Node {
 				parent: Some(idx),
 				action: Some(dest),
-				hash: zobrist::hash(&state),
+				hash: zobrist::search_hash(&state),
 				to_move: state.current_player(),
 				children: Vec::new(),
 				untried: dest_untried,
@@ -947,7 +947,7 @@ fn pick_untried(
 }
 
 fn prior_of(state: &Game, mover: Player, played: &[u64], config: SearchConfig) -> f64 {
-	let h = zobrist::occupancy_hash(state);
+	let h = zobrist::repeat_key(state);
 	let repeats = count_repeats(played, &[], h);
 	let ev = evaluate_with(state, mover, repeats, config);
 	(f64::from(ev) / 350.0).tanh() * 0.5 + 0.5
@@ -1268,7 +1268,7 @@ fn leaf_value(game: &Game, root: Player, played: &[u64], config: SearchConfig) -
 		return f64::from(term) / f64::from(WIN);
 	}
 	if config.playout_leaf_depth == 0 {
-		let h = zobrist::occupancy_hash(game);
+		let h = zobrist::repeat_key(game);
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, root, repeats, config);
 	}
@@ -1286,13 +1286,13 @@ fn short_search(game: &Game, me: Player, played: &[u64], depth: u8, config: Sear
 		return f64::from(term) / f64::from(WIN);
 	}
 	if depth == 0 {
-		let h = zobrist::occupancy_hash(game);
+		let h = zobrist::repeat_key(game);
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, me, repeats, config);
 	}
 	let mut moves = legal_search_moves(game);
 	if moves.is_empty() {
-		let h = zobrist::occupancy_hash(game);
+		let h = zobrist::repeat_key(game);
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, me, repeats, config);
 	}
@@ -1320,7 +1320,7 @@ fn short_search(game: &Game, me: Player, played: &[u64], depth: u8, config: Sear
 		}
 	}
 	if !any {
-		let h = zobrist::occupancy_hash(game);
+		let h = zobrist::repeat_key(game);
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, me, repeats, config);
 	}
@@ -1353,7 +1353,7 @@ fn greedy_sample(
 		if apply_move(&mut child, mv).is_err() {
 			continue;
 		}
-		let h = zobrist::occupancy_hash(&child);
+		let h = zobrist::repeat_key(&child);
 		let repeats = count_repeats(played, &[], h);
 		let s = evaluate_with(&child, me, repeats, config);
 		if s > best_s {
@@ -1607,7 +1607,7 @@ mod tests {
 		after.apply(action).unwrap();
 		advance(&mut tree, &after, cfg);
 		let t = tree.as_ref().expect("reused");
-		assert_eq!(t.nodes[t.root].hash, zobrist::hash(&after));
+		assert_eq!(t.nodes[t.root].hash, zobrist::search_hash(&after));
 		assert_eq!(
 			t.nodes[t.root].visits, child_visits,
 			"reused root should keep the played child's visit count"

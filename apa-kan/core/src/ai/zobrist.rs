@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use crate::game::{ChannelMode, Game, Player, KIND_COUNT};
+use crate::game::{Game, Player, KIND_COUNT};
 
 const MAX_NODES: usize = 32;
 /// Captures-to-bench can grow past the 11-tile draft, so copy keys go higher.
@@ -42,11 +42,6 @@ pub struct Zobrist {
 	ratchet_count: [u64; 16],
 	opening_stays: [[u64; 4]; 2],
 	opening_double_active: u64,
-	/// Appended so score-0 (control) hashes stay unchanged.
-	capture_score: [[u64; 32]; 2],
-	/// XORed only in [`crate::game::TurnPhase::Main`] so single-mode hashes
-	/// (always Start) stay unchanged.
-	two_phase_main: u64,
 	moved_this_turn_none: u64,
 	moved_this_turn_some: u64,
 	last_swap_none: [u64; 2],
@@ -83,8 +78,6 @@ impl Zobrist {
 			ratchet_count: [0; 16],
 			opening_stays: [[0; 4]; 2],
 			opening_double_active: 0,
-			capture_score: [[0; 32]; 2],
-			two_phase_main: 0,
 			moved_this_turn_none: next(),
 			moved_this_turn_some: next(),
 			last_swap_none: [next(), next()],
@@ -152,12 +145,7 @@ impl Zobrist {
 			}
 		}
 		z.opening_double_active = next();
-		for player in 0..2 {
-			for n in 0..32 {
-				z.capture_score[player][n] = next();
-			}
-		}
-		z.two_phase_main = next();
+
 		z
 	}
 }
@@ -199,8 +187,12 @@ pub fn tables() -> &'static Zobrist {
 	Z.get_or_init(Zobrist::new)
 }
 
-/// Occupancy, tile kind, owner, benches (by kind multiplicity), side to move.
+/// Visible position. Core owns Pattern Maker identity, including the
+/// two active rules, exact pending masks, their owner and return bans.
 pub fn hash(game: &Game) -> u64 {
+	if game.rules().is_pattern() {
+		return game.repetition_hash();
+	}
 	let z = tables();
 	let mut h = 0u64;
 	for (node, tile) in game.tiles() {
@@ -286,80 +278,31 @@ pub fn hash(game: &Game) -> u64 {
 	if game.opening_double_pending() {
 		h ^= z.opening_double_active;
 	}
-	for player in [Player::One, Player::Two] {
-		let owed = game.team_opening_adds_owed(player);
-		if owed > 0 {
-			h ^= mix_id(0x7EA0_0000 | (u32::from(owed) << 1) | player.index() as u32);
-		}
-	}
-	for player in [Player::One, Player::Two] {
-		let n = game.capture_score(player).min(31) as usize;
-		if n > 0 {
-			h ^= z.capture_score[player.index()][n];
-		}
-	}
-	// Graveyard piles are ordered (RECOVER pops the oldest). Empty piles add
-	// nothing, so hashes with `--graveyard off` are unchanged.
-	for player in [Player::One, Player::Two] {
-		for (i, tile) in game.graveyard(player).iter().enumerate() {
-			let salt = 0x6A09_E667_F3BC_C908u64 ^ ((player.index() as u64) << 40) ^ (i as u64);
-			h ^= mix_id(tile.id).rotate_left((i as u32 * 7 + player.index() as u32 * 3) % 64)
-				^ mix_id(salt as u32 ^ (salt >> 32) as u32);
-		}
-	}
-	// `--no-immediate-return` records change legality, so they key the
-	// position. Empty with the rule off, so other hashes are unchanged.
-	for (slot, recs) in [
-		game.return_block(Player::One),
-		game.return_block(Player::Two),
-		game.moved_from_this_turn(),
-	]
-	.into_iter()
-	.enumerate()
-	{
-		for &(id, node) in recs {
-			let key = id ^ (u32::from(node) << 22) ^ ((slot as u32) << 30) ^ 0x5BE0_CD19;
-			h ^= mix_id(key).rotate_left(17 + slot as u32);
-		}
-	}
-	// `--no-return-turns` records (with their age) change legality too.
-	for (id, node, age) in game.left_node_records() {
-		let key = id ^ (u32::from(node) << 20) ^ (age << 27) ^ 0x1F83_D9AB;
-		h ^= mix_id(key).rotate_left(29);
-	}
-	// Channel mode changes MOVE support, overwhelm, and eval. Additive (the
-	// live default) adds nothing so existing hashes stay put.
-	match game.rules().channel_mode {
-		ChannelMode::Additive => {}
-		ChannelMode::IndependentMax => h ^= mix_id(0xC8A4_4E10),
-		ChannelMode::Extremum => h ^= mix_id(0xC8A4_4E11),
-	}
-	if game.rules().is_pattern() {
-		h ^= mix_id(0x1330_0A13);
-		if let Some(set) = game.pattern_set() {
-			h ^= set.identity();
-		}
-		match game.rules().pattern_finish {
-			crate::game::PatternFinish::Instant => {}
-			crate::game::PatternFinish::Hold => {
-				h ^= mix_id(0x1370_401D);
-				if let Some(hold) = game.pattern_hold() {
-					h ^= mix_id(0x48u32.wrapping_add(hold.player.index() as u32));
-					for m in &hold.masks {
-						h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ u64::from(m.bits);
-					}
-				}
-			}
-			crate::game::PatternFinish::Double => h ^= mix_id(0x1370_D0B1),
-		}
-	}
-	if game.rules().must_add.is_soft() {
-		h ^= mix_id(0x1380_ADD1);
-	}
-	if game.turn_phase() == crate::game::TurnPhase::Main {
-		h ^= z.two_phase_main;
-	}
+
 	h
+}
+
+/// The same position can have different futures at the turn cap or
+/// with a different history of repeated positions. Keep these out of
+/// visible_hash but include them in search and tree reuse.
+pub(super) fn search_hash(game: &Game) -> u64 {
+	let h = hash(game);
+	if !game.rules().is_pattern() {
+		return h;
+	}
+	game.position_history()
+		.iter()
+		.fold(h ^ mix_id(game.turn_count()), |acc, &item| {
+			acc.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ item
+		})
+}
+
+pub(super) fn repeat_key(game: &Game) -> u64 {
+	if game.rules().is_pattern() {
+		game.repetition_hash()
+	} else {
+		occupancy_hash(game)
+	}
 }
 
 fn mix_id(id: u32) -> u64 {
@@ -593,37 +536,5 @@ mod tests {
 			"TT key must include remaining 2-2-1-1 opening stays"
 		);
 		assert_eq!(occupancy_hash(&none), occupancy_hash(&doubled));
-	}
-
-	#[test]
-	fn hash_distinguishes_capture_score_and_keeps_zero_stable() {
-		use crate::game::{Game, Player};
-
-		let a = Game::empty(RuleSet::default());
-		let mut b = Game::empty(RuleSet::default());
-		assert_eq!(hash(&a), hash(&b), "score 0 must not change the live control hash");
-		b.set_capture_score_for_test(Player::One, 2);
-		assert_ne!(hash(&a), hash(&b), "TT key must include capture-score");
-		assert_eq!(occupancy_hash(&a), occupancy_hash(&b));
-	}
-
-	#[test]
-	fn hash_distinguishes_channel_mode_and_keeps_additive_stable() {
-		use crate::game::Game;
-
-		let additive = Game::empty(RuleSet::default());
-		assert_eq!(additive.rules().channel_mode, ChannelMode::Additive);
-		let also_additive = Game::empty(RuleSet::additive());
-		assert_eq!(
-			hash(&additive),
-			hash(&also_additive),
-			"additive (live default) must not salt the hash"
-		);
-		let max = Game::empty(RuleSet::independent_max());
-		let ext = Game::empty(RuleSet::extremum());
-		assert_ne!(hash(&additive), hash(&max));
-		assert_ne!(hash(&additive), hash(&ext));
-		assert_ne!(hash(&max), hash(&ext), "independent-max and extremum must not collide");
-		assert_eq!(occupancy_hash(&additive), occupancy_hash(&ext));
 	}
 }

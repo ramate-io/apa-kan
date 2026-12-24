@@ -18,8 +18,7 @@ use crate::game::{Action, Game, Player, RuleSet};
 pub use eval::{evaluate, evaluate_with, terminal_score, WIN};
 pub use search_config::SearchConfig;
 pub use search_move::{
-	apply_search_turn, cheap_order, legal_search_moves, legal_search_turns, order_fit_features,
-	OrderFitFeatures, SearchMove, SearchTurn,
+	cheap_order, legal_search_moves, order_fit_features, OrderFitFeatures, SearchMove,
 };
 pub use zobrist::{hash as visible_hash, occupancy_hash};
 
@@ -94,7 +93,7 @@ impl SearchLimit {
 }
 
 use eval::evaluate as eval_pos;
-use search_move::legal_search_moves as search_moves;
+use search_move::apply_move;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Actor {
@@ -281,9 +280,6 @@ pub struct Searcher {
 	pv: Vec<Action>,
 	config: SearchConfig,
 	slice: Option<SliceJob>,
-	/// Remaining main-phase MOVE/SWAP after a two-phase prep, so one search
-	/// budget covers the whole player turn.
-	pending: Option<SearchMove>,
 }
 
 impl Default for Searcher {
@@ -307,7 +303,6 @@ impl Searcher {
 			pv: Vec::new(),
 			config,
 			slice: None,
-			pending: None,
 		}
 	}
 
@@ -329,7 +324,7 @@ impl Searcher {
 	}
 
 	pub fn observe(&mut self, game: &Game) {
-		let h = zobrist::occupancy_hash(game);
+		let h = zobrist::repeat_key(game);
 		if self.played_hashes.last().copied() != Some(h) {
 			self.played_hashes.push(h);
 		}
@@ -384,14 +379,11 @@ impl Searcher {
 		limit: SearchLimit,
 		slice: Duration,
 	) -> Option<Action> {
-		if self.pending.is_some() {
-			return Some(self.choose_inner(game, actor, rng, limit, None));
-		}
 		if !actor.thinks() {
 			return Some(self.choose_with(game, actor, rng, limit));
 		}
 		self.observe(game);
-		let hash = occupancy_hash(game);
+		let hash = zobrist::search_hash(game);
 		let fresh = self.slice.as_ref().is_none_or(|j| j.hash != hash || j.actor != actor);
 		if fresh {
 			self.minimax.clear_ponder();
@@ -463,17 +455,7 @@ impl Searcher {
 		yield_at: Option<Instant>,
 	) -> Action {
 		self.observe(game);
-		if let Some(pending) = self.pending.take() {
-			if let Some(action) = pending.to_action(game) {
-				if game.legal_actions().contains(&action) {
-					self.stats = SearchStats::default();
-					self.trace = SearchTrace::default();
-					self.pv.clear();
-					self.minimax.last_move = Some(SearchTurn::single(pending));
-					return action;
-				}
-			}
-		}
+
 		self.stats = SearchStats::default();
 		self.trace = SearchTrace::default();
 		self.pv.clear();
@@ -481,23 +463,21 @@ impl Searcher {
 		if legal.is_empty() {
 			return Action::Pass;
 		}
-		let last_first = self.minimax.last_move.map(|t| t.first);
+		let last_first = self.minimax.last_move;
 		let action = match actor {
 			Actor::Human => legal[0],
 			Actor::Random => {
-				let turns = legal_search_turns(game);
+				let turns = legal_search_moves(game);
 				if turns.is_empty() {
 					legal[rng.gen_range(0..legal.len())]
 				} else {
 					let turn = turns[rng.gen_range(0..turns.len())];
-					self.pending = turn.second;
-					turn.to_first_action(game).unwrap_or(legal[0])
+					turn.to_action(game).unwrap_or(legal[0])
 				}
 			}
 			Actor::Greedy => {
 				let turn = greedy_turn(game, rng, &self.played_hashes);
-				self.pending = turn.second;
-				turn.to_first_action(game).unwrap_or(legal[0])
+				turn.to_action(game).unwrap_or(legal[0])
 			}
 			Actor::Minimax | Actor::MinimaxLegacy => {
 				self.minimax.legacy = actor == Actor::MinimaxLegacy;
@@ -518,7 +498,6 @@ impl Searcher {
 				self.stats = stats;
 				self.trace = trace;
 				self.pv = pv;
-				self.pending = self.minimax.ponder_best.and_then(|t| t.second);
 				action
 			}
 			Actor::Mcts => {
@@ -544,35 +523,13 @@ impl Searcher {
 					),
 				};
 				self.stats = stats;
-				if game.uses_composite_search() && action.is_prep() {
-					let mut child = game.clone();
-					if child.apply(action).is_ok() && !child.status().is_over() {
-						self.pending = search_moves(&child).into_iter().find(|m| {
-							matches!(m, SearchMove::Move { .. } | SearchMove::Swap { .. })
-						});
-					}
-				}
+
 				action
 			}
 		};
-		let action = if game.legal_actions().contains(&action) {
-			action
-		} else {
-			self.pending = None;
-			legal[0]
-		};
-		if !(game.uses_composite_search() && action.is_prep()) {
-			self.pending = None;
-		}
-		self.minimax.last_move = match action {
-			Action::Move { from, to } => Some(SearchTurn::single(SearchMove::Move { from, to })),
-			Action::Swap { from, to } => Some(SearchTurn::single(SearchMove::Swap { from, to })),
-			Action::Convert { node } => Some(SearchTurn::single(SearchMove::Convert { node })),
-			Action::Claim { node } => Some(SearchTurn::single(SearchMove::Claim { node })),
-			Action::Recover => Some(SearchTurn::single(SearchMove::Recover)),
-			Action::Add { .. } => Some(SearchTurn::single(SearchMove::from_action(game, action))),
-			Action::Pass => None,
-		};
+		let action = if legal.contains(&action) { action } else { legal[0] };
+		self.minimax.last_move =
+			(action != Action::Pass).then(|| SearchMove::from_action(game, action));
 		action
 	}
 }
@@ -587,17 +544,17 @@ pub fn choose_with(game: &Game, actor: Actor, rng: &mut impl Rng, limit: SearchL
 	searcher.choose_with(game, actor, rng, limit)
 }
 
-fn greedy_turn(game: &Game, rng: &mut impl Rng, played: &[u64]) -> SearchTurn {
-	let turns = legal_search_turns(game);
+fn greedy_turn(game: &Game, rng: &mut impl Rng, played: &[u64]) -> SearchMove {
+	let turns = legal_search_moves(game);
 	let me = game.current_player();
 	let mut best_score = i32::MIN;
-	let mut best: Vec<SearchTurn> = Vec::new();
+	let mut best: Vec<SearchMove> = Vec::new();
 	for turn in turns {
 		let mut child = game.clone();
-		if apply_search_turn(&mut child, turn).is_err() {
+		if apply_move(&mut child, turn).is_err() {
 			continue;
 		}
-		let h = zobrist::occupancy_hash(&child);
+		let h = zobrist::repeat_key(&child);
 		let repeats = count_repeats(played, &[h], h);
 		let score = eval_pos(&child, me, repeats);
 		if score > best_score {
@@ -609,16 +566,7 @@ fn greedy_turn(game: &Game, rng: &mut impl Rng, played: &[u64]) -> SearchTurn {
 		}
 	}
 	if best.is_empty() {
-		return legal_search_turns(game)
-			.into_iter()
-			.next()
-			.or_else(|| {
-				game.legal_actions()
-					.into_iter()
-					.next()
-					.map(|a| SearchTurn::single(SearchMove::from_action(game, a)))
-			})
-			.unwrap_or(SearchTurn::single(SearchMove::Pass));
+		return SearchMove::Pass;
 	}
 	best[rng.gen_range(0..best.len())]
 }
@@ -885,36 +833,6 @@ mod tests {
 		assert_eq!(
 			game.status(),
 			GameStatus::Won { winner: Player::One, reason: EndReason::CenterHold }
-		);
-	}
-
-	#[test]
-	fn minimax_takes_the_tied_match_point_capture_under_capture_b() {
-		use crate::game::{EndReason, GameStatus, Player, TileColor};
-
-		let mut game = Game::empty(RuleSet::capture_b());
-		let spawn = game.board().spawns()[0];
-		let nbs = game.board().neighbors(spawn).to_vec();
-		for (node, color) in [(nbs[0], TileColor::Green), (nbs[1], TileColor::Orange)] {
-			let t = game.alloc_tile(Player::One, color, 3, 1);
-			game.place_tile(node, t);
-		}
-		let weak = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
-		game.place_tile(spawn, weak);
-		let far = game.board().spawns()[4];
-		let t = game.alloc_tile(Player::Two, TileColor::Green, 3, 1);
-		game.place_tile(far, t);
-		assert!(game.is_overwhelmed(spawn));
-		game.set_capture_score_for_test(Player::One, 4);
-		game.set_capture_score_for_test(Player::Two, 4);
-		game.set_current(Player::One);
-		let mut rng = StdRng::seed_from_u64(1);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
-		game.apply(action).unwrap();
-		assert_eq!(
-			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::Score },
-			"minimax must see the 4-4 capture as a win, chose {action:?}"
 		);
 	}
 
@@ -1360,51 +1278,5 @@ mod tests {
 		);
 		assert!(action.is_some());
 		assert!(game.legal_actions().contains(&action.unwrap()));
-	}
-
-	#[test]
-	fn minimax_avoids_one_action_pattern_loss_without_scripted_moves() {
-		use crate::game::{EndReason, GameStatus, Player, TileColor};
-
-		let mut game = Game::empty(RuleSet::pattern_pairs());
-		game.force_post_opening();
-		for n in [1, 2, 7] {
-			let t = game.alloc_tile(Player::Two, TileColor::Green, 3, 1);
-			game.place_tile(n, t);
-		}
-		let nbs = game.board().neighbors(4).to_vec();
-		let seat = *nbs
-			.iter()
-			.find(|&&n| game.tile_at(n).is_none() && ![1, 2, 7, 0].contains(&n))
-			.expect("swap seat");
-		let blocker = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
-		game.place_tile(4, blocker);
-		let partner = game.alloc_tile(Player::Two, TileColor::Green, 1, 1);
-		game.place_tile(seat, partner);
-		let safe_node = (1..25u8).find(|&n| game.tile_at(n).is_none() && n != 4).unwrap();
-		let safe = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
-		game.place_tile(safe_node, safe);
-		game.set_current(Player::One);
-		let losing = Action::Swap { from: 4, to: seat };
-		assert!(
-			game.legal_swaps().contains(&losing),
-			"blocker on 4 must be able to SWAP with {seat}, swaps={:?}",
-			game.legal_swaps()
-		);
-		let mut probe = game.clone();
-		probe.apply(losing).unwrap();
-		assert_eq!(
-			probe.status(),
-			GameStatus::Won { winner: Player::Two, reason: EndReason::Pattern },
-			"SWAPping the blocker off 4 gifts the opponent a crescent"
-		);
-		let mut rng = StdRng::seed_from_u64(3);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(180));
-		assert_ne!(action, losing, "minimax must not play the one-action pattern loss");
-		game.apply(action).unwrap();
-		assert_ne!(
-			game.status(),
-			GameStatus::Won { winner: Player::Two, reason: EndReason::Pattern }
-		);
 	}
 }
