@@ -1139,7 +1139,11 @@ mod tests {
 		game.pad_above_low_value();
 		game.set_current(Player::One);
 		let mut rng = StdRng::seed_from_u64(1);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
+		let mut searcher = Searcher::new();
+		// Work, not wall time: cargo-core is debug and shares the runner, so
+		// 80ms often aborts before iterative-deepening finishes depth 1.
+		let action =
+			searcher.choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
 		assert!(game.apply(action).is_ok());
 		assert_eq!(
 			game.status(),
