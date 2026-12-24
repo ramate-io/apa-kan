@@ -69,6 +69,7 @@ pub fn write_png_view_preview(
 	draw_arcs(&mut img, game, &layout);
 	draw_nodes(&mut img, game, &layout);
 	draw_tiles_preview(&mut img, game, &layout, characters);
+	draw_pattern_overlay(&mut img, game, &layout);
 	draw_marks(&mut img, game, &layout, selected);
 	draw_graveyard_panel(&mut img, game, &layout);
 	draw_benches(&mut img, game, &layout, flash);
@@ -590,6 +591,32 @@ fn draw_tiles_preview(
 				.or_else(|| character_art(tile.character));
 			draw_tile_preview(img, tup(p), f64::from(layout.tile_radius), tile, art);
 		}
+	}
+}
+
+fn draw_pattern_overlay(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
+	let Some(overlay) = visual::pattern_overlay(game) else {
+		return;
+	};
+	let board = game.board();
+	if overlay.circle.len() >= 2 {
+		let mut pts: Vec<[f64; 2]> =
+			overlay.circle.iter().map(|&id| image_pt(layout, board.position(id))).collect();
+		pts.push(pts[0]);
+		stroke_polyline(img, &pts, rgb_of(visual::PATTERN_CIRCLE_RGB), 2.4);
+	}
+	let r = f64::from(layout.tile_radius);
+	for &id in &overlay.winning {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 7.0, rgb_of(visual::PATTERN_WIN_RGB), 3.4);
+	}
+	for &id in &overlay.geometric_gaps {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 6.5, rgb_of(visual::PATTERN_GAP_RGB), 2.0);
+	}
+	for &id in &overlay.legal_finishes {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 8.0, rgb_of(visual::PATTERN_LEGAL_RGB), 3.6);
 	}
 }
 
@@ -1701,6 +1728,67 @@ mod tests {
 		if art_dir.is_dir() {
 			let _ = std::fs::copy(&path, art_dir.join("two_phase_prep.png"));
 		}
+	}
+
+	fn write_pattern_pairs_png(name: &str, game: &crate::game::Game, caption: &str) {
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join(name);
+		write_png_sized(game, &path, caption, 1280, 800).unwrap();
+		let bytes = std::fs::read(&path).unwrap();
+		assert!(bytes.len() > 100, "{name} must be non-empty");
+		assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+		let art_dir = std::path::Path::new("/opt/cursor/artifacts");
+		if art_dir.is_dir() {
+			let _ = std::fs::copy(&path, art_dir.join(name));
+		}
+	}
+
+	#[test]
+	fn writes_pattern_pairs_screenshots() {
+		let two = crate::visual::demo_pattern_pairs_two_way();
+		assert_eq!(two.rules().objective, crate::game::Objective::Pattern);
+		let ov = crate::visual::pattern_overlay(&two).expect("overlay");
+		assert!(ov.circle.contains(&1) && ov.circle.contains(&9), "traces example circle {ov:?}");
+		assert!(ov.geometric_gaps.contains(&4) && ov.geometric_gaps.contains(&8), "{ov:?}");
+		assert!(ov.legal_finishes.is_empty(), "fixture has no legal finish: {ov:?}");
+		write_pattern_pairs_png(
+			"pattern_pairs_two_way.png",
+			&two,
+			"two-way: hold 1,2,7 — geometric 4 (crescent) / 8 (twins), neither legal yet",
+		);
+
+		let cres = crate::visual::demo_pattern_pairs_crescent();
+		assert!(matches!(
+			cres.status(),
+			crate::game::GameStatus::Won {
+				winner: crate::game::Player::One,
+				reason: crate::game::EndReason::Pattern
+			}
+		));
+		let ov = crate::visual::pattern_overlay(&cres).expect("crescent overlay");
+		assert!(ov.winning.contains(&4), "crescent tiles highlighted {ov:?}");
+		write_pattern_pairs_png(
+			"pattern_pairs_crescent.png",
+			&cres,
+			"crescent finish on 1,2,4,7 (four consecutive, skip center)",
+		);
+
+		let twins = crate::visual::demo_pattern_pairs_twins();
+		assert!(matches!(
+			twins.status(),
+			crate::game::GameStatus::Won {
+				winner: crate::game::Player::One,
+				reason: crate::game::EndReason::Pattern
+			}
+		));
+		let ov = crate::visual::pattern_overlay(&twins).expect("twins overlay");
+		assert!(ov.winning.contains(&8), "twins tiles highlighted {ov:?}");
+		write_pattern_pairs_png(
+			"pattern_pairs_twins.png",
+			&twins,
+			"twins finish on 1,2,7,8 (two split pairs, skip center)",
+		);
 	}
 
 	#[test]

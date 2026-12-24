@@ -637,6 +637,7 @@ struct SeatStats {
 	turn_limit: u32,
 	double_pass: u32,
 	score: u32,
+	pattern: u32,
 	repetition: u32,
 	score_p1: u32,
 	score_p2: u32,
@@ -1186,6 +1187,7 @@ fn run(cfg: BenchConfig) {
 	let mut end_limit = 0u32;
 	let mut end_pass = 0u32;
 	let mut end_score = 0u32;
+	let mut end_pattern = 0u32;
 	let mut end_repetition = 0u32;
 	let mut end_turn_limit_wins = 0u32;
 	let mut score_p1_sum = 0u32;
@@ -1269,6 +1271,7 @@ fn run(cfg: BenchConfig) {
 		end_limit += stats.turn_limit;
 		end_pass += stats.double_pass;
 		end_score += stats.score;
+		end_pattern += stats.pattern;
 		end_repetition += stats.repetition;
 		end_turn_limit_wins += stats.turn_limit_wins;
 		score_p1_sum += stats.score_p1;
@@ -1325,7 +1328,7 @@ fn run(cfg: BenchConfig) {
 		p1_w + p1_d + p1_l
 	));
 	lines.push(format!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} pattern={end_pattern} repetition={end_repetition}"
 	));
 	lines.push(format!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -1334,7 +1337,7 @@ fn run(cfg: BenchConfig) {
 		"# low_value_pairs  pair0={end_low_value_pair0} later={end_low_value_later} piece_count={end_low_value_piece_count}"
 	));
 	println!(
-		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} repetition={end_repetition}"
+		"# end_reasons  elim={end_elim} locked_out={end_lock} center_hold={end_hold} petal_maj={end_petal} control={end_control} insuff={end_insuff} low_value={end_low_value} low_value_wins={end_low_value_wins} low_value_draws={end_low_value_draws} turn_limit={end_limit} double_pass={end_pass} score={end_score} pattern={end_pattern} repetition={end_repetition}"
 	);
 	println!(
 		"# control_cascade  target5={end_control_t5} target4={end_control_t4} target3={end_control_t3} target2={end_control_t2}  immediate={end_control_immediate} hold={end_control_hold_win}  low_value_max_mat_le1={end_low_value}"
@@ -2037,6 +2040,8 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
 		EndReason::Flag | EndReason::FlagDraw => {}
+		EndReason::Pattern => stats.pattern += 1,
+		EndReason::SimultaneousPattern => {}
 	}
 }
 
@@ -3576,6 +3581,10 @@ mod tests {
 		let simple = parse(vec!["--ruleset".to_string(), "capture-simple".to_string()]).unwrap();
 		assert_eq!(simple.turn_mode, apa_kan::game::TurnMode::Single);
 		assert_eq!(simple.rules.channel_mode, apa_kan::game::ChannelMode::Extremum);
+		let pairs = parse(vec!["--ruleset".to_string(), "pattern-pairs".to_string()]).unwrap();
+		assert_eq!(pairs.rules, apa_kan::game::RuleSet::pattern_pairs());
+		assert_eq!(pairs.turn_mode, apa_kan::game::TurnMode::Single);
+		assert_eq!(pairs.rules.objective, apa_kan::game::Objective::Pattern);
 		assert_eq!(simple.rules.bench_color_ring_cap, 5);
 		assert_eq!(simple.rules.bench_ring_cap, 17);
 		let two = parse(vec![

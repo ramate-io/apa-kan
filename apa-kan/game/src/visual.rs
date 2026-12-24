@@ -197,6 +197,9 @@ pub const HUD_SEP: &str = " | ";
 /// window (the old fixed text described the retired control game and ran
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
+	if rules.objective.is_pattern() {
+		return PATTERN_PAIRS_HELP.to_string();
+	}
 	if rules.objective != Objective::CaptureScore {
 		return HELP_TEXT.to_string();
 	}
@@ -223,6 +226,8 @@ pub fn help_text_game(game: &Game) -> String {
 	let mut s = format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP");
 	if game.rules().objective == Objective::CaptureScore {
 		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
+	} else if game.rules().objective.is_pattern() {
+		s.push_str(&format!("{HUD_SEP}Win: two pairs (skip center)"));
 	}
 	s
 }
@@ -230,6 +235,144 @@ pub fn help_text_game(game: &Game) -> String {
 /// Control-game footer (ratchet race), kept for `--ruleset` control runs.
 pub const HELP_TEXT: &str =
 	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
+
+/// Short OTB rules for `--ruleset pattern-pairs`.
+pub const PATTERN_PAIRS_HELP: &str =
+	"Win: two pairs on one printed circle (skip center). 4-in-a-row or split. Both at once = draw.";
+
+/// Traced printed-circle polyline (skip-0 6-cycle).
+pub const PATTERN_CIRCLE_RGB: [f32; 3] = [0.95, 0.78, 0.22];
+/// Tiles of a completed (or completing) mask.
+pub const PATTERN_WIN_RGB: [f32; 3] = [1.00, 0.84, 0.20];
+/// Geometric one-away gap that is not a legal winning action.
+pub const PATTERN_GAP_RGB: [f32; 3] = [0.62, 0.68, 0.76];
+/// Legal action that actually completes a pattern after resolution.
+pub const PATTERN_LEGAL_RGB: [f32; 3] = [0.40, 0.92, 0.48];
+
+/// Overlay for `--ruleset pattern-pairs`: the printed circle, winning tiles,
+/// geometric gaps, and legal finishing nodes. A geometric hole is not always
+/// a legal winning action (suicide ADD, a MOVE that vacates a required tile).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternOverlay {
+	pub circle: Vec<NodeId>,
+	pub winning: Vec<NodeId>,
+	pub owned_threat: Vec<NodeId>,
+	pub geometric_gaps: Vec<NodeId>,
+	pub legal_finishes: Vec<NodeId>,
+}
+
+impl PatternOverlay {
+	pub fn is_empty(&self) -> bool {
+		self.circle.is_empty()
+			&& self.winning.is_empty()
+			&& self.owned_threat.is_empty()
+			&& self.geometric_gaps.is_empty()
+			&& self.legal_finishes.is_empty()
+	}
+}
+
+/// Live pattern overlay, or `None` when the objective is not pattern.
+pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
+	if !game.rules().is_pattern() {
+		return None;
+	}
+	let set = game.pattern_set()?;
+	let mut winning = Vec::new();
+	let mut provenance: Option<u8> = None;
+	if let Some(report) = game.pattern_report() {
+		winning = report.winning_nodes().into_iter().collect();
+		provenance = report.hits.first().map(|h| h.mask.provenance);
+	} else {
+		for player in [Player::One, Player::Two] {
+			let hits = set.matches(game.pattern_occupancy(player));
+			if let Some(mask) = hits.first() {
+				winning.extend(mask.nodes);
+				if provenance.is_none() {
+					provenance = Some(mask.provenance);
+				}
+			}
+		}
+		winning.sort_unstable();
+		winning.dedup();
+	}
+	let mut geometric = std::collections::BTreeSet::new();
+	let mut owned_threat = std::collections::BTreeSet::new();
+	for player in [Player::One, Player::Two] {
+		for t in game.pattern_threats(player) {
+			geometric.insert(t.missing);
+			owned_threat.extend(t.owned);
+			if provenance.is_none() {
+				provenance = Some(t.mask.provenance);
+			}
+		}
+	}
+	let legal: std::collections::BTreeSet<NodeId> = game
+		.pattern_legal_finishes()
+		.into_iter()
+		.filter_map(|(action, _)| Game::action_destination(action))
+		.collect();
+	for n in &legal {
+		geometric.insert(*n);
+	}
+	let circle = overlay_printed_circle(game, provenance, &winning, &owned_threat, &geometric);
+	Some(PatternOverlay {
+		circle,
+		winning,
+		owned_threat: owned_threat.into_iter().collect(),
+		geometric_gaps: geometric.into_iter().filter(|n| !legal.contains(n)).collect(),
+		legal_finishes: legal.into_iter().collect(),
+	})
+}
+
+fn overlay_printed_circle(
+	game: &Game,
+	provenance: Option<u8>,
+	winning: &[NodeId],
+	owned: &std::collections::BTreeSet<NodeId>,
+	gaps: &std::collections::BTreeSet<NodeId>,
+) -> Vec<NodeId> {
+	let Ok(cycles) = crate::pattern::printed_circle_cycles(game.board()) else {
+		return Vec::new();
+	};
+	if let Some(i) = provenance {
+		if let Some(c) = cycles.get(i as usize) {
+			return c.clone();
+		}
+	}
+	let example = crate::pattern::EXAMPLE_CIRCLE;
+	let interesting: std::collections::BTreeSet<NodeId> =
+		winning.iter().chain(owned.iter()).chain(gaps.iter()).copied().collect();
+	if example.iter().any(|n| interesting.contains(n)) {
+		if cycles.iter().any(|c| cycle_rot_eq(c, &example)) {
+			return example.to_vec();
+		}
+	}
+	cycles
+		.into_iter()
+		.max_by_key(|c| c.iter().filter(|n| interesting.contains(n)).count())
+		.unwrap_or_default()
+}
+
+fn cycle_rot_eq(a: &[NodeId], e: &[NodeId]) -> bool {
+	if a.len() != e.len() {
+		return false;
+	}
+	let n = a.len();
+	for rev in [false, true] {
+		let mut v = a.to_vec();
+		if rev {
+			v.reverse();
+		}
+		for k in 0..n {
+			v.rotate_left(k);
+			if v == e {
+				return true;
+			}
+			v.rotate_right(k);
+		}
+	}
+	false
+}
 
 pub const SETUP_HELP_TEXT: &str =
 	"Pick 7, both reveal, then 4 from reserves. Cap: 6 rings of each non-normal type on the 11-tile bench (zag, braid, bead; a 3-braid uses 3 of 6, a 1-slot braid uses 1). Normal uncapped.";
@@ -3511,6 +3654,10 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.capture_score(Player::Two),
 					game.rules().score_target
 				));
+			} else if game.rules().is_pattern() {
+				let p1 = game.pattern_threats(Player::One).len();
+				let p2 = game.pattern_threats(Player::Two).len();
+				extra.push_str(&format!("{HUD_SEP}pairs 3/4 P1 {p1} P2 {p2}"));
 			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
@@ -3600,6 +3747,31 @@ pub fn demo_two_phase_prep() -> Game {
 	game.place_tile(p1, t1);
 	game.place_tile(p2, t2);
 	game.set_current(Player::One);
+	game
+}
+
+/// Two-way Pattern Maker fixture: P1 holds `{1,2,7}` on the example circle.
+/// Geometric finishes are 4 (Crescent) and 8 (Twins); neither is a legal
+/// winning action yet (no mover).
+pub fn demo_pattern_pairs_two_way() -> Game {
+	let mut game = crate::pattern::fixture_two_way();
+	game.remember_full_decks();
+	game
+}
+
+/// Two-way setup after P1 owns 4 (Crescent `{1,2,4,7}`).
+pub fn demo_pattern_pairs_crescent() -> Game {
+	let mut game = crate::pattern::fixture_crescent_finish();
+	game.remember_full_decks();
+	game.refresh_pattern_from_board();
+	game
+}
+
+/// Two-way setup after P1 owns 8 (Twins `{1,2,7,8}`).
+pub fn demo_pattern_pairs_twins() -> Game {
+	let mut game = crate::pattern::fixture_twins_finish();
+	game.remember_full_decks();
+	game.refresh_pattern_from_board();
 	game
 }
 
@@ -5626,6 +5798,24 @@ mod tests {
 		let turn = format_turn_line(&game, "human");
 		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
 		assert!(!turn.contains("ctl "), "{turn}");
+	}
+
+	#[test]
+	fn pattern_pairs_hud_and_overlay_distinguish_gap_from_legal() {
+		assert!(is_hud_safe(PATTERN_PAIRS_HELP), "{PATTERN_PAIRS_HELP}");
+		assert!(PATTERN_PAIRS_HELP.len() <= 110, "{}", PATTERN_PAIRS_HELP.len());
+		let game = demo_pattern_pairs_two_way();
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("pairs 3/4"), "{turn}");
+		assert!(!turn.contains("ctl "), "{turn}");
+		assert!(!turn.contains("score P1"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		let help = help_text_game(&game);
+		assert!(help.contains("printed circle") || help.contains("pairs"), "{help}");
+		let ov = pattern_overlay(&game).unwrap();
+		assert!(ov.geometric_gaps.contains(&4) && ov.geometric_gaps.contains(&8));
+		assert!(ov.legal_finishes.is_empty());
+		assert_eq!(help_text(game.rules()), PATTERN_PAIRS_HELP);
 	}
 
 	#[test]

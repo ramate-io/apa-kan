@@ -698,8 +698,8 @@ pub fn usage() -> &'static str {
 	   --ratchet-cascade <on|off>                 Count non-winning control-cascade drops as ratchets when --cascade-winner-swap is on (default: on)\n\
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
-	   --objective <control|capture-score>        Win condition (default: control). capture-score: 1 point per opponent capture, no control wins\n\
-	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). Later flags override (default: control)\n\
+	   --objective <control|capture-score|pattern> Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. pattern: two disjoint pairs on one printed circle\n\
+	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|pattern-pairs>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). pattern-pairs = capture-simple with the two-pairs printed-circle objective (no capture-score victory). Later flags override (default: control)\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
 	   --unlimited-spawn <on|off>                 Captures return to the owner; ADD does not spend tokens (default: off)\n\
 	   --graveyard <on|off>                       Captures go to a graveyard; RECOVER (one action) returns the oldest to the bench (default: off)\n\
@@ -1189,6 +1189,28 @@ mod tests {
 			GameConfig::parse(["--ruleset", "capture-simple", "--ruleset", "capture-e"]).unwrap();
 		assert_eq!(back.rules, crate::game::RuleSet::capture_e(), "later preset resets simple");
 		assert!(GameConfig::parse(["--bench-cost-cap", "22"]).unwrap_err().contains("cost cap"));
+	}
+
+	#[test]
+	fn ruleset_pattern_pairs_is_capture_simple_with_pattern_objective() {
+		let cfg = GameConfig::parse(["--ruleset", "pattern-pairs"]).unwrap();
+		assert_eq!(cfg.rules, crate::game::RuleSet::pattern_pairs());
+		assert_eq!(cfg.rules.objective, crate::game::Objective::Pattern);
+		assert!(!cfg.rules.is_capture_score());
+		assert_eq!(cfg.turn_mode, crate::game::TurnMode::Single);
+		assert_eq!(cfg.rules.channel_mode, crate::game::ChannelMode::Extremum);
+		let two =
+			GameConfig::parse(["--ruleset", "pattern-pairs", "--turn-mode", "two-phase"]).unwrap();
+		assert_eq!(two.turn_mode, crate::game::TurnMode::TwoPhase);
+		assert_eq!(two.rules, crate::game::RuleSet::pattern_pairs());
+		let back = GameConfig::parse(["--ruleset", "pattern-pairs", "--ruleset", "capture-simple"])
+			.unwrap();
+		assert_eq!(back.rules, crate::game::RuleSet::capture_simple());
+		assert_eq!(crate::game::RuleSet::default().objective, crate::game::Objective::Control);
+		assert_eq!(
+			crate::game::RuleSet::capture_e().objective,
+			crate::game::Objective::CaptureScore
+		);
 	}
 
 	#[test]

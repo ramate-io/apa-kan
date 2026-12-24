@@ -2070,6 +2070,29 @@ fn refresh_view(
 			_ => None,
 		})
 		.collect();
+	let pattern_ov = visual::pattern_overlay(game);
+	if let Some(overlay) = pattern_ov.as_ref() {
+		if overlay.circle.len() >= 2 {
+			let mut pts: Vec<[f64; 2]> = overlay
+				.circle
+				.iter()
+				.map(|&id| {
+					let w = layout.board_to_world(board.position(id));
+					[f64::from(w[0]), f64::from(w[1])]
+				})
+				.collect();
+			pts.push(pts[0]);
+			spawn_stroke(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				&pts,
+				2.4,
+				rgb(visual::PATTERN_CIRCLE_RGB),
+				visual::Z_TILE + 0.5,
+			);
+		}
+	}
 
 	for arc in board.arcs() {
 		spawn_arc(
@@ -2151,6 +2174,42 @@ fn refresh_view(
 				rgb(visual::CONVERT_RGB),
 				visual::Z_HIGHLIGHT,
 			);
+		}
+		if let Some(overlay) = pattern_ov.as_ref() {
+			if overlay.winning.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_WIN_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			} else if overlay.legal_finishes.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_LEGAL_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			} else if overlay.geometric_gaps.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.5,
+					layout.tile_radius + 9.5,
+					rgb(visual::PATTERN_GAP_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			}
 		}
 		if let Selection::Spawn(s) = play.selection {
 			if s == id {
