@@ -1,5 +1,5 @@
-//! PUCT/UCT with RAVE, optional move-ordering priors, tree reuse, Zobrist
-//! stats sharing, factored ADDs, leaf search, and a win/loss solver.
+//! PUCT/UCT with RAVE, optional move-ordering priors, tree reuse,
+//! transpositions, factored ADDs, leaf search, and a win/loss solver.
 //!
 //! Optional levers ([`SearchConfig`]): progressive widening, heuristic vs
 //! uniform cut-off playouts, move priors + prior-ordered widening, tree
@@ -22,8 +22,8 @@ use rand::{Rng, SeedableRng};
 use crate::game::{Action, Game, Player};
 
 use super::eval::{eval_unit_with, evaluate_with, terminal_score, WIN};
-use super::search_move::{apply_move, cheap_order, legal_search_moves, SearchMove};
-use super::zobrist;
+use super::search_hash;
+use super::search_move::{apply_move, legal_search_moves, PatternOrder, SearchMove};
 use super::{count_repeats, SearchConfig, SearchLimit, SearchStats};
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -92,7 +92,7 @@ impl MctsTree {
 			*self = Self::new_with(game, last_move, config);
 			return;
 		}
-		let h = zobrist::search_hash(game);
+		let h = search_hash(game);
 		if self.nodes.get(self.root).map(|n| n.hash) == Some(h) {
 			return;
 		}
@@ -165,7 +165,8 @@ fn prepare_untried(
 		|| config.prior_widening
 		|| config.mcts_move_priors
 	{
-		untried.sort_by_cached_key(|edge| order_score(game, *edge, last_move, config));
+		let hints = PatternOrder::new(game);
+		untried.sort_by_cached_key(|edge| order_score(game, *edge, last_move, &hints));
 	}
 	untried
 }
@@ -174,11 +175,11 @@ fn order_score(
 	game: &Game,
 	edge: Edge,
 	last_move: Option<SearchMove>,
-	config: SearchConfig,
+	hints: &PatternOrder,
 ) -> i32 {
 	match edge {
 		Edge::Real(mv) => {
-			let mut s = cheap_order(game, mv, config);
+			let mut s = hints.score(game, mv);
 			if is_reverse(mv, last_move) {
 				s -= 500;
 			}
@@ -187,7 +188,7 @@ fn order_score(
 		Edge::Tile(kind) => legal_search_moves(game)
 			.into_iter()
 			.filter_map(|mv| match mv {
-				SearchMove::Add { kind: k, .. } if k == kind => Some(cheap_order(game, mv, config)),
+				SearchMove::Add { kind: k, .. } if k == kind => Some(hints.score(game, mv)),
 				_ => None,
 			})
 			.max()
@@ -212,9 +213,10 @@ fn softmax_priors(
 		return out;
 	}
 	let temp = f64::from(config.prior_temperature).max(0.05);
+	let hints = PatternOrder::new(game);
 	let scores: Vec<f64> = edges
 		.iter()
-		.map(|e| f64::from(order_score(game, *e, last_move, config)) / temp)
+		.map(|e| f64::from(order_score(game, *e, last_move, &hints)) / temp)
 		.collect();
 	let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 	let exps: Vec<f64> = scores.iter().map(|s| (s - max).exp()).collect();
@@ -237,9 +239,9 @@ fn make_root_with(
 		parent: None,
 		action: pending.map(Edge::Tile),
 		hash: if let Some(kind) = pending {
-			zobrist::search_hash(game) ^ mix_kind(kind)
+			search_hash(game) ^ mix_kind(kind)
 		} else {
-			zobrist::search_hash(game)
+			search_hash(game)
 		},
 		to_move: game.current_player(),
 		children: Vec::new(),
@@ -716,7 +718,7 @@ fn iterate(
 		if state.status().is_over() {
 			break;
 		}
-		if count_repeats(played, &[], zobrist::repeat_key(&state)) >= 3 {
+		if count_repeats(played, &[], state.repetition_hash()) >= 3 {
 			break;
 		}
 		if !tree.nodes[idx].children.is_empty() && !should_expand(&tree.nodes[idx], config) {
@@ -754,7 +756,7 @@ fn iterate(
 		};
 		let hash = match child_pending {
 			Some(kind) => tree.nodes[idx].hash ^ mix_kind(kind),
-			None => zobrist::search_hash(&state),
+			None => search_hash(&state),
 		};
 		let prior = tree.nodes[idx].priors.get(&edge).copied().unwrap_or_else(|| {
 			if config.mcts_move_priors {
@@ -815,7 +817,7 @@ fn iterate(
 			let dest_node = Node {
 				parent: Some(idx),
 				action: Some(dest),
-				hash: zobrist::search_hash(&state),
+				hash: search_hash(&state),
 				to_move: state.current_player(),
 				children: Vec::new(),
 				untried: dest_untried,
@@ -936,8 +938,9 @@ fn pick_untried(
 	}
 	let mut best_i = 0usize;
 	let mut best_s = i32::MIN;
+	let hints = PatternOrder::new(state);
 	for (i, edge) in untried.iter().enumerate() {
-		let s = order_score(state, *edge, last_move, config);
+		let s = order_score(state, *edge, last_move, &hints);
 		if s > best_s {
 			best_s = s;
 			best_i = i;
@@ -947,7 +950,7 @@ fn pick_untried(
 }
 
 fn prior_of(state: &Game, mover: Player, played: &[u64], config: SearchConfig) -> f64 {
-	let h = zobrist::repeat_key(state);
+	let h = state.repetition_hash();
 	let repeats = count_repeats(played, &[], h);
 	let ev = evaluate_with(state, mover, repeats, config);
 	(f64::from(ev) / 350.0).tanh() * 0.5 + 0.5
@@ -1116,9 +1119,8 @@ fn backprop(
 	config: SearchConfig,
 ) {
 	for (i, &idx) in path.iter().enumerate() {
-		// Sign by the player who moved into `idx` (`to_move` of the parent),
-		// not ply parity: cascade extra turns keep consecutive nodes on the
-		// same side, and both must receive the same sign.
+		// Use the parent’s player for the sign. With factored ADDs the same
+		// player chooses both the tile and its destination.
 		let actor = if i == 0 { tree.nodes[idx].to_move } else { tree.nodes[path[i - 1]].to_move };
 		let signed = if actor == root_player { value } else { -value };
 		{
@@ -1268,7 +1270,7 @@ fn leaf_value(game: &Game, root: Player, played: &[u64], config: SearchConfig) -
 		return f64::from(term) / f64::from(WIN);
 	}
 	if config.playout_leaf_depth == 0 {
-		let h = zobrist::repeat_key(game);
+		let h = game.repetition_hash();
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, root, repeats, config);
 	}
@@ -1286,17 +1288,18 @@ fn short_search(game: &Game, me: Player, played: &[u64], depth: u8, config: Sear
 		return f64::from(term) / f64::from(WIN);
 	}
 	if depth == 0 {
-		let h = zobrist::repeat_key(game);
+		let h = game.repetition_hash();
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, me, repeats, config);
 	}
 	let mut moves = legal_search_moves(game);
 	if moves.is_empty() {
-		let h = zobrist::repeat_key(game);
+		let h = game.repetition_hash();
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, me, repeats, config);
 	}
-	moves.sort_by_cached_key(|mv| std::cmp::Reverse(cheap_order(game, *mv, config)));
+	let hints = PatternOrder::new(game);
+	moves.sort_by_cached_key(|mv| std::cmp::Reverse(hints.score(game, *mv)));
 	let cap = if depth >= 2 { usize::from(config.q_capture_cap).clamp(4, 12) } else { 12usize };
 	if moves.len() > cap {
 		moves.truncate(cap);
@@ -1320,7 +1323,7 @@ fn short_search(game: &Game, me: Player, played: &[u64], depth: u8, config: Sear
 		}
 	}
 	if !any {
-		let h = zobrist::repeat_key(game);
+		let h = game.repetition_hash();
 		let repeats = count_repeats(played, &[], h);
 		return eval_unit_with(game, me, repeats, config);
 	}
@@ -1353,7 +1356,7 @@ fn greedy_sample(
 		if apply_move(&mut child, mv).is_err() {
 			continue;
 		}
-		let h = zobrist::repeat_key(&child);
+		let h = child.repetition_hash();
 		let repeats = count_repeats(played, &[], h);
 		let s = evaluate_with(&child, me, repeats, config);
 		if s > best_s {
@@ -1380,30 +1383,13 @@ mod tests {
 
 	use super::*;
 	use crate::ai::Searcher;
-	use crate::game::{Action, EndReason, Game, GameStatus, Player, RuleSet, TileColor};
+	use crate::game::{Action, Game, RuleSet};
 	use rand::rngs::StdRng;
 	use rand::SeedableRng;
 
-	fn hold_win_position() -> (Game, crate::board::NodeId, crate::board::NodeId) {
-		let mut rules = RuleSet::legacy_control();
-		rules.center_hold_win = true;
-		rules.center_hold_n = 1;
-		rules.no_same_piece_twice = crate::game::SamePieceTwice::Off;
-		let mut game = Game::empty(rules);
-		let center = game.board().center();
-		let from = game.board().neighbors(center).first().copied().expect("center has neighbors");
-		let mover = game.alloc_tile(Player::One, TileColor::Blue, 3, 1);
-		game.place_tile(from, mover);
-		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
-		game.set_bench(Player::Two, vec![opp]);
-		game.pad_above_low_value();
-		game.set_current(Player::One);
-		(game, from, center)
-	}
-
 	#[test]
 	fn threads_one_is_deterministic_with_deep_mcts() {
-		let game = Game::new(RuleSet::legacy_control(), 21);
+		let game = Game::new(RuleSet::pattern_maker(), 21);
 		let cfg = SearchConfig::deep_mcts();
 		assert_eq!(cfg.mcts_root_threads, 1);
 		let limit = SearchLimit::work(120, 20);
@@ -1418,176 +1404,27 @@ mod tests {
 	}
 
 	#[test]
-	fn mcts_takes_cascade_control_win_at_target_four() {
-		use crate::game::EndgameRule;
-
-		let mut rules = RuleSet::legacy_control();
-		rules.center_hold_win = false;
-		rules.control_win = true;
-		rules.endgame_rule = EndgameRule::ControlCascade;
-		rules.control_hold_turns = 1;
-		rules.swap_mode = crate::game::SwapMode::Off;
-		let mut game = Game::empty(rules);
-		let center = game.board().center();
-		let inner = game.board().inner_ring().to_vec();
-		let occupant = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
-		game.place_tile(center, occupant);
-		for &node in inner.iter().take(2) {
-			let tile = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
-			game.place_tile(node, tile);
-		}
-		let land = inner[2];
-		let from = game
-			.board()
-			.neighbors(land)
-			.iter()
-			.copied()
-			.find(|&n| game.board().is_spawn(n) && game.tile_at(n).is_none())
-			.expect("empty inner has a spawn neighbor");
-		let mover = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
-		game.place_tile(from, mover);
-		game.set_budget_tokens(Player::One, Vec::new());
-		let mut hot = std::collections::HashSet::new();
-		for (node, tile) in game.tiles() {
-			if tile.owner == Player::One {
-				hot.insert(node);
-				hot.extend(game.board().neighbors(node).iter().copied());
-			}
-		}
-		hot.insert(land);
-		hot.extend(game.board().neighbors(land).iter().copied());
-		let p2_homes: Vec<_> = game
-			.board()
-			.spawns()
-			.iter()
-			.copied()
-			.filter(|s| !hot.contains(s) && game.tile_at(*s).is_none())
-			.take(2)
-			.collect();
-		assert!(p2_homes.len() >= 2, "need two distant spawns for P2, got {p2_homes:?}");
-		for &s in &p2_homes {
-			let opp = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
-			game.place_tile(s, opp);
-		}
-		game.set_budget_tokens(Player::Two, Vec::new());
-		assert_eq!(game.control_need(), 4);
-		assert!(game.is_alive(Player::Two));
-		game.set_current(Player::One);
-		let mut rng = StdRng::seed_from_u64(1);
-		let mut searcher = Searcher::new();
-		let action = searcher.choose_with(
-			&game,
-			crate::ai::Actor::Mcts,
-			&mut rng,
-			SearchLimit::work(800, 160),
-		);
-		assert!(game.apply(action).is_ok());
-		assert_eq!(
-			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::Control },
-			"MCTS should take the cascade control win, got {:?} after {action:?}",
-			game.status()
-		);
-	}
-
-	#[test]
-	fn mcts_takes_cascade_turn_gain_extra_turn_win() {
-		let (mut game, extra, from, _land) = Game::cascade_turn_gain_forced_extra_win();
-		let mut rng = StdRng::seed_from_u64(1);
-		let mut searcher = Searcher::new();
-		let action = searcher.choose_with(
-			&game,
-			crate::ai::Actor::Mcts,
-			&mut rng,
-			SearchLimit::work(1200, 240),
-		);
-		assert_eq!(
-			action,
-			Action::Add { bench_index: 0, node: extra },
-			"MCTS should ADD to drop and keep the extra turn"
-		);
-		assert!(game.apply(action).is_ok());
-		assert_eq!(game.status(), GameStatus::InProgress);
-		assert_eq!(game.current_player(), Player::One);
-		assert!(game.extra_turn_active());
-		let action = searcher.choose_with(
-			&game,
-			crate::ai::Actor::Mcts,
-			&mut rng,
-			SearchLimit::work(1200, 240),
-		);
-		match action {
-			Action::Move { from: src, .. } => {
-				assert_eq!(src, from, "extra-turn MOVE should be the piece just ADDed");
-			}
-			other => panic!("expected MOVE from {from}, got {other:?}"),
-		}
-		assert!(game.apply(action).is_ok());
-		assert_eq!(
-			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::Control }
-		);
-	}
-
-	#[test]
-	fn mcts_takes_immediate_cascade_drop_win() {
-		let (mut game, extra) = Game::cascade_unique_holder_drop_position(3);
-		assert_eq!(game.control_need(), 5);
-		assert_eq!(game.control_ratchet(), 5);
-		let mut rng = StdRng::seed_from_u64(1);
-		let mut searcher = Searcher::new();
-		let action = searcher.choose_with(
-			&game,
-			crate::ai::Actor::Mcts,
-			&mut rng,
-			SearchLimit::work(800, 160),
-		);
-		assert_eq!(action, Action::Claim { node: extra });
-		assert!(game.apply(action).is_ok());
-		assert_eq!(
-			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::Control }
-		);
-		assert!(game.control_win_immediate());
-		assert_eq!(game.control_ratchet(), 4);
-	}
-
-	#[test]
-	fn solver_picks_immediate_center_hold_win() {
-		let (game, from, center) = hold_win_position();
-		let mut cfg = SearchConfig::enhanced();
-		cfg.mcts_solver = true;
-		cfg.mcts_root_threads = 1;
-		cfg.mcts_tree_reuse = false;
+	fn solver_proves_a_surviving_hold() {
+		let game = crate::ai::pattern_tests::fixture(&[1, 3, 6, 9], &[12, 16, 18, 21]);
 		let mut tree = None;
-		let mut rng = StdRng::seed_from_u64(1);
-		let (action, _) =
-			search(&mut tree, &game, &[], None, &mut rng, SearchLimit::work(200, 48), cfg);
-		assert_eq!(action, Action::Move { from, to: center });
-		let t = tree.as_ref().expect("tree");
-		let mut proven_win = false;
-		for &c in &t.nodes[t.root].children {
-			if t.nodes[c].action == Some(Edge::Real(SearchMove::Move { from, to: center })) {
-				if t.nodes[c].proven == Some(-1) || t.nodes[c].proven == Some(1) {
-					proven_win = true;
-				}
-				let mut child = game.clone();
-				apply_move(&mut child, SearchMove::Move { from, to: center }).unwrap();
-				assert_eq!(
-					child.status(),
-					GameStatus::Won { winner: Player::One, reason: EndReason::CenterHold }
-				);
-			}
-		}
-		assert!(
-			proven_win || t.nodes[t.root].proven == Some(1),
-			"solver should prove the hold-win child or the root"
+		let mut rng = StdRng::seed_from_u64(21);
+		let (action, _) = search(
+			&mut tree,
+			&game,
+			&[],
+			None,
+			&mut rng,
+			SearchLimit::work(100, 64),
+			SearchConfig::deep_mcts(),
 		);
+		assert!(game.legal_actions().contains(&action));
+		let tree = tree.unwrap();
+		assert_eq!(tree.nodes[tree.root].proven, Some(-1));
 	}
 
 	#[test]
 	fn tree_reuse_keeps_the_played_subtree() {
-		let game = Game::new(RuleSet::legacy_control(), 5);
+		let game = Game::new(RuleSet::pattern_maker(), 5);
 		let mut cfg = SearchConfig::enhanced();
 		cfg.mcts_tree_reuse = true;
 		cfg.mcts_root_threads = 1;
@@ -1596,7 +1433,7 @@ mod tests {
 		let (action, _) =
 			search(&mut tree, &game, &[], None, &mut rng, SearchLimit::work(80, 32), cfg);
 		let t = tree.as_ref().expect("tree");
-		let mv = SearchMove::from_action(&game, action);
+		let mv = SearchMove::from_action(&game, action).unwrap();
 		let mut child_visits = 0u32;
 		for &c in &t.nodes[t.root].children {
 			if t.nodes[c].action.and_then(Edge::as_real) == Some(mv) {
@@ -1607,7 +1444,7 @@ mod tests {
 		after.apply(action).unwrap();
 		advance(&mut tree, &after, cfg);
 		let t = tree.as_ref().expect("reused");
-		assert_eq!(t.nodes[t.root].hash, zobrist::search_hash(&after));
+		assert_eq!(t.nodes[t.root].hash, search_hash(&after));
 		assert_eq!(
 			t.nodes[t.root].visits, child_visits,
 			"reused root should keep the played child's visit count"
@@ -1617,7 +1454,7 @@ mod tests {
 
 	#[test]
 	fn tree_reuse_off_rebuilds() {
-		let game = Game::new(RuleSet::legacy_control(), 6);
+		let game = Game::new(RuleSet::pattern_maker(), 6);
 		let mut cfg = SearchConfig::enhanced();
 		cfg.mcts_tree_reuse = false;
 		let mut tree = None;
@@ -1632,7 +1469,7 @@ mod tests {
 
 	#[test]
 	fn root_spread_is_populated() {
-		let game = Game::new(RuleSet::legacy_control(), 8);
+		let game = Game::new(RuleSet::pattern_maker(), 8);
 		let mut rng = StdRng::seed_from_u64(8);
 		let mut searcher = Searcher::new();
 		let _ = searcher.choose_with(
@@ -1660,7 +1497,7 @@ mod tests {
 
 	#[test]
 	fn root_noise_search_returns_a_legal_move() {
-		let game = Game::new(RuleSet::legacy_control(), 9);
+		let game = Game::new(RuleSet::pattern_maker(), 9);
 		let mut cfg = SearchConfig::exactplay();
 		cfg.mcts_root_noise = 0.25;
 		cfg.mcts_root_dirichlet_alpha = 0.3;

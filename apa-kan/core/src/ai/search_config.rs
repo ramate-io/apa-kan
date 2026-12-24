@@ -1,27 +1,6 @@
-//! Independently toggleable search knobs, serializable as a bot profile.
-//!
-//! Named presets (`--search-profile` / `--bot-config`):
-//! - `exactplay` (default): same search tree as `enhanced`, with
-//!   `eval_margin_scale` 200 so the braid-only-exact leaf match term is not
-//!   drowned by material/geometry. Hillclimbed vs enhanced at light budget.
-//!   No extra qsearch, pick bonuses, or move-ordering tactics.
-//! - `enhanced`: LMR + PVS + quiescence; MCTS progressive widening **off**
-//! - `classic`: PR #62 engine (TT + ordering + quiescence, no LMR/PVS/PW)
-//! - `plain`: alpha-beta / uniform cut-off playouts
-//! - `tactical`: aggressive capture/center weights, deeper qsearch, short playouts
-//! - `positional`: cautious, longer playouts, lighter LMR
-//! - `explorative`: high PUCT, progressive widening on
-//! - `deep_mcts`: move-ordering softmax priors + prior-ordered expansion +
-//!   tree reuse + solver (focused MCTS; extra PW / low PUCT lost strength)
-//! - `counterplay`: downweight sitting on center, score overwhelm-pressure on
-//!   the center holder under control_win, boost claims/threats, higher PUCT
-//!
-//! Missing TOML keys still take the `enhanced` tree (`eval_margin_scale` 100).
-//!
-//! Overlay any field with `--search k=v,...`. Load a TOML file with `--bot-config`.
-//! Wide-search overlays (`root-noise`, `puct`, `ordering=off`, `lmr=off`,
-//! `pvs=off`, `untried-random`) fan the tree out; they are not a named
-//! personality and default off so live `exactplay` stays bit-identical.
+//! Developed search profiles. The live default is `exactplay`. Profile TOMLs
+//! inherit the `enhanced` settings, including a 100% leaf margin scale.
+//! Load a file with `--bot-config` or overlay active fields with `--search k=v,...`.
 
 use std::fmt;
 use std::path::Path;
@@ -34,18 +13,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchConfig {
-	/// Captures / TT-PV first, then killers, then history.
+	/// Order by formation threats, transposition hits, killers and history.
 	pub move_ordering: bool,
 	/// Bonus for the TT / previous-iteration PV move.
 	pub order_tt_bonus: i32,
 	/// Bonus for the primary killer at this ply (second killer is 10k less).
 	pub order_killer_bonus: i32,
-	/// Bonus for moves that touch the center.
-	pub order_center_bonus: i32,
-	/// Scale for capture ordering hints, percent (100 = current weights).
-	pub order_capture_scale: i32,
 
-	/// Zobrist TT with exact/lower/upper bounds, reused across ID.
+	/// Transposition table with exact/lower/upper bounds, reused across ID.
 	pub transposition: bool,
 	/// log2 of TT entries. Clamped to 12..=22 (4 Ki … 4 Mi entries).
 	pub tt_bits: u8,
@@ -71,11 +46,11 @@ pub struct SearchConfig {
 	/// Principal-variation (null-window) search with re-search.
 	pub pvs: bool,
 
-	/// Capture-only quiescence at depth-0 leaves.
+	/// Extend tactical moves and forced Hold replies at depth-0 leaves.
 	pub quiescence: bool,
 	/// Max capture-ply extension at a leaf.
 	pub q_depth: u8,
-	/// Max captures tried at each quiescence node.
+	/// Limit tactical moves per quiescence node, except forced Hold replies.
 	pub q_capture_cap: u8,
 
 	/// Expand MCTS moves in heuristic order; widen with visit count.
@@ -100,8 +75,7 @@ pub struct SearchConfig {
 	/// is spikier. Default 0.3 (AlphaZero-style). Unused when e = 0.
 	pub mcts_root_dirichlet_alpha: f32,
 
-	/// Independent MCTS trees at the root. `1` is sequential and is the
-	/// only setting that keeps `--jobs` benches bit-identical.
+	/// Independent MCTS trees at the root. Use 1 for sequential search.
 	pub mcts_root_threads: u8,
 	/// PUCT exploration constant.
 	pub puct: f32,
@@ -117,45 +91,19 @@ pub struct SearchConfig {
 
 	/// Keep the subtree under the played move (and the opponent reply).
 	pub mcts_tree_reuse: bool,
-	/// Share node statistics for Zobrist-identical positions.
+	/// Share node statistics for identical positions.
 	pub mcts_transpositions: bool,
 	/// Split ADD into choose-tile then choose-destination.
 	pub mcts_factored_moves: bool,
 	/// After a cut-off playout, score the leaf with this many ply of
-	/// capture-first minimax (0 = static eval).
+	/// formation-first minimax (0 = static eval).
 	pub playout_leaf_depth: u8,
 	/// Propagate proven wins/losses so settled lines stop getting visits.
 	pub mcts_solver: bool,
 
-	/// Geometry bonus for occupying the center under `control_win` (not
-	/// `center_hold_win`, which stays a near-mate 420). Default 180.
-	pub eval_center_occ: i32,
-	/// Geometry bonus for an inner-ring node under control / petal / hold.
-	/// Default 55.
-	pub eval_inner_ring: i32,
-	/// Percent of center-holder overwhelm pressure to apply under
-	/// `control_win`. 0 = live enhanced (pressure only when `center_hold_win`).
-	/// 100 = the same occupant mismatch numbers as the hold-to-win branch.
-	pub eval_center_pressure: i32,
-	/// Extra `cheap_order` for claiming an opponent tile on center or inner ring.
-	pub order_claim_center: i32,
-	/// Extra `cheap_order` for a MOVE/ADD that mismatches the opponent's
-	/// center occupant.
-	pub order_center_threat: i32,
-	/// Penalty for vacating a healthy center occupant under control/hold.
-	pub order_vacate_center: i32,
-	/// Penalty for vacating an overwhelmed center occupant (0 = no flee tax).
-	pub order_vacate_overwhelmed: i32,
-
 	/// Percent scale on the leaf `8 * (matches − mismatches)` term from
-	/// [`crate::game::Game::tile_score`] (100 = live enhanced). Under
-	/// braid-only-exact the match count is only fulfilled braids (1-slot
-	/// exact +1); this restores that scoring term against material/geometry
-	/// without adding new eval features. Clamped to 1..=400.
-	///
-	/// Serde missing-key default is 100 (`enhanced`) so personality TOMLs that
-	/// omit this field keep the old leaf. [`SearchConfig::default`] is still
-	/// [`SearchConfig::exactplay`] (200).
+	/// [`crate::game::Game::tile_score`]. Clamped to 1..=400. Defaults to
+	/// 100 for profile files and 200 for [`SearchConfig::exactplay`].
 	#[serde(default = "serde_eval_margin_scale")]
 	pub eval_margin_scale: i32,
 }
@@ -168,8 +116,6 @@ impl SearchConfig {
 			move_ordering: true,
 			order_tt_bonus: 1_000_000,
 			order_killer_bonus: 90_000,
-			order_center_bonus: 8_000,
-			order_capture_scale: 100,
 			transposition: true,
 			tt_bits: 18,
 			lmr: true,
@@ -204,13 +150,6 @@ impl SearchConfig {
 			mcts_factored_moves: false,
 			playout_leaf_depth: 0,
 			mcts_solver: false,
-			eval_center_occ: 180,
-			eval_inner_ring: 55,
-			eval_center_pressure: 0,
-			order_claim_center: 0,
-			order_center_threat: 0,
-			order_vacate_center: 1_200,
-			order_vacate_overwhelmed: 1_200,
 			eval_margin_scale: 100,
 		}
 	}
@@ -237,12 +176,10 @@ impl SearchConfig {
 		cfg
 	}
 
-	/// Aggressive / tactical: deeper qsearch, heavier captures, short playouts.
+	/// Aggressive / tactical: deeper qsearch and short playouts.
 	pub fn tactical() -> Self {
 		let mut cfg = Self::enhanced();
 		cfg.q_depth = 8;
-		cfg.order_capture_scale = 160;
-		cfg.order_center_bonus = 20_000;
 		cfg.playout_cutoff = 6;
 		cfg.puct = 1.125;
 		cfg.playout_epsilon = 0.125;
@@ -256,8 +193,6 @@ impl SearchConfig {
 		cfg.lmr_min_depth = 4;
 		cfg.lmr_reduce = 1;
 		cfg.lmr_late_reduce = 1;
-		cfg.order_capture_scale = 70;
-		cfg.order_center_bonus = 16_000;
 		cfg.playout_cutoff = 18;
 		cfg.puct = 1.25;
 		cfg
@@ -295,32 +230,15 @@ impl SearchConfig {
 		cfg
 	}
 
-	/// Counterplay: treat control as a 9-node set, not a center rush.
-	/// Scores overwhelm-pressure on the center holder, boosts claims and
-	/// mismatch-into-center, and raises PUCT so shallow MCTS looks wider.
+	/// Counterplay uses a higher PUCT to explore more replies.
 	pub fn counterplay() -> Self {
 		let mut cfg = Self::enhanced();
-		cfg.eval_center_occ = 70;
-		cfg.eval_inner_ring = 70;
-		cfg.eval_center_pressure = 100;
-		cfg.order_center_bonus = 4_000;
-		cfg.order_claim_center = 5_000;
-		cfg.order_center_threat = 3_500;
-		cfg.order_vacate_center = 800;
-		cfg.order_vacate_overwhelmed = 0;
 		cfg.puct = 2.0;
 		cfg
 	}
 
-	/// Live braid-only-exact scoring in the existing leaf: same tree as
-	/// `enhanced` (no extra qsearch, priors, or pick/move tactics). The
-	/// match/mismatch term is scaled up because only fulfilled braids add
-	/// to the match total (1-slot exact +1); non-braid matches occupy and
-	/// score 0 already via [`crate::game::Game::tile_score`].
-	///
-	/// Coordinate descent from this point (seed 7, 40-game neighbor
-	/// samples, promote if net W−L ≥ 4) did not move `eval_margin_scale`,
-	/// `eval_center_occ`, `eval_inner_ring`, or `eval_center_pressure`.
+	/// Live search uses the enhanced tree with double the contribution
+	/// from the core's contact margins.
 	pub fn exactplay() -> Self {
 		let mut cfg = Self::enhanced();
 		cfg.eval_margin_scale = 200;
@@ -403,12 +321,6 @@ impl SearchConfig {
 				"order-tt" | "order_tt" => self.order_tt_bonus = parse_i32(&key, val)?,
 				"order-killer" | "order_killer" => {
 					self.order_killer_bonus = parse_i32(&key, val)?;
-				}
-				"order-center" | "order_center" => {
-					self.order_center_bonus = parse_i32(&key, val)?;
-				}
-				"order-capture" | "order_capture" | "order-capture-scale" => {
-					self.order_capture_scale = parse_i32(&key, val)?;
 				}
 				"tt" | "transposition" | "hash" => {
 					self.transposition = parse_on_off(&key, val)?;
@@ -505,27 +417,6 @@ impl SearchConfig {
 				"solver" | "mcts-solver" | "mcts_solver" => {
 					self.mcts_solver = parse_on_off(&key, val)?;
 				}
-				"eval-center" | "eval_center_occ" | "eval-center-occ" => {
-					self.eval_center_occ = parse_i32(&key, val)?;
-				}
-				"eval-inner" | "eval_inner_ring" | "eval-inner-ring" => {
-					self.eval_inner_ring = parse_i32(&key, val)?;
-				}
-				"eval-pressure" | "eval_center_pressure" | "eval-center-pressure" => {
-					self.eval_center_pressure = parse_i32(&key, val)?;
-				}
-				"order-claim-center" | "order_claim_center" => {
-					self.order_claim_center = parse_i32(&key, val)?;
-				}
-				"order-center-threat" | "order_center_threat" => {
-					self.order_center_threat = parse_i32(&key, val)?;
-				}
-				"order-vacate" | "order_vacate_center" | "order-vacate-center" => {
-					self.order_vacate_center = parse_i32(&key, val)?;
-				}
-				"order-vacate-overwhelmed" | "order_vacate_overwhelmed" => {
-					self.order_vacate_overwhelmed = parse_i32(&key, val)?;
-				}
 				"eval-margin" | "eval_margin_scale" | "eval-margin-scale" | "margin-scale" => {
 					self.eval_margin_scale = parse_i32(&key, val)?;
 				}
@@ -596,9 +487,6 @@ impl SearchConfig {
 		if self.rave_eq < 1.0 {
 			self.rave_eq = 1.0;
 		}
-		if self.order_capture_scale < 0 {
-			self.order_capture_scale = 0;
-		}
 		if self.prior_temperature < 0.05 {
 			self.prior_temperature = 0.05;
 		}
@@ -612,7 +500,7 @@ impl SearchConfig {
 
 	pub fn label(self) -> String {
 		format!(
-			"profile={} ordering={} tt={}/{} lmr={} pvs={} q={}/{} pw={} heur_playouts={} puct={:.2} cutoff={} threads={} priors={} pw_order={} reuse={} mcts_tt={} factored={} leaf={} solver={} eval_center={} eval_inner={} eval_pressure={} order_claim_c={} order_threat={} eval_margin={} root_noise={:.2}/{:.2}",
+			"profile={} ordering={} tt={}/{} lmr={} pvs={} q={}/{} pw={} heur_playouts={} puct={:.2} cutoff={} threads={} priors={} pw_order={} reuse={} mcts_tt={} factored={} leaf={} solver={} eval_margin={} root_noise={:.2}/{:.2}",
 			self.profile_name(),
 			on_off(self.move_ordering),
 			on_off(self.transposition),
@@ -633,11 +521,6 @@ impl SearchConfig {
 			on_off(self.mcts_factored_moves),
 			self.playout_leaf_depth,
 			on_off(self.mcts_solver),
-			self.eval_center_occ,
-			self.eval_inner_ring,
-			self.eval_center_pressure,
-			self.order_claim_center,
-			self.order_center_threat,
 			self.eval_margin_scale,
 			self.mcts_root_noise,
 			self.mcts_root_dirichlet_alpha
@@ -759,6 +642,9 @@ mod tests {
 
 	#[test]
 	fn example_personality_tomls_match_presets() {
+		let enhanced =
+			SearchConfig::parse_toml(include_str!("../../../game/bots/enhanced.toml")).unwrap();
+		assert_eq!(enhanced, SearchConfig::enhanced());
 		let tactical =
 			SearchConfig::parse_toml(include_str!("../../../game/bots/tactical.toml")).unwrap();
 		let positional =
@@ -780,21 +666,11 @@ mod tests {
 	}
 
 	#[test]
-	fn counterplay_profile_reweights_center_and_pressure() {
+	fn counterplay_explores_more_replies() {
 		let cfg = SearchConfig::counterplay();
 		assert_eq!(cfg.profile_name(), "counterplay");
-		assert_eq!(cfg.eval_center_occ, 70);
-		assert_eq!(cfg.eval_inner_ring, 70);
-		assert_eq!(cfg.eval_center_pressure, 100);
-		assert_eq!(cfg.order_claim_center, 5_000);
-		assert!((cfg.puct - 2.0).abs() < 1e-6);
+		assert_eq!(cfg, SearchConfig { puct: 2.0, ..SearchConfig::enhanced() });
 		assert_eq!(SearchConfig::parse_profile("contest").unwrap(), cfg);
-		let overlay = SearchConfig::enhanced()
-			.with_spec("eval-pressure=100,eval-center=70,order-claim-center=5000")
-			.unwrap();
-		assert_eq!(overlay.eval_center_pressure, 100);
-		assert_eq!(overlay.eval_center_occ, 70);
-		assert_eq!(overlay.profile_name(), "custom");
 	}
 
 	#[test]

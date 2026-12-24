@@ -7,7 +7,7 @@ use crate::game::{Action::*, EndReason, GameStatus, Player::*, TileColor::*};
 use crate::Family;
 use rand::{rngs::StdRng, SeedableRng};
 
-fn fixture(p1: &[u8], p2: &[u8]) -> Game {
+pub(super) fn fixture(p1: &[u8], p2: &[u8]) -> Game {
 	let mut game = Game::empty(RuleSet::pattern_maker());
 	game.force_post_opening();
 	for (player, nodes) in [(One, p1), (Two, p2)] {
@@ -36,12 +36,12 @@ fn choose_seeded(game: &Game) -> (Action, u64, u8, i32) {
 /// Compare every successor with the public engine. Search uses clone and
 /// drop for undo, including all opening, return, Hold and repetition state.
 fn replies(game: &Game) -> Vec<(Action, Game)> {
-	let key = zobrist::search_hash(game);
+	let key = search_hash(game);
 	let before = game.position_history().to_vec();
 	let moves = legal_search_moves(game);
 	let legal = game.legal_actions();
 	for &a in &legal {
-		assert!(moves.contains(&SearchMove::from_action(game, a)));
+		assert!(moves.contains(&SearchMove::from_action(game, a).unwrap()));
 	}
 	let mut result = Vec::new();
 	for mv in moves {
@@ -55,10 +55,10 @@ fn replies(game: &Game) -> Vec<(Action, Game)> {
 		assert_eq!(full.pattern_report(), fast.pattern_report());
 		assert_eq!(full.pattern_hold(), fast.pattern_hold());
 		assert_eq!(full.position_history(), fast.position_history());
-		assert_eq!(zobrist::search_hash(&full), zobrist::search_hash(&fast));
+		assert_eq!(search_hash(&full), search_hash(&fast));
 		result.push((action, full));
 	}
-	assert_eq!(key, zobrist::search_hash(game));
+	assert_eq!(key, search_hash(game));
 	assert_eq!(before, game.position_history());
 	assert!(!result.is_empty());
 	result
@@ -99,9 +99,10 @@ fn same_board_with_different_pending_masks_has_different_future() {
 	all.set_current(One);
 	all.refresh_pattern_from_board();
 	all.set_current(Two);
-	assert_eq!(occupancy_hash(&all), occupancy_hash(&wheel));
-	assert_ne!(visible_hash(&all), visible_hash(&wheel));
-	assert_ne!(zobrist::search_hash(&all), zobrist::search_hash(&wheel));
+	assert!(all.tiles().eq(wheel.tiles()));
+	assert_eq!(all.current_player(), wheel.current_player());
+	assert_ne!(all.repetition_hash(), wheel.repetition_hash());
+	assert_ne!(search_hash(&all), search_hash(&wheel));
 	let partial = Swap { from: 2, to: 1 };
 	assert!(breaks(&wheel).contains(&partial));
 	assert!(!breaks(&all).contains(&partial));
@@ -178,4 +179,48 @@ fn threats_use_own_home_and_resolved_landings() {
 	let (_, child) = replies(&g).into_iter().find(|(a, _)| *a == landing).unwrap();
 	assert_eq!(child.tile_at(1), None);
 	assert_eq!(child.pattern_hold(), None);
+}
+
+#[test]
+fn exactplay_matches_the_developed_work_budget_baseline() {
+	// Seeded Developed C reference values before removing the legacy search.
+	// Scores are from the side to move, while the static eval uses P1.
+	let save = Swap { from: 2, to: 3 };
+	let doomed = Move { from: 12, to: 0 };
+	for (game, eval, minimax, mcts, depth, nodes, score) in [
+		(fixture(&[0, 1, 3, 6, 9], &[2]), 4720, save, save, 3, 2000, -49998),
+		(fixture(&[1, 3, 6, 9], &[12, 16, 18, 21]), 2400, doomed, doomed, 16, 192, -49999),
+		(
+			fixture(&[1, 3, 7], &[2, 6, 12]),
+			94,
+			Move { from: 2, to: 4 },
+			Swap { from: 2, to: 1 },
+			3,
+			2000,
+			-130,
+		),
+		(
+			Game::new(RuleSet::pattern_maker(), 11),
+			0,
+			Add { bench_index: 6, node: 17 },
+			Add { bench_index: 0, node: 17 },
+			2,
+			2000,
+			0,
+		),
+	] {
+		assert_eq!(evaluate(&game, One, 0), eval);
+		for (actor, expected) in [(Actor::Minimax, minimax), (Actor::Mcts, mcts)] {
+			let mut rng = StdRng::seed_from_u64(80300);
+			let mut bot = Searcher::with_config(SearchConfig::exactplay());
+			let pick = bot.choose_with(&game, actor, &mut rng, SearchLimit::work(2000, 32));
+			assert_eq!(pick, expected, "{actor:?}");
+			let stats = bot.stats();
+			if actor == Actor::Minimax {
+				assert_eq!((stats.depth, stats.nodes, stats.score), (depth, nodes, score));
+			} else {
+				assert_eq!(stats.iterations, 32);
+			}
+		}
+	}
 }
