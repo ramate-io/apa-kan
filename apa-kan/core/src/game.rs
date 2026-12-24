@@ -4006,16 +4006,6 @@ impl Game {
 	}
 
 	#[cfg(test)]
-	pub(crate) fn set_extra_turns(&mut self, player: Player, n: u8) {
-		self.extra_turns[player.index()] = n;
-	}
-
-	#[cfg(test)]
-	pub(crate) fn set_extra_turn_active(&mut self, active: bool) {
-		self.playing_extra_turn = active;
-	}
-
-	#[cfg(test)]
 	pub(crate) fn set_ratchet_reward(&mut self, tier: RatchetTier) {
 		self.rules.cascade_winner_swap = true;
 		self.playing_ratchet_reward = true;
@@ -4081,16 +4071,6 @@ impl Game {
 	/// Board tiles + remaining (unplaced) deck tiles.
 	pub fn reachable_tiles(&self, player: Player) -> usize {
 		self.board_count(player) + self.bench(player).len()
-	}
-
-	#[cfg(test)]
-	pub(crate) fn set_control_hold(&mut self, player: Player, n: u8) {
-		self.control_hold[player.index()] = n;
-	}
-
-	#[cfg(test)]
-	pub(crate) fn set_control_ratchet(&mut self, target: u8) {
-		self.control_ratchet = target.max(1).min(self.control_cap().max(2));
 	}
 
 	/// P1 occupies 4 of 9, P2 has one claimable leftover so `max_mat` stays 5
@@ -4350,14 +4330,6 @@ impl Game {
 			}
 		}
 		(game, dest, land)
-	}
-
-	/// ADD drops 5→4 and awards P1 an extra turn; MOVE dest→land then occupies
-	/// the 4th control node and wins. Catches search sign-flip bugs.
-	#[cfg(test)]
-	pub(crate) fn cascade_turn_gain_forced_extra_win() -> (Self, NodeId, NodeId, NodeId) {
-		let (game, dest, land) = Self::cascade_turn_gain_mover_add_drop_inner(true);
-		(game, dest, dest, land)
 	}
 
 	#[cfg(any(test, feature = "test-helpers"))]
@@ -4631,11 +4603,6 @@ impl Game {
 	#[cfg(test)]
 	pub(crate) fn set_status(&mut self, status: GameStatus) {
 		self.status = status;
-	}
-
-	#[cfg(test)]
-	pub(crate) fn set_center_hold(&mut self, player: Player, n: u8) {
-		self.center_hold[player.index()] = n;
 	}
 
 	#[cfg(test)]
