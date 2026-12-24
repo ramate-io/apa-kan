@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-18 -18 36 36">
+  <title>Ododo</title>
+  <circle r="18" fill="#faf8ef"/>
+  <g fill="none" stroke="#076f62" stroke-width="1.4" transform="rotate(22.5)">
+    <circle id="petal" cx="8" r="8"/>
+    <use href="#petal" transform="rotate(45)"/>
+    <use href="#petal" transform="rotate(90)"/>
+    <use href="#petal" transform="rotate(135)"/>
+    <use href="#petal" transform="rotate(180)"/>
+    <use href="#petal" transform="rotate(225)"/>
+    <use href="#petal" transform="rotate(270)"/>
+    <use href="#petal" transform="rotate(315)"/>
+  </g>
+</svg>

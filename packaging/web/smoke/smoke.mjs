@@ -1,4 +1,4 @@
-// Headless-browser smoke test for the Apa Kan web bundle.
+// Headless-browser smoke test for the Ododo web bundle.
 //
 // Normally run by the Kestrel orchestration (`cargo run -p apa-kan-smoke`),
 // which builds nothing itself: it serves dist/web (and the API server when
@@ -132,6 +132,7 @@ async function load(page, url, name) {
 	// small CI runner that can take well over 30s, so wait on the loader, then the canvas.
 	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
 	await page.waitForSelector("#bevy-canvas", { state: "visible", timeout: 30_000 });
+	if (await page.title() !== "Ododo") throw new Error(`${name}: expected Ododo page title`);
 	const box = await page.locator("#bevy-canvas").boundingBox();
 	if (!box || box.width < 100 || box.height < 100) throw new Error(`${name}: canvas missing or tiny: ${JSON.stringify(box)}`);
 	const gl = await page.evaluate(() => {
@@ -286,7 +287,7 @@ async function hostedJoin(browser) {
 	watch(pb, "guest");
 	let invite = null;
 	pa.on("console", (m) => {
-		// e.g. "Apa Kan invite (seat 2): http://host/#/game/<id>?seat=2&token=…"
+		// e.g. "Ododo invite (seat 2): http://host/#/game/<id>?seat=2&token=…"
 		const hit = /invite/i.test(m.text()) && m.text().match(/https?:\/\/\S*\/game\/\S+/);
 		if (hit && !invite) invite = hit[0];
 	});

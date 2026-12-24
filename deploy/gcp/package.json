@@ -1,0 +1,7 @@
+{
+  "name": "ododo-infrastructure",
+  "private": true,
+  "type": "module",
+  "dependencies": { "cdktn": "0.25.3", "constructs": "10.6.0" },
+  "scripts": { "test": "node --test", "synth": "node synth.mjs" }
+}

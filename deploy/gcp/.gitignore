@@ -1,0 +1,8 @@
+node_modules/
+.out/
+**/.terraform/
+*.tfstate*
+*.tfvars*
+*.plan
+*.env
+crash*.log

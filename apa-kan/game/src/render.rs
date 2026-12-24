@@ -823,9 +823,9 @@ fn draw_hud(img: &mut RgbaImage, game: &Game, layout: &ViewLayout, caption: &str
 	let mid = rgba(200, 204, 190, 255);
 	let lo = rgba(140, 146, 156, 255);
 	let title = if game.rules().solo {
-		format!("Apa Kan    {}", game.board().name())
+		format!("Ododo    {}", game.board().name())
 	} else {
-		"Apa Kan    8-petal rosette".into()
+		"Ododo    8-petal rosette".into()
 	};
 	draw_text(img, 16, 12, &title, hi);
 	let turn = visual::format_turn_line(game, "human");

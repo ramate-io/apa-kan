@@ -7,8 +7,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Multipart, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Redirect};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use serde::Deserialize;
@@ -49,6 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.route("/pass", get(pass))
 		.route("/pass/config", post(save_tau))
 		.route("/pass/publish", post(publish))
+		.layer(axum::middleware::map_response(private_response))
 		.with_state(state);
 	let port: u16 = std::env::var("ADMIN_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000);
 	let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -58,11 +59,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	Ok(())
 }
 
+async fn private_response(mut response: Response) -> Response {
+	let headers = response.headers_mut();
+	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+	headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+	headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+	response
+}
+
+fn cloud_run() -> bool {
+	std::env::var_os("K_SERVICE").is_some()
+}
+
+// Cloud Run terminates TLS upstream. The __Host- prefix prevents a sibling
+// subdomain from setting a session cookie for the admin host.
+fn cookie_prefix(secure: bool) -> &'static str {
+	if secure {
+		"__Host-ododo-admin="
+	} else {
+		"aka="
+	}
+}
+
+fn session_cookie(sid: &str, secure: bool) -> String {
+	let mut cookie = format!("{}{sid}; Path=/; HttpOnly; SameSite=Lax", cookie_prefix(secure));
+	if secure {
+		cookie.push_str("; Secure");
+	}
+	if sid.is_empty() {
+		cookie.push_str("; Max-Age=0");
+	}
+	cookie
+}
+
 fn cookie_token(headers: &HeaderMap) -> Option<String> {
 	let raw = headers.get(header::COOKIE)?.to_str().ok()?;
 	raw.split(';').find_map(|part| {
 		let part = part.trim();
-		part.strip_prefix("aka=").map(|s| s.to_string())
+		part.strip_prefix(cookie_prefix(cloud_run())).map(|s| s.to_string())
 	})
 }
 
@@ -97,22 +131,17 @@ struct LoginForm {
 }
 
 async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> impl IntoResponse {
-	let bytes = match hex::decode(form.seed_hex.trim()) {
-		Ok(b) if b.len() == 32 => b,
-		_ => {
-			return html(Page {
-				title: "Sign in".into(),
-				active: "login".into(),
-				signed_in: false,
-				flash: None,
-				body: Body::Login { error: Some("Seed must be 32 bytes hex.".into()) },
-			})
-			.into_response();
-		}
-	};
-	let mut seed_bytes = [0u8; 32];
-	seed_bytes.copy_from_slice(&bytes);
-	let seed = Seed::from_bytes(seed_bytes);
+	let mut seed = Seed::from_bytes([0; 32]);
+	if hex::decode_to_slice(form.seed_hex.trim(), &mut seed.0).is_err() {
+		return html(Page {
+			title: "Sign in".into(),
+			active: "login".into(),
+			signed_in: false,
+			flash: None,
+			body: Body::Login { error: Some("Seed must be 32 bytes hex.".into()) },
+		})
+		.into_response();
+	}
 	match state.api.sign_in(&seed).await {
 		Ok((account_id, token, is_admin)) => {
 			if !is_admin {
@@ -133,10 +162,7 @@ async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> im
 				.lock()
 				.expect("sessions")
 				.insert(sid.clone(), UserSession { token, account_id });
-			(
-				[(header::SET_COOKIE, format!("aka={sid}; Path=/; HttpOnly; SameSite=Lax"))],
-				Redirect::to("/characters"),
-			)
+			([(header::SET_COOKIE, session_cookie(&sid, cloud_run()))], Redirect::to("/characters"))
 				.into_response()
 		}
 		Err(err) => html(Page {
@@ -150,8 +176,11 @@ async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> im
 	}
 }
 
-async fn logout() -> impl IntoResponse {
-	([(header::SET_COOKIE, "aka=; Path=/; Max-Age=0".to_string())], Redirect::to("/"))
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+	if let Some(sid) = cookie_token(&headers) {
+		state.sessions.lock().expect("sessions").remove(&sid);
+	}
+	([(header::SET_COOKIE, session_cookie("", cloud_run()))], Redirect::to("/"))
 }
 
 fn need_session(state: &AppState, headers: &HeaderMap) -> Result<UserSession, Redirect> {
@@ -484,4 +513,41 @@ async fn publish(State(state): State<AppState>, headers: HeaderMap) -> impl Into
 		)
 		.await;
 	Redirect::to("/pass").into_response()
+}
+
+#[cfg(test)]
+mod security_tests {
+	use super::*;
+
+	#[test]
+	fn secure_cookie_is_host_scoped_and_local_http_still_works() {
+		let issued = session_cookie("test", true);
+		assert_eq!(issued, "__Host-ododo-admin=test; Path=/; HttpOnly; SameSite=Lax; Secure");
+		assert_eq!(
+			session_cookie("", true),
+			"__Host-ododo-admin=; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=0"
+		);
+		assert_eq!(session_cookie("test", false), "aka=test; Path=/; HttpOnly; SameSite=Lax");
+	}
+
+	#[tokio::test]
+	async fn sign_out_revokes_panel_session_and_prevents_caching() {
+		let state =
+			AppState { api: Api::new("http://127.0.0.1".to_owned()), sessions: Default::default() };
+		state.sessions.lock().unwrap().insert(
+			"test".into(),
+			UserSession { token: "test".into(), account_id: "admin".into() },
+		);
+		let mut headers = HeaderMap::new();
+		headers.insert(
+			header::COOKIE,
+			format!("other=x; {}test", cookie_prefix(cloud_run())).parse().unwrap(),
+		);
+		assert!(session_of(&state, &headers).is_some());
+		let response = logout(State(state.clone()), headers.clone()).await.into_response();
+		assert!(session_of(&state, &headers).is_none());
+		let response = private_response(response).await;
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+		assert_eq!(response.headers()[header::SET_COOKIE], session_cookie("", cloud_run()));
+	}
 }

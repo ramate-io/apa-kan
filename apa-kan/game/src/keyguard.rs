@@ -118,7 +118,7 @@ pub fn show_phrase() -> String {
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	{
-		println!("Apa Kan recovery phrase: {phrase}");
+		println!("Ododo recovery phrase: {phrase}");
 		"Recovery phrase printed to the terminal. Restore with APAKAN_RECOVERY_PHRASE.".into()
 	}
 }
@@ -228,7 +228,7 @@ pub fn restore_with_passkey(host: &HostConfig) -> String {
 				Err(e) => notify(format!("Restore failed: {}", e.message())),
 			}
 		});
-		"Pick your Apa Kan passkey…".into()
+		"Pick your Ododo passkey…".into()
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -357,12 +357,12 @@ mod web {
 		let pk = Object::new();
 		set(&pk, "challenge", Uint8Array::from(random::<32>().as_slice()));
 		let rp = Object::new();
-		set(&rp, "name", "Apa Kan");
+		set(&rp, "name", "Ododo");
 		set(&pk, "rp", rp);
 		let user = Object::new();
 		set(&user, "id", Uint8Array::from(account.as_bytes().as_slice()));
 		set(&user, "name", format!("apa-kan-{short}"));
-		set(&user, "displayName", format!("Apa Kan {short}"));
+		set(&user, "displayName", format!("Ododo {short}"));
 		set(&pk, "user", user);
 		let params = Array::new();
 		for alg in [-8, -7, -257] {
@@ -629,7 +629,7 @@ mod web {
 	pub async fn restore(host: &HostConfig) -> Result<String, Failure> {
 		let a = assert(None).await?;
 		let user = a.user.ok_or("the passkey did not name an account")?;
-		let account = AccountId::from_bytes(user.try_into().map_err(|_| "not an Apa Kan passkey")?);
+		let account = AccountId::from_bytes(user.try_into().map_err(|_| "not an Ododo passkey")?);
 		let cred_hex = hex::encode(&a.id);
 		let wrapped = wrapped_for(host, &account, &cred_hex, &a.prf).await?;
 		let seed = wrapped.unwrap_seed(&a.prf, &account).map_err(|e| e.to_string())?;

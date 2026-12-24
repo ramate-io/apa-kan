@@ -451,7 +451,7 @@ pub(super) fn build(
 		let logo = rosette(commands, if wide { 42.0 } else { 31.0 });
 		let name = commands
 			.spawn((
-				Text::new("Apa Kan"),
+				Text::new("Ododo"),
 				ui_title_font(font, if wide { 35.0 } else { 27.0 }),
 				TextColor(INK),
 				Node { flex_grow: 1.0, ..default() },
@@ -515,7 +515,7 @@ pub(super) fn build(
 	commands.entity(content).add_child(panel);
 
 	let title = match shell.page {
-		ShellPage::Home => "Apa Kan",
+		ShellPage::Home => "Ododo",
 		ShellPage::HeadToHead => "Head-to-Head",
 		ShellPage::Puzzles => "Puzzles",
 		ShellPage::Market => "Market",

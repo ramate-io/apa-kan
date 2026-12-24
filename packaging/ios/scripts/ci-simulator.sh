@@ -9,7 +9,7 @@ IOS_DIR="$ROOT/packaging/ios"
 VERSION="$(packaging/version.sh)"
 RUST="$(packaging/version.sh --rust)"
 
-echo "Apa Kan iOS simulator build version=$VERSION rust=$RUST"
+echo "Ododo iOS simulator build version=$VERSION rust=$RUST"
 
 if ! command -v xcodegen >/dev/null 2>&1; then
 	echo "xcodegen is required (brew install xcodegen)" >&2

@@ -1,4 +1,4 @@
-# Web client (wasm32-unknown-unknown)
+# Ododo web client (wasm32-unknown-unknown)
 
 Bevy owns the entire game UI (home, Head-to-Head lobby, match). This directory is a thin static host: a canvas, resize/focus, and `window.open` for external and payment links. There is no Dioxus chrome and no in-app browser.
 
@@ -42,7 +42,7 @@ cargo build -p apa-kan --bin apa-kan --release --target wasm32-unknown-unknown -
 
 ## Host and domain
 
-The web game gets its own domain, which is not chosen yet, so the client hardcodes no host. `apa-kan/game/web/index.html` carries `apakan:*` meta tags that [`host.rs`](../../apa-kan/game/src/host.rs) reads at startup:
+Serve Ododo at the origin root, for example `https://ododo.org/` or `https://staging.ododo.org/`. This keeps the JavaScript and WebAssembly paths valid when a player opens a link to `/game/<id>` directly. `apa-kan/game/web/index.html` carries `apakan:*` meta tags that [`host.rs`](../../apa-kan/game/src/host.rs) reads at startup:
 
 | Meta tag | Env var | When unset |
 |---|---|---|

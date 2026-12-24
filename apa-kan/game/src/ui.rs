@@ -173,13 +173,13 @@ fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
 	#[cfg(target_os = "ios")]
 	{
 		let _ = (cfg, resolution);
-		Window { title: "Apa Kan".into(), resizable: false, ..default() }
+		Window { title: "Ododo".into(), resizable: false, ..default() }
 	}
 	#[cfg(target_os = "android")]
 	{
 		let _ = (cfg, resolution);
 		Window {
-			title: "Apa Kan".into(),
+			title: "Ododo".into(),
 			resizable: false,
 			mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
 			..default()
@@ -187,7 +187,7 @@ fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
 	}
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Window {
-		title: "Apa Kan".into(),
+		title: "Ododo".into(),
 		resolution,
 		canvas: Some("#bevy-canvas".into()),
 		fit_canvas_to_parent: true,
@@ -1666,14 +1666,14 @@ fn adopt_remote_view(play: &mut PlayState, id: &str, view: &apa_kan_view::Hosted
 fn share_invite(link: &str) {
 	#[cfg(target_arch = "wasm32")]
 	{
-		web_sys::console::log_1(&format!("Apa Kan invite: {link}").into());
+		web_sys::console::log_1(&format!("Ododo invite: {link}").into());
 		if let Some(w) = web_sys::window() {
 			let _ = w.navigator().clipboard().write_text(link);
 		}
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	{
-		println!("Apa Kan invite: {link}");
+		println!("Ododo invite: {link}");
 	}
 }
 

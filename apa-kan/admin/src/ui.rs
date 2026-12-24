@@ -31,13 +31,14 @@ fn App(page: Page) -> Element {
 		head {
 			meta { charset: "utf-8" }
 			meta { name: "viewport", content: "width=device-width, initial-scale=1" }
-			title { "Apa Kan · {title}" }
+			meta { name: "robots", content: "noindex, nofollow" }
+			title { "Ododo admin · {title}" }
 			style { dangerous_inner_html: CSS }
 		}
 		body {
 			div { class: "shell",
 				div { class: "top",
-					a { class: "brand", href: "/", "Apa Kan admin" }
+					a { class: "brand", href: "/", "Ododo admin" }
 					nav {
 						if page.signed_in {
 							a { href: "/characters", class: if active == "characters" { "active" } else { "" }, "Characters" }
@@ -68,11 +69,16 @@ fn Login(error: Option<String>) -> Element {
 		div { class: "paper",
 			h1 { "Sign in" }
 			p { class: "muted",
-				"Admin is an ordinary account. Paste the 32-byte ML-DSA genesis seed as hex. No password, no SSO. The seed stays in this admin process and never goes to the game server."
+				"Enter the 64 hexadecimal characters of your Ododo admin signing key. The admin panel signs a challenge without forwarding your key to the game server."
 			}
 			form { method: "post", action: "/login",
-				label { "Seed hex" }
-				textarea { name: "seed_hex", rows: "3", style: "width:100%", }
+				label { r#for: "seed_hex", "Admin signing key" }
+				input {
+					id: "seed_hex", name: "seed_hex", r#type: "password",
+					autocomplete: "off", spellcheck: "false", required: true,
+					pattern: "[0-9a-fA-F]{{64}}",
+					style: "box-sizing:border-box;width:100%",
+				}
 				if let Some(err) = error {
 					p { class: "err", "{err}" }
 				}
@@ -304,8 +310,12 @@ mod tests {
 			flash: None,
 			body: Body::Login { error: None },
 		});
-		assert!(html.contains("Apa Kan admin"));
+		assert!(html.contains("Ododo admin · Sign in"));
+		assert!(html.contains(">Ododo admin</a>"));
 		assert!(html.contains("Sign a challenge"));
+		assert!(html.contains(r#"type="password""#));
+		assert!(html.contains(r#"autocomplete="off""#));
+		assert!(html.contains(r#"pattern="[0-9a-fA-F]{64}""#));
 		assert!(html.contains("#f4eee2"));
 		assert!(!html.contains("Berkeley Mono"));
 	}
