@@ -405,6 +405,67 @@ struct SetupSession {
 }
 
 impl SetupSession {
+	// Only a prompt for this seat can open a hosted picker. Another seat
+	// committing or reconnecting must not erase the user's local selection.
+	fn hosted_prompt(
+		current: &mut Option<Self>,
+		player: Player,
+		seed: u64,
+		round: apa_kan_view::DraftRound,
+		public: [Vec<u8>; 2],
+	) -> bool {
+		use apa_kan_view::DraftRound;
+		let stage = match round {
+			DraftRound::Opening => SetupStage::Opening(player),
+			DraftRound::Extend => SetupStage::Extend(player),
+		};
+		if current.as_ref().is_some_and(|s| {
+			s.seed == seed
+				&& s.stage == stage
+				&& s.pick7
+					.iter()
+					.zip(&public)
+					.all(|(a, b)| a.iter().copied().eq(b.iter().copied().map(usize::from)))
+		}) {
+			return false;
+		}
+		let pick7 = match round {
+			DraftRound::Extend => public.map(|picks| picks.into_iter().map(usize::from).collect()),
+			DraftRound::Opening => [Vec::new(), Vec::new()],
+		};
+		*current = Some(Self {
+			rules: crate::game::RuleSet::default(),
+			seed,
+			cfg: SetupConfig::for_seed(seed),
+			decks: apa_kan_tx::bench_decks(seed),
+			pick7,
+			extend: [Vec::new(), Vec::new()],
+			selected: Vec::new(),
+			stage,
+		});
+		true
+	}
+
+	/// UI slots are relative to the displayed pool. Even in the second
+	/// round, signed picks use the original deck's indices in tap order.
+	fn bench_indices(&self) -> Result<Vec<u8>, String> {
+		let player = self
+			.actor_player()
+			.filter(|_| self.can_confirm())
+			.ok_or("Choose a legal bench first.")?;
+		let pool = self.pool_tiles();
+		let deck = &self.decks[player.index()];
+		self.selected
+			.iter()
+			.map(|&i| {
+				pool.get(i)
+					.and_then(|tile| deck.iter().position(|t| t.id == tile.id))
+					.and_then(|n| u8::try_from(n).ok())
+					.ok_or_else(|| "This tile is no longer available.".to_owned())
+			})
+			.collect()
+	}
+
 	fn begin(cfg: &GameConfig) -> Result<Self, String> {
 		let mut next_id = 1u32;
 		let mut rules = cfg.rules;
@@ -972,7 +1033,9 @@ fn try_click_setup(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 		match session.toggle(i) {
 			Ok(()) => {
 				play.warning.clear();
-				play.log = session.prompt();
+				if play.remote.is_none() {
+					play.log = session.prompt();
+				}
 			}
 			Err(err) => play.warning = err,
 		}
@@ -988,6 +1051,9 @@ fn hit_setup_grid(len: usize, layout: &ViewLayout, pos: Vec2) -> Option<usize> {
 }
 
 fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clock::TimeControl>) {
+	if play.remote.is_some() {
+		return;
+	}
 	let Some(session) = play.setup.take() else {
 		return;
 	};
@@ -1381,7 +1447,7 @@ fn bot_turn(
 	mut play: ResMut<PlayState>,
 	mut rng: ResMut<RngRes>,
 ) {
-	if cfg.screenshot.is_some() {
+	if cfg.screenshot.is_some() || play.remote.is_some() {
 		return;
 	}
 	if play.setup.is_some() {
@@ -1593,6 +1659,18 @@ fn remote_sync(
 		}
 	}
 	let update = r.tick(time.elapsed().as_millis() as u64);
+	let picker_changed = match (r.player(), r.bench_prompt()) {
+		(Some(player), Some((seed, round, public))) => {
+			SetupSession::hosted_prompt(&mut play.setup, player, seed, round, public)
+		}
+		_ => play.setup.take().is_some(),
+	};
+	if picker_changed {
+		desk.cancel_tap();
+		desk.enlarged = None;
+		play.warning.clear();
+		play.fingerprint = 0;
+	}
 	if let Some(confirmed) = update.committed {
 		if let Some(view) = r.session.view() {
 			play.log = format!(
@@ -3355,6 +3433,57 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 #[cfg(test)]
 mod hosted_tests {
 	use super::*;
+
+	#[test]
+	fn hosted_bench_keeps_private_picks_and_submits_ordered_deck_indices() {
+		use apa_kan_view::DraftRound::{Extend, Opening};
+		let mut picker = None;
+		let player = Player::Two;
+		let seed = 19;
+		let empty = || [vec![], vec![]];
+		assert!(SetupSession::hosted_prompt(&mut picker, player, seed, Opening, empty()));
+		let Some(s) = picker.as_mut() else { panic!("missing opening prompt") };
+		let legal = |deck: &[Tile]| {
+			let Some(picks) = deck::find_legal_subset(deck, 11) else { panic!("invalid deck") };
+			picks.into_iter().map(|i| i as u8).collect::<Vec<_>>()
+		};
+		let mine = legal(&s.decks[1]);
+		let theirs = legal(&s.decks[0]);
+		let opening: Vec<_> = mine[..7].iter().rev().copied().collect();
+		assert!(s.bench_indices().is_err());
+		for &i in &opening {
+			assert!(s.toggle(usize::from(i)).is_ok());
+		}
+		assert_eq!(s.stage, SetupStage::Opening(player));
+		assert!(s.visible_bench(Player::One).is_empty());
+		assert!(!SetupSession::hosted_prompt(&mut picker, player, seed, Opening, empty()));
+		let Some(s) = picker.as_ref() else { panic!("opening lost") };
+		assert_eq!(s.bench_indices(), Ok(opening.clone()));
+
+		let public = [theirs[..7].to_vec(), opening];
+		assert!(SetupSession::hosted_prompt(&mut picker, player, seed, Extend, public.clone()));
+		let Some(s) = picker.as_mut() else { panic!("missing reserve prompt") };
+		assert!(s.selected.is_empty());
+		for p in [Player::One, Player::Two] {
+			let visible = indices_of(&s.decks[p.index()], &s.visible_bench(p));
+			assert!(visible.into_iter().eq(public[p.index()].iter().copied().map(usize::from)));
+		}
+		let pool = s.pool_tiles();
+		let reserve: Vec<_> = mine[7..].iter().rev().copied().collect();
+		for &i in &reserve {
+			let id = s.decks[1][usize::from(i)].id;
+			let Some(slot) = pool.iter().position(|tile| tile.id == id) else {
+				panic!("missing reserve tile");
+			};
+			assert!(s.toggle(slot).is_ok());
+		}
+		assert!(!SetupSession::hosted_prompt(&mut picker, player, seed, Extend, public));
+		let Some(s) = picker.as_ref() else { panic!("reserve lost") };
+		assert_eq!(s.bench_indices(), Ok(reserve));
+		assert_eq!(s.visible_bench(Player::One).len(), 7);
+		assert_eq!(s.visible_bench(player).len(), 11);
+		assert_eq!(s.stage, SetupStage::Extend(player));
+	}
 
 	#[test]
 	fn hosted_feedback_precedes_history_and_promotion_preserves_interaction() {
