@@ -4537,10 +4537,39 @@ impl Game {
 		}
 	}
 
-	#[allow(dead_code)] // #134 books swap the compiled set without a new Game.
-	fn attach_pattern_set(&mut self) {
-		self.pattern_set = compile_optional_pattern_set(&self.board, &self.rules);
+	/// #134 books swap the compiled set without constructing a new [`Game`].
+	#[allow(dead_code)]
+	pub(crate) fn attach_pattern_set(&mut self, set: Option<Arc<crate::pattern::PatternSet>>) {
+		self.pattern_set = set.or_else(|| compile_optional_pattern_set(&self.board, &self.rules));
 		self.pattern_report = None;
+	}
+
+	/// Adjudicate live occupancy as if an action just resolved. Constructed
+	/// fixtures (screenshots, puzzles) skip [`Self::apply`].
+	pub fn refresh_pattern_from_board(&mut self) {
+		if !self.rules.is_pattern() || self.status.is_over() {
+			return;
+		}
+		let Some(set) = self.pattern_set.as_ref() else {
+			return;
+		};
+		let owners: Vec<(NodeId, u32, Player)> =
+			self.tiles().map(|(node, tile)| (node, tile.id, tile.owner)).collect();
+		let p1 = crate::pattern::occupancy_bits(&owners, Player::One);
+		let p2 = crate::pattern::occupancy_bits(&owners, Player::Two);
+		let Some(report) = set.evaluate(p1, p2, self.turn_phase) else {
+			return;
+		};
+		self.pattern_report = Some(report.clone());
+		self.status = match (report.reason, report.winner) {
+			(crate::pattern::PatternReason::Pattern, Some(winner)) => {
+				GameStatus::Won { winner, reason: EndReason::Pattern }
+			}
+			(crate::pattern::PatternReason::SimultaneousPattern, _)
+			| (crate::pattern::PatternReason::Pattern, None) => {
+				GameStatus::Draw { reason: EndReason::SimultaneousPattern }
+			}
+		};
 	}
 
 	fn sync_public_bench_size(&mut self) {

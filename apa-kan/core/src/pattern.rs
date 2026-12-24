@@ -941,7 +941,9 @@ pub fn fixture_two_way() -> Game {
 	game
 }
 
-/// Two-way setup after P1 owns 4 (Crescent `{1,2,4,7}`).
+/// Two-way setup after P1 owns 4 (Crescent `{1,2,4,7}`). Occupancy only —
+/// call [`Game::refresh_pattern_from_board`] to mark the terminal, or
+/// [`Game::apply`] a real action so timing matches live play.
 pub fn fixture_crescent_finish() -> Game {
 	let mut game = fixture_two_way();
 	place_safe(&mut game, 4, Player::One);
