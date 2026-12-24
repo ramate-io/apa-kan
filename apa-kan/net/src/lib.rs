@@ -43,3 +43,8 @@ pub trait PeerTransport {
 mod host;
 #[cfg(feature = "host")]
 pub use host::HttpWebSocketHost;
+
+mod session;
+pub use session::{Change, Session};
+pub mod simulation;
+pub use simulation::NoPeer;

@@ -336,6 +336,48 @@ impl GameState {
 			.ok_or(TxError::Unauthorized)
 	}
 
+	/// Advance a *trusted host* snapshot and its already replayed position by one
+	/// committed transaction. Never use this for admission or for peer messages.
+	/// The v1 view omits creator and join id. During reveal the head is the join
+	/// id and the host-authorized reveal names the creator (a cancel names the
+	/// other player). Neither field affects moves once the deal is complete.
+	pub fn apply_after_view(
+		view: &HostedGameView,
+		game: Option<&Game>,
+		committed: &SignedTx,
+		id: &[u8; 32],
+	) -> Result<Self, TxError> {
+		let signer = committed.body.signer.to_hex();
+		let creator = view
+			.seats
+			.iter()
+			.flatten()
+			.find(|seat| {
+				view.phase != GamePhase::Revealing
+					|| (seat.account == signer)
+						== matches!(committed.body.payload, TxPayload::GameReveal { .. })
+			})
+			.ok_or(TxError::Unauthorized)?;
+		let current = Self {
+			id: view.id.clone(),
+			chain: view.ledger.chain.clone(),
+			phase: view.phase,
+			seats: view.seats.clone(),
+			creator: creator.account.clone(),
+			record: view.game.as_ref().map(|g| g.record.clone()),
+			game: game.cloned(),
+			resigned: None,
+			cancel_reason: view.cancel_reason.clone(),
+			seed_commit: view.seed_commit.clone(),
+			next_seq: view.ledger.seq,
+			head: view.ledger.head.clone(),
+			join_id: (view.phase == GamePhase::Revealing)
+				.then(|| parse_hash(&view.ledger.head))
+				.flatten(),
+		};
+		Self::apply(Some(&current), committed, id).map(|(next, _)| next)
+	}
+
 	/// Derived read model.
 	pub fn view(&self) -> HostedGameView {
 		let label = |i: usize| {
