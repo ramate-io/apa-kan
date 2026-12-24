@@ -340,7 +340,8 @@ async function puzzleRoute(page, index, stops) {
 		const selected = await waitSnap(page, (s) => s.match?.selection?.startsWith(i === 0 ? "Bench" : "Piece"), "select puzzle tile");
 		await page.mouse.click(...selected.match.nodes[to]);
 		const after = await waitSnap(page, (s) => s.match?.moves === m.moves + 1, "apply puzzle action");
-		log(`${m.board} move ${after.match.moves} to ${to}, goals ${after.match.crown_filled}/${m.crown_total}`);
+		const [filled, total] = after.match.puzzle_progress;
+		log(`${m.board} move ${after.match.moves} to ${to}, ${m.crown_total ? "goals" : "links"} ${filled}/${total}`);
 	}
 }
 

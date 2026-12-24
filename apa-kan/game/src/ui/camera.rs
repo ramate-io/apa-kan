@@ -111,7 +111,10 @@ fn board_aabb(play: &PlayState, layout: &UiLayout) -> Aabb {
 		.iter()
 		.map(|p| layout.board_to_world(*p))
 		.collect();
-	if matches!(play.game.board().name(), "Crown Ascent" | "Peacock Court" | "Lily Delta") {
+	if matches!(
+		play.game.board().name(),
+		"Crown Ascent" | "Peacock Court" | "Lily Delta" | "Moon Bridge" | "Firefly Ring"
+	) {
 		pts.extend([layout.board_to_world([-5.34, -5.34]), layout.board_to_world([5.34, 5.34])]);
 	}
 	Aabb::from_points(&pts).unwrap_or(Aabb { min: [-1.0, -1.0], max: [1.0, 1.0] })

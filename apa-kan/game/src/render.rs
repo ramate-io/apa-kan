@@ -56,7 +56,10 @@ fn png_layout(game: &Game, width: u32, height: u32) -> ViewLayout {
 			game.board(),
 		);
 		layout.origin_x = 0.;
-		if matches!(game.board().name(), "Crown Ascent" | "Peacock Court" | "Lily Delta") {
+		if matches!(
+			game.board().name(),
+			"Crown Ascent" | "Peacock Court" | "Lily Delta" | "Moon Bridge" | "Firefly Ring"
+		) {
 			// The outer ring is centered on the origin. The asymmetrical graph
 			// bounds omit the lower root ornaments and the tips of the leaves.
 			layout.board_origin = [0., 0.];

@@ -714,7 +714,7 @@ pub fn usage() -> &'static str {
 	   --height <px>                              Window height (default: 900)\n\
 	   --shell / --no-shell                       Bevy home + H2H lobby (web/mobile default: on)\n\
 	   --mode <h2h|puzzle>                        Match type. puzzle is a solo crown-race on a themed board (default: h2h)\n\
-	   --puzzle <crown|delta|plume|path>          Play a built-in puzzle or a puzzle TOML file\n\
+	   --puzzle <crown|delta|plume|bridge|loop|path>          Play a built-in puzzle or a puzzle TOML file\n\
 	   --camera-config <path>                     Pan/zoom TOML (default: apa-kan/game/assets/camera.toml)\n\
 	   --time-control <5+0|2+1|off>               Fischer clock; off is unclocked (default: off)\n\
 	   --screenshot <path>                        Capture a mid-game board PNG and exit\n\

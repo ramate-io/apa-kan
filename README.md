@@ -14,19 +14,30 @@ Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** 
 
 ## Solo puzzles
 
-Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. Any ring can match the colored center of a goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Fill all the goals at once to win. Placements and moves both count toward par, and you can keep playing past it.
+Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. On the first three boards, any ring can match the colored center of a goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Placements and moves both count toward par, and you can keep playing past it.
 
 | Board | Challenge | Par |
 | --- | --- | --- |
 | Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 34, 38 |
 | Lily Delta | Reach four lilies. A matching two-ring tile can pass through either guardian. A matching three-ring tile can only pass through the one on the right. | 16 |
 | Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
+| Moon Bridge | Join the two lanterns with one unbranched chain of five tiles. | 13 |
+| Firefly Ring | Close one six-tile loop around the firefly. A loop off to one side leaves the firefly outside. | 14 |
+
+On **Crown Ascent**, **Lily Delta** and **Peacock Court**, fill every colored goal at once. On **Moon Bridge** and **Firefly Ring**, build the pattern using your whole hand. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
+
+- A plain ring can match the same color on a neighboring tile.
+- A bead rewards a color match and adds a conflict when unmatched.
+- A braid needs a neighbor that covers all its colors.
+- A zigzag ring creates a conflict with its own color. It cannot supply a match.
 
 Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A **red-backed** rival moves one step after each of your actions if it can. It prefers captures, then approaches your tiles. A captured tile returns to your hand. Opponents affect connected edges and cannot be swapped or claimed. Tap one to inspect it. Finishing the puzzle wins before the rival can reply.
 
 **Undo** (U or Z) reverses your action and the reply together. **Retry** (R) restarts the same deal. Pinch or scroll to zoom, drag with a finger or the right mouse button to pan, and use **Recenter** (F) to see the whole board.
 
-On desktop use `--puzzle crown`, `--puzzle delta`, `--puzzle plume` or a path to a puzzle TOML file. The original `grove` alias still works. The web routes are `/#/puzzles?play=crown`, `/#/puzzles?play=delta` and `/#/puzzles?play=plume`.
+Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. Replace `bridge` with `loop`, `crown`, `delta` or `plume` for the other boards. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
+
+[Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use coverage scoring for braids and count all matching channels. Omit crown slots when using either pattern.
 
 To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock Court](apa-kan/core/puzzles/plume.toml). Each optional `[[opponents]]` entry specifies a starting `node`, a `colors` list of one to three rings and a `kind` of `"fixed"` or `"bot"`. Single-ring files can still use `color`. Set `capture` to `"dot"` or `"triangle"` for the mark shape. A fixed tile can have one to three marks (`dots`), and a bot has one. A bot's optional `patrol` lists allowed nodes including its start. Without a patrol it can use any adjacent empty non-goal node. Bots resolve in file order. Set the optional top-level `par` to a verified action count.
 

@@ -150,6 +150,7 @@ fn match_snapshot(
 		"board": play.game.board().name(),
 		"crown_filled": play.game.crown_progress().0,
 		"crown_total": play.game.crown_progress().1,
+		"puzzle_progress": play.game.puzzle_progress(),
 		"intro": cam.intro_active(),
 	})
 }

@@ -2016,7 +2016,7 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
 		EndReason::Flag | EndReason::FlagDraw => {}
-		EndReason::Crown | EndReason::PuzzleFail => {}
+		EndReason::Crown | EndReason::Pattern | EndReason::PuzzleFail => {}
 	}
 }
 

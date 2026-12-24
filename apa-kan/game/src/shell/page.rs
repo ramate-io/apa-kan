@@ -523,7 +523,7 @@ pub(super) fn build(
 	};
 	let mut items = vec![];
 	if shell.page == ShellPage::Puzzles {
-		items.push(caption(commands, font, "Solo   /   Three boards"));
+		items.push(caption(commands, font, "Solo   /   Five boards"));
 	}
 	let size = match (home, wide) {
 		(true, true) => 78.0,
@@ -565,25 +565,23 @@ pub(super) fn build(
 			items.push(copy(
 				commands,
 				font,
-				"Start on gold. Each mark counts as one step. Match any ring to a goal. \
+				"Start on gold. Each mark counts as one step. Link neighbors by scoring more matches than conflicts. \
 				 To pass through a tile, share a color and use the same number of rings or fewer.",
 				MUTED,
 			));
 			for (key, label, description) in [
+				("crown", "Crown Ascent", "Match eight leaves by color. Three deals."),
+				("delta", "Lily Delta", "Match four lilies around two fixed guardians."),
+				("plume", "Peacock Court", "Fill five feathers as a red rival moves."),
 				(
-					"crown",
-					"Crown Ascent",
-					"Guide eight tiles to the leaves. Try three deals with different routes through the branches.",
+					"bridge",
+					"Moon Bridge",
+					"Link five tiles between the lanterns. A braid needs both colors.",
 				),
 				(
-					"delta",
-					"Lily Delta",
-					"Reach four lilies. The charcoal tiles stay in place, so plan which tiles can pass through them.",
-				),
-				(
-					"plume",
-					"Peacock Court",
-					"Fill five feathers. A red rival moves after you while the charcoal guardian stays put.",
+					"loop",
+					"Firefly Ring",
+					"Close a loop around the firefly. Match beads and avoid matching zags.",
 				),
 			] {
 				items.push(button(commands, font, label, ShellBtn::PlayPuzzle(key), Style::Menu));

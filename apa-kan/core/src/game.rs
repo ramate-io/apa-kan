@@ -1840,7 +1840,9 @@ pub enum EndReason {
 	FlagDraw,
 	/// Occupied the crown node under [`Objective::Crown`].
 	Crown,
-	/// Solo puzzle: no remaining line to the crown (give-up or stuck).
+	/// Solo puzzle: formed the requested pattern of linked tiles.
+	Pattern,
+	/// Solo puzzle: no remaining line to the goal (give-up or stuck).
 	PuzzleFail,
 }
 
@@ -3962,6 +3964,7 @@ pub struct Game {
 	/// [`Self::apply`] is unchanged.
 	clock: Option<Clock>,
 	/// Crown ring + optional color constraints. Empty on H2H tables.
+	pub(crate) puzzle_goal: crate::puzzle::Goal,
 	crown_slots: Vec<CrownSlot>,
 	/// Puzzle theme colors. `None` on H2H tables.
 	palette: Option<BoardPalette>,
@@ -4108,6 +4111,7 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			puzzle_goal: Default::default(),
 			crown_slots: Vec::new(),
 			palette: None,
 			opponents: None,
@@ -4201,6 +4205,7 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			puzzle_goal: Default::default(),
 			crown_slots: Vec::new(),
 			palette: None,
 			opponents: None,
@@ -4303,6 +4308,7 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
+			puzzle_goal: Default::default(),
 			crown_slots: Vec::new(),
 			palette: None,
 			opponents: None,
@@ -5440,6 +5446,9 @@ impl Game {
 	}
 
 	fn effective_crown_slots(&self) -> Vec<CrownSlot> {
+		if self.puzzle_goal != crate::puzzle::Goal::Crown {
+			return Vec::new();
+		}
 		if !self.crown_slots.is_empty() {
 			return self.crown_slots.clone();
 		}
@@ -7026,7 +7035,7 @@ impl Game {
 			self.check_elimination();
 		}
 		if !self.status.is_over() && self.rules.objective.is_crown() {
-			self.check_crown(player);
+			self.check_puzzle_goal(player);
 		}
 		// A completed crown wins before an opposing patrol can dislodge it.
 		if self.opponents.is_some() {
@@ -7733,8 +7742,10 @@ impl Game {
 		Ok(())
 	}
 
-	fn check_crown(&mut self, who: Player) {
-		if self.crowns_complete(who) {
+	fn check_puzzle_goal(&mut self, who: Player) {
+		if who == Player::One && self.pattern_complete() {
+			self.status = GameStatus::Won { winner: who, reason: EndReason::Pattern };
+		} else if self.crowns_complete(who) {
 			self.status = GameStatus::Won { winner: who, reason: EndReason::Crown };
 		}
 	}

@@ -981,6 +981,18 @@ impl Paint<'_, '_, '_> {
 				Some(Kind::Bot) => {
 					[("Rings", rings), ("Marks", marks), ("Movement", "One step after you".into())]
 				}
+				None if g.puzzle_goal() != crate::puzzle::Goal::Crown => {
+					let clue = if tile.braid_ring_count() > 0 {
+						"Match both braid colors"
+					} else if tile.bead_ring_count() > 0 {
+						"Match the beaded color"
+					} else if tile.zag_ring_count() > 0 {
+						"Avoid the zigzag color"
+					} else {
+						"Share a plain color"
+					};
+					[("Rings", rings), ("Marks", marks), ("Links", clue.into())]
+				}
 				None if g.rules().solo && tile.emblem.is_none() => [
 					("Rings", rings),
 					("Marks", marks),
@@ -1141,10 +1153,15 @@ impl Paint<'_, '_, '_> {
 		let l = self.l;
 		let compact = l.w < 765.;
 		let y = if compact { 54. } else { 14. };
-		let (filled, total) = g.crown_progress();
+		use crate::puzzle::Goal;
+		let (filled, total) = g.puzzle_progress();
+		let label = match g.puzzle_goal() {
+			Goal::Crown => "Goals",
+			Goal::Loop | Goal::Bridge { .. } => "Links",
+		};
 		let moves = play.history.entries.len().saturating_sub(1);
 		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
-		let won = crate::puzzle::is_crown_win(g.status());
+		let won = crate::puzzle::is_puzzle_win(g.status());
 		let title = if won { "Puzzle complete" } else { g.board().name() };
 		self.text(
 			18.,
@@ -1157,7 +1174,7 @@ impl Paint<'_, '_, '_> {
 			Justify::Left,
 		);
 		let mut stats = format!(
-			"Goals  {filled}/{total}    ·    {moves} move{}",
+			"{label}  {filled}/{total}    ·    {moves} move{}",
 			if moves == 1 { "" } else { "s" }
 		);
 		if let Some(par) = par {
@@ -1176,7 +1193,30 @@ impl Paint<'_, '_, '_> {
 			false,
 			Justify::Left,
 		);
-		let note = if won {
+		let objective = match g.puzzle_goal() {
+			Goal::Bridge { .. } => Some("Link five tiles from lantern to lantern."),
+			Goal::Loop => Some("Link six tiles around the firefly."),
+			Goal::Crown => None,
+		};
+		if let Some(text) = objective {
+			self.text(
+				18.,
+				y + if compact { 50. } else { 70. },
+				l.w - 24.,
+				if compact { 13. } else { 16. },
+				text,
+				PAPER,
+				false,
+				Justify::Left,
+			);
+		}
+		let note = if won && objective.is_some() {
+			if par.is_some_and(|p| moves <= p as usize) {
+				"Pattern complete within par!".into()
+			} else {
+				"Pattern complete!".into()
+			}
+		} else if won {
 			match par {
 				Some(p) if moves <= p as usize => {
 					"Excellent! You matched every goal within par.".into()
@@ -1205,6 +1245,10 @@ impl Paint<'_, '_, '_> {
 			"Select your tile. Each mark is one step.".into()
 		} else {
 			match g.board().name() {
+				"Moon Bridge" | "Firefly Ring" if filled >= total => {
+					"Make one connected shape with no branches."
+				}
+				"Moon Bridge" | "Firefly Ring" => "Links glow when matches outweigh conflicts.",
 				"Lily Delta" => "Charcoal guardians stay in place.",
 				"Peacock Court" => "The red rival moves after you.",
 				_ if l.phone => "Match any ring to a leaf. Pinch to zoom.",

@@ -3383,19 +3383,22 @@ pub fn format_setup_cap(tiles: &[crate::game::Tile]) -> String {
 
 pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 	if game.rules().solo {
-		let (filled, total) = game.crown_progress();
+		let (filled, total) = game.puzzle_progress();
+		let label =
+			if game.puzzle_goal() == crate::puzzle::Goal::Crown { "Crown" } else { "Links" };
 		return match game.status() {
 			GameStatus::InProgress => format!(
-				"Turn {}{HUD_SEP}Crown {filled}/{total}{HUD_SEP}hand {}",
+				"Turn {}{HUD_SEP}{label} {filled}/{total}{HUD_SEP}hand {}",
 				game.turn_count() + 1,
 				game.bench(Player::One).len(),
 			),
+			GameStatus::Won { reason: crate::game::EndReason::Pattern, .. } => {
+				"Pattern complete!".into()
+			}
 			GameStatus::Won { reason: crate::game::EndReason::Crown, .. } => {
 				"Crown complete!".into()
 			}
-			GameStatus::Won { .. } | GameStatus::Draw { .. } => {
-				"No more ways to the crown. Retry.".into()
-			}
+			GameStatus::Won { .. } | GameStatus::Draw { .. } => "No more moves. Retry.".into(),
 		};
 	}
 	match game.status() {

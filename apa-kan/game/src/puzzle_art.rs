@@ -14,15 +14,15 @@ const GOLD: [f32; 3] = [0.95, 0.72, 0.36];
 const CREAM: [f32; 3] = [1., 0.93, 0.75];
 const INK: [f32; 3] = [0.04, 0.10, 0.19];
 
-fn offset([x, y]: Point, a: f64, r: f64) -> Point {
+pub(super) fn offset([x, y]: Point, a: f64, r: f64) -> Point {
 	[x + a.cos() * r, y + a.sin() * r]
 }
 
-fn petal(center: Point, angle: f64, length: f64, width: f64) -> Vec<Point> {
+pub(super) fn petal(center: Point, angle: f64, length: f64, width: f64) -> Vec<Point> {
 	leaf_polygon(&Leaf { center, angle, length, width, crown: false })
 }
 
-fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point> {
+pub(super) fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point> {
 	(0..=40)
 		.map(|i| {
 			let (s, c) = (TAU * i as f64 / 40.).sin_cos();
@@ -36,8 +36,11 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut art = match board.name() {
 		"Lily Delta" => lilies(layout, game),
 		"Peacock Court" => peacock(layout, game),
+		"Moon Bridge" | "Firefly Ring" => crate::pattern_art::world_polygons(layout, game),
 		_ => return Vec::new(),
 	};
+	let pattern = game.puzzle_goal() != crate::puzzle::Goal::Crown;
+	let mut glow = ArtPoly::new([0.29, 0.96, 0.76], -0.35);
 	let mut backing = ArtPoly::new(INK, -0.4);
 	let mut trace = ArtPoly::new(
 		if board.name() == "Lily Delta" { [0.23, 0.56, 0.56] } else { [0.65, 0.41, 0.25] },
@@ -49,11 +52,21 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut well = ArtPoly::new(INK, 0.3);
 	for arc in board.arcs() {
 		let path = arc.sample(12);
-		backing.line(layout, &path, 0.109, 0.109);
+		if pattern && game.linked(arc.from, arc.to) {
+			backing.line(layout, &path, 0.196, 0.196);
+			glow.line(layout, &path, 0.157, 0.157);
+		} else {
+			backing.line(layout, &path, 0.109, 0.109);
+		}
 		trace.line(layout, &path, 0.066, 0.066);
 	}
 	for (id, &center) in board.positions().iter().enumerate() {
-		if board.is_spawn(id as u8) {
+		if matches!(game.puzzle_goal(),crate::puzzle::Goal::Bridge{ends} if ends.contains(&(id as u8)))
+		{
+			ring.disc(layout, center, 0.446);
+			socket.disc(layout, center, 0.409);
+			well.disc(layout, center, 0.37);
+		} else if board.is_spawn(id as u8) {
 			ring.disc(layout, center, 0.208);
 			gold.disc(layout, center, 0.175);
 			well.disc(layout, center, 0.137);
@@ -63,6 +76,9 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			ring.disc(layout, center, 0.128);
 			socket.disc(layout, center, 0.096);
 		}
+	}
+	if pattern {
+		art.push(glow);
 	}
 	art.extend([backing, trace, ring, socket, gold, well]);
 	art
@@ -259,7 +275,7 @@ fn bird(layout: &ViewLayout, art: &mut Vec<ArtPoly>) {
 mod tests {
 	use crate::{
 		game::Action,
-		puzzle::{is_crown_win, PuzzleSpec},
+		puzzle::{is_puzzle_win, PuzzleSpec},
 	};
 
 	// Each line spends one tile. List only actual stops, omitting the
@@ -283,11 +299,32 @@ mod tests {
 				}
 			}
 		}
-		assert!(is_crown_win(game.status()));
+		assert!(is_puzzle_win(game.status()));
 		assert_eq!(puzzle.par, Some(turns));
 		Ok(())
 	}
 
+	#[test]
+	fn moon_bridge_reaches_both_lanterns_at_par() -> Result<(), String> {
+		play_to_par(
+			"bridge",
+			&[(1, &[12, 1]), (1, &[11, 8, 3, 0]), (0, &[11, 3]), (0, &[11, 5]), (0, &[12, 10, 7])],
+		)
+	}
+	#[test]
+	fn firefly_ring_closes_around_the_light_at_par() -> Result<(), String> {
+		play_to_par(
+			"loop",
+			&[
+				(5, &[15, 3, 2]),
+				(3, &[15, 3]),
+				(1, &[15, 8]),
+				(0, &[17, 6, 1]),
+				(1, &[15, 5]),
+				(0, &[17, 6]),
+			],
+		)
+	}
 	#[test]
 	fn lily_delta_western_guard_only_admits_the_lighter_two_step_tile() -> Result<(), String> {
 		let puzzle = PuzzleSpec::load("delta")?;

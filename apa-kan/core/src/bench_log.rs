@@ -184,6 +184,7 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
 		EndReason::Crown => "crown",
+		EndReason::Pattern => "pattern",
 		EndReason::PuzzleFail => "puzzle_fail",
 	}
 }
@@ -204,6 +205,7 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
 		"crown" => Ok(EndReason::Crown),
+		"pattern" => Ok(EndReason::Pattern),
 		"puzzle_fail" => Ok(EndReason::PuzzleFail),
 		other => Err(format!("unknown end reason '{other}'")),
 	}

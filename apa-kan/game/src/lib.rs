@@ -18,6 +18,7 @@ pub mod host;
 pub mod identity;
 #[cfg(feature = "desktop")]
 pub mod keyguard;
+mod pattern_art;
 #[cfg(feature = "desktop")]
 pub mod platform;
 pub mod play_log;

@@ -1,7 +1,9 @@
-//! Data-driven single-player puzzles: a themed board, a fixed hand, a crown ring.
+//! Data-driven single-player puzzles: a themed board, a fixed hand, a goal.
 
 pub mod crown;
 pub mod opponents;
+mod pattern;
+pub use pattern::Goal;
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
@@ -82,7 +84,7 @@ impl PuzzleTheme {
 	}
 }
 
-/// A named puzzle: theme, graph board, crown ring, and the dealt hand.
+/// A named puzzle: theme, graph board, goal, and the dealt hand.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PuzzleSpec {
 	pub name: String,
@@ -91,6 +93,7 @@ pub struct PuzzleSpec {
 	pub par: Option<u32>,
 	pub theme: PuzzleTheme,
 	pub board: BoardSpec,
+	pub goal: Goal,
 	pub crowns: Vec<CrownSlot>,
 	pub hand: Vec<TileSpec>,
 	pub opponents: Vec<opponents::Opponent>,
@@ -106,6 +109,8 @@ struct PuzzleFile {
 	#[serde(default)]
 	theme: Option<PuzzleTheme>,
 	board: PuzzleBoard,
+	#[serde(default)]
+	goal: Goal,
 	#[serde(default)]
 	crowns: Vec<FileCrown>,
 	#[serde(default)]
@@ -151,13 +156,29 @@ impl PuzzleSpec {
 			}
 			PuzzleBoard::Named(name) => return Err(format!("unknown puzzle board {name}")),
 		};
-		if crowns.is_empty() {
+		if file.goal != Goal::Crown {
+			if !crowns.is_empty() || board.crown.is_some() || !board.crowns.is_empty() {
+				return Err("pattern puzzles cannot have crown slots".into());
+			}
+			let min = if let Goal::Bridge { ends: [a, b] } = file.goal {
+				if a == b || usize::from(a.max(b)) >= Board::from_spec(&board)?.node_count() {
+					return Err("bridge needs two distinct board nodes".into());
+				}
+				2
+			} else {
+				3
+			};
+			if !(min..=8).contains(&hand.len()) {
+				return Err(format!("pattern puzzles need {min} to 8 tiles"));
+			}
+		} else if crowns.is_empty() {
 			return Err("puzzle spec: at least one crown slot is required".into());
 		}
 		Ok(Self {
 			name: file.name.unwrap_or_else(|| board.name.clone()),
 			description: file.description.unwrap_or_default(),
 			par: file.par,
+			goal: file.goal,
 			theme: file.theme.unwrap_or_default(),
 			board,
 			crowns,
@@ -176,6 +197,12 @@ impl PuzzleSpec {
 	pub fn load(name_or_path: &str) -> Result<Self, String> {
 		let key = name_or_path.trim();
 		match key.to_ascii_lowercase().as_str() {
+			"loop" | "firefly-ring" => {
+				return Self::from_toml_str(include_str!("../puzzles/loop.toml"))
+			}
+			"bridge" | "moon-bridge" => {
+				return Self::from_toml_str(include_str!("../puzzles/bridge.toml"))
+			}
 			"delta" | "lily-delta" => {
 				return Self::from_toml_str(include_str!("../puzzles/delta.toml"))
 			}
@@ -262,6 +289,10 @@ impl Game {
 		let board = Arc::new(spec.build_board()?);
 		let n = spec.hand.len().max(1) as u8;
 		let mut rules = RuleSet::puzzle();
+		// Pattern links give credit to every matching channel, including plain rings.
+		if spec.goal != Goal::Crown {
+			rules.braid_scoring = crate::game::BraidScoring::Current;
+		}
 		rules.bag_size = n;
 		rules.deck_size = n;
 		rules.starting_bench_size = n;
@@ -281,6 +312,7 @@ impl Game {
 			);
 		}
 		game.set_bench(Player::One, tiles);
+		game.puzzle_goal = spec.goal;
 		game.set_crown_slots(spec.crowns.clone());
 		game.set_palette(Some(spec.theme.palette()));
 		opponents::install(&mut game, &spec.opponents)?;
@@ -298,6 +330,10 @@ pub fn is_crown_win(status: GameStatus) -> bool {
 	matches!(status, GameStatus::Won { reason: EndReason::Crown, .. })
 }
 
+pub fn is_puzzle_win(status: GameStatus) -> bool {
+	is_crown_win(status) || matches!(status, GameStatus::Won { reason: EndReason::Pattern, .. })
+}
+
 /// Puzzle fail: lockout / explicit give-up / no remaining line to the crown.
 pub fn is_puzzle_fail(status: GameStatus) -> bool {
 	matches!(
@@ -313,6 +349,9 @@ pub fn is_puzzle_fail(status: GameStatus) -> bool {
 /// Conservative lockout check. A tile on a wildcard goal may still be
 /// needed elsewhere, so consider the whole hand and every occupied goal.
 pub fn can_still_reach_crown(game: &Game) -> bool {
+	if is_puzzle_win(game.status()) {
+		return true;
+	}
 	if game.crowns_complete(Player::One) {
 		return true;
 	}
@@ -321,6 +360,11 @@ pub fn can_still_reach_crown(game: &Game) -> bool {
 	}
 	let mut available = game.bench(Player::One).to_vec();
 	available.extend(game.tiles().filter_map(|(_, t)| (t.owner == Player::One).then_some(t)));
+	if game.puzzle_goal() != Goal::Crown
+		&& available.len() < game.rules().starting_bench_size as usize
+	{
+		return false;
+	}
 	let slots = game.crown_slots();
 	if available.len() < slots.len()
 		|| slots.iter().any(|slot| !available.iter().any(|&t| slot.accepts(t)))
@@ -366,6 +410,9 @@ fn on_board_free(game: &Game) -> Vec<(NodeId, Tile)> {
 /// Prefers delivering one tile all the way onto a matching empty leaf before
 /// placing the next, so the shipped Grove hand stays in a small search tree.
 pub fn solve_crown(game: &Game) -> Option<Vec<Action>> {
+	if game.puzzle_goal() != Goal::Crown {
+		return None;
+	}
 	let mut g = game.clone();
 	let mut plan = Vec::new();
 	for _ in 0..24 {
