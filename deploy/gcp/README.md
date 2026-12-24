@@ -30,13 +30,15 @@ The [Ododo delivery workflow](../../.github/workflows/ododo.yml) is the applicat
 
 | Event | Result |
 | --- | --- |
-| Merge to main | Check the code, build all images once with Cloud Build and deploy staging. |
+| Merge to main | Run checks. Automatic staging builds and deploys rules v1 while the accounts transition is pending. |
 | Publish a release at a fully verified staging commit | Wait for production environment approval. Copy those exact digests, then verify production. |
 | Run workflow on main with `stage` | Build or reuse the checked-out main SHA. Leave the target blank for main or give a cached build SHA to retry. Only a complete staging run can authorize promotion. |
 | Run `promote` in production | Supply the 40-character staging SHA. Select all or a single service. |
 | Run `rollback` | Supply the environment's earlier history ID and select all or one service. No database downgrade runs. |
 | Run `audit` | Supply the live server source SHA and select all. Replay every signed game into the disposable audit projection. |
 | Run `contract` | Supply the live server SHA and select all. Available only after adding a versioned contract. Complete it in staging first. |
+
+The [account cutover](../../packaging/web/ACCOUNTS.md#cutover-decision) changes the rules to v2. While both environments use v1, main pushes with new rules run checks and skip deployment before cloud authentication or image builds. The checks summary records the hold. Manual jobs still enforce the live compatibility check in `rollout.py`. Update automatic eligibility in the checks workflow with the reviewed transition. A workflow edit alone cannot permit a new rules version.
 
 Allow staging to finish before publishing. The production approval applies to manual operations too. The owner can approve their own release. The workflow accepts only main and serializes deployments per environment. Each environment has a dedicated OIDC pool and service account bound to the numeric repository and owner IDs, workflow file, ref, event and environment. Actions has no state access, IAM editing or direct Secret Manager reads. A deployer controls the code running under the runtime identities and must be treated as trusted with the data those identities can reach. The migration identity uses the existing application database role and has no signing keys.
 

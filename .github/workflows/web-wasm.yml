@@ -108,6 +108,9 @@ jobs:
         working-directory: packaging/web/smoke
         run: npx playwright install --with-deps chromium
 
+      - name: Player account acceptance with disposable ledger and inbox
+        run: packaging/scripts/test-accounts.sh
+
       # Kestrel orchestration (apa-kan/smoke): spawns apa-kan-server and the
       # bundle server, waits for their ready lines, runs the headless-browser
       # smoke, tears down. Same command runs locally.

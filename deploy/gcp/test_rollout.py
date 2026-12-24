@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from rollout import Archive, COMPAT, ORDER, ROOT, rollout, select
+from rollout import Archive, COMPAT, LEGACY, ORDER, ROOT, rollout, select
 
 
 class Releases(unittest.TestCase):
@@ -11,7 +11,7 @@ class Releases(unittest.TestCase):
         self.live = json.loads((ROOT / "releases/production.json").read_text())
         self.next = json.loads((ROOT / "releases/staging.json").read_text())
         # The draft-reader migration was a v1 -> v1 transition.
-        self.next.update(compatibility=dict(COMPAT, rules=1, projection=1), images={k: "sha256:"+"f"*64 for k in ORDER})
+        self.next.update(compatibility=dict(COMPAT, rules=LEGACY["rules"], projection=LEGACY["projection"]), images={k: "sha256:"+"f"*64 for k in ORDER})
         self.target, _ = select(self.live, self.next, "all", 0)
 
     def test_select(self):
@@ -23,6 +23,16 @@ class Releases(unittest.TestCase):
         self.assertEqual(result["admin_account"], self.live["admin_account"])
         self.assertNotIn("compatibility", result)
         self.assertEqual(self.target["compatibility"], self.next["compatibility"])
+
+    def test_account_rules_require_explicit_transition(self):
+        account = dict(COMPAT, rules=2, projection=1)
+        candidate = dict(self.next, compatibility=account)
+        with self.assertRaisesRegex(ValueError, "Explicit rules transition required"):
+            select(self.live, candidate, "all", 0)
+        upgraded = dict(self.live, compatibility=account)
+        self.assertEqual(select(upgraded, candidate, "all", 0)[0]["compatibility"], account)
+        with self.assertRaisesRegex(ValueError, "Explicit rules transition required"):
+            select(upgraded, dict(candidate, compatibility=COMPAT), "all", 0)
 
     def test_developed_requires_explicit_transition(self):
         source = dict(self.next, compatibility=COMPAT)

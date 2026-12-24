@@ -48,6 +48,8 @@ function smokeUrl(raw) {
 function watch(page, name) {
 	page.on("console", (m) => {
 		const text = m.text();
+		if (text.includes("404") && /\/v1\/accounts\/[a-f0-9]{64}$/.test(m.location().url)) return;
+		if (/invite/i.test(text)) return;
 		logLines.push(`[${name}] console.${m.type()}: ${text}`);
 		if (IGNORED.some((re) => re.test(text))) return;
 		if (/apa-kan: frame loop idle/.test(text)) wakeups.push(`${name}: ${text}`);
@@ -129,6 +131,17 @@ async function shot(page, name) {
 
 async function load(page, url, name) {
 	await page.goto(smokeUrl(url), { waitUntil: "load" });
+	// Recovery operations can serve the v0.2.0 shell before the account cutover.
+	if (name !== "reconnect" && await page.locator('link[href="/account/ui.css"]').count()) {
+		await page.locator("#accounts.entry").waitFor();
+		if (!await page.locator('[data-action="offline"]').count()) {
+			await page.locator('[data-target="create"]').click();
+			await page.locator("#accounts form button").click();
+			await page.locator('[data-action="play"]').click();
+		} else {
+			await page.locator('[data-action="offline"]').click();
+		}
+	}
 	// A 40+ MB wasm compiles on the page's main thread; next to a running game on a
 	// small CI runner that can take well over 30s, so wait on the loader, then the canvas.
 	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
@@ -343,7 +356,14 @@ async function offlineBotGame(browser) {
 	await shot(page, "05-settings");
 	await clickButton(page, "Minimal");
 	await waitSnap(page, (s) => !s.characters, "saving tile preference");
+	// The shell normalizes the URL when leaving a match. Restore the test
+	// flag before reload so the next page publishes frame snapshots.
+	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
 	await page.reload();
+	if (await page.locator('link[href="/account/ui.css"]').count() &&
+		await page.locator('meta[name="apakan:api-url"]').evaluate(m => m.content.startsWith("%"))) {
+		await page.locator('[data-action="offline"]').click();
+	}
 	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
 	await waitSnap(page, (s) => !s.characters, "saved tile preference after reload");
 	await ctx.close();

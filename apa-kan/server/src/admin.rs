@@ -178,6 +178,22 @@ fn vk_from_hex(s: &str) -> Result<VerifyingKeyBytes, (StatusCode, String)> {
 	Ok(VerifyingKeyBytes(bytes))
 }
 
+// Admin credentials still require the independent store grant. A player
+// account stream can invalidate a previously granted key or bearer token,
+// but linking a player key never confers an admin login.
+async fn require_current_key(
+	state: &AppState,
+	account: &AccountId,
+	vk: &VerifyingKeyBytes,
+) -> Result<(), (StatusCode, String)> {
+	use apa_kan_tx::KeyStatus;
+	match state.accounts.key_status(account, vk).await {
+		Ok(KeyStatus::UnknownAccount | KeyStatus::Active) => Ok(()),
+		Ok(_) => Err((StatusCode::UNAUTHORIZED, "key is not active".into())),
+		Err(_) => Err((StatusCode::SERVICE_UNAVAILABLE, "account unavailable".into())),
+	}
+}
+
 async fn require_session(
 	state: &AppState,
 	headers: &HeaderMap,
@@ -189,10 +205,12 @@ async fn require_session(
 	let token = auth
 		.strip_prefix("Bearer ")
 		.ok_or((StatusCode::UNAUTHORIZED, "expected bearer token".into()))?;
-	state
+	let session = state
 		.sessions
 		.get(token, state.clock.now_unix())
-		.ok_or((StatusCode::UNAUTHORIZED, "invalid session".into()))
+		.ok_or((StatusCode::UNAUTHORIZED, "invalid session".into()))?;
+	require_current_key(state, &session.account_id, &session.vk).await?;
+	Ok(session)
 }
 
 async fn require_admin(
@@ -222,6 +240,7 @@ async fn challenge(
 	if !state.store.is_active_key(&account_id, &vk).await.map_err(store_error)? {
 		return Err((StatusCode::UNAUTHORIZED, "key is not active".into()));
 	}
+	require_current_key(&state, &account_id, &vk).await?;
 	let mut nonce = [0u8; 32];
 	use rand::RngCore;
 	rand::thread_rng().fill_bytes(&mut nonce);
@@ -255,6 +274,7 @@ async fn session(
 	{
 		return Err((StatusCode::UNAUTHORIZED, "key is not active".into()));
 	}
+	require_current_key(&state, &issued.account_id, &issued.vk).await?;
 	let mut is_admin = state
 		.store
 		.has_role(&issued.account_id, ROLE_ADMIN)

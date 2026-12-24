@@ -181,3 +181,43 @@ async fn e2e_admin_catalog_publish_and_tile_filters() {
 
 	handle.abort();
 }
+
+#[tokio::test]
+async fn existing_session_stops_when_its_key_is_revoked() {
+	let (addr, handle) = spawn_test_server(Arc::new(FakeClock::new(NOW)), Arc::new(NoopMailer))
+		.await
+		.unwrap();
+	let client = reqwest::Client::new();
+	let root = base_url(addr);
+	let (account, token) = sign_in(&client, &root, [42; 32]).await;
+	let admin = || client.get(format!("{root}/v1/admin/vocabulary")).bearer_auth(&token);
+	let original = TxSigner::from_seed(&Seed::from_bytes([42; 32]));
+	let second = TxSigner::for_account(&Seed::from_bytes([43; 32]), original.account());
+	for revoke in [false, true] {
+		let view: apa_kan_view::AccountView = client
+			.get(format!("{root}/v1/accounts/{account}"))
+			.send()
+			.await
+			.unwrap()
+			.json()
+			.await
+			.unwrap();
+		let head = view.ledger;
+		let payload = if revoke {
+			TxPayload::AccountRevokeKey { vk: original.verifying_key().clone() }
+		} else {
+			TxPayload::AccountLinkKey {
+				vk: second.verifying_key().clone(),
+				label: "phone".into(),
+				proof: second.link_proof(&head.chain, &original.account()),
+			}
+		};
+		let tx = original
+			.sign(&head.chain, &format!("account/{account}"), head.seq, &head.head, payload)
+			.unwrap();
+		let res = client.post(format!("{root}/v1/tx")).json(&tx).send().await.unwrap();
+		assert!(res.status().is_success());
+		assert_eq!(admin().send().await.unwrap().status().as_u16(), if revoke { 401 } else { 200 });
+	}
+	handle.abort();
+}

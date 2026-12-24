@@ -4,6 +4,10 @@ on:
   push:
     branches: [ododo-cloud]
   workflow_call:
+    outputs:
+      auto_stage:
+        description: Whether this rules version can stage automatically
+        value: ${{ jobs.validate.outputs.auto_stage }}
 
 permissions:
   contents: read
@@ -11,6 +15,8 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      auto_stage: ${{ steps.compatibility.outputs.auto_stage }}
     timeout-minutes: 35
     services:
       postgres:
@@ -54,3 +60,14 @@ jobs:
           cargo test --locked -p apa-kan-net --tests
           cargo build --locked -p apa-kan-server --bins
           cargo check --locked -p apa-kan-admin --example verify_login
+
+      - name: Check automatic staging eligibility
+        id: compatibility
+        run: |
+          rules=$(jq -er '.rules | numbers' deploy/gcp/compatibility.json)
+          if [[ "$rules" == 1 ]]; then
+            echo "auto_stage=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "### Automatic staging held for rules v$rules" >> "$GITHUB_STEP_SUMMARY"
+            echo "The live environments use rules v1. Review the account cutover in packaging/web/ACCOUNTS.md before enabling a transition." >> "$GITHUB_STEP_SUMMARY"
+          fi
