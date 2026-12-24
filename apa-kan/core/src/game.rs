@@ -3676,9 +3676,7 @@ impl RulesetPreset {
 			| Self::CaptureSimple
 			| Self::CleanCapture
 			| Self::CleanBreakthrough
-			| Self::Extinction => {
-				MarkCaptureRouting::E
-			}
+			| Self::Extinction => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
