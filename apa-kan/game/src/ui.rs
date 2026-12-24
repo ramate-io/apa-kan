@@ -26,10 +26,7 @@ use crate::deck::{
 	self, has_legal_prefixed, pick_from_pool, pick_plan, respects_type_cap, with_bench_caps,
 	would_respect_cap, SetupConfig, SetupRecord,
 };
-use crate::game::{
-	Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile, TurnMode,
-	TurnPhase,
-};
+use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile};
 use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
 use crate::play_log;
 use crate::remote;
@@ -194,15 +191,10 @@ fn primary_window(cfg: &GameConfig, resolution: WindowResolution) -> Window {
 
 fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	let screenshot = cfg.screenshot.clone();
-	let from_start = cfg.screenshot_from_start;
+	let from_start = cfg.screenshot_from_start || cfg.rules.is_pattern();
 	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
 	let (mut game, setup_session) = if screenshot.is_some() && !from_start {
-		let g = if cfg.turn_mode.is_two_phase() {
-			visual::demo_two_phase_prep()
-		} else {
-			visual::demo_midgame()
-		};
-		(g, None)
+		(visual::demo_midgame(), None)
 	} else if screenshot.is_some() || !interactive_setup {
 		match Game::start_with(cfg.rules, cfg.seed, cfg.scenario.as_ref(), cfg.setup) {
 			Ok(g) => (g, None),
@@ -219,18 +211,13 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 			game.set_time_control(tc);
 		}
 	}
-	game.set_turn_mode(cfg.turn_mode);
 	let mut play = PlayState {
 		history: visual::History::start(&game),
 		game,
 		setup: setup_session,
 		selection: Selection::None,
 		log: if screenshot.is_some() && !from_start {
-			if cfg.turn_mode.is_two_phase() {
-				"two-phase PREP (Space skips to MOVE/SWAP)".into()
-			} else {
-				"P1 ADD orange w2 d2 at center".into()
-			}
+			"P1 ADD orange w2 d2 at center".into()
 		} else {
 			String::new()
 		},
@@ -248,8 +235,6 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		game_log: None,
 		remote: None,
 		outbox: None,
-		turn_mode: cfg.turn_mode,
-		skip_prep: false,
 	};
 	if play.setup.is_none() {
 		begin_play_log(&mut play);
@@ -323,9 +308,6 @@ struct PlayState {
 	remote: Option<remote::RemoteSession>,
 	/// Transaction for the move just played locally, waiting to be sent.
 	outbox: Option<apa_kan_tx::SignedTx>,
-	turn_mode: TurnMode,
-	/// Human skip-prep: hide ADD/CLAIM/RECOVER and take MOVE/SWAP now.
-	skip_prep: bool,
 }
 
 struct PlayLogMeta {
@@ -847,24 +829,6 @@ fn handle_click(
 		return;
 	}
 	if play.setup.is_none() {
-		if keys.just_pressed(KeyCode::Space)
-			&& play.game.two_phase_structure()
-			&& play.game.turn_phase() == TurnPhase::Start
-		{
-			if play.game.must_add_binds() {
-				play.skip_prep = false;
-				play.warning = crate::game::MUST_ADD_REQUIRED.into();
-				return;
-			}
-			play.skip_prep = !play.skip_prep;
-			play.selection = Selection::None;
-			play.warning = if play.skip_prep {
-				"Skipping prep: play MOVE or SWAP.".into()
-			} else {
-				String::new()
-			};
-			return;
-		}
 		let step = if keys.just_pressed(KeyCode::ArrowLeft) {
 			Some(false)
 		} else if keys.just_pressed(KeyCode::ArrowRight) {
@@ -1028,7 +992,6 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 	let seed = session.seed;
 	let rec = session.finish();
 	play.game = Game::from_setup_record(rules, seed, rec);
-	play.game.set_turn_mode(play.turn_mode);
 	if let Some(tc) = time_control {
 		play.game.set_time_control(tc);
 	}
@@ -1040,16 +1003,8 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 	begin_play_log(play);
 }
 
-fn skipping_prep(play: &PlayState) -> bool {
-	play.skip_prep
-		&& play.game.two_phase_structure()
-		&& play.game.turn_phase() == TurnPhase::Start
-		&& !play.game.must_add_binds()
-}
-
 fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 	let current = play.game.current_player();
-	let skip_prep = skipping_prep(play);
 	if layout.in_graveyard_panel([pos.x, pos.y]) {
 		if play.game.legal_recovers().is_empty() {
 			play.warning = if play.game.graveyards_live() {
@@ -1057,19 +1012,10 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 			} else {
 				"No graveyard under these rules.".into()
 			};
-		} else if skip_prep {
-			play.warning = "Skipping prep: play MOVE or SWAP (Space to restore PREP).".into();
 		} else {
 			apply_action(play, Action::Recover);
 		}
 		return;
-	}
-	if skip_prep {
-		if let Some(idx) = hit_bench(&play.game, layout, current, pos) {
-			let _ = idx;
-			play.warning = "Skipping prep: play MOVE or SWAP (Space to restore PREP).".into();
-			return;
-		}
 	}
 	if let Some(idx) = hit_bench(&play.game, layout, current, pos) {
 		match play.selection {
@@ -1099,10 +1045,6 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				return;
 			}
 			Selection::Piece(from) => {
-				if play.game.must_add_binds() {
-					play.warning = crate::game::MUST_ADD_REQUIRED.into();
-					return;
-				}
 				if play.game.legal_destinations(from).contains(&node) {
 					apply_action(play, Action::Move { from, to: node });
 					return;
@@ -1119,27 +1061,16 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				apply_action(play, Action::Convert { node });
 				return;
 			}
-			if play.game.rules().capture_mode.allows_claim()
-				&& play.game.is_overwhelmed(node)
-				&& !skip_prep
-			{
+			if play.game.legal_claims().contains(&Action::Claim { node }) {
 				apply_action(play, Action::Claim { node });
 				return;
 			}
 			if tile.owner == current {
 				play.selection = Selection::Piece(node);
-				if play.game.must_add_binds() {
-					play.warning = crate::game::MUST_ADD_REQUIRED.into();
-				} else {
-					play.warning.clear();
-				}
+				play.warning.clear();
 				return;
 			}
 		} else if play.game.add_target_nodes().contains(&node) {
-			if skip_prep {
-				play.warning = "Skipping prep: play MOVE or SWAP (Space to restore PREP).".into();
-				return;
-			}
 			play.selection = Selection::Spawn(node);
 			update_add_warning(play);
 			return;
@@ -1214,7 +1145,6 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 			play.selection = Selection::None;
 			play.warning.clear();
 			play.bot_thinking = false;
-			play.skip_prep = false;
 			if play.game.last_turn_completed() {
 				play.game.credit_increment(outcome.player);
 			}
@@ -1308,36 +1238,6 @@ fn record_play_action(
 
 fn update_add_warning(play: &mut PlayState) {
 	let player = play.game.current_player();
-	if play.game.must_add_binds() {
-		let names: Vec<String> =
-			play.game.must_add_satisfying_tiles().iter().map(|t| t.kind_label()).collect();
-		let why = if names.is_empty() {
-			crate::game::MUST_ADD_REQUIRED.to_string()
-		} else {
-			format!("MUST ADD a surviving tile onto an empty home node ({})", names.join(", "))
-		};
-		match play.selection {
-			Selection::Spawn(node) => {
-				play.warning = format!("{why}. Spawn {node}.");
-			}
-			Selection::Bench(idx) => {
-				if let Some(tile) = play.game.bench(player).get(idx).copied() {
-					let targets = play.game.add_target_nodes_for(idx);
-					play.warning = if targets.is_empty() {
-						format!(
-							"{} cannot satisfy MUST ADD. Use: {}.",
-							tile.kind_label(),
-							names.join(", ")
-						)
-					} else {
-						format!("{why}. Selected {}.", tile.kind_label())
-					};
-				}
-			}
-			_ => play.warning = why,
-		}
-		return;
-	}
 	match play.selection {
 		Selection::Spawn(node) => {
 			let killers: Vec<String> = play
@@ -2103,7 +2003,7 @@ fn refresh_view(
 	// Pink rings on legal SWAP partners only. Under NormalOnly that is
 	// empty unless the selected tile is a 1-ring normal.
 	let swap_partners: Vec<NodeId> = match play.selection {
-		Selection::Piece(n) if !game.must_add_binds() => game.legal_swap_partners(n),
+		Selection::Piece(n) => game.legal_swap_partners(n),
 		_ => Vec::new(),
 	};
 	// ADD markers follow the engine's legal ADDs for the selected bench
@@ -2386,9 +2286,8 @@ fn refresh_view(
 						&& bench_i
 							.map(|idx| play.selection == Selection::Bench(idx))
 							.unwrap_or(false);
-					let just_captured = live
-						&& (play.flash.highlights_tile(tile.id, CaptureDest::Bench)
-							|| play.flash.highlights_tile(tile.id, CaptureDest::Owner));
+					let just_captured =
+						live && play.flash.highlights_tile(tile.id, CaptureDest::Bench);
 					spawn_tile_at(
 						&mut commands,
 						&mut meshes,
@@ -3644,7 +3543,7 @@ fn update_hud(
 			if let Some(book) =
 				visual::format_book_line(play.setup.as_ref().map(|s| &s.rules).unwrap_or(g.rules()))
 			{
-				format!("{book} | {}", visual::SETUP_HELP_TEXT)
+				format!("{book} | Pick 7 then 4. Max 17 rings, 5 per color, 6 per special type.")
 			} else {
 				visual::SETUP_HELP_TEXT.to_string()
 			}

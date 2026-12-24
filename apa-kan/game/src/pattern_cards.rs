@@ -12,11 +12,11 @@ use crate::pattern::Family;
 use crate::pattern_catalog::{card_example, PatternBook};
 use crate::visual;
 
-/// One family's printed card: glyph, color, instruction, and a four-node pose.
-#[derive(Clone, Copy, Debug)]
+/// One family's printed card: glyph, color, instruction, and a sample pose.
+#[derive(Clone, Debug)]
 pub struct CardTemplate {
 	pub family: Family,
-	pub nodes: [NodeId; 4],
+	pub nodes: Vec<NodeId>,
 	pub glyph: &'static str,
 	pub rgb: [f32; 3],
 	pub title: &'static str,
@@ -44,27 +44,27 @@ impl CardTemplate {
 	}
 }
 
-pub fn live_orientation(game: &Game, family: Family) -> Option<[NodeId; 4]> {
+pub fn live_orientation(game: &Game, family: Family) -> Option<Vec<NodeId>> {
 	if let Some(report) = game.pattern_report() {
 		if let Some(hit) = report.hits.iter().find(|h| h.mask.family == family) {
-			return Some(hit.mask.nodes);
+			return Some(hit.mask.nodes());
 		}
 	}
 	let set = game.pattern_set()?;
 	for player in [Player::One, Player::Two] {
-		let threats = set.threats(game.pattern_occupancy(player));
+		let threats = set.threats(player, game.pattern_occupancy(player));
 		if let Some(t) = threats.iter().find(|t| t.mask.family == family) {
-			return Some(t.mask.nodes);
+			return Some(t.mask.nodes());
 		}
 	}
 	None
 }
 
-pub fn book_cards(book: PatternBook) -> [CardTemplate; 3] {
-	book.families.map(CardTemplate::for_family)
+pub fn book_cards(book: PatternBook) -> [CardTemplate; 6] {
+	book.families().map(CardTemplate::for_family)
 }
 
-pub fn live_book_cards(game: &Game) -> Option<[CardTemplate; 3]> {
+pub fn live_book_cards(game: &Game) -> Option<[CardTemplate; 6]> {
 	let book = game.rules().pattern_book?;
 	Some(book_cards(book).map(|c| c.with_live_orientation(game)))
 }
@@ -256,7 +256,13 @@ pub fn draw_card(
 	let label = format!("{} {}", card.glyph, card.title);
 	draw_label(img, x + 8, y + 6, &label, border);
 	if let Some(n) = owned {
-		draw_label(img, x + 8, y + 20, &format!("{n}/4"), Rgba([200, 204, 190, 255]));
+		draw_label(
+			img,
+			x + 8,
+			y + 20,
+			&format!("{n}/{}", card.nodes.len()),
+			Rgba([200, 204, 190, 255]),
+		);
 	}
 	let nodes = mini_nodes(w as f32, h as f32 * 0.78);
 	let highlight: std::collections::BTreeSet<NodeId> = card.nodes.iter().copied().collect();
@@ -337,7 +343,7 @@ fn stroke_disc(img: &mut RgbaImage, cx: f32, cy: f32, r: f32, color: Rgba<u8>, w
 }
 
 fn draw_label(img: &mut RgbaImage, x: i32, y: i32, text: &str, color: Rgba<u8>) {
-	// Tiny 3x5 caps so three cards fit the right rail.
+	// Tiny 3x5 caps so six cards fit the right rail.
 	let mut cx = x;
 	for ch in text.chars() {
 		let g = tiny_glyph(ch);
@@ -404,15 +410,15 @@ pub fn draw_book_rail(img: &mut RgbaImage, game: &Game) {
 	let w = img.width();
 	let h = img.height();
 	let card_w = 168u32;
-	let card_h = 188u32;
+	let card_h = (h / 7).clamp(60, 160);
 	let gap = 10i32;
 	let x = (w as i32 - card_w as i32 - 16).max(0);
-	let total_h = 3 * card_h as i32 + 2 * gap;
+	let total_h = 6 * card_h as i32 + 5 * gap;
 	let mut y = ((h as i32 - total_h) / 2).max(72);
 	for card in &cards {
 		let owned = owned_count_for_family(game, card.family, Player::One)
 			.max(owned_count_for_family(game, card.family, Player::Two));
-		draw_card(img, card, x, y, card_w, card_h, Some(owned.min(4)));
+		draw_card(img, card, x, y, card_w, card_h, Some(owned));
 		y += card_h as i32 + gap;
 	}
 }
@@ -449,7 +455,12 @@ pub fn owned_count_for_family(game: &Game, family: Family, player: Player) -> u3
 		return 0;
 	};
 	let occ = game.pattern_occupancy(player);
-	set.family_masks(family).map(|m| m.owned_count(occ)).max().unwrap_or(0)
+	set.masks(player)
+		.iter()
+		.filter(|m| m.family == family)
+		.map(|m| m.owned_count(occ))
+		.max()
+		.unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -458,7 +469,6 @@ mod tests {
 
 	use super::*;
 	use crate::game::RuleSet;
-	use crate::pattern_catalog::Catalog;
 
 	#[test]
 	fn svg_cards_name_every_family_and_use_glyph_plus_color() {
@@ -468,7 +478,6 @@ mod tests {
 			assert!(svg.contains(family.glyph()), "{svg}");
 			assert!(svg.contains("rgb("), "{svg}");
 			assert!(svg.contains(family.short_instruction()) || svg.contains("&amp;"), "{svg}");
-			assert_eq!(Catalog::get().family_count(family), family.expected_count());
 		}
 		let sheet = sheet_svg(1280, 720);
 		for family in Family::ALL {
@@ -477,12 +486,13 @@ mod tests {
 	}
 
 	#[test]
-	fn live_orientation_follows_the_winning_mask() {
-		let mut game = crate::pattern_catalog::fixtures::challenger_bridge();
-		game.refresh_pattern_from_board();
-		let nodes = live_orientation(&game, Family::Bridge).unwrap();
-		assert_eq!(nodes, [1, 12, 13, 24]);
-		let empty = Game::empty(RuleSet::pattern_book());
-		assert!(live_orientation(&empty, Family::Crescent).is_none());
+	fn cards_include_both_sizes() {
+		let empty = Game::empty(RuleSet::pattern_maker(
+			PatternBook::Developed,
+			crate::game::CaptureRule::Additive,
+		));
+		let cards = live_book_cards(&empty).unwrap();
+		assert_eq!(cards.iter().filter(|c| c.nodes.len() == 5).count(), 2);
+		assert!(live_orientation(&empty, Family::Twins).is_none());
 	}
 }

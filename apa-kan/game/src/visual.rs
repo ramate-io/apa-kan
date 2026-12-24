@@ -9,9 +9,8 @@ use std::f64::consts::PI;
 use crate::board::{ArcEdge, Board, NodeId};
 use crate::game::{
 	selected_braid_with, Action, ActionOutcome, BraidScoring, BudgetToken, CaptureDest,
-	CaptureMark, ChannelKind, ChannelMode, EdgeChannels, Emblem, Game, GameStatus, Objective,
-	Player, RingType, RuleSet, Tile, TileColor, TurnMode, TurnPhase, ZagMismatchCount,
-	BAG_SIZE_DEFAULT,
+	CaptureMark, CaptureRule, ChannelKind, EdgeChannels, Emblem, Game, GameStatus, Player,
+	RingType, RuleSet, Tile, TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
 };
 
 /// Previous desktop tile radius was 22px at a fixed scale of 210 board-px.
@@ -197,105 +196,24 @@ pub const HUD_SEP: &str = " | ";
 /// window (the old fixed text described the retired control game and ran
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
-	if rules.pattern_book.is_some() {
-		return pattern_book_help(rules);
-	}
-	if rules.objective.is_pattern() {
-		return match rules.pattern_finish {
-			crate::game::PatternFinish::Hold => PATTERN_HOLD_HELP.to_string(),
-			crate::game::PatternFinish::Double => PATTERN_DOUBLE_HELP.to_string(),
-			crate::game::PatternFinish::Instant if rules.must_add.is_soft() => {
-				PATTERN_PAIRS_MUST_ADD_HELP.to_string()
-			}
-			crate::game::PatternFinish::Instant => PATTERN_PAIRS_HELP.to_string(),
-		};
-	}
-	if rules.objective != Objective::CaptureScore {
-		return HELP_TEXT.to_string();
-	}
-	let spawn = if rules.team_spawn { "onto your diamond" } else { "onto a spawn" };
-	let mut s = format!(
-		"First to {} captures wins.{HUD_SEP}ADD a bench tile {spawn}{HUD_SEP}MOVE your tile",
-		rules.score_target
-	);
-	if rules.capture_mode.allows_claim() {
-		s.push_str(&format!("{HUD_SEP}CLAIM an overwhelmed tile"));
-	}
-	if rules.graveyard {
-		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
-	}
-	s
-}
-
-/// Footer including the two-phase skip hint when that mode is live.
-/// Two-phase help is a short prefix so the skip control fits a 1280px window.
-pub fn help_text_game(game: &Game) -> String {
-	if !game.turn_mode().is_two_phase() {
-		return help_text(game.rules());
-	}
-	let mut s = if game.must_add_binds() {
-		format!("MUST ADD a surviving home tile{HUD_SEP}MAIN MOVE/SWAP")
+	if let Some(book) = format_book_line(rules) {
+		format!("{book} | Hold the same sites through one reply. Exclude your home.")
 	} else {
-		format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP")
-	};
-	if game.rules().objective == Objective::CaptureScore {
-		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
-	} else if game.rules().pattern_book.is_some() {
-		s.push_str(&format!("{HUD_SEP}Win: complete any shown card"));
-	} else if game.rules().objective.is_pattern() {
-		let win = match game.rules().pattern_finish {
-			crate::game::PatternFinish::Hold => "Win: keep a pair through the reply",
-			crate::game::PatternFinish::Double => "Win: two complete pairs at once",
-			crate::game::PatternFinish::Instant => "Win: two pairs (skip center)",
-		};
-		s.push_str(&format!("{HUD_SEP}{win}"));
+		HELP_TEXT.into()
 	}
-	s
 }
-
+pub fn help_text_game(game: &Game) -> String {
+	help_text(game.rules())
+}
 /// Control-game footer (ratchet race), kept for `--ruleset` control runs.
 pub const HELP_TEXT: &str =
 	"Opening 2-2-1-1 | ADD onto a spawn (1 token) | MOVE your tile | SWAP a 1-ring normal | CLAIM an overwhelmed tile | Win: hold 5 of 9 (ratchets 4-3-2)";
 
-/// Short OTB rules for `--ruleset pattern-pairs`.
-pub const PATTERN_PAIRS_HELP: &str =
-	"Win: two pairs on one printed circle (skip center). 4-in-a-row or split. Both at once = draw.";
-
-/// Short OTB rules for `--ruleset pattern-book`.
-pub fn pattern_book_help(rules: &RuleSet) -> String {
-	let names = rules
-		.pattern_book
-		.map(|b| b.display_names())
-		.unwrap_or_else(|| "constellation/crescent/twins".into());
-	format!("Win: any shown card ({names}). Both at once = draw.")
-}
-
 pub fn format_book_line(rules: &RuleSet) -> Option<String> {
 	let book = rules.pattern_book?;
-	Some(format!(
-		"book {}{} {}{} {}{}",
-		book.families[0].glyph(),
-		book.families[0].id(),
-		book.families[1].glyph(),
-		book.families[1].id(),
-		book.families[2].glyph(),
-		book.families[2].id()
-	))
+	let names = book.families().map(|f| f.id()).join(", ");
+	Some(format!("{} / {} | {names}", book.id(), rules.capture_rule.id()))
 }
-
-/// `--pattern-finish hold`: one-reply snapshot. Threatened sites are shown;
-/// occupy one to break.
-pub const PATTERN_HOLD_HELP: &str =
-	"Win: finish a pair and still own those 4 sites after the reply. Occupy a threatened site to break.";
-
-/// `--pattern-finish double`: two distinct complete masks at instant timing.
-pub const PATTERN_DOUBLE_HELP: &str =
-	"Win: own two distinct 4-node pairs at once. Same circle or not. Both qualify = draw.";
-
-/// OTB footer when `--must-add soft` is live.
-pub const PATTERN_PAIRS_MUST_ADD_HELP: &str =
-	"Win: two pairs (skip center). After opening, a surviving ADD onto an empty home node is required.";
-
 /// Traced printed-circle polyline (skip-0 6-cycle).
 pub const PATTERN_CIRCLE_RGB: [f32; 3] = [0.95, 0.78, 0.22];
 /// Tiles of a completed (or completing) mask.
@@ -342,7 +260,6 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 	if !game.rules().is_pattern() {
 		return None;
 	}
-	let set = game.pattern_set()?;
 	let mut winning = Vec::new();
 	let mut provenance: Option<u8> = None;
 	if let Some(report) = game.pattern_report() {
@@ -351,24 +268,14 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 			.hits
 			.iter()
 			.find_map(|h| h.mask.family.is_printed_circle().then_some(h.mask.provenance));
-	} else if !game.rules().pattern_finish.is_hold() {
-		for player in [Player::One, Player::Two] {
-			for mask in set.distinct_matches(game.pattern_occupancy(player)) {
-				winning.extend(mask.nodes);
-				if provenance.is_none() && mask.family.is_printed_circle() {
-					provenance = Some(mask.provenance);
-				}
-			}
-		}
-		winning.sort_unstable();
-		winning.dedup();
 	}
 	let mut hold_sites = Vec::new();
 	let mut hold_breaks = std::collections::BTreeSet::new();
 	if let Some(hold) = game.pattern_hold() {
 		hold_sites = hold.nodes().into_iter().collect();
 		if provenance.is_none() {
-			provenance = hold.masks.first().map(|m| m.provenance);
+			provenance =
+				hold.masks.iter().find(|m| m.family.is_printed_circle()).map(|m| m.provenance);
 		}
 		for action in game.pattern_hold_break_actions() {
 			if let Some(n) = Game::action_destination(action) {
@@ -381,7 +288,9 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 	for player in [Player::One, Player::Two] {
 		for t in game.pattern_threats(player) {
 			geometric.insert(t.missing);
-			owned_threat.extend(t.owned);
+			owned_threat.extend(crate::pattern::bits_to_nodes(
+				t.mask.bits & game.pattern_occupancy(player),
+			));
 			if provenance.is_none() && t.mask.family.is_printed_circle() {
 				provenance = Some(t.mask.provenance);
 			}
@@ -395,9 +304,7 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 	for n in &legal {
 		geometric.insert(*n);
 	}
-	let mut circle_nodes = winning.clone();
-	circle_nodes.extend_from_slice(&hold_sites);
-	let circle = overlay_printed_circle(game, provenance, &circle_nodes, &owned_threat, &geometric);
+	let circle = provenance.map(|i| game.board().circle_cycle(i).to_vec()).unwrap_or_default();
 	Some(PatternOverlay {
 		circle,
 		winning,
@@ -407,56 +314,6 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 		hold_sites,
 		hold_breaks: hold_breaks.into_iter().collect(),
 	})
-}
-
-fn overlay_printed_circle(
-	game: &Game,
-	provenance: Option<u8>,
-	winning: &[NodeId],
-	owned: &std::collections::BTreeSet<NodeId>,
-	gaps: &std::collections::BTreeSet<NodeId>,
-) -> Vec<NodeId> {
-	let Ok(cycles) = crate::pattern::printed_circle_cycles(game.board()) else {
-		return Vec::new();
-	};
-	if let Some(i) = provenance {
-		if let Some(c) = cycles.get(i as usize) {
-			return c.clone();
-		}
-	}
-	let example = crate::pattern::EXAMPLE_CIRCLE;
-	let interesting: std::collections::BTreeSet<NodeId> =
-		winning.iter().chain(owned.iter()).chain(gaps.iter()).copied().collect();
-	if example.iter().any(|n| interesting.contains(n)) {
-		if cycles.iter().any(|c| cycle_rot_eq(c, &example)) {
-			return example.to_vec();
-		}
-	}
-	cycles
-		.into_iter()
-		.max_by_key(|c| c.iter().filter(|n| interesting.contains(n)).count())
-		.unwrap_or_default()
-}
-
-fn cycle_rot_eq(a: &[NodeId], e: &[NodeId]) -> bool {
-	if a.len() != e.len() {
-		return false;
-	}
-	let n = a.len();
-	for rev in [false, true] {
-		let mut v = a.to_vec();
-		if rev {
-			v.reverse();
-		}
-		for k in 0..n {
-			v.rotate_left(k);
-			if v == e {
-				return true;
-			}
-			v.rotate_right(k);
-		}
-	}
-	false
 }
 
 pub const SETUP_HELP_TEXT: &str =
@@ -1050,51 +907,6 @@ impl ArcPaint {
 		self.beads_mid.iter().filter(|z| z.is_some()).count()
 	}
 
-	/// Independent-max HUD: keep only the max-match channel and the
-	/// max-mismatch channel. Quiet and losing channels are omitted. One
-	/// channel can win both.
-	pub fn keep_independent_max_lanes(mut self, ch: EdgeChannels) -> Self {
-		let match_k = ch.max_match_kind();
-		let mismatch_k = ch.max_mismatch_kind();
-		let keep_normal_match = match_k == Some(ChannelKind::Normal);
-		let keep_normal_mis = mismatch_k == Some(ChannelKind::Normal);
-		self.body = match self.body {
-			ArcBody::Solid { .. } | ArcBody::Stripes { .. } if !keep_normal_match => {
-				ArcBody::Hidden
-			}
-			ArcBody::Hitch { .. } if !keep_normal_mis => ArcBody::Hidden,
-			other => other,
-		};
-		if mismatch_k != Some(ChannelKind::Zag) {
-			self.zags_from = Self::no_zags();
-			self.zags_to = Self::no_zags();
-			self.zags_mid = Self::no_mid();
-		}
-		self.braid = match self.braid {
-			Some(BraidLane::Weave { colors }) if match_k == Some(ChannelKind::Braid) => {
-				Some(BraidLane::Weave { colors })
-			}
-			Some(BraidLane::Failed { from, to }) if mismatch_k == Some(ChannelKind::Braid) => {
-				Some(BraidLane::Failed { from, to })
-			}
-			_ => None,
-		};
-		// Beads are part of the normal channel: keep their discs whenever the
-		// normal (or bead) component is a winning match or mismatch. Do not
-		// drop them just because zag won a mismatch tie.
-		let keep_beads = match_k == Some(ChannelKind::Normal)
-			|| match_k == Some(ChannelKind::Bead)
-			|| mismatch_k == Some(ChannelKind::Normal)
-			|| mismatch_k == Some(ChannelKind::Bead);
-		if !keep_beads {
-			self.bead_match = None;
-			self.beads_from = Self::no_beads();
-			self.beads_to = Self::no_beads();
-			self.beads_mid = Self::no_bead_mid();
-		}
-		self
-	}
-
 	/// Extremum HUD: one winning effect (or a quiet/neutral contact).
 	/// Equal winning types on one side count once (same kind order as
 	/// independent-max). Raw firing channels stay available via
@@ -1672,14 +1484,12 @@ pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet
 		(None, Some(t)) => one_ended_with(t, false, fold, rules.braid_scoring),
 		(Some(a), Some(b)) => two_ended_with(a, b, rules.zag_mismatch, fold, rules.braid_scoring),
 	};
-	match (from, to, rules.channel_mode) {
-		(Some(a), Some(b), ChannelMode::IndependentMax) => {
-			paint.keep_independent_max_lanes(EdgeChannels::undirected(a, b, rules))
-		}
-		(Some(a), Some(b), ChannelMode::Extremum) => paint.keep_extremum_lanes_directed(
-			EdgeChannels::between(a, b, rules),
-			EdgeChannels::between(b, a, rules),
-		),
+	match (from, to, rules.capture_rule) {
+		(Some(a), Some(b), CaptureRule::Extremum | CaptureRule::ReducedExtremum) => paint
+			.keep_extremum_lanes_directed(
+				EdgeChannels::between(a, b, rules),
+				EdgeChannels::between(b, a, rules),
+			),
 		_ => paint,
 	}
 }
@@ -2452,7 +2262,7 @@ pub enum NodeMark {
 /// spawn, open spawns outside both team zones are plain nodes (no ADD).
 pub fn node_mark(game: &crate::game::Game, id: crate::board::NodeId) -> NodeMark {
 	let board = game.board();
-	if game.rules().team_spawn {
+	if game.rules().is_pattern() {
 		if let Some(p) = game.team_spawn_owner(id) {
 			return NodeMark::TeamSpawn(p);
 		}
@@ -3731,34 +3541,23 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 					game.rules().petal_majority_n
 				));
 			}
-			if game.rules().is_capture_score() {
-				extra.push_str(&format!(
-					"{HUD_SEP}score P1 {}/{} P2 {}/{}",
-					game.capture_score(Player::One),
-					game.rules().score_target,
-					game.capture_score(Player::Two),
-					game.rules().score_target
-				));
-			} else if game.rules().is_pattern() {
-				if let Some(book) = format_book_line(game.rules()) {
-					extra.push_str(&format!("{HUD_SEP}{book}"));
+			if game.rules().is_pattern() {
+				if game.team_opening_forces_add() {
+					extra.push_str(" | Opening ADD");
 				}
 				if let Some(hold) = game.pattern_hold() {
 					let who = hold.player.label();
-					let sites: Vec<_> = hold.nodes().into_iter().map(|n| n.to_string()).collect();
-					extra.push_str(&format!("{HUD_SEP}hold {who} {}", sites.join(",")));
-				} else if game.rules().pattern_finish.is_double() {
-					let d1 = game.pattern_distinct_masks(Player::One).len();
-					let d2 = game.pattern_distinct_masks(Player::Two).len();
-					extra.push_str(&format!("{HUD_SEP}double P1 {d1} P2 {d2}"));
+					let shapes = hold
+						.masks
+						.iter()
+						.map(|m| format!("{} {:?}", m.family.id(), m.nodes()))
+						.collect::<Vec<_>>()
+						.join(" / ");
+					extra.push_str(&format!("{HUD_SEP}Hold {who} {shapes}"));
 				} else {
 					let p1 = game.pattern_threats(Player::One).len();
 					let p2 = game.pattern_threats(Player::Two).len();
-					if game.rules().pattern_book.is_some() {
-						extra.push_str(&format!("{HUD_SEP}3/4 P1 {p1} P2 {p2}"));
-					} else {
-						extra.push_str(&format!("{HUD_SEP}pairs 3/4 P1 {p1} P2 {p2}"));
-					}
+					extra.push_str(&format!("{HUD_SEP}One away P1 {p1} P2 {p2}"));
 				}
 			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
@@ -3817,121 +3616,13 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				game.rules().bag_size,
 				format_budget(game, Player::Two)
 			);
-			let body = if game.must_add_binds() {
-				let tiles: Vec<String> =
-					game.must_add_satisfying_tiles().iter().map(|t| t.kind_label()).collect();
-				let why = if tiles.is_empty() {
-					"MUST ADD a surviving tile onto an empty home node".into()
-				} else {
-					format!(
-						"MUST ADD a surviving tile onto an empty home node ({})",
-						tiles.join(", ")
-					)
-				};
-				format!("{why}{HUD_SEP}{body}")
-			} else {
-				body
-			};
-			if !game.turn_mode().is_two_phase() {
-				body
-			} else {
-				let phase = if !game.two_phase_structure() {
-					"OPEN ADD"
-				} else if game.turn_phase() == TurnPhase::Main {
-					"MAIN"
-				} else if game.must_add_binds() {
-					"MUST ADD"
-				} else {
-					"PREP [Space]"
-				};
-				format!("{phase}{HUD_SEP}{body}")
-			}
+			body
 		}
 		GameStatus::Won { winner, reason } => {
 			format!("Game over: {} wins by {:?}", winner.label(), reason)
 		}
 		GameStatus::Draw { reason } => format!("Draw ({reason:?})"),
 	}
-}
-
-/// Deterministic two-phase HUD fixture: post-opening PREP with a legal skip
-/// to MOVE. Empty benches so the team-spawn opening gate is already off.
-pub fn demo_two_phase_prep() -> Game {
-	let mut game = Game::empty(RuleSet::capture_simple());
-	game.set_turn_mode(TurnMode::TwoPhase);
-	let p1 = game.board().team_spawns(0)[0];
-	let p2 = game.board().team_spawns(1)[0];
-	let t1 = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
-	let t2 = game.alloc_tile(Player::Two, TileColor::Orange, 1, 1);
-	game.place_tile(p1, t1);
-	game.place_tile(p2, t2);
-	game.set_current(Player::One);
-	game
-}
-
-/// Two-way Pattern Maker fixture: P1 holds `{1,2,7}` on the example circle.
-/// Geometric finishes are 4 (Crescent) and 8 (Twins); neither is a legal
-/// winning action yet (no mover).
-pub fn demo_pattern_pairs_two_way() -> Game {
-	let mut game = crate::pattern::fixture_two_way();
-	game.remember_full_decks();
-	game
-}
-
-/// Two-way setup after P1 owns 4 (Crescent `{1,2,4,7}`).
-pub fn demo_pattern_pairs_crescent() -> Game {
-	let mut game = crate::pattern::fixture_crescent_finish();
-	game.remember_full_decks();
-	game.refresh_pattern_from_board();
-	game
-}
-
-/// Two-way setup after P1 owns 8 (Twins `{1,2,7,8}`).
-pub fn demo_pattern_pairs_twins() -> Game {
-	let mut game = crate::pattern::fixture_twins_finish();
-	game.remember_full_decks();
-	game.refresh_pattern_from_board();
-	game
-}
-
-/// Empty pattern-book opening: three public cards before draft.
-pub fn demo_pattern_book_draft() -> Game {
-	let mut game = Game::empty(RuleSet::pattern_book());
-	game.remember_full_decks();
-	game
-}
-
-pub fn demo_pattern_book_dual_complete() -> Game {
-	let mut game = crate::pattern_catalog::fixtures::dual_complete();
-	game.remember_full_decks();
-	game
-}
-
-pub fn demo_pattern_book_dual_develop() -> Game {
-	let mut game = crate::pattern_catalog::fixtures::dual_develop();
-	game.remember_full_decks();
-	game
-}
-
-pub fn demo_pattern_book_win() -> Game {
-	let mut game = crate::pattern_catalog::fixtures::challenger_bridge();
-	game.remember_full_decks();
-	game.refresh_pattern_from_board();
-	game
-}
-
-/// Crescent `{1,2,4,7}` armed as a one-reply hold. P2 to reply.
-pub fn demo_pattern_finish_hold() -> Game {
-	let mut game = crate::pattern::fixture_hold_armed();
-	game.remember_full_decks();
-	game
-}
-
-/// Overlapping crescent + twins on `{1,2,4,7,8}` — a single-circle double.
-pub fn demo_pattern_finish_double() -> Game {
-	let mut game = crate::pattern::fixture_double_overlap();
-	game.remember_full_decks();
-	game
 }
 
 pub fn format_log_line(log: &str, last_removals: &str) -> String {
@@ -4240,12 +3931,9 @@ pub fn demo_midgame_capture_flash(dest: CaptureDest) -> (Game, CaptureFlash) {
 			})
 			.collect(),
 		CaptureDest::Bench => game.bench(Player::One).iter().copied().take(2).collect(),
-		CaptureDest::Owner => game.bench(Player::Two).iter().copied().take(2).collect(),
-		CaptureDest::Hand
-		| CaptureDest::Graveyard
-		| CaptureDest::OppGraveyard
-		| CaptureDest::SharedGraveyard
-		| CaptureDest::Discard => game.bench(Player::One).iter().copied().take(2).collect(),
+		CaptureDest::SharedGraveyard | CaptureDest::Discard => {
+			game.bench(Player::One).iter().copied().take(2).collect()
+		}
 	};
 	(game, CaptureFlash { mover: Player::One, dest: Some(dest), tiles })
 }
@@ -4354,8 +4042,8 @@ pub fn demo_typed_pair_with(
 /// Capture-E + extremum board with a positive-tie contact and a winning
 /// extreme on the same rosette, for the OTB screenshot.
 pub fn demo_extremum_tie_and_extreme() -> Game {
-	let mut rules = RuleSet::capture_e();
-	rules.channel_mode = ChannelMode::Extremum;
+	let rules =
+		RuleSet::pattern_maker(crate::pattern_catalog::PatternBook::Classic, CaptureRule::Extremum);
 	let mut game = Game::empty(rules);
 	if let Some((a, b)) = empty_neighbor_pair(&game) {
 		let t = game.alloc_typed_rings(
@@ -4792,7 +4480,10 @@ mod tests {
 
 	#[test]
 	fn extremum_hud_paints_a_neutral_tie_or_a_single_winner() {
-		let rules = RuleSet::extremum();
+		let rules = RuleSet::pattern_maker(
+			crate::pattern_catalog::PatternBook::Classic,
+			CaptureRule::Extremum,
+		);
 		let mixed = Tile::with_typed_rings(
 			1,
 			Player::One,
@@ -4836,7 +4527,10 @@ mod tests {
 
 	#[test]
 	fn extremum_hud_shows_zs_on_the_affected_endpoint() {
-		let rules = RuleSet::extremum();
+		let rules = RuleSet::pattern_maker(
+			crate::pattern_catalog::PatternBook::Classic,
+			CaptureRule::Extremum,
+		);
 		let zs =
 			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Zag)], 1, 1)
 				.with_emblem(Emblem::TwoZagZs);
@@ -4847,42 +4541,6 @@ mod tests {
 		assert!(from_zs.extremum_score().1 > from_hit.extremum_score().1);
 		let hud = arc_paint_for_rules(Some(zs), Some(hit), &rules);
 		assert!(hud.has_zag_lane(), "larger Zs mismatch is the painted effect");
-	}
-
-	#[test]
-	fn independent_max_hud_paints_only_the_two_winning_channels() {
-		let rules = RuleSet::independent_max();
-		assert!(rules.channel_mode.is_independent_max());
-		let zag =
-			Tile::with_typed_rings(1, Player::One, &[(TileColor::Orange, RingType::Zag)], 1, 1);
-		let normal =
-			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Orange, RingType::Normal)], 1, 1);
-		let all = arc_paint(Some(zag), Some(normal));
-		assert!(all.has_zag_lane() && all.has_normal_lane());
-		let hud = arc_paint_for_rules(Some(zag), Some(normal), &rules);
-		assert!(hud.has_normal_lane(), "tied mismatch 1 prefers the hitch");
-		assert!(!hud.has_zag_lane(), "zag is not the unique max mismatch");
-		let beads = Tile::with_typed_rings(
-			3,
-			Player::One,
-			&[
-				(TileColor::Orange, RingType::Bead),
-				(TileColor::Orange, RingType::Bead),
-				(TileColor::Orange, RingType::Bead),
-			],
-			1,
-			1,
-		);
-		let fail = Tile::with_typed_rings(
-			4,
-			Player::Two,
-			&[(TileColor::Blue, RingType::Braid), (TileColor::Teal, RingType::Braid)],
-			1,
-			1,
-		);
-		let bomb = arc_paint_for_rules(Some(beads), Some(fail), &rules);
-		assert!(bomb.has_bead_lane());
-		assert!(!bomb.has_braid_lane(), "bead mismatch 3 beats failed-braid 1");
 	}
 
 	#[test]
@@ -4982,36 +4640,6 @@ mod tests {
 			"1-slot exact braid paints a weave: {:?}",
 			paint.braid
 		);
-	}
-
-	#[test]
-	fn independent_max_keeps_beads_on_a_green_match_next_to_a_zag() {
-		let rules = RuleSet::independent_max();
-		let a = Tile::with_typed_rings(
-			1,
-			Player::One,
-			&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Normal)],
-			1,
-			1,
-		);
-		let b = Tile::with_typed_rings(
-			2,
-			Player::Two,
-			&[
-				(TileColor::LavenderPink, RingType::Zag),
-				(TileColor::Orange, RingType::Zag),
-				(TileColor::Green, RingType::Normal),
-			],
-			1,
-			1,
-		);
-		let hud = arc_paint_for_rules(Some(a), Some(b), &rules);
-		assert!(hud.has_normal_lane(), "green match stays on the normal lane");
-		assert!(hud.has_zag_lane(), "zag mismatch is the other winning channel");
-		assert!(hud.has_bead_lane(), "unmatched orange bead stays on the normal lane");
-		let pitch = 4.0;
-		let offs = hud.lane_offsets(pitch);
-		assert_eq!(offs[0], offs[3]);
 	}
 
 	#[test]
@@ -5921,7 +5549,6 @@ mod tests {
 	fn opening_hud_uses_control_win_and_full_public_deck() {
 		let game = Game::new(RuleSet::default(), 1);
 		assert!(game.rules().control_win);
-		assert!(!game.rules().is_capture_score());
 		assert!(!game.rules().center_hold_win);
 		assert_eq!(game.bench(Player::One).len(), 11);
 		assert_eq!(game.bag_len(Player::One), 16);
@@ -5936,149 +5563,19 @@ mod tests {
 	}
 
 	#[test]
-	fn two_phase_hud_shows_prep_and_skip() {
-		let game = demo_two_phase_prep();
-		let turn = format_turn_line(&game, "human");
-		assert!(turn.starts_with("PREP [Space]"), "{turn}");
-		assert!(is_hud_safe(&turn), "{turn}");
-		let help = help_text_game(&game);
-		assert!(help.contains("PREP"), "{help}");
-		assert!(help.contains("Space skip"), "{help}");
-		assert!(help.contains("MAIN MOVE/SWAP"), "{help}");
-		assert!(is_hud_safe(&help), "{help}");
-		assert!(help.len() <= 105, "footer must fit 1280px bitmap HUD: {} {help}", help.len());
-	}
-
-	#[test]
-	fn capture_score_hud_shows_scores_not_control() {
-		let mut rules = RuleSet::default();
-		rules.objective = crate::game::Objective::CaptureScore;
-		let game = Game::empty(rules);
-		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("score P1 0/6 P2 0/6"), "{turn}");
-		assert!(!turn.contains("ctl "), "{turn}");
-	}
-
-	#[test]
-	fn must_add_hud_names_satisfying_tiles_and_why() {
-		use crate::game::MustAdd;
-		use crate::pattern::HOME_TOP;
-
-		let mut rules = RuleSet::pattern_pairs();
-		rules.must_add = MustAdd::Soft;
-		let mut game = Game::empty(rules);
-		game.force_post_opening();
-		if game.tile_at(HOME_TOP[0]).is_none() {
-			let t = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
-			game.place_tile(HOME_TOP[0], t);
-		}
-		let tile = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
-		game.set_bench(Player::One, vec![tile]);
-		game.set_current(Player::One);
-		assert!(game.must_add_binds(), "ordinary 1-ring home ADD should bind");
-		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("MUST ADD"), "{turn}");
-		assert!(turn.contains("surviving"), "{turn}");
-		assert!(is_hud_safe(&turn), "{turn}");
-		let help = help_text(game.rules());
-		assert_eq!(help, PATTERN_PAIRS_MUST_ADD_HELP);
-		assert!(is_hud_safe(&help), "{help}");
-		assert!(help.len() <= 120, "{}", help.len());
-		let two = {
-			let mut g = game.clone();
-			g.set_turn_mode(TurnMode::TwoPhase);
-			g
-		};
-		let two_help = help_text_game(&two);
-		assert!(two_help.contains("MUST ADD") || two_help.contains("surviving"), "{two_help}");
-		assert!(is_hud_safe(&two_help), "{two_help}");
-	}
-
-	#[test]
-	fn pattern_pairs_hud_and_overlay_distinguish_gap_from_legal() {
-		assert!(is_hud_safe(PATTERN_PAIRS_HELP), "{PATTERN_PAIRS_HELP}");
-		assert!(PATTERN_PAIRS_HELP.len() <= 110, "{}", PATTERN_PAIRS_HELP.len());
-		let game = demo_pattern_pairs_two_way();
-		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("pairs 3/4"), "{turn}");
-		assert!(!turn.contains("ctl "), "{turn}");
-		assert!(!turn.contains("score P1"), "{turn}");
-		assert!(is_hud_safe(&turn), "{turn}");
-		let help = help_text_game(&game);
-		assert!(help.contains("printed circle") || help.contains("pairs"), "{help}");
-		let ov = pattern_overlay(&game).unwrap();
-		assert!(ov.geometric_gaps.contains(&4) && ov.geometric_gaps.contains(&8));
-		assert!(ov.legal_finishes.is_empty());
-		assert_eq!(help_text(game.rules()), PATTERN_PAIRS_HELP);
-	}
-
-	#[test]
-	fn pattern_book_hud_lists_the_three_cards_before_and_during_play() {
-		let game = demo_pattern_book_draft();
-		let help = help_text(game.rules());
-		assert!(is_hud_safe(&help), "{help}");
-		assert!(help.contains("constellation/crescent/twins"), "{help}");
-		assert!(help.len() <= 110, "{}", help.len());
-		let turn = format_turn_line(&game, "human");
-		assert!(turn.contains("book "), "{turn}");
-		assert!(turn.contains("constellation"), "{turn}");
-		assert!(is_hud_safe(&turn), "{turn}");
-		let line = format_book_line(game.rules()).unwrap();
-		assert!(is_hud_safe(&line), "{line}");
-		for family in crate::pattern::Family::ALL {
-			assert!(is_hud_safe(family.glyph()), "{}", family.id());
-			assert!(family.glyph().chars().all(|c| c.is_ascii() && !c.is_ascii_control()));
-		}
-		let mut two = demo_pattern_book_draft();
-		two.set_turn_mode(crate::game::TurnMode::TwoPhase);
-		let two_help = help_text_game(&two);
-		assert!(is_hud_safe(&two_help), "{two_help}");
-		assert!(two_help.contains("Win: complete any shown card"), "{two_help}");
-		assert!(two_help.len() <= 105, "{}", two_help.len());
-		let win = demo_pattern_book_win();
-		assert!(matches!(
-			win.status(),
-			crate::game::GameStatus::Won { reason: crate::game::EndReason::Pattern, .. }
-		));
-		let ov = pattern_overlay(&win).expect("overlay");
-		assert!(ov.winning.contains(&1) && ov.winning.contains(&24), "{ov:?}");
-	}
-
-	#[test]
-	fn pattern_finish_hold_and_double_hud_and_overlay() {
-		assert!(is_hud_safe(PATTERN_HOLD_HELP), "{PATTERN_HOLD_HELP}");
-		assert!(PATTERN_HOLD_HELP.len() <= 120, "{}", PATTERN_HOLD_HELP.len());
-		assert!(is_hud_safe(PATTERN_DOUBLE_HELP), "{PATTERN_DOUBLE_HELP}");
-		assert!(PATTERN_DOUBLE_HELP.len() <= 110, "{}", PATTERN_DOUBLE_HELP.len());
-
-		let hold = demo_pattern_finish_hold();
-		assert!(hold.pattern_hold().is_some(), "armed hold");
-		let turn = format_turn_line(&hold, "human");
-		assert!(turn.contains("hold"), "{turn}");
-		assert!(is_hud_safe(&turn), "{turn}");
-		assert_eq!(help_text(hold.rules()), PATTERN_HOLD_HELP);
-		let ov = pattern_overlay(&hold).unwrap();
-		assert!(ov.hold_sites.contains(&1) && ov.hold_sites.contains(&4), "{ov:?}");
-		assert!(ov.circle.contains(&1) && ov.circle.contains(&9), "{ov:?}");
-
-		let dbl = demo_pattern_finish_double();
-		assert!(matches!(
-			dbl.status(),
-			crate::game::GameStatus::Won {
-				winner: Player::One,
-				reason: crate::game::EndReason::DoublePattern
+	fn six_public_shapes_visible_during_setup_and_play() {
+		for book in [
+			crate::pattern_catalog::PatternBook::Classic,
+			crate::pattern_catalog::PatternBook::Developed,
+		] {
+			let rules = RuleSet::pattern_maker(book, CaptureRule::Extremum);
+			let game = Game::empty(rules);
+			for family in book.families() {
+				assert!(format_book_line(&rules).unwrap().contains(family.id()));
+				assert!(help_text_game(&game).contains(family.id()));
 			}
-		));
-		assert_eq!(
-			dbl.pattern_report().and_then(|r| r.double_kind()),
-			Some(crate::pattern::DoubleKind::SingleCircle)
-		);
-		assert_eq!(help_text(dbl.rules()), PATTERN_DOUBLE_HELP);
-		let ov = pattern_overlay(&dbl).unwrap();
-		assert!(ov.winning.contains(&4) && ov.winning.contains(&8), "all winning masks {ov:?}");
-		assert!(ov.hold_sites.is_empty());
+		}
 	}
-
 	#[test]
 	fn hud_shows_the_ratcheted_cascade_control_target() {
 		use crate::game::BudgetToken;
@@ -6593,12 +6090,21 @@ mod tests {
 	#[test]
 	fn node_marks_follow_team_spawn_and_the_board_spec() {
 		use crate::game::{Game, RuleSet};
-		let cd = Game::new(RuleSet::capture_d(), 300);
+		let cd = Game::new(
+			RuleSet::pattern_maker(
+				crate::pattern_catalog::PatternBook::Classic,
+				CaptureRule::Additive,
+			),
+			300,
+		);
 		// Each team's zone is on its own side: P1 (bottom bench) bottom.
 		assert_eq!(node_mark(&cd, 19), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 17), NodeMark::TeamSpawn(Player::One));
 		assert_eq!(node_mark(&cd, 7), NodeMark::TeamSpawn(Player::Two));
-		let mut far = RuleSet::capture_d();
+		let mut far = RuleSet::pattern_maker(
+			crate::pattern_catalog::PatternBook::Classic,
+			CaptureRule::Additive,
+		);
 		far.team_spawn_far = true;
 		let legacy = Game::new(far, 300);
 		assert_eq!(node_mark(&legacy, 7), NodeMark::TeamSpawn(Player::One));
@@ -6618,7 +6124,13 @@ mod tests {
 		assert_eq!(off.len(), 1);
 		assert!(!off[0].live);
 		assert_eq!(off[0].count_label(), "off");
-		let mut cd = Game::new(RuleSet::capture_d(), 1);
+		let mut cd = Game::new(
+			RuleSet::pattern_maker(
+				crate::pattern_catalog::PatternBook::Classic,
+				CaptureRule::Additive,
+			),
+			1,
+		);
 		cd.push_graveyard_for_test(Player::One, t(900));
 		cd.push_graveyard_for_test(Player::Two, t(901));
 		let shared = graveyard_sections(&cd);
@@ -6742,7 +6254,13 @@ mod tests {
 	#[test]
 	fn history_steps_through_full_and_half_positions_and_back_to_live() {
 		use crate::game::{Action, Game, RuleSet};
-		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut game = Game::new(
+			RuleSet::pattern_maker(
+				crate::pattern_catalog::PatternBook::Classic,
+				CaptureRule::Additive,
+			),
+			300,
+		);
 		let mut h = History::start(&game);
 		assert_eq!(h.bar_label(), "LIVE");
 		h.back();
@@ -6774,7 +6292,13 @@ mod tests {
 	#[test]
 	fn route_polyline_follows_the_arcs() {
 		use crate::game::{Action, Game, RuleSet};
-		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut game = Game::new(
+			RuleSet::pattern_maker(
+				crate::pattern_catalog::PatternBook::Classic,
+				CaptureRule::Additive,
+			),
+			300,
+		);
 		let mut traced = 0;
 		for _ in 0..40 {
 			if game.status().is_over() {
@@ -6822,7 +6346,10 @@ mod tests {
 
 	#[test]
 	fn footer_describes_the_capture_game_and_fits_one_line() {
-		let cd = help_text(&RuleSet::capture_d());
+		let cd = help_text(&RuleSet::pattern_maker(
+			crate::pattern_catalog::PatternBook::Classic,
+			CaptureRule::Additive,
+		));
 		assert!(is_hud_safe(&cd), "{cd}");
 		assert!(cd.contains("First to 5 captures wins"), "{cd}");
 		assert!(cd.contains("onto your diamond"), "{cd}");
