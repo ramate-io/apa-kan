@@ -197,6 +197,9 @@ pub const HUD_SEP: &str = " | ";
 /// window (the old fixed text described the retired control game and ran
 /// off the right edge).
 pub fn help_text(rules: &RuleSet) -> String {
+	if rules.pattern_book.is_some() {
+		return pattern_book_help(rules);
+	}
 	if rules.objective.is_pattern() {
 		return PATTERN_PAIRS_HELP.to_string();
 	}
@@ -226,6 +229,8 @@ pub fn help_text_game(game: &Game) -> String {
 	let mut s = format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP");
 	if game.rules().objective == Objective::CaptureScore {
 		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
+	} else if game.rules().pattern_book.is_some() {
+		s.push_str(&format!("{HUD_SEP}Win: complete any shown card"));
 	} else if game.rules().objective.is_pattern() {
 		s.push_str(&format!("{HUD_SEP}Win: two pairs (skip center)"));
 	}
@@ -239,6 +244,28 @@ pub const HELP_TEXT: &str =
 /// Short OTB rules for `--ruleset pattern-pairs`.
 pub const PATTERN_PAIRS_HELP: &str =
 	"Win: two pairs on one printed circle (skip center). 4-in-a-row or split. Both at once = draw.";
+
+/// Short OTB rules for `--ruleset pattern-book`.
+pub fn pattern_book_help(rules: &RuleSet) -> String {
+	let names = rules
+		.pattern_book
+		.map(|b| b.display_names())
+		.unwrap_or_else(|| "constellation/crescent/twins".into());
+	format!("Win: any shown card ({names}). Both at once = draw.")
+}
+
+pub fn format_book_line(rules: &RuleSet) -> Option<String> {
+	let book = rules.pattern_book?;
+	Some(format!(
+		"book {}{} {}{} {}{}",
+		book.families[0].glyph(),
+		book.families[0].id(),
+		book.families[1].glyph(),
+		book.families[1].id(),
+		book.families[2].glyph(),
+		book.families[2].id()
+	))
+}
 
 /// Traced printed-circle polyline (skip-0 6-cycle).
 pub const PATTERN_CIRCLE_RGB: [f32; 3] = [0.95, 0.78, 0.22];
@@ -281,13 +308,16 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 	let mut provenance: Option<u8> = None;
 	if let Some(report) = game.pattern_report() {
 		winning = report.winning_nodes().into_iter().collect();
-		provenance = report.hits.first().map(|h| h.mask.provenance);
+		provenance = report
+			.hits
+			.iter()
+			.find_map(|h| h.mask.family.is_printed_circle().then_some(h.mask.provenance));
 	} else {
 		for player in [Player::One, Player::Two] {
 			let hits = set.matches(game.pattern_occupancy(player));
 			if let Some(mask) = hits.first() {
 				winning.extend(mask.nodes);
-				if provenance.is_none() {
+				if provenance.is_none() && mask.family.is_printed_circle() {
 					provenance = Some(mask.provenance);
 				}
 			}
@@ -301,7 +331,7 @@ pub fn pattern_overlay(game: &Game) -> Option<PatternOverlay> {
 		for t in game.pattern_threats(player) {
 			geometric.insert(t.missing);
 			owned_threat.extend(t.owned);
-			if provenance.is_none() {
+			if provenance.is_none() && t.mask.family.is_printed_circle() {
 				provenance = Some(t.mask.provenance);
 			}
 		}
@@ -3657,7 +3687,11 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 			} else if game.rules().is_pattern() {
 				let p1 = game.pattern_threats(Player::One).len();
 				let p2 = game.pattern_threats(Player::Two).len();
-				extra.push_str(&format!("{HUD_SEP}pairs 3/4 P1 {p1} P2 {p2}"));
+				if let Some(book) = format_book_line(game.rules()) {
+					extra.push_str(&format!("{HUD_SEP}{book}{HUD_SEP}3/4 P1 {p1} P2 {p2}"));
+				} else {
+					extra.push_str(&format!("{HUD_SEP}pairs 3/4 P1 {p1} P2 {p2}"));
+				}
 			} else if game.rules().control_win {
 				if game.rules().endgame_rule.is_control_cascade()
 					&& game.cascade_control_target().is_none()
@@ -3770,6 +3804,32 @@ pub fn demo_pattern_pairs_crescent() -> Game {
 /// Two-way setup after P1 owns 8 (Twins `{1,2,7,8}`).
 pub fn demo_pattern_pairs_twins() -> Game {
 	let mut game = crate::pattern::fixture_twins_finish();
+	game.remember_full_decks();
+	game.refresh_pattern_from_board();
+	game
+}
+
+/// Empty pattern-book opening: three public cards before draft.
+pub fn demo_pattern_book_draft() -> Game {
+	let mut game = Game::empty(RuleSet::pattern_book());
+	game.remember_full_decks();
+	game
+}
+
+pub fn demo_pattern_book_dual_complete() -> Game {
+	let mut game = crate::pattern_catalog::fixtures::dual_complete();
+	game.remember_full_decks();
+	game
+}
+
+pub fn demo_pattern_book_dual_develop() -> Game {
+	let mut game = crate::pattern_catalog::fixtures::dual_develop();
+	game.remember_full_decks();
+	game
+}
+
+pub fn demo_pattern_book_win() -> Game {
+	let mut game = crate::pattern_catalog::fixtures::challenger_bridge();
 	game.remember_full_decks();
 	game.refresh_pattern_from_board();
 	game
@@ -5816,6 +5876,38 @@ mod tests {
 		assert!(ov.geometric_gaps.contains(&4) && ov.geometric_gaps.contains(&8));
 		assert!(ov.legal_finishes.is_empty());
 		assert_eq!(help_text(game.rules()), PATTERN_PAIRS_HELP);
+	}
+
+	#[test]
+	fn pattern_book_hud_lists_the_three_cards_before_and_during_play() {
+		let game = demo_pattern_book_draft();
+		let help = help_text(game.rules());
+		assert!(is_hud_safe(&help), "{help}");
+		assert!(help.contains("constellation/crescent/twins"), "{help}");
+		assert!(help.len() <= 110, "{}", help.len());
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.contains("book "), "{turn}");
+		assert!(turn.contains("constellation"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		let line = format_book_line(game.rules()).unwrap();
+		assert!(is_hud_safe(&line), "{line}");
+		for family in crate::pattern::Family::ALL {
+			assert!(is_hud_safe(family.glyph()), "{}", family.id());
+			assert!(family.glyph().chars().all(|c| c.is_ascii() && !c.is_ascii_control()));
+		}
+		let mut two = demo_pattern_book_draft();
+		two.set_turn_mode(crate::game::TurnMode::TwoPhase);
+		let two_help = help_text_game(&two);
+		assert!(is_hud_safe(&two_help), "{two_help}");
+		assert!(two_help.contains("Win: complete any shown card"), "{two_help}");
+		assert!(two_help.len() <= 105, "{}", two_help.len());
+		let win = demo_pattern_book_win();
+		assert!(matches!(
+			win.status(),
+			crate::game::GameStatus::Won { reason: crate::game::EndReason::Pattern, .. }
+		));
+		let ov = pattern_overlay(&win).expect("overlay");
+		assert!(ov.winning.contains(&1) && ov.winning.contains(&24), "{ov:?}");
 	}
 
 	#[test]

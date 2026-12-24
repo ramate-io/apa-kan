@@ -642,19 +642,24 @@ impl SetupSession {
 	}
 
 	fn prompt(&self) -> String {
+		let book = visual::format_book_line(&self.rules)
+			.map(|b| format!("{b} | "))
+			.unwrap_or_default();
 		match self.stage {
 			SetupStage::Opening(p) => format!(
-				"{}: pick {} tiles for your bench ({})",
+				"{book}{}: pick {} tiles for your bench ({})",
 				p.label(),
 				self.need(),
 				with_bench_caps(&self.rules, || visual::format_setup_cap(&self.candidate_tiles(p)))
 			),
 			SetupStage::Reveal => {
-				"Both 7-tile benches are public. Click confirm to pick 4 from reserves.".into()
+				format!(
+					"{book}Both 7-tile benches are public. Click confirm to pick 4 from reserves."
+				)
 			}
 			SetupStage::Done => "Starting...".into(),
 			SetupStage::Extend(p) => format!(
-				"{}: pick {} from reserves ({})",
+				"{book}{}: pick {} from reserves ({})",
 				p.label(),
 				self.need(),
 				with_bench_caps(&self.rules, || visual::format_setup_cap(&self.candidate_tiles(p)))
@@ -3568,7 +3573,13 @@ fn update_hud(
 	}
 	if let Some(mut t) = help.iter_mut().next() {
 		*t = Text::new(if play.setup.is_some() {
-			visual::SETUP_HELP_TEXT.to_string()
+			if let Some(book) =
+				visual::format_book_line(play.setup.as_ref().map(|s| &s.rules).unwrap_or(g.rules()))
+			{
+				format!("{book} | {}", visual::SETUP_HELP_TEXT)
+			} else {
+				visual::SETUP_HELP_TEXT.to_string()
+			}
 		} else {
 			visual::help_text_game(g)
 		});

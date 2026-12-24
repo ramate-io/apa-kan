@@ -123,11 +123,11 @@ impl Family {
 		match self {
 			Family::Crescent => "C",
 			Family::Twins => "Y",
-			Family::Constellation => "*",
-			Family::Crown => "^",
+			Family::Constellation => "S",
+			Family::Crown => "K",
 			Family::Wheel => "O",
 			Family::Bridge => "=",
-			Family::Braid => "~",
+			Family::Braid => "Z",
 		}
 	}
 

@@ -14,8 +14,8 @@ use rand::{Rng, SeedableRng};
 
 use crate::board::{Board, NodeId};
 use crate::pattern::{
-	bits_to_nodes, nodes_to_bits, printed_circle_cycles, skip0_cycle, Bits, Family,
-	PatternGeometryError, PatternMask, PatternSet, EXAMPLE_CIRCLE, HOME_BOT, HOME_TOP,
+	bits_to_nodes, nodes_to_bits, printed_circle_cycles, Bits, Family, PatternGeometryError,
+	PatternMask, PatternSet, HOME_BOT, HOME_TOP,
 };
 
 /// Catalog version frozen with this PR. Replay stores this id so a later
@@ -503,7 +503,7 @@ mod tests {
 
 	use super::*;
 	use crate::game::{Game, Player, RuleSet};
-	use crate::pattern::{occupancy_from_board, PatternReason};
+	use crate::pattern::{occupancy_from_board, skip0_cycle, PatternReason, EXAMPLE_CIRCLE};
 
 	fn board() -> Board {
 		Board::rosette_8()

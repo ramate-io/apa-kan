@@ -17,6 +17,7 @@ pub mod host;
 pub mod identity;
 #[cfg(feature = "desktop")]
 pub mod keyguard;
+pub mod pattern_cards;
 #[cfg(feature = "desktop")]
 pub mod platform;
 pub mod play_log;
