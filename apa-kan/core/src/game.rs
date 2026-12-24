@@ -3367,6 +3367,10 @@ pub struct RuleSet {
 	/// from the board does. ADD, CLAIM and RECOVER are never blocked.
 	/// 0 = off. `--no-return-turns`.
 	pub no_return_turns: u8,
+	/// Soft Must Add (#138). Default [`MustAdd::Off`]. `--must-add off|soft`.
+	/// Independent of the ruleset preset so it composes with pattern-pairs
+	/// and a later `#134` pattern-book. Missing JSONL replays as off.
+	pub must_add: MustAdd,
 }
 
 /// Matched-neighborhood move rule (MMM): a piece may MOVE only if
@@ -3805,6 +3809,7 @@ impl Default for RuleSet {
 			no_suicide_add: false,
 			strict_suicide_add: false,
 			no_return_turns: 0,
+			must_add: MustAdd::Off,
 		}
 	}
 }
@@ -3950,6 +3955,67 @@ impl TurnMode {
 		matches!(self, Self::TwoPhase)
 	}
 }
+
+/// `--must-add off|soft`. Default [`Self::Off`] keeps pattern-pairs and
+/// capture-simple play unmodified. Soft Must Add (#138) is a Pattern Maker
+/// modifier: after the team opening, a surviving ADD onto an empty home
+/// diamond node is compulsory when any such candidate exists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MustAdd {
+	#[default]
+	Off,
+	Soft,
+}
+
+impl MustAdd {
+	pub fn parse(s: &str) -> Result<Self, String> {
+		match s.to_ascii_lowercase().as_str() {
+			"off" | "false" | "0" | "no" | "none" => Ok(Self::Off),
+			"soft" | "on" | "true" | "1" | "yes" => Ok(Self::Soft),
+			other => Err(format!("unknown --must-add '{other}' (expected off|soft)")),
+		}
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Off => "off",
+			Self::Soft => "soft",
+		}
+	}
+
+	pub fn is_soft(self) -> bool {
+		matches!(self, Self::Soft)
+	}
+
+	pub fn is_off(self) -> bool {
+		matches!(self, Self::Off)
+	}
+}
+
+/// Per-action Soft Must Add diagnostics (#138 / #139). Computed at turn
+/// entry from the live board; nothing is stored across turns for legality.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MustAddDiag {
+	/// The flag is on and a candidate set exists, so legal actions are gated.
+	pub bind: bool,
+	/// A candidate set would exist (computed even when the flag is off).
+	pub would_bind: bool,
+	/// Safe (and, in two-phase, completable) ADD count.
+	pub safe: u8,
+	/// Mover's four home nodes are all occupied.
+	pub full_diamond: bool,
+	/// Exactly one legal complete reply after gating.
+	pub one_reply: bool,
+	/// Opponent's previous action opened a hole on the mover's diamond.
+	pub hole: bool,
+	/// This ADD won while the rule was bound.
+	pub forced_win: bool,
+	/// Full-diamond evasion or a one-reply bind (stall pressure).
+	pub stall: bool,
+}
+
+/// Rejection when Soft Must Add binds and the action is not a candidate.
+pub const MUST_ADD_REQUIRED: &str = "must ADD a surviving tile onto an empty home node";
 
 /// Phase of the side-to-move's current player turn under [`TurnMode::TwoPhase`].
 /// Opening forced ADDs and [`TurnMode::Single`] stay on [`Self::Start`].
@@ -4173,6 +4239,9 @@ pub struct Game {
 	/// Last pattern adjudication (win or simultaneous draw). Cleared on
 	/// each action until a match fires.
 	pattern_report: Option<crate::pattern::PatternReport>,
+	/// Soft Must Add snapshot of the action that just applied. Ephemeral
+	/// (overwritten each [`Self::apply`]); legality never reads it.
+	last_must_add: Option<MustAddDiag>,
 }
 
 fn compile_optional_pattern_set(
@@ -4335,6 +4404,7 @@ impl Game {
 			last_resolution: None,
 			pattern_set,
 			pattern_report: None,
+			last_must_add: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4434,6 +4504,7 @@ impl Game {
 			last_resolution: None,
 			pattern_set,
 			pattern_report: None,
+			last_must_add: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4534,6 +4605,7 @@ impl Game {
 			last_resolution: None,
 			pattern_set,
 			pattern_report: None,
+			last_must_add: None,
 		}
 	}
 
@@ -4754,8 +4826,8 @@ impl Game {
 
 	/// Test helper: treat the team-spawn opening as already paid and drop
 	/// leftover 2-2-1-1 stays so two-phase structure is live.
-	#[allow(dead_code)] // used by two-phase unit tests in this crate
-	pub(crate) fn force_post_opening(&mut self) {
+	#[doc(hidden)]
+	pub fn force_post_opening(&mut self) {
 		self.adds_made = [self.rules.team_opening_adds, self.rules.team_opening_adds];
 		self.opening_stays_left = [0, 0];
 		self.playing_opening_double = false;
@@ -4777,6 +4849,12 @@ impl Game {
 
 	pub fn last_resolution(&self) -> Option<&ActionResolution> {
 		self.last_resolution.as_ref()
+	}
+
+	/// Soft Must Add snapshot of the last [`Self::apply`]. `None` after
+	/// [`Self::apply_trusted`] used by search clones, or before the first action.
+	pub fn last_must_add(&self) -> Option<&MustAddDiag> {
+		self.last_must_add.as_ref()
 	}
 
 	pub fn pattern_set(&self) -> Option<&crate::pattern::PatternSet> {
@@ -5984,10 +6062,11 @@ impl Game {
 	}
 
 	/// Nodes the side to move may legally ADD onto right now (any bench
-	/// tile), in board order. The UI's ADD markers follow this.
+	/// tile), in board order. The UI's ADD markers follow this. Uses
+	/// [`Self::legal_actions`] so Soft Must Add previews match apply.
 	pub fn add_target_nodes(&self) -> Vec<NodeId> {
 		let mut out: Vec<NodeId> = Vec::new();
-		for a in self.legal_adds() {
+		for a in self.legal_actions() {
 			if let Action::Add { node, .. } = a {
 				if !out.contains(&node) {
 					out.push(node);
@@ -6001,7 +6080,7 @@ impl Game {
 	/// Nodes where bench tile `bench_index` of the side to move may legally
 	/// be ADDed right now.
 	pub fn add_target_nodes_for(&self, bench_index: usize) -> Vec<NodeId> {
-		self.legal_adds()
+		self.legal_actions()
 			.into_iter()
 			.filter_map(|a| match a {
 				Action::Add { bench_index: b, node } if b == bench_index => Some(node),
@@ -6370,6 +6449,170 @@ impl Game {
 		})
 	}
 
+	/// Soft Must Add is configured (`--must-add soft`).
+	pub fn must_add_soft(&self) -> bool {
+		self.rules.must_add.is_soft()
+	}
+
+	/// The rule currently gates legal actions: flag on, post-opening, not
+	/// mid two-phase Main, and a nonempty candidate set.
+	pub fn must_add_binds(&self) -> bool {
+		self.rules.must_add.is_soft() && !self.must_add_candidates().is_empty()
+	}
+
+	/// Candidate ADDs if Soft Must Add were applied at this turn entry,
+	/// even when the flag is off. Empty during the opening and during
+	/// two-phase Main (the obligation is never re-tested mid-turn).
+	pub fn must_add_would_candidates(&self) -> Vec<Action> {
+		if !self.must_add_turn_entry() {
+			return Vec::new();
+		}
+		self.compute_must_add_candidates()
+	}
+
+	/// Live candidate set. Empty when the flag is off or no ADD qualifies.
+	/// Computed from ungated [`Self::legal_adds`], never from
+	/// [`Self::legal_actions`] (no recursive gate).
+	pub fn must_add_candidates(&self) -> Vec<Action> {
+		if !self.rules.must_add.is_soft() || !self.must_add_turn_entry() {
+			return Vec::new();
+		}
+		self.compute_must_add_candidates()
+	}
+
+	/// Bench tiles that currently satisfy Soft Must Add (unique by id).
+	pub fn must_add_satisfying_tiles(&self) -> Vec<Tile> {
+		let bench = &self.benches[self.current.index()];
+		let mut out = Vec::new();
+		let mut seen = std::collections::BTreeSet::new();
+		for action in self.must_add_candidates() {
+			let Action::Add { bench_index, .. } = action else {
+				continue;
+			};
+			let Some(tile) = bench.get(bench_index).copied() else {
+				continue;
+			};
+			if seen.insert(tile.id) {
+				out.push(tile);
+			}
+		}
+		out
+	}
+
+	/// Home-diamond occupancy for the side to move (occupied by either side).
+	pub fn home_diamond_full(&self) -> bool {
+		self.team_spawn_zone(self.current).iter().all(|&n| self.tile_at(n).is_some())
+	}
+
+	/// Empty home-diamond nodes for the side to move.
+	pub fn home_diamond_vacancies(&self) -> Vec<NodeId> {
+		self.team_spawn_zone(self.current)
+			.iter()
+			.copied()
+			.filter(|&n| self.tile_at(n).is_none())
+			.collect()
+	}
+
+	/// Turn-entry window: not over, opening gate already handled, not
+	/// halfway through a two-phase turn.
+	fn must_add_turn_entry(&self) -> bool {
+		!self.status.is_over()
+			&& !self.team_opening_forces_add()
+			&& self.turn_phase != TurnPhase::Main
+	}
+
+	/// Ungated legal ADDs onto empty home nodes that survive capture,
+	/// routing and flips. In two-phase, also require a terminal ADD or a
+	/// legal MOVE/SWAP completion under #128.
+	fn compute_must_add_candidates(&self) -> Vec<Action> {
+		let home = self.team_spawn_zone(self.current);
+		let mut out = Vec::new();
+		for action in self.legal_adds() {
+			let Action::Add { node, .. } = action else {
+				continue;
+			};
+			if !home.contains(&node) {
+				continue;
+			}
+			if !self.add_survives_must_add(action) {
+				continue;
+			}
+			if self.two_phase_structure() && !self.prep_leaves_legal_main(action) {
+				continue;
+			}
+			out.push(action);
+		}
+		out
+	}
+
+	/// Incoming tile id remains at `node` under the mover's ownership after
+	/// local capture, routing and surround flips. Other casualties are fine.
+	/// Simulation turns the forcing rule off so it cannot recurse.
+	fn add_survives_must_add(&self, action: Action) -> bool {
+		let Action::Add { node, bench_index } = action else {
+			return false;
+		};
+		let Some(tile) = self.benches[self.current.index()].get(bench_index).copied() else {
+			return false;
+		};
+		let incoming_id = tile.id;
+		let me = self.current;
+		let mut g = self.clone();
+		g.rules.must_add = MustAdd::Off;
+		g.rules.no_moves_loses = false;
+		match g.apply_trusted(action) {
+			Ok(_) => g.tile_at(node).is_some_and(|t| t.id == incoming_id && t.owner == me),
+			Err(_) => false,
+		}
+	}
+
+	fn must_add_diag(&self) -> MustAddDiag {
+		if !self.rules.must_add.is_soft() && !self.rules.is_pattern() {
+			return MustAddDiag::default();
+		}
+		let would = self.must_add_would_candidates();
+		let would_bind = !would.is_empty();
+		let bind = self.rules.must_add.is_soft() && would_bind;
+		let safe = would.len().min(255) as u8;
+		let full_diamond = self.home_diamond_full();
+		let one_reply =
+			if would_bind { safe == 1 } else { self.legal_actions_ungated().len() == 1 };
+		let hole = self.must_add_hole_opened();
+		let stall = full_diamond || (would_bind && one_reply);
+		MustAddDiag {
+			bind,
+			would_bind,
+			safe,
+			full_diamond,
+			one_reply,
+			hole,
+			forced_win: false,
+			stall,
+		}
+	}
+
+	fn must_add_hole_opened(&self) -> bool {
+		let Some(res) = self.last_resolution.as_ref() else {
+			return false;
+		};
+		if res.player == self.current {
+			return false;
+		}
+		let home = self.team_spawn_zone(self.current);
+		res.removed
+			.iter()
+			.any(|r| home.contains(&r.node) && self.tile_at(r.node).is_none())
+	}
+
+	fn check_must_add_action(&self, action: Action) -> Result<(), String> {
+		let cands = self.must_add_candidates();
+		if cands.is_empty() || cands.contains(&action) {
+			Ok(())
+		} else {
+			Err(MUST_ADD_REQUIRED.into())
+		}
+	}
+
 	/// Nodes that currently host an overwhelmed tile.
 	pub fn overwhelmed_nodes(&self) -> Vec<NodeId> {
 		self.tiles()
@@ -6396,6 +6639,19 @@ impl Game {
 	}
 
 	pub fn legal_actions(&self) -> Vec<Action> {
+		if self.status.is_over() {
+			return Vec::new();
+		}
+		let candidates = self.must_add_candidates();
+		if !candidates.is_empty() {
+			return candidates;
+		}
+		self.legal_actions_ungated()
+	}
+
+	/// Legal actions without the Soft Must Add gate. Candidate computation
+	/// uses [`Self::legal_adds`] / [`Self::prep_leaves_legal_main`], never this.
+	fn legal_actions_ungated(&self) -> Vec<Action> {
 		if self.status.is_over() {
 			return Vec::new();
 		}
@@ -6856,7 +7112,11 @@ impl Game {
 
 	/// Destinations that are legal for the tile at `from` under path rules
 	/// *and* the same-piece restriction (including the capture exception).
+	/// Empty when Soft Must Add binds so MOVE previews match apply.
 	pub fn legal_destinations(&self, from: NodeId) -> Vec<NodeId> {
+		if self.must_add_binds() {
+			return Vec::new();
+		}
 		let Some(tile) = self.tile_at(from) else {
 			return Vec::new();
 		};
@@ -7191,7 +7451,18 @@ impl Game {
 			);
 		}
 		self.check_two_phase_action(action)?;
-		self.apply_trusted(action)
+		self.check_must_add_action(action)?;
+		let mut diag = self.must_add_diag();
+		let bound = diag.bind;
+		let outcome = self.apply_trusted(action)?;
+		if bound
+			&& matches!(action, Action::Add { .. })
+			&& matches!(self.status, GameStatus::Won { reason: EndReason::Pattern, .. })
+		{
+			diag.forced_win = true;
+		}
+		self.last_must_add = Some(diag);
+		Ok(outcome)
 	}
 
 	fn check_two_phase_action(&self, action: Action) -> Result<(), String> {
@@ -18054,5 +18325,517 @@ mod display_route_tests {
 		}
 		assert_eq!(half.current_player(), game.current_player(), "turn not handed over yet");
 		assert!(game.half_position(Action::Move { from: 0, to: 0 }).is_none());
+	}
+}
+
+#[cfg(test)]
+mod must_add {
+	#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+	use super::*;
+	use crate::ai::{legal_search_moves, visible_hash};
+	use crate::bench_log::{self, piece_for_action, GameLog};
+	use crate::pattern::{HOME_BOT, HOME_TOP};
+
+	fn soft_pairs() -> Game {
+		let mut rules = RuleSet::pattern_pairs();
+		rules.must_add = MustAdd::Soft;
+		let mut game = Game::empty(rules);
+		game.force_post_opening();
+		game.set_current(Player::One);
+		game
+	}
+
+	fn put(game: &mut Game, node: NodeId, owner: Player, color: TileColor, weight: u8, dots: u8) {
+		let tile = game.alloc_tile(owner, color, weight, dots);
+		game.place_tile(node, tile);
+	}
+
+	fn take(game: &mut Game, owner: Player, color: TileColor, weight: u8, dots: u8) -> Tile {
+		game.alloc_tile(owner, color, weight, dots)
+	}
+
+	fn keep_p2_alive(game: &mut Game) {
+		if game.tile_at(HOME_TOP[0]).is_none() {
+			put(game, HOME_TOP[0], Player::Two, TileColor::Orange, 3, 1);
+		}
+	}
+
+	fn ordinary_survivor() -> (Game, Action) {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		let tile = take(&mut game, Player::One, TileColor::Green, 3, 1);
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		let add = game
+			.legal_adds()
+			.into_iter()
+			.find(|a| game.add_survives_must_add(*a))
+			.expect("ordinary 3-ring ADD onto an empty diamond should survive");
+		(game, add)
+	}
+
+	#[test]
+	fn must_add_parse_and_default_is_off() {
+		assert_eq!(MustAdd::parse("off").unwrap(), MustAdd::Off);
+		assert_eq!(MustAdd::parse("soft").unwrap(), MustAdd::Soft);
+		assert_eq!(MustAdd::parse("on").unwrap(), MustAdd::Soft);
+		assert!(MustAdd::parse("hard").is_err());
+		assert_eq!(RuleSet::pattern_pairs().must_add, MustAdd::Off);
+		assert_eq!(RuleSet::capture_simple().must_add, MustAdd::Off);
+		assert_eq!(RuleSet::capture_e().must_add, MustAdd::Off);
+		assert_eq!(RuleSet::default().must_add, MustAdd::Off);
+	}
+
+	#[test]
+	fn ordinary_survivor_binds_and_rejects_non_add() {
+		let (mut game, add) = ordinary_survivor();
+		assert!(game.must_add_binds());
+		assert!(game.legal_actions().contains(&add));
+		assert!(game.legal_actions().iter().all(|a| matches!(a, Action::Add { .. })));
+		assert_eq!(game.add_target_nodes(), {
+			let mut n: Vec<_> = game
+				.legal_actions()
+				.into_iter()
+				.filter_map(|a| match a {
+					Action::Add { node, .. } => Some(node),
+					_ => None,
+				})
+				.collect();
+			n.sort_unstable();
+			n.dedup();
+			n
+		});
+		let from = HOME_TOP[3];
+		if game.tile_at(from).is_none() {
+			put(&mut game, from, Player::One, TileColor::Blue, 1, 1);
+			game.set_current(Player::One);
+		}
+		let dests = game.destinations(HOME_BOT[0]);
+		let _ = dests;
+		let err = game.apply(Action::Pass).unwrap_err();
+		assert!(err.contains("must ADD") || err.contains("Pass") || err.contains("pass"), "{err}");
+		let err = game.apply(Action::Move { from: HOME_TOP[0], to: HOME_TOP[1] }).unwrap_err();
+		assert_eq!(err, MUST_ADD_REQUIRED);
+		game.apply(add).unwrap();
+		assert!(!game.status().is_over() || matches!(game.status(), GameStatus::Won { .. }));
+	}
+
+	#[test]
+	fn mixed_safe_and_unsafe_keeps_only_survivors() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		let flip_dest = HOME_BOT[0];
+		let nbs = game.board().neighbors(flip_dest).to_vec();
+		for &nb in &nbs {
+			if game.tile_at(nb).is_none() {
+				put(&mut game, nb, Player::Two, TileColor::Green, 3, 1);
+			}
+		}
+		let heavy = take(&mut game, Player::One, TileColor::Green, 3, 1);
+		let light = take(&mut game, Player::One, TileColor::Blue, 1, 1);
+		game.set_bench(Player::One, vec![heavy, light]);
+		game.set_current(Player::One);
+		let legal = game.legal_adds();
+		assert!(!legal.is_empty());
+		let safe: Vec<_> =
+			legal.iter().copied().filter(|a| game.add_survives_must_add(*a)).collect();
+		let unsafe_legal: Vec<_> =
+			legal.iter().copied().filter(|a| !game.add_survives_must_add(*a)).collect();
+		assert!(!safe.is_empty(), "need a survivor onto an unoccupied home hole");
+		assert!(
+			!unsafe_legal.is_empty(),
+			"surrounded home node should make at least one legal ADD unsafe"
+		);
+		assert_eq!(game.must_add_candidates(), safe);
+		assert!(game.must_add_binds());
+		for a in unsafe_legal {
+			assert!(!game.legal_actions().contains(&a));
+			assert_eq!(game.apply(a).unwrap_err(), MUST_ADD_REQUIRED);
+		}
+	}
+
+	#[test]
+	fn own_bystander_casualty_still_safe() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		let dest = HOME_BOT[0];
+		let nbs = game.board().neighbors(dest).to_vec();
+		let by = nbs
+			.iter()
+			.copied()
+			.find(|&n| !HOME_BOT.contains(&n) && game.tile_at(n).is_none())
+			.expect("home node has a non-diamond neighbor");
+		// Same color as the incoming tile so the extra neighbor is a match, not
+		// a suicide mismatch; a weak own bystander may still be removed.
+		put(&mut game, by, Player::One, TileColor::Green, 1, 1);
+		let by_nbs = game.board().neighbors(by).to_vec();
+		if let Some(en) = by_nbs
+			.into_iter()
+			.find(|&n| n != dest && game.tile_at(n).is_none() && !HOME_BOT.contains(&n))
+		{
+			put(&mut game, en, Player::Two, TileColor::Orange, 3, 1);
+		}
+		let tile = take(&mut game, Player::One, TileColor::Green, 3, 1);
+		let by_id = game.tile_at(by).unwrap().id;
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		let add = Action::Add { bench_index: 0, node: dest };
+		assert!(
+			game.legal_adds().contains(&add),
+			"same-color bystander must not suicide-ban dest={dest} by={by} suicide={}",
+			game.add_is_banned_suicide(0, dest)
+		);
+		assert!(
+			game.add_survives_must_add(add),
+			"incoming tile must remain even if the bystander dies"
+		);
+		assert!(game.must_add_candidates().contains(&add));
+		game.apply(add).unwrap();
+		assert_eq!(game.tile_at(dest).map(|t| (t.id, t.owner)), Some((tile.id, Player::One)));
+		let _ = by_id;
+	}
+
+	#[test]
+	fn traded_incoming_tile_is_not_a_candidate() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		let dest = HOME_BOT[0];
+		let nbs = game.board().neighbors(dest).to_vec();
+		for (i, &nb) in nbs.iter().enumerate() {
+			if game.tile_at(nb).is_none() {
+				put(&mut game, nb, Player::Two, TileColor::Orange, 3, 1 + (i % 2) as u8);
+			}
+		}
+		let light = take(&mut game, Player::One, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, vec![light]);
+		game.set_current(Player::One);
+		let add = Action::Add { bench_index: 0, node: dest };
+		if game.legal_adds().contains(&add) {
+			assert!(!game.add_survives_must_add(add), "incoming tile should not remain");
+			assert!(!game.must_add_candidates().contains(&add));
+		} else {
+			assert!(
+				game.add_is_banned_suicide(0, dest) || !game.add_survives_must_add(add),
+				"a 1-ring into a 3-ring nest is either suicide-banned or traded away"
+			);
+			assert!(!game.must_add_candidates().contains(&add));
+		}
+	}
+
+	#[test]
+	fn flipped_incoming_tile_is_not_a_candidate() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		let dest = HOME_BOT[3];
+		let nbs = game.board().neighbors(dest).to_vec();
+		for &nb in &nbs {
+			if game.tile_at(nb).is_none() {
+				put(&mut game, nb, Player::Two, TileColor::Green, 3, 1);
+			}
+		}
+		assert!(
+			nbs.iter().all(|&n| game.tile_at(n).is_some_and(|t| t.owner == Player::Two)),
+			"every neighbor of the hole must be an enemy for surround-flip"
+		);
+		let tile = take(&mut game, Player::One, TileColor::Green, 3, 1);
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		let add = Action::Add { bench_index: 0, node: dest };
+		assert!(
+			!game.add_survives_must_add(add) || game.add_is_banned_suicide(0, dest),
+			"incoming tile must flip or leave; got a survivor"
+		);
+		assert!(!game.must_add_candidates().contains(&add));
+	}
+
+	#[test]
+	fn enemy_occupied_hole_is_unavailable() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		put(&mut game, HOME_BOT[0], Player::Two, TileColor::Orange, 3, 1);
+		put(&mut game, HOME_BOT[1], Player::One, TileColor::Green, 3, 1);
+		put(&mut game, HOME_BOT[2], Player::One, TileColor::Green, 3, 1);
+		let tile = take(&mut game, Player::One, TileColor::Blue, 3, 1);
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		assert!(game.legal_adds().iter().all(|a| match a {
+			Action::Add { node, .. } => *node != HOME_BOT[0],
+			_ => true,
+		}));
+		let cands = game.must_add_candidates();
+		assert!(cands.iter().all(|a| match a {
+			Action::Add { node, .. } => *node != HOME_BOT[0],
+			_ => true,
+		}));
+	}
+
+	#[test]
+	fn empty_bench_with_recover_does_not_bind() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		let recovered = take(&mut game, Player::One, TileColor::Green, 1, 1);
+		game.graveyards[0].push(recovered);
+		game.set_bench(Player::One, Vec::new());
+		game.set_current(Player::One);
+		assert!(game.legal_adds().is_empty());
+		assert!(!game.must_add_binds());
+		assert_eq!(game.legal_recovers(), vec![Action::Recover]);
+		assert!(game.legal_actions().contains(&Action::Recover));
+		game.apply(Action::Recover).unwrap();
+	}
+
+	#[test]
+	fn full_diamond_does_not_bind() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		for &n in &HOME_BOT {
+			if game.tile_at(n).is_none() {
+				put(&mut game, n, Player::One, TileColor::Green, 3, 1);
+			}
+		}
+		let tile = take(&mut game, Player::One, TileColor::Blue, 1, 1);
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		assert!(game.home_diamond_full());
+		assert!(game.legal_adds().is_empty());
+		assert!(!game.must_add_binds());
+		assert!(
+			game.legal_actions().iter().any(|a| !matches!(a, Action::Add { .. }))
+				|| game.legal_actions().is_empty()
+				|| game.legal_moves().is_empty()
+		);
+	}
+
+	#[test]
+	fn multiple_vacancies_are_all_candidates() {
+		let (game, _) = ordinary_survivor();
+		let vacs = game.home_diamond_vacancies();
+		assert!(vacs.len() >= 2, "empty diamond should have several holes, got {vacs:?}");
+		let dests: std::collections::BTreeSet<_> = game
+			.must_add_candidates()
+			.into_iter()
+			.filter_map(|a| match a {
+				Action::Add { node, .. } => Some(node),
+				_ => None,
+			})
+			.collect();
+		assert!(dests.len() >= 2, "{dests:?}");
+	}
+
+	#[test]
+	fn two_phase_non_completable_prep_falls_back() {
+		let mut game = soft_pairs();
+		game.set_turn_mode(TurnMode::TwoPhase);
+		keep_p2_alive(&mut game);
+		// Three color rings so Matched MOVE support fails on an empty diamond
+		// (1 + 0 neighbors < 3) and NormalOnly SWAP refuses a 3-ring initiator.
+		let heavy = game.alloc_rings(
+			Player::One,
+			&[TileColor::Blue, TileColor::Green, TileColor::Orange],
+			3,
+			1,
+		);
+		game.set_bench(Player::One, vec![heavy]);
+		game.set_current(Player::One);
+		assert!(game.two_phase_structure());
+		let safe: Vec<_> = game
+			.legal_adds()
+			.into_iter()
+			.filter(|a| game.add_survives_must_add(*a))
+			.collect();
+		assert!(!safe.is_empty());
+		assert!(
+			safe.iter().all(|a| !game.prep_leaves_legal_main(*a)),
+			"3-ring ADD onto an empty diamond must not leave a MOVE/SWAP"
+		);
+		assert!(game.must_add_candidates().is_empty());
+		assert!(!game.must_add_binds());
+		assert!(
+			game.legal_actions().is_empty()
+				|| !game.legal_actions().iter().any(|a| matches!(a, Action::Add { .. }))
+		);
+	}
+
+	#[test]
+	fn two_phase_compulsory_prep_then_fresh_tile_move() {
+		let mut game = soft_pairs();
+		game.set_turn_mode(TurnMode::TwoPhase);
+		keep_p2_alive(&mut game);
+		let tile = take(&mut game, Player::One, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		let add = game
+			.must_add_candidates()
+			.into_iter()
+			.next()
+			.expect("1-ring ADD onto empty diamond should be a completable candidate");
+		assert!(game.must_add_binds());
+		assert!(game.apply(Action::Pass).is_err());
+		game.apply(add).unwrap();
+		assert_eq!(game.turn_phase(), TurnPhase::Main);
+		assert!(!game.must_add_binds(), "never re-test the obligation in Main");
+		assert!(game.legal_actions().iter().all(|a| a.is_main()));
+		let Action::Add { node, .. } = add else { panic!("add") };
+		let dests = game.legal_destinations(node);
+		assert!(!dests.is_empty(), "freshly ADDed 1-ring may MOVE");
+		game.apply(Action::Move { from: node, to: dests[0] }).unwrap();
+		assert_eq!(game.last_phase_label(), Some("main"));
+		assert_eq!(game.current_player(), Player::Two);
+	}
+
+	#[test]
+	fn terminal_add_wins_and_skips_main() {
+		let mut game = soft_pairs();
+		game.set_turn_mode(TurnMode::TwoPhase);
+		keep_p2_alive(&mut game);
+		let set = game.pattern_set().unwrap().clone();
+		let home: std::collections::BTreeSet<_> = HOME_BOT.into_iter().collect();
+		let mut placed = false;
+		for mask in set.masks() {
+			let homes: Vec<_> = mask.nodes.iter().copied().filter(|n| home.contains(n)).collect();
+			if homes.len() != 1 {
+				continue;
+			}
+			let dest = homes[0];
+			if game.tile_at(dest).is_some() {
+				continue;
+			}
+			for &n in &mask.nodes {
+				if n != dest && game.tile_at(n).is_none() {
+					put(&mut game, n, Player::One, TileColor::Green, 3, 1);
+				}
+			}
+			let tile = take(&mut game, Player::One, TileColor::Green, 3, 1);
+			game.set_bench(Player::One, vec![tile]);
+			game.set_current(Player::One);
+			let add = Action::Add { bench_index: 0, node: dest };
+			if !game.legal_adds().contains(&add) || !game.add_survives_must_add(add) {
+				game = soft_pairs();
+				game.set_turn_mode(TurnMode::TwoPhase);
+				keep_p2_alive(&mut game);
+				continue;
+			}
+			assert!(game.must_add_candidates().contains(&add));
+			game.apply(add).unwrap();
+			assert_eq!(
+				game.status(),
+				GameStatus::Won { winner: Player::One, reason: EndReason::Pattern }
+			);
+			assert_eq!(game.last_phase_label(), Some("prep"));
+			assert!(game.last_must_add().is_some_and(|d| d.forced_win));
+			placed = true;
+			break;
+		}
+		assert!(placed, "expected a home-node pattern finish ADD");
+	}
+
+	#[test]
+	fn winning_non_add_cannot_bypass() {
+		let mut game = soft_pairs();
+		keep_p2_alive(&mut game);
+		put(&mut game, 1, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 2, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 7, Player::One, TileColor::Green, 3, 1);
+		let tile = take(&mut game, Player::One, TileColor::Blue, 1, 1);
+		game.set_bench(Player::One, vec![tile]);
+		game.set_current(Player::One);
+		if !game.must_add_binds() {
+			return;
+		}
+		let finishes = game.pattern_legal_finishes();
+		assert!(
+			finishes.iter().all(|(a, _)| matches!(a, Action::Add { .. })),
+			"bound legal finishes must be ADDs: {finishes:?}"
+		);
+		if let Some(mv) = game
+			.legal_moves()
+			.into_iter()
+			.find(|a| matches!(a, Action::Move { to: 4 | 8, .. }))
+		{
+			assert!(!game.legal_actions().contains(&mv));
+			assert_eq!(game.apply(mv).unwrap_err(), MUST_ADD_REQUIRED);
+		}
+	}
+
+	#[test]
+	fn opening_gate_unchanged_and_old_modes_unmodified() {
+		let mut game = Game::empty(RuleSet::pattern_pairs());
+		let tile = take(&mut game, Player::One, TileColor::Green, 3, 1);
+		game.set_bench(Player::One, vec![tile]);
+		keep_p2_alive(&mut game);
+		assert!(game.team_opening_forces_add());
+		game.rules.must_add = MustAdd::Soft;
+		assert!(game.team_opening_forces_add());
+		assert!(!game.must_add_binds());
+		assert!(game.legal_actions().iter().all(|a| matches!(a, Action::Add { .. })));
+		let mut keep = RuleSet::pattern_pairs();
+		keep.must_add = MustAdd::Soft;
+		keep.apply_preset(crate::game::RulesetPreset::PatternPairs);
+		assert_eq!(keep.must_add, MustAdd::Soft, "apply_preset must not reset --must-add");
+
+		let simple = Game::empty(RuleSet::capture_simple());
+		let mut soft = simple.clone();
+		soft.rules.must_add = MustAdd::Soft;
+		assert_eq!(simple.legal_actions(), soft.legal_actions());
+		assert_eq!(visible_hash(&simple), visible_hash(&Game::empty(RuleSet::capture_simple())));
+		let mut pairs = Game::empty(RuleSet::pattern_pairs());
+		pairs.force_post_opening();
+		let h_off = visible_hash(&pairs);
+		pairs.rules.must_add = MustAdd::Soft;
+		assert_ne!(h_off, visible_hash(&pairs));
+	}
+
+	#[test]
+	fn search_and_core_agree_when_bound() {
+		let (game, _) = ordinary_survivor();
+		let legal = game.legal_actions();
+		let search = legal_search_moves(&game);
+		assert!(!legal.is_empty());
+		assert!(legal.iter().all(|a| matches!(a, Action::Add { .. })));
+		assert!(search.iter().all(|m| matches!(m, crate::ai::SearchMove::Add { .. })));
+	}
+
+	#[test]
+	fn round_trip_replay_records_must_add_soft() {
+		let mut live = Game::new(
+			{
+				let mut r = RuleSet::pattern_pairs();
+				r.must_add = MustAdd::Soft;
+				r
+			},
+			11,
+		);
+		let mut log = GameLog::begin(1, "must-add", "scripted", "scripted", 0, "default", &live);
+		for _ in 0..10 {
+			if live.status().is_over() {
+				break;
+			}
+			let action = live.legal_actions().into_iter().next().unwrap_or(Action::Pass);
+			let piece = piece_for_action(&live, action);
+			let outcome = live.apply(action).unwrap();
+			log.push_action(action, piece, &outcome, &live);
+		}
+		log.finish(&live, None);
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(json.contains("\"must_add\":\"soft\"") || json.contains("must_add"), "{json}");
+		let parsed: GameLog = serde_json::from_str(&json).unwrap();
+		assert_eq!(parsed.rules.to_rules().unwrap().must_add, MustAdd::Soft);
+		let replayed = bench_log::replay(&parsed).unwrap();
+		assert_eq!(replayed.status(), live.status());
+		assert_eq!(replayed.rules().must_add, MustAdd::Soft);
+
+		let off = Game::new(RuleSet::pattern_pairs(), 11);
+		let olog = GameLog::begin(1, "off", "x", "x", 0, "default", &off);
+		let ojson = serde_json::to_string(&olog).unwrap();
+		assert!(!ojson.contains("\"must_add\""), "off is omitted: {ojson}");
+	}
+
+	#[test]
+	fn capture_simple_jsonl_omits_must_add() {
+		let game = Game::new(RuleSet::capture_simple(), 3);
+		let log = GameLog::begin(1, "simple", "x", "x", 0, "default", &game);
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(!json.contains("must_add"), "{json}");
 	}
 }

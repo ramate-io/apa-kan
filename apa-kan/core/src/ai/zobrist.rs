@@ -340,6 +340,9 @@ pub fn hash(game: &Game) -> u64 {
 			h ^= set.identity();
 		}
 	}
+	if game.rules().must_add.is_soft() {
+		h ^= mix_id(0x1380_ADD1);
+	}
 	if game.turn_phase() == crate::game::TurnPhase::Main {
 		h ^= z.two_phase_main;
 	}

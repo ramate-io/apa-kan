@@ -8,7 +8,7 @@ use crate::game::{
 	color_drift_diagonal, color_drift_diagonal_value, color_drift_zero, Action, ActionOutcome,
 	BeadScoring, BlockerBlocks, BraidFailMismatch, BraidScoring, BudgetToken, CaptureMark,
 	CaptureMode, ChannelMode, ColorDrift, Emblem, EmblemWeights, EndReason, EndgameRule, Game,
-	GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution, Objective,
+	GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution, MustAdd, Objective,
 	PassThroughRingCmp, PathConstraint, Player, RatchetKind, RatchetTier, RingCountWeights,
 	RingType, RuleSet, SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind, TurnMode,
 	ZagMismatchCount, DOT_PERCENT_DEFAULT, SCORE_TARGET_DEFAULT,
@@ -586,6 +586,9 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub no_return_turns: u8,
+	/// Soft Must Add (#138). `off` / empty is omitted. Absent: off.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub must_add: String,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -744,6 +747,7 @@ impl RulesLog {
 			no_suicide_add: r.no_suicide_add,
 			strict_suicide_add: r.strict_suicide_add,
 			no_return_turns: r.no_return_turns,
+			must_add: if r.must_add.is_off() { String::new() } else { r.must_add.name().into() },
 		}
 	}
 
@@ -857,6 +861,11 @@ impl RulesLog {
 			no_suicide_add: self.no_suicide_add,
 			strict_suicide_add: self.strict_suicide_add,
 			no_return_turns: self.no_return_turns,
+			must_add: if self.must_add.is_empty() {
+				MustAdd::Off
+			} else {
+				MustAdd::parse(&self.must_add)?
+			},
 		})
 	}
 }
@@ -1116,6 +1125,24 @@ pub struct ActionLog {
 	/// Occupied–occupied scoring contacts where `M == X` and `M > 0`.
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub positive_ties: u8,
+	/// Soft Must Add (#138 / #139). Omitted when false / zero so capture-e
+	/// and capture-simple JSONL stay byte-identical.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub must_add_bind: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub must_add_would_bind: bool,
+	#[serde(default, skip_serializing_if = "skip_zero_u8")]
+	pub must_add_safe: u8,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub must_add_full_diamond: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub must_add_one_reply: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub must_add_hole: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub must_add_forced_win: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub must_add_stall: bool,
 }
 
 /// One surround-flip recorded after removals.
@@ -1359,6 +1386,14 @@ impl ActionLog {
 			dropped_support,
 			neutral_edges,
 			positive_ties,
+			must_add_bind: game_after.last_must_add().is_some_and(|d| d.bind),
+			must_add_would_bind: game_after.last_must_add().is_some_and(|d| d.would_bind),
+			must_add_safe: game_after.last_must_add().map(|d| d.safe).unwrap_or(0),
+			must_add_full_diamond: game_after.last_must_add().is_some_and(|d| d.full_diamond),
+			must_add_one_reply: game_after.last_must_add().is_some_and(|d| d.one_reply),
+			must_add_hole: game_after.last_must_add().is_some_and(|d| d.hole),
+			must_add_forced_win: game_after.last_must_add().is_some_and(|d| d.forced_win),
+			must_add_stall: game_after.last_must_add().is_some_and(|d| d.stall),
 		}
 	}
 

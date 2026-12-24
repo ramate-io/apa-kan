@@ -11,8 +11,8 @@ use crate::clock::TimeControl;
 use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, DECK_SIZE_MAX};
 use crate::game::{
 	color_drift_diagonal, BlockerBlocks, CaptureMode, ChannelMode, EmblemWeights, EndgameRule,
-	HopWeightCmp, Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet,
-	SamePieceTwice, SwapMode, TurnMode, ZagMismatchCount, BAG_SIZE,
+	HopWeightCmp, MustAdd, Objective, PassThroughRingCmp, PathConstraint, RingCountWeights,
+	RuleSet, SamePieceTwice, SwapMode, TurnMode, ZagMismatchCount, BAG_SIZE,
 };
 use crate::scenario::Scenario;
 
@@ -512,6 +512,9 @@ where
 		"--no-immediate-return" => {
 			rules.no_immediate_return = parse_bool(arg, &require_value(arg, it.next())?)?;
 		}
+		"--must-add" => {
+			rules.must_add = MustAdd::parse(&require_value(arg, it.next())?)?;
+		}
 		"--starting-bench" | "--starting-tokens" => {
 			let n = parse_u64(arg, &require_value(arg, it.next())?)?;
 			if n == 0 || n > BAG_SIZE as u64 {
@@ -673,6 +676,7 @@ pub fn usage() -> &'static str {
 	   --actions <1..8>                           Actions per turn (default: 1)\n\
 	   --turn-limit <n>                           Safety-net draw (default: 200)\n\
 	   --turn-mode <single|two-phase>             Player-turn structure (default: single)\n\
+	   --must-add <off|soft>                      Soft Must Add: surviving home ADD is compulsory after opening (default: off)\n\
 	   --width <px>                               Window width (default: 1280)\n\
 	   --height <px>                              Window height (default: 900)\n\
 	   --shell / --no-shell                       Bevy home + H2H lobby (web/mobile default: on)\n\
@@ -863,6 +867,37 @@ mod tests {
 			crate::game::TurnMode::Single
 		);
 		assert!(GameConfig::parse(["--turn-mode", "triple"]).is_err());
+	}
+
+	#[test]
+	fn parses_must_add_soft_default_off() {
+		assert_eq!(
+			GameConfig::parse(Vec::<&str>::new()).unwrap().rules.must_add,
+			crate::game::MustAdd::Off
+		);
+		let cfg = GameConfig::parse(["--ruleset", "pattern-pairs", "--must-add", "soft"]).unwrap();
+		assert_eq!(cfg.rules.must_add, crate::game::MustAdd::Soft);
+		assert_eq!(cfg.rules, {
+			let mut r = crate::game::RuleSet::pattern_pairs();
+			r.must_add = crate::game::MustAdd::Soft;
+			r
+		});
+		assert_eq!(
+			GameConfig::parse(["--must-add", "off"]).unwrap().rules.must_add,
+			crate::game::MustAdd::Off
+		);
+		assert!(GameConfig::parse(["--must-add", "hard"]).is_err());
+		let two = GameConfig::parse([
+			"--ruleset",
+			"pattern-pairs",
+			"--turn-mode",
+			"two-phase",
+			"--must-add",
+			"soft",
+		])
+		.unwrap();
+		assert_eq!(two.turn_mode, crate::game::TurnMode::TwoPhase);
+		assert_eq!(two.rules.must_add, crate::game::MustAdd::Soft);
 	}
 
 	#[test]
