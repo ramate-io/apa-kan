@@ -1,0 +1,17 @@
+git_sha=0764b6396cb25146d3288c5d027a1a3cde34e5e4
+timestamp=2026-12-24T11:02:58+00:00
+hostname=cursor
+uname=Linux cursor 6.12.120+ #1 SMP PREEMPT_DYNAMIC Wed Dec 23 00:59:52 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+cpu_count=4
+jobs=4
+games=75
+seed=300
+budget=nodes:33000,iters:650
+build=cargo build --release --no-default-features -p apa-kan --bin apa-kan-bench
+binary=/agent/repos/apa-kan/target/release/apa-kan-bench
+note=No inherited control/ratchet overrides. Second pairing seeds = base+10000 (two blocks, not seat swaps).
+cmd=/agent/repos/apa-kan/target/release/apa-kan-bench --pairings minimax:minimax\,minimax:minimax --games 75 --seed 300 --same-deck on --pick search --search-profile exactplay --zags on --zag-mismatch sum --budget nodes:33000\,iters:650 --no-depth-probe --measure-games 0 --jobs 4 --ruleset pattern-pairs --turn-mode single --mirror-palette permute --out apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_perm/summary.txt --record apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_perm/record.txt --games-log apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_perm/games.jsonl.gz --label pattern_maker\ pairs_perm 
+challenger_book=bridge,constellation,wheel
+challenger_catalog=pattern-book-134-v1
+challenger_source=PR #143 / issue #135
+matrix=8 configs x 2 palettes x 150 games = 2400 (not run from the runner PR)

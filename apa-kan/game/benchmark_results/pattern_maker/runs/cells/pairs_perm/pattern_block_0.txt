@@ -1,0 +1,23 @@
+# pattern-diagnostics cell=pairs_perm n=75 pattern_games=75
+# pattern present=true logged_fields=false wins=66 simultaneous=0 books={} catalogs={} finish={} must_add={}
+# pattern_families {"crescent": 56, "twins": 10}
+# pattern_circles {0: 2, 1: 5, 2: 3, 3: 8, 4: 19, 5: 12, 6: 9, 7: 8}
+# pattern_phases {"start": 66}
+# fortress home_ADD_wins=22 two_home_site_wins=64 center_in_win=0 full_diamond_end_p1=6 p2=3  (denom: games; reconstructed end-state, replay adds departure time)
+# hold present=false converted=0 broken=0  (absent on instant / Stage 1 / pairs)
+# double single_circle=0 multi_circle=0 logged=0  (denom: pattern wins with ≥2 masks, or logged double_circles)
+# must_add logged=true binds=0 would_bind=1093 unique_replies=194 full_diamond=70 holes=100 ADD_forced_wins=0
+# defense logged_threat_plies=0 saving_replies=0 forced_loss=0 threats_broken=0 counters=0  (replay in `apa-kan-h2h pattern` when absent)
+# quiet idle=297 threat_building=1363 total_turns=1868  (quiet = 0 enemy removals; threat_building = quiet with 1-away or 2-gap)
+# fortress first_depart_p1 mean=12.50 n=32 first_depart_p2 mean=15.10 n=21 full_diamond_turn_snaps=168
+# defense first_threats=75 distinct_legal_mean=2.00 saving_replies=921 forced_losses=4 threats_broken=0 counters=0
+# must_add reconstructed full_diamond_entries=70 holes_opened=12 (binds from logs only unless #138 fields present)
+# forks inspected=5 found=5 two_geometric_gaps=5 legal_double=0 unavoidable=0 single=0 none=0 unknown=0 coverage=1.000
+# forks: two geometric gaps = ≥2 distinct 1-away missing sites (#133 two-way); legal double = some complete reply leaves ≥2 legal finishes; unavoidable = 0 saving complete replies.
+# seed	block	turn	attacker	class	threats	gaps	two_gap_masks	replies	saving	legal_double	two_geo	unknown
+300	0	9	1	two_geometric_gaps	2	2	13	23	23	false	true	
+301	0	13	1	two_geometric_gaps	2	2	13	49	7	false	true	
+302	0	11	1	two_geometric_gaps	2	2	12	26	26	false	true	
+303	0	10	2	two_geometric_gaps	2	2	9	9	9	false	true	
+304	0	9	1	two_geometric_gaps	2	2	9	22	22	false	true	
+
