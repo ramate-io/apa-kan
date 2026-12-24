@@ -1,5 +1,6 @@
-//! Reproducible H2H diagnostics for issue #127: seed-block checks, engine
-//! replay, per-cell summaries, and Stage 1 / Stage 3 comparison tables.
+//! Reproducible H2H diagnostics for issues #127 and #139: seed-block checks,
+//! engine replay, per-cell summaries, Stage 1 / Stage 3 comparison tables,
+//! and Pattern Maker optional-field / fork diagnostics.
 //!
 //! Long benchmark runs stay out of CI. Tests here cover the seed schedule,
 //! schema, summary arithmetic, and a 1–2 seed replay round-trip.
@@ -317,6 +318,8 @@ pub struct CellSummary {
 	pub two_phase: TwoPhaseSummary,
 	pub threat: ThreatSummary,
 	pub must_add: MustAddSummary,
+	/// Pattern Maker rollup. `present=false` on Stage 1 / capture-score logs.
+	pub pattern: crate::h2h_pattern::PatternSummary,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -459,8 +462,19 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		let reason = log.end.reason.as_deref().unwrap_or("unknown");
 		*s.by_reason.entry(reason.to_string()).or_insert(0) += 1;
 		match reason {
-			"score" | "clean_capture" | "clean_breakthrough" | "extinction" | "control"
-			| "pattern" | "pattern_hold" | "double_pattern" => {
+			"score"
+			| "clean_capture"
+			| "clean_breakthrough"
+			| "extinction"
+			| "control"
+			| "pattern"
+			| "Pattern"
+			| "simultaneous_pattern"
+			| "SimultaneousPattern"
+			| "pattern_hold"
+			| "PatternHold"
+			| "double_pattern"
+			| "DoublePattern" => {
 				s.objective += 1;
 			}
 			"locked_out" => s.lockout += 1,
@@ -643,6 +657,7 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 				}
 			}
 		}
+		crate::h2h_pattern::accumulate_pattern(&mut s.pattern, log);
 	}
 	s
 }
@@ -825,6 +840,7 @@ impl CellSummary {
 			self.threat.zugzwang,
 			self.threat.unknown
 		));
+		lines.push(self.pattern.render());
 		lines.join("\n")
 	}
 }
@@ -874,6 +890,8 @@ pub fn comparison_table(cells: &[(&str, &CellSummary)]) -> String {
 			s.dropped_support,
 		));
 	}
+	out.push('\n');
+	out.push_str(&crate::h2h_pattern::pattern_comparison_table(cells));
 	out
 }
 
@@ -1007,6 +1025,11 @@ pub fn reuse_stage1_simple(stage1: &[GameLog], candidate: &[GameLog], sample: us
 	}
 	ReuseCheck { ok: reasons.is_empty(), reasons }
 }
+
+pub use crate::h2h_pattern::{
+	diagnose_cell, diagnose_cell_forks, filter_block, fork_sample_seeds, log_is_pattern,
+	pattern_comparison_table, PatternDiagnostics, PatternSummary, FORK_SEEDS_PER_BLOCK,
+};
 
 pub fn render_validation(report: &ValidationReport) -> String {
 	let mut lines = vec![

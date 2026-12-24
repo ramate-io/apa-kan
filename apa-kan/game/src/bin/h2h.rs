@@ -1,12 +1,13 @@
-//! H2H simplified benchmark diagnostics: replay validation, seed-block
-//! checks, per-cell summaries, fingerprint comparison, and Stage 1→3 reuse.
+//! H2H simplified + Pattern Maker diagnostics: replay validation, seed-block
+//! checks, per-cell summaries, fingerprint comparison, Stage 1→3 reuse, and
+//! `#139` pattern / fork analysis.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use apa_kan::h2h::{
-	self, compare_fingerprints, comparison_table, load_logs, render_validation,
-	reuse_stage1_simple, summarize, validate_cell, CellSpec, CellSummary,
+	self, compare_fingerprints, comparison_table, diagnose_cell_forks, filter_block, load_logs,
+	render_validation, reuse_stage1_simple, summarize, validate_cell, CellSpec, CellSummary,
 };
 
 fn main() {
@@ -37,8 +38,19 @@ fn usage() -> &'static str {
 	                         match against a Stage 3 candidate. Reuse only if this PASSes.\n\
 	   seeds    [--seed 300] [--games 75] [--pairings 2]\n\
 	                         Print the expected seed list and the two-block note.\n\
+	   pattern  --log <jsonl[.gz]> [--cell NAME] [--games 75] [--seed 300] [--pairings 2]\n\
+	            [--block 0|1] [--out PATH]\n\
+	                         Pattern Maker diagnostics: fortress, defense, Soft Must Add,\n\
+	                         hold/double, quiet-vs-threat, reconstructed from replay when\n\
+	                         #134/#137/#138 fields are absent.\n\
+	   forks    --log <jsonl[.gz]> [--cell NAME] [--games 75] [--seed 300] [--pairings 2]\n\
+	            [--per-block 5] [--out PATH]\n\
+	                         First-threat complete legal-response analyzer (first N seeds\n\
+	                         of each 300–374 / 10300–10374 block). Classes: two geometric\n\
+	                         gaps, legal double threat, unavoidable fork; report coverage.\n\
 	 \n\
-	 Long H2H runs stay out of CI. See apa-kan/game/benchmark_results/h2h_simplified/README.md.\n"
+	 Long H2H runs stay out of CI. See apa-kan/game/benchmark_results/h2h_simplified/README.md\n\
+	 and apa-kan/game/benchmark_results/pattern_maker/README.md.\n"
 }
 
 struct Args {
@@ -54,6 +66,8 @@ struct Args {
 	stage1: Option<PathBuf>,
 	candidate: Option<PathBuf>,
 	sample: usize,
+	block: Option<u32>,
+	per_block: usize,
 }
 
 fn parse<I, S>(args: I) -> Result<Args, String>
@@ -83,6 +97,8 @@ where
 		stage1: None,
 		candidate: None,
 		sample: 8,
+		block: None,
+		per_block: h2h::FORK_SEEDS_PER_BLOCK,
 	};
 	while let Some(raw) = it.next() {
 		let arg = raw.as_ref();
@@ -105,6 +121,10 @@ where
 			"--candidate" => cfg.candidate = Some(PathBuf::from(need("--candidate", it.next())?)),
 			"--sample" => {
 				cfg.sample = parse_u32("--sample", &need("--sample", it.next())?)? as usize
+			}
+			"--block" => cfg.block = Some(parse_u32("--block", &need("--block", it.next())?)?),
+			"--per-block" => {
+				cfg.per_block = parse_u32("--per-block", &need("--per-block", it.next())?)? as usize
 			}
 			other => return Err(format!("unknown argument '{other}'")),
 		}
@@ -172,8 +192,21 @@ where
 		"summary" => {
 			let path = cfg.log.as_ref().ok_or("--log is required")?;
 			let logs = load_logs(path)?;
-			let sum = summarize(&cfg.cell, &logs);
-			write_out(cfg.out.as_deref(), &(sum.render() + "\n"))?;
+			let spec = CellSpec {
+				name: cfg.cell.clone(),
+				games: cfg.games,
+				seed: cfg.seed,
+				pairings: cfg.pairings,
+				expect_replay: false,
+			};
+			let body = if let Some(block) = cfg.block {
+				let filtered: Vec<_> =
+					filter_block(&logs, &spec, block).into_iter().cloned().collect();
+				summarize(&format!("{}-block{block}", cfg.cell), &filtered).render()
+			} else {
+				summarize(&cfg.cell, &logs).render()
+			};
+			write_out(cfg.out.as_deref(), &(body + "\n"))?;
 			Ok(())
 		}
 		"compare" => {
@@ -244,6 +277,32 @@ where
 			write_out(cfg.out.as_deref(), &body)?;
 			if !check.ok {
 				return Err("reuse-check failed".into());
+			}
+			Ok(())
+		}
+		"pattern" | "forks" => {
+			let path = cfg.log.as_ref().ok_or("--log is required")?;
+			let logs = load_logs(path)?;
+			let spec = CellSpec {
+				name: cfg.cell.clone(),
+				games: cfg.games,
+				seed: cfg.seed,
+				pairings: cfg.pairings,
+				expect_replay: true,
+			};
+			let owned: Vec<_> = if let Some(block) = cfg.block {
+				filter_block(&logs, &spec, block).into_iter().cloned().collect()
+			} else {
+				logs
+			};
+			let diag = diagnose_cell_forks(&cfg.cell, &owned, &spec, cfg.per_block);
+			let body = if cfg.cmd == "forks" { diag.forks.render() } else { diag.render() };
+			write_out(cfg.out.as_deref(), &(body + "\n"))?;
+			if !diag.replay_errors.is_empty() {
+				return Err(format!(
+					"{} replay errors in pattern diagnostics",
+					diag.replay_errors.len()
+				));
 			}
 			Ok(())
 		}
