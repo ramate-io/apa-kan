@@ -33,6 +33,15 @@ pub struct PostgresStore {
 
 impl PostgresStore {
 	pub async fn connect(url: &str) -> Result<Self, StoreError> {
+		Self::open(url, true).await
+	}
+
+	/// Connect to an externally migrated database without running DDL.
+	pub async fn connect_existing(url: &str) -> Result<Self, StoreError> {
+		Self::open(url, false).await
+	}
+
+	async fn open(url: &str, initialize: bool) -> Result<Self, StoreError> {
 		let options =
 			PgConnectOptions::from_str(url).map_err(|e| StoreError::Storage(e.to_string()))?;
 		let pool = PgPoolOptions::new()
@@ -40,10 +49,12 @@ impl PostgresStore {
 			.connect_with(options)
 			.await
 			.map_err(|e| StoreError::Storage(e.to_string()))?;
-		sqlx::raw_sql(MIGRATION)
-			.execute(&pool)
-			.await
-			.map_err(|e| StoreError::Storage(e.to_string()))?;
+		if initialize {
+			sqlx::raw_sql(MIGRATION)
+				.execute(&pool)
+				.await
+				.map_err(|e| StoreError::Storage(e.to_string()))?;
+		}
 		Ok(Self { pool })
 	}
 

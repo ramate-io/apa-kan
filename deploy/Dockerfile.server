@@ -6,6 +6,7 @@ RUN cargo build --locked --release -p apa-kan-server --features sqlite,postgres
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/apa-kan-server /usr/local/bin/apa-kan-server
+COPY --from=build /src/target/release/ododo-migrate /usr/local/bin/ododo-migrate
 ENV PORT=8080
 EXPOSE 8080
 USER 65532:65532

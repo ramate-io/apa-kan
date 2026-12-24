@@ -39,3 +39,22 @@ class IsolationTests(unittest.TestCase):
             release["project"] = "someone-else"
             with patch.object(module, "ROOT", temp), self.assertRaises(ValueError):
                 synth(env, release)
+            if env == "preview":
+                self.assertNotIn("google_cloud_run_v2_job", resources)
+                continue
+            job = resources["google_cloud_run_v2_job"]["migration"]
+            self.assertNotIn("operator-seed", json.dumps(job))
+            self.assertNotIn("admin-seed", json.dumps(job))
+            self.assertIn("database-url", json.dumps(job))
+            self.assertIn("google_service_account.migrate.email", json.dumps(job))
+            wif = resources["google_iam_workload_identity_pool_provider"]["github"]
+            for value in ("1414525119", "131487233", "ododo-" + env, "ododo.yml@refs/heads/main"):
+                self.assertIn(value, wif["attribute_condition"])
+            roles = json.dumps(resources["google_project_iam_custom_role"])
+            self.assertNotIn("setIamPolicy", roles)
+            self.assertNotIn("secretmanager", roles)
+            self.assertEqual("cloudbuild.builds.create" in roles, env == "staging")
+            if env == "staging":
+                settings = resources["github_repository_environment"]["production"]
+                self.assertTrue(settings["reviewers"])
+                self.assertFalse(settings["can_admins_bypass"])

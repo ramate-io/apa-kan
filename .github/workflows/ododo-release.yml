@@ -1,0 +1,10 @@
+name: Ododo published release
+on:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Requesting promotion of $GITHUB_SHA"

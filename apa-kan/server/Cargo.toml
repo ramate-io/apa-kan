@@ -14,13 +14,19 @@ default-run = "apa-kan-server"
 name = "apa-kan-server"
 path = "src/main.rs"
 
+[[bin]]
+name = "ododo-migrate"
+path = "src/bin/ododo-migrate.rs"
+required-features = ["postgres"]
+
 [features]
 default = ["sqlite", "postgres"]
 sqlite = ["apa-kan-store/sqlite", "apa-kan-ledger/sqlite"]
 # Accounts and ledger in Postgres (`APA_KAN_DATABASE_URL`, `APAKAN_LEDGER_URL=postgres://…`).
-postgres = ["apa-kan-store/postgres", "apa-kan-ledger/postgres"]
+postgres = ["apa-kan-store/postgres", "apa-kan-ledger/postgres", "dep:sqlx"]
 
 [dependencies]
+sqlx = { workspace = true, optional = true, features = ["postgres", "runtime-tokio", "tls-rustls"] }
 apa-kan-account = { workspace = true }
 apa-kan-core = { workspace = true }
 apa-kan-ledger = { workspace = true }

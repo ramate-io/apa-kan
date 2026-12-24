@@ -13,7 +13,7 @@ from synth import project_for, REGION, ROOT
 
 env = os.environ["ODODO_ENV"]
 project = project_for(env)
-release = json.loads((ROOT / "releases" / (env + ".json")).read_text())
+release = json.loads(Path(os.environ.get("ODODO_MANIFEST", ROOT / "releases" / (env + ".json"))).read_text())
 domain = "ododo.org" if env == "production" else env + ".ododo.org"
 game = "https://" + domain
 api = "https://api." + domain
@@ -52,7 +52,10 @@ for url in (game, game + "/health", api + "/health"):
         if url == game:
             check(api.encode() in body and b"<title>Ododo</title>" in body, "runtime game configuration")
         if url == api + "/health":
-            check(json.loads(body)["status"] == "ok", "API healthy")
+            health = json.loads(body)
+            check(health["status"] == "ok", "API healthy")
+            if "compatibility" in release:
+                check(health.get("compatibility") == release["compatibility"], "API compatibility")
 with get(game + "/apa-kan_bg.wasm", {"Accept-Encoding": "gzip"}) as response:
     check(response.status == 200 and response.headers.get("Content-Encoding") == "gzip"
           and response.read(2) == b"\x1f\x8b", "compressed WASM")
@@ -71,9 +74,11 @@ with get("https://admin." + domain + "/") as response:
 for key, digest in release["images"].items():
     service = "ododo-" + key
     info = json.loads(cloud("run", "services", "describe", service, "--region=" + REGION, "--format=json"))
-    check(info["spec"]["template"]["spec"]["containers"][0]["image"].endswith("@" + digest),
-          service + " digest")
-    check(info["status"]["latestCreatedRevisionName"] == info["status"]["latestReadyRevisionName"],
+    active = [t["revisionName"] for t in info["status"]["traffic"] if t.get("percent") == 100]
+    check(len(active) == 1, service + " serving one revision")
+    revision = json.loads(cloud("run", "revisions", "describe", active[0], "--region=" + REGION, "--format=json"))
+    check(revision["spec"]["containers"][0]["image"].endswith("@" + digest), service + " serving digest")
+    check(any(c["type"] == "Ready" and c["status"] == "True" for c in revision["status"]["conditions"]),
           service + " ready")
     if key == "admin":
         annotations = info["metadata"]["annotations"]

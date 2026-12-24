@@ -5,7 +5,6 @@ import re
 import shutil
 from pathlib import Path
 
-from cdktn import App, GcsBackend, TerraformStack
 
 ROOT = Path(__file__).resolve().parent
 REGION = "us-central1"
@@ -27,6 +26,7 @@ def ref(path):
 
 
 def synth(env, release=None):
+    from cdktn import App, GcsBackend, TerraformStack
     project = project_for(env)
     out = ROOT / ".out" / env
     out.mkdir(parents=True, exist_ok=True)
@@ -99,6 +99,9 @@ def synth(env, release=None):
     if release:
         from services import configure
         configure(add, env, project, hosts, release, api_member)
+        if env in ("staging", "production"):
+            from delivery import configure_delivery
+            configure_delivery(stack, resources, add, env, project, release)
     stack.add_override("resource", resources)
     app.synth()
     directory = out / "stacks" / env

@@ -19,11 +19,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let database_url = std::env::var("APA_KAN_DATABASE_URL").unwrap_or_else(|_| {
 		format!("sqlite:{}", std::env::temp_dir().join("apa-kan-server.db").display())
 	});
+	#[cfg(feature = "postgres")]
+	let managed = std::env::var("K_SERVICE").as_deref() == Ok("ododo-server")
+		|| std::env::var("ODODO_MANAGED_SCHEMA").as_deref() == Ok("1");
+	#[cfg(feature = "postgres")]
+	if managed {
+		if ledger_url_from_env() != database_url {
+			return Err("managed ledger and platform must share one database".into());
+		}
+		apa_kan_server::migrations::check(&database_url).await?;
+	}
 	let store: Arc<dyn Store> =
 		if database_url.starts_with("postgres://") || database_url.starts_with("postgresql://") {
 			#[cfg(feature = "postgres")]
 			{
-				Arc::new(apa_kan_store::postgres::PostgresStore::connect(&database_url).await?)
+				use apa_kan_store::postgres::PostgresStore;
+				if managed {
+					Arc::new(PostgresStore::connect_existing(&database_url).await?)
+				} else {
+					Arc::new(PostgresStore::connect(&database_url).await?)
+				}
 			}
 			#[cfg(not(feature = "postgres"))]
 			{
@@ -33,6 +48,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			let path = database_url.strip_prefix("sqlite:").unwrap_or(&database_url);
 			Arc::new(SqliteStore::connect_file(path).await?)
 		};
+	#[cfg(feature = "postgres")]
+	let ledger: Arc<dyn apa_kan_ledger::LedgerStore> = if managed {
+		Arc::new(apa_kan_ledger::postgres::PostgresLedger::connect_existing(&database_url).await?)
+	} else {
+		apa_kan_ledger::connect(&ledger_url_from_env()).await?
+	};
+	#[cfg(not(feature = "postgres"))]
 	let ledger = apa_kan_ledger::connect(&ledger_url_from_env()).await?;
 	let chain = chain_id_from_env();
 	tracing::info!(backend = ledger.backend(), %chain, "ledger ready");
