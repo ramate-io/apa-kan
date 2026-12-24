@@ -1,0 +1,13 @@
+git_sha=1d64453545cca6a7013fbc1e321df6ed0bcadc2c
+timestamp=2026-12-24T18:04:17+00:00
+hostname=cursor
+uname=Linux cursor 6.12.120+ #1 SMP PREEMPT_DYNAMIC Wed Dec 23 00:59:52 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+cpu_count=4
+jobs=4
+games=75
+seed=300
+budget=nodes:33000,iters:650
+build=cargo build --release --no-default-features -p apa-kan --bin apa-kan-bench
+binary=/agent/repos/apa-kan/target/release/apa-kan-bench
+note=No inherited control/ratchet overrides. Second pairing seeds = base+10000 (two blocks, not seat swaps).
+cmd=/agent/repos/apa-kan/target/release/apa-kan-bench --pairings minimax:minimax\,minimax:minimax --games 75 --seed 300 --same-deck on --pick search --search-profile exactplay --zags on --zag-mismatch sum --budget nodes:33000\,iters:650 --no-depth-probe --measure-games 0 --jobs 4 --ruleset clean-breakthrough --turn-mode single --mirror-palette permute --out /agent/repos/apa-kan/apa-kan/game/benchmark_results/h2h_simplified/stage3/clean-breakthrough_single_perm/summary.txt --record /agent/repos/apa-kan/apa-kan/game/benchmark_results/h2h_simplified/stage3/clean-breakthrough_single_perm/record.txt --games-log /agent/repos/apa-kan/apa-kan/game/benchmark_results/h2h_simplified/stage3/clean-breakthrough_single_perm/games.jsonl.gz --label h2h_simplified\ clean-breakthrough_single_perm 
