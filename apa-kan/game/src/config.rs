@@ -11,8 +11,8 @@ use crate::clock::TimeControl;
 use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, DECK_SIZE_MAX};
 use crate::game::{
 	color_drift_diagonal, BlockerBlocks, CaptureMode, ChannelMode, EmblemWeights, EndgameRule,
-	HopWeightCmp, Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet,
-	SamePieceTwice, SwapMode, TurnMode, ZagMismatchCount, BAG_SIZE,
+	HopWeightCmp, Objective, PassThroughRingCmp, PathConstraint, PatternFinish, RingCountWeights,
+	RuleSet, SamePieceTwice, SwapMode, TurnMode, ZagMismatchCount, BAG_SIZE,
 };
 use crate::scenario::Scenario;
 
@@ -421,6 +421,9 @@ where
 		"--objective" => {
 			rules.objective = Objective::parse(&require_value(arg, it.next())?)?;
 		}
+		"--pattern-finish" => {
+			rules.pattern_finish = PatternFinish::parse(&require_value(arg, it.next())?)?;
+		}
 		"--score-target" => {
 			let n = parse_u64(arg, &require_value(arg, it.next())?)?;
 			if n == 0 || n > 64 {
@@ -720,6 +723,7 @@ pub fn usage() -> &'static str {
 	   --opening-double <on|off>                  2-2-1-1 opening: P1 two actions, P2 two, then singles (default: on)\n\
 	   --opening <2-2-1-1|1-1-1-1>                Alias for --opening-double on|off\n\
 	   --objective <control|capture-score|pattern> Win condition (default: control). capture-score: 1 point per opponent capture, no control wins. pattern: two disjoint pairs on one printed circle, or a public three-card book under --ruleset pattern-book\n\
+	   --pattern-finish <instant|hold|double>     Pattern terminal: instant (#133), one-reply hold, or two distinct masks at once. Default instant. Does not change live defaults.\n\
 	   --ruleset <control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|pattern-pairs|pattern-book>    One-switch preset. capture-b = capture-score, target 5, unlimited spawn, 1-1-1-1 opening, graveyard, mark routing B, no-immediate-return, repetition-ends. capture-c = capture-b + team spawn, ring weights 10,3,1, move-support matched, match-gain minus-rings, bench-ring-cap 17, surround-flip, no-suicide-add. capture-d = capture-c + strict-suicide-add, mark-capture-routing shared, no-return-turns 2. capture-e (alias capture, capture-score; the default capture game) = capture-d with mark-capture-routing e. capture-f1 / capture-f2 = capture-d with mark-capture-routing f1 / f2. capture-simple = capture-e + channel-mode extremum + bench-color-ring-cap 5 (draft only; RECOVER may exceed). pattern-pairs = capture-simple with the two-pairs printed-circle objective (no capture-score victory). pattern-book = pattern-pairs with three public cards (default crescent,twins,constellation). Later flags override (default: control)\n\
 	   --pattern-book <a,b,c|random>              Three canonical cards for --ruleset pattern-book (default: crescent,twins,constellation). random draws uniformly from the 35 unordered triples using a stream derived from --seed (does not perturb the deal). IDs are sorted; unknown, repeated, or equivalent cards (e.g. cross=constellation) are rejected.\n\
 	   --score-target <1..64>                     First-to-N captures under capture-score (default: 6; capture-b: 5)\n\
@@ -1221,10 +1225,26 @@ mod tests {
 		assert!(!cfg.rules.is_capture_score());
 		assert_eq!(cfg.turn_mode, crate::game::TurnMode::Single);
 		assert_eq!(cfg.rules.channel_mode, crate::game::ChannelMode::Extremum);
+		assert_eq!(cfg.rules.pattern_finish, crate::game::PatternFinish::Instant);
 		let two =
 			GameConfig::parse(["--ruleset", "pattern-pairs", "--turn-mode", "two-phase"]).unwrap();
 		assert_eq!(two.turn_mode, crate::game::TurnMode::TwoPhase);
 		assert_eq!(two.rules, crate::game::RuleSet::pattern_pairs());
+		let hold =
+			GameConfig::parse(["--ruleset", "pattern-pairs", "--pattern-finish", "hold"]).unwrap();
+		assert_eq!(hold.rules.pattern_finish, crate::game::PatternFinish::Hold);
+		assert_eq!(hold.turn_mode, crate::game::TurnMode::Single);
+		let dbl = GameConfig::parse([
+			"--ruleset",
+			"pattern-pairs",
+			"--pattern-finish",
+			"double",
+			"--turn-mode",
+			"two-phase",
+		])
+		.unwrap();
+		assert_eq!(dbl.rules.pattern_finish, crate::game::PatternFinish::Double);
+		assert_eq!(dbl.turn_mode, crate::game::TurnMode::TwoPhase);
 		let back = GameConfig::parse(["--ruleset", "pattern-pairs", "--ruleset", "capture-simple"])
 			.unwrap();
 		assert_eq!(back.rules, crate::game::RuleSet::capture_simple());
@@ -1232,6 +1252,10 @@ mod tests {
 		assert_eq!(
 			crate::game::RuleSet::capture_e().objective,
 			crate::game::Objective::CaptureScore
+		);
+		assert_eq!(
+			crate::game::RuleSet::pattern_pairs().pattern_finish,
+			crate::game::PatternFinish::Instant
 		);
 	}
 

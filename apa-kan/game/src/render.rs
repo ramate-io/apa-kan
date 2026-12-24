@@ -613,6 +613,17 @@ fn draw_pattern_overlay(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		let p = image_pt(layout, board.position(id));
 		stroke_circle(img, tup(p), r + 7.0, rgb_of(visual::PATTERN_WIN_RGB), 3.4);
 	}
+	for &id in &overlay.hold_sites {
+		if overlay.winning.contains(&id) {
+			continue;
+		}
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 7.0, rgb_of(visual::PATTERN_HOLD_RGB), 3.4);
+	}
+	for &id in &overlay.hold_breaks {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 8.0, rgb_of(visual::PATTERN_BREAK_RGB), 3.6);
+	}
 	for &id in &overlay.geometric_gaps {
 		let p = image_pt(layout, board.position(id));
 		stroke_circle(img, tup(p), r + 6.5, rgb_of(visual::PATTERN_GAP_RGB), 2.0);
@@ -1883,6 +1894,35 @@ mod tests {
 			"pattern_book_win.png",
 			&win,
 			"challenger book bridge,constellation,wheel: winning bridge 1,12,13,24 highlighted",
+		);
+	}
+
+	#[test]
+	fn writes_pattern_finish_screenshots() {
+		let hold = crate::visual::demo_pattern_finish_hold();
+		assert!(hold.pattern_hold().is_some());
+		let ov = crate::visual::pattern_overlay(&hold).expect("hold overlay");
+		assert!(ov.hold_sites.contains(&1) && ov.hold_sites.contains(&4), "{ov:?}");
+		write_pattern_pairs_png(
+			"pattern_finish_hold.png",
+			&hold,
+			"hold: threatened 1,2,4,7 — occupy a highlighted site to break",
+		);
+
+		let dbl = crate::visual::demo_pattern_finish_double();
+		assert!(matches!(
+			dbl.status(),
+			crate::game::GameStatus::Won {
+				winner: crate::game::Player::One,
+				reason: crate::game::EndReason::DoublePattern
+			}
+		));
+		let ov = crate::visual::pattern_overlay(&dbl).expect("double overlay");
+		assert!(ov.winning.contains(&4) && ov.winning.contains(&8), "{ov:?}");
+		write_pattern_pairs_png(
+			"pattern_finish_double.png",
+			&dbl,
+			"double: {1,2,4,7} crescent + {1,2,7,8} twins (single-circle)",
 		);
 	}
 

@@ -1839,10 +1839,16 @@ pub enum EndReason {
 	/// OPEN-Q #23.
 	FlagDraw,
 	/// Owned two disjoint consecutive pairs on one printed circle
-	/// (`--ruleset pattern-pairs`, [`Objective::Pattern`]).
+	/// (`--ruleset pattern-pairs`, [`Objective::Pattern`], instant finish).
 	Pattern,
 	/// Both sides completed a pattern on the same resolved action.
 	SimultaneousPattern,
+	/// [`PatternFinish::Hold`]: a threatened mask still owned after the
+	/// opponent's complete reply.
+	PatternHold,
+	/// [`PatternFinish::Double`]: owned at least two distinct complete
+	/// four-node masks at instant timing.
+	DoublePattern,
 }
 
 /// Restriction on moving the same tile on two consecutive own turns.
@@ -2851,6 +2857,55 @@ impl Objective {
 	}
 }
 
+/// `--pattern-finish instant|hold|double`. Default [`Self::Instant`] is
+/// unchanged #133. Hold and double are opt-in timing/count switches on the
+/// same 72 Two Pairs masks; they are not extra scoring systems.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PatternFinish {
+	/// A completed mask wins immediately after ordinary resolution (#133).
+	#[default]
+	Instant,
+	/// Finish your turn showing a pattern and still own at least one of
+	/// those same masks after the opponent's entire reply (#137).
+	Hold,
+	/// Own at least two distinct complete four-node masks at #133 instant
+	/// timing (#137).
+	Double,
+}
+
+impl PatternFinish {
+	pub fn parse(s: &str) -> Result<Self, String> {
+		match s.to_ascii_lowercase().as_str() {
+			"instant" | "now" | "off" => Ok(Self::Instant),
+			"hold" | "one-reply" | "one_reply" | "onereply" => Ok(Self::Hold),
+			"double" | "two" | "2" => Ok(Self::Double),
+			other => {
+				Err(format!("unknown --pattern-finish '{other}' (expected instant|hold|double)"))
+			}
+		}
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Instant => "instant",
+			Self::Hold => "hold",
+			Self::Double => "double",
+		}
+	}
+
+	pub fn is_instant(self) -> bool {
+		matches!(self, Self::Instant)
+	}
+
+	pub fn is_hold(self) -> bool {
+		matches!(self, Self::Hold)
+	}
+
+	pub fn is_double(self) -> bool {
+		matches!(self, Self::Double)
+	}
+}
+
 /// Liam's mark-based capture routing (`--mark-capture-routing b`). The mark
 /// of the tile that made the capturing move (the MOVEd / ADDed /
 /// SWAP-initiator / CONVERTed tile; CLAIM has no acting tile and counts as
@@ -3375,6 +3430,10 @@ pub struct RuleSet {
 	/// match seed and then clears this flag. Replay logs store the resolved
 	/// triple, never this flag, so random games do not reroll.
 	pub pattern_book_random: bool,
+	/// Pattern terminal timing/count. Default [`PatternFinish::Instant`]
+	/// (#133). `--pattern-finish`. Missing JSONL replays as instant so
+	/// historical pattern-pairs logs stay identical.
+	pub pattern_finish: PatternFinish,
 }
 
 /// Matched-neighborhood move rule (MMM): a piece may MOVE only if
@@ -3845,6 +3904,7 @@ impl Default for RuleSet {
 			no_return_turns: 0,
 			pattern_book: None,
 			pattern_book_random: false,
+			pattern_finish: PatternFinish::Instant,
 		}
 	}
 }
@@ -3895,6 +3955,14 @@ impl RuleSet {
 
 	pub fn is_pattern(self) -> bool {
 		self.objective.is_pattern()
+	}
+
+	pub fn is_pattern_hold(self) -> bool {
+		self.is_pattern() && self.pattern_finish.is_hold()
+	}
+
+	pub fn is_pattern_double(self) -> bool {
+		self.is_pattern() && self.pattern_finish.is_double()
 	}
 
 	/// Control occupancy can still win. False under capture-score / pattern
@@ -4213,6 +4281,11 @@ pub struct Game {
 	/// Last pattern adjudication (win or simultaneous draw). Cleared on
 	/// each action until a match fires.
 	pattern_report: Option<crate::pattern::PatternReport>,
+	/// Pending one-reply hold (`--pattern-finish hold`). `None` in instant
+	/// and double so hold state cannot leak into those modes.
+	pattern_hold: Option<crate::pattern::PatternHoldState>,
+	/// Last hold event on the action that just applied (threat / reply).
+	pattern_hold_event: Option<crate::pattern::PatternHoldEvent>,
 }
 
 fn compile_optional_pattern_set(
@@ -4384,6 +4457,8 @@ impl Game {
 			last_resolution: None,
 			pattern_set,
 			pattern_report: None,
+			pattern_hold: None,
+			pattern_hold_event: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4484,6 +4559,8 @@ impl Game {
 			last_resolution: None,
 			pattern_set,
 			pattern_report: None,
+			pattern_hold: None,
+			pattern_hold_event: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4584,6 +4661,8 @@ impl Game {
 			last_resolution: None,
 			pattern_set,
 			pattern_report: None,
+			pattern_hold: None,
+			pattern_hold_event: None,
 		}
 	}
 
@@ -4591,10 +4670,15 @@ impl Game {
 	pub fn attach_pattern_set(&mut self, set: Option<Arc<crate::pattern::PatternSet>>) {
 		self.pattern_set = set.or_else(|| compile_optional_pattern_set(&self.board, &self.rules));
 		self.pattern_report = None;
+		if !self.rules.is_pattern_hold() {
+			self.pattern_hold = None;
+			self.pattern_hold_event = None;
+		}
 	}
 
 	/// Adjudicate live occupancy as if an action just resolved. Constructed
-	/// fixtures (screenshots, puzzles) skip [`Self::apply`].
+	/// fixtures (screenshots, puzzles) skip [`Self::apply`]. Instant and
+	/// double award immediately; hold only snapshots the side to move.
 	pub fn refresh_pattern_from_board(&mut self) {
 		if !self.rules.is_pattern() || self.status.is_over() {
 			return;
@@ -4606,19 +4690,23 @@ impl Game {
 			self.tiles().map(|(node, tile)| (node, tile.id, tile.owner)).collect();
 		let p1 = crate::pattern::occupancy_bits(&owners, Player::One);
 		let p2 = crate::pattern::occupancy_bits(&owners, Player::Two);
-		let Some(report) = set.evaluate(p1, p2, self.turn_phase) else {
-			return;
-		};
-		self.pattern_report = Some(report.clone());
-		self.status = match (report.reason, report.winner) {
-			(crate::pattern::PatternReason::Pattern, Some(winner)) => {
-				GameStatus::Won { winner, reason: EndReason::Pattern }
+		match self.rules.pattern_finish {
+			PatternFinish::Hold => {
+				self.arm_pattern_hold_from_occupancy(self.current, p1, p2);
 			}
-			(crate::pattern::PatternReason::SimultaneousPattern, _)
-			| (crate::pattern::PatternReason::Pattern, None) => {
-				GameStatus::Draw { reason: EndReason::SimultaneousPattern }
+			PatternFinish::Double => {
+				let Some(report) = set.evaluate_double(p1, p2, self.turn_phase) else {
+					return;
+				};
+				self.apply_pattern_report(report);
 			}
-		};
+			PatternFinish::Instant => {
+				let Some(report) = set.evaluate(p1, p2, self.turn_phase) else {
+					return;
+				};
+				self.apply_pattern_report(report);
+			}
+		}
 	}
 
 	fn sync_public_bench_size(&mut self) {
@@ -4834,6 +4922,55 @@ impl Game {
 
 	pub fn pattern_report(&self) -> Option<&crate::pattern::PatternReport> {
 		self.pattern_report.as_ref()
+	}
+
+	/// Pending one-reply hold. Always `None` unless `--pattern-finish hold`.
+	pub fn pattern_hold(&self) -> Option<&crate::pattern::PatternHoldState> {
+		self.pattern_hold.as_ref()
+	}
+
+	/// Hold event recorded on the last applied action (`None` in other modes).
+	pub fn pattern_hold_event(&self) -> Option<&crate::pattern::PatternHoldEvent> {
+		self.pattern_hold_event.as_ref()
+	}
+
+	/// Complete four-node masks currently owned by `player`.
+	pub fn pattern_complete_masks(&self, player: Player) -> Vec<crate::pattern::PatternMask> {
+		let Some(set) = self.pattern_set.as_ref() else {
+			return Vec::new();
+		};
+		set.matches(self.pattern_occupancy(player))
+	}
+
+	/// Distinct complete masks (aliases with equal node sets collapsed).
+	pub fn pattern_distinct_masks(&self, player: Player) -> Vec<crate::pattern::PatternMask> {
+		let Some(set) = self.pattern_set.as_ref() else {
+			return Vec::new();
+		};
+		set.distinct_matches(self.pattern_occupancy(player))
+	}
+
+	/// Legal actions for the defender that would empty the pending hold
+	/// intersection if they were the complete reply.
+	pub fn pattern_hold_break_actions(&self) -> Vec<Action> {
+		let Some(hold) = self.pattern_hold.as_ref() else {
+			return Vec::new();
+		};
+		if !self.rules.is_pattern_hold() || self.status.is_over() || self.current == hold.player {
+			return Vec::new();
+		}
+		let mut out = Vec::new();
+		for action in self.legal_actions() {
+			let mut child = self.clone();
+			if child.apply(action).is_err() {
+				continue;
+			}
+			let occ = child.pattern_occupancy(hold.player);
+			if hold.surviving(occ).is_empty() {
+				out.push(action);
+			}
+		}
+		out
 	}
 
 	/// Occupancy bitmasks after the last resolved action (or the live board).
@@ -5814,6 +5951,22 @@ impl Game {
 	#[cfg(test)]
 	pub(crate) fn set_capture_score_for_test(&mut self, player: Player, n: u8) {
 		self.capture_score[player.index()] = n;
+	}
+
+	#[cfg(test)]
+	pub(crate) fn set_turn_count_for_test(&mut self, n: u32) {
+		self.turn_count = n;
+	}
+
+	#[cfg(test)]
+	pub(crate) fn clear_pattern_hold_for_test(&mut self) {
+		self.pattern_hold = None;
+		self.pattern_hold_event = None;
+	}
+
+	#[cfg(test)]
+	pub(crate) fn clear_graveyards_for_test(&mut self) {
+		self.graveyards = [Vec::new(), Vec::new()];
 	}
 
 	pub fn place_tile(&mut self, node: NodeId, tile: Tile) {
@@ -7474,6 +7627,7 @@ impl Game {
 		};
 		self.check_objective(&resolution);
 		self.last_resolution = Some(resolution);
+		self.check_hold_before_material(player, action, phase_at_entry, two_phase_turn);
 
 		self.check_elimination();
 		if !self.status.is_over() {
@@ -7552,14 +7706,22 @@ impl Game {
 		}
 	}
 
-	/// Hook for non-score objectives (#129–#131, #133). Capture-simple /
+	/// Hook for non-score objectives (#129–#131, #133, #137). Capture-simple /
 	/// capture-e keep their existing score check (already run during action
 	/// effects). Pattern-pairs runs after local removals, routing, and
 	/// simultaneous flips, before elimination / lockout / repetition / the
-	/// 200-turn cap.
+	/// 200-turn cap. Instant and double fire here; hold waits for a complete
+	/// turn (see [`Self::check_hold_before_material`]).
 	fn check_objective(&mut self, resolution: &ActionResolution) {
 		self.pattern_report = None;
+		self.pattern_hold_event = None;
+		if !self.rules.is_pattern_hold() {
+			self.pattern_hold = None;
+		}
 		if self.status.is_over() || !self.rules.is_pattern() {
+			return;
+		}
+		if self.rules.pattern_finish.is_hold() {
 			return;
 		}
 		let Some(set) = self.pattern_set.as_ref() else {
@@ -7567,19 +7729,167 @@ impl Game {
 		};
 		let p1 = crate::pattern::occupancy_bits(&resolution.post_flip_owners, Player::One);
 		let p2 = crate::pattern::occupancy_bits(&resolution.post_flip_owners, Player::Two);
-		let Some(report) = set.evaluate(p1, p2, self.turn_phase) else {
+		let report = if self.rules.pattern_finish.is_double() {
+			set.evaluate_double(p1, p2, self.turn_phase)
+		} else {
+			set.evaluate(p1, p2, self.turn_phase)
+		};
+		let Some(report) = report else {
 			return;
 		};
+		self.apply_pattern_report(report);
+	}
+
+	fn apply_pattern_report(&mut self, report: crate::pattern::PatternReport) {
 		self.pattern_report = Some(report.clone());
 		self.status = match (report.reason, report.winner) {
 			(crate::pattern::PatternReason::Pattern, Some(winner)) => {
 				GameStatus::Won { winner, reason: EndReason::Pattern }
 			}
+			(crate::pattern::PatternReason::DoublePattern, Some(winner)) => {
+				GameStatus::Won { winner, reason: EndReason::DoublePattern }
+			}
+			(crate::pattern::PatternReason::PatternHold, Some(winner)) => {
+				GameStatus::Won { winner, reason: EndReason::PatternHold }
+			}
 			(crate::pattern::PatternReason::SimultaneousPattern, _)
-			| (crate::pattern::PatternReason::Pattern, None) => {
+			| (crate::pattern::PatternReason::Pattern, None)
+			| (crate::pattern::PatternReason::DoublePattern, None)
+			| (crate::pattern::PatternReason::PatternHold, None) => {
 				GameStatus::Draw { reason: EndReason::SimultaneousPattern }
 			}
 		};
+	}
+
+	/// Outstanding hold is checked after a complete reply — including a
+	/// terminal preparation — and before material / lockout / the turn cap.
+	/// Mid-turn two-phase prep that is not material-terminal is ignored.
+	fn check_hold_before_material(
+		&mut self,
+		player: Player,
+		action: Action,
+		phase_at_entry: TurnPhase,
+		two_phase_turn: bool,
+	) {
+		if !self.rules.is_pattern_hold() || self.status.is_over() {
+			return;
+		}
+		let material_dead = !self.is_alive(Player::One) || !self.is_alive(Player::Two);
+		let mid_nonterminal = two_phase_turn
+			&& action.is_prep()
+			&& phase_at_entry == TurnPhase::Start
+			&& !material_dead;
+		if mid_nonterminal {
+			return;
+		}
+		self.resolve_outstanding_hold();
+		let _ = player;
+	}
+
+	fn resolve_outstanding_hold(&mut self) {
+		if !self.rules.is_pattern_hold() || self.status.is_over() {
+			return;
+		}
+		let Some(pending) = self.pattern_hold.clone() else {
+			return;
+		};
+		let occ = self.pattern_occupancy(pending.player);
+		let surviving = pending.surviving(occ);
+		if surviving.is_empty() {
+			self.pattern_hold_event = Some(crate::pattern::PatternHoldEvent {
+				kind: crate::pattern::PatternHoldEventKind::ReplyBroken,
+				player: pending.player,
+				masks: pending.masks.clone(),
+				reason: "broken",
+			});
+			self.pattern_hold = None;
+			return;
+		}
+		let set = self.pattern_set.as_ref();
+		let replyer = pending.player.other();
+		let replyer_masks =
+			set.map(|s| s.matches(self.pattern_occupancy(replyer))).unwrap_or_default();
+		let reason = if replyer_masks.is_empty() { "survived" } else { "priority_over_counter" };
+		self.pattern_hold_event = Some(crate::pattern::PatternHoldEvent {
+			kind: crate::pattern::PatternHoldEventKind::ReplySurvived,
+			player: pending.player,
+			masks: surviving.clone(),
+			reason,
+		});
+		let phase = self.turn_phase;
+		let hits = surviving
+			.into_iter()
+			.map(|mask| crate::pattern::PatternHit { player: pending.player, phase, mask })
+			.collect();
+		self.apply_pattern_report(crate::pattern::PatternReport {
+			reason: crate::pattern::PatternReason::PatternHold,
+			winner: Some(pending.player),
+			hits,
+		});
+	}
+
+	fn snapshot_pattern_hold(&mut self, who: Player) {
+		if !self.rules.is_pattern_hold() || self.status.is_over() {
+			return;
+		}
+		if self.turn_count.saturating_add(1) >= self.rules.turn_limit {
+			return;
+		}
+		let Some(set) = self.pattern_set.as_ref() else {
+			return;
+		};
+		let masks = set.matches(self.pattern_occupancy(who));
+		if masks.is_empty() {
+			return;
+		}
+		self.pattern_hold =
+			Some(crate::pattern::PatternHoldState { player: who, masks: masks.clone() });
+		if self.pattern_hold_event.is_none() {
+			self.pattern_hold_event = Some(crate::pattern::PatternHoldEvent {
+				kind: crate::pattern::PatternHoldEventKind::Threat,
+				player: who,
+				masks,
+				reason: "armed",
+			});
+		} else if matches!(
+			self.pattern_hold_event.as_ref().map(|e| e.kind),
+			Some(crate::pattern::PatternHoldEventKind::ReplyBroken)
+		) {
+			self.pattern_hold_event = Some(crate::pattern::PatternHoldEvent {
+				kind: crate::pattern::PatternHoldEventKind::Threat,
+				player: who,
+				masks,
+				reason: "replaced",
+			});
+		}
+	}
+
+	fn arm_pattern_hold_from_occupancy(
+		&mut self,
+		who: Player,
+		p1: crate::pattern::Bits,
+		p2: crate::pattern::Bits,
+	) {
+		if !self.rules.is_pattern_hold() {
+			return;
+		}
+		let Some(set) = self.pattern_set.as_ref() else {
+			return;
+		};
+		let occ = if who == Player::One { p1 } else { p2 };
+		let masks = set.matches(occ);
+		if masks.is_empty() {
+			self.pattern_hold = None;
+			return;
+		}
+		self.pattern_hold =
+			Some(crate::pattern::PatternHoldState { player: who, masks: masks.clone() });
+		self.pattern_hold_event = Some(crate::pattern::PatternHoldEvent {
+			kind: crate::pattern::PatternHoldEventKind::Threat,
+			player: who,
+			masks,
+			reason: "armed",
+		});
 	}
 
 	fn acting_tile_id(&self, action: Action) -> Option<u32> {
@@ -7619,6 +7929,7 @@ impl Game {
 			self.check_insufficient_tiles();
 		}
 		self.actions_this_turn = 0;
+		self.snapshot_pattern_hold(who);
 		self.turn_count = self.turn_count.saturating_add(1);
 		if self.status.is_over() {
 			return;

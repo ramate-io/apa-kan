@@ -189,6 +189,8 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::FlagDraw => "flag_draw",
 		EndReason::Pattern => "pattern",
 		EndReason::SimultaneousPattern => "simultaneous_pattern",
+		EndReason::PatternHold => "pattern_hold",
+		EndReason::DoublePattern => "double_pattern",
 	}
 }
 
@@ -209,6 +211,8 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"flag_draw" => Ok(EndReason::FlagDraw),
 		"pattern" => Ok(EndReason::Pattern),
 		"simultaneous_pattern" => Ok(EndReason::SimultaneousPattern),
+		"pattern_hold" => Ok(EndReason::PatternHold),
+		"double_pattern" => Ok(EndReason::DoublePattern),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -597,10 +601,17 @@ pub struct RulesLog {
 	/// catalog and checks this when present.
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	pub pattern_set_identity: String,
+	/// `instant` is omitted so historical pattern-pairs JSONL stays identical.
+	#[serde(default, skip_serializing_if = "skip_instant_finish")]
+	pub pattern_finish: String,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
 	*v == 0
+}
+
+fn skip_instant_finish(v: &String) -> bool {
+	v.is_empty() || v == crate::game::PatternFinish::Instant.name()
 }
 
 fn default_control_objective() -> String {
@@ -762,6 +773,11 @@ impl RulesLog {
 				String::new()
 			},
 			pattern_set_identity: String::new(),
+			pattern_finish: if r.pattern_finish.is_instant() {
+				String::new()
+			} else {
+				r.pattern_finish.name().into()
+			},
 		}
 	}
 
@@ -881,6 +897,11 @@ impl RulesLog {
 				Some(crate::pattern_catalog::PatternBook::parse(&self.pattern_book)?)
 			},
 			pattern_book_random: false,
+			pattern_finish: if self.pattern_finish.is_empty() {
+				crate::game::PatternFinish::Instant
+			} else {
+				crate::game::PatternFinish::parse(&self.pattern_finish)?
+			},
 		})
 	}
 }
@@ -1140,6 +1161,18 @@ pub struct ActionLog {
 	/// Occupied–occupied scoring contacts where `M == X` and `M > 0`.
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub positive_ties: u8,
+	/// Pending hold owner (`1`/`2`). Absent unless `--pattern-finish hold`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_hold_player: Option<u8>,
+	/// Threatened four-node masks after this action.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub pattern_hold_masks: Vec<PatternHitLog>,
+	/// `threat` / `reply_survived` / `reply_broken`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_hold_event: Option<String>,
+	/// `armed` / `survived` / `broken` / `replaced` / `priority_over_counter`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_hold_reason: Option<String>,
 }
 
 /// One surround-flip recorded after removals.
@@ -1383,6 +1416,24 @@ impl ActionLog {
 			dropped_support,
 			neutral_edges,
 			positive_ties,
+			pattern_hold_player: game_after.pattern_hold().map(|h| player_num(h.player)),
+			pattern_hold_masks: game_after
+				.pattern_hold()
+				.map(|h| {
+					h.masks
+						.iter()
+						.map(|m| PatternHitLog {
+							player: player_num(h.player),
+							family: m.family.id().to_string(),
+							nodes: m.nodes,
+							provenance: m.provenance,
+							phase: String::new(),
+						})
+						.collect()
+				})
+				.unwrap_or_default(),
+			pattern_hold_event: game_after.pattern_hold_event().map(|e| e.kind.id().to_string()),
+			pattern_hold_reason: game_after.pattern_hold_event().map(|e| e.reason.to_string()),
 		}
 	}
 
@@ -1552,6 +1603,12 @@ pub struct EndLog {
 	/// Winning / simultaneous pattern masks (#133). Absent on older logs.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub pattern_hits: Vec<PatternHitLog>,
+	/// `single-circle` or `multi-circle` for a double-pattern win (#137).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_double_kind: Option<String>,
+	/// Hold success/failure reason (`survived`, `priority_over_counter`, …).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_hold_reason: Option<String>,
 }
 
 /// One matched four-node mask recorded at game end.
@@ -1592,6 +1649,8 @@ impl EndLog {
 				p2_score: 0,
 				score_target: 0,
 				pattern_hits: Vec::new(),
+				pattern_double_kind: None,
+				pattern_hold_reason: None,
 			},
 			GameStatus::Won { winner, reason } => Self {
 				status: "won".into(),
@@ -1616,6 +1675,8 @@ impl EndLog {
 				p2_score: 0,
 				score_target: 0,
 				pattern_hits: Vec::new(),
+				pattern_double_kind: None,
+				pattern_hold_reason: None,
 			},
 			GameStatus::Draw { reason } => Self {
 				status: "draw".into(),
@@ -1640,6 +1701,8 @@ impl EndLog {
 				p2_score: 0,
 				score_target: 0,
 				pattern_hits: Vec::new(),
+				pattern_double_kind: None,
+				pattern_hold_reason: None,
 			},
 		}
 	}
@@ -2070,7 +2133,16 @@ impl GameLog {
 					phase: h.phase.name().to_string(),
 				})
 				.collect();
+			self.end.pattern_double_kind = report.double_kind().map(|k| k.id().to_string());
 		}
+		self.end.pattern_hold_reason = live.pattern_hold_event().and_then(|e| {
+			matches!(
+				e.kind,
+				crate::pattern::PatternHoldEventKind::ReplySurvived
+					| crate::pattern::PatternHoldEventKind::ReplyBroken
+			)
+			.then_some(e.reason.to_string())
+		});
 		self.final_state = Some(FinalLog::from_game(live));
 		let mut contrib = 0u32;
 		let mut needed = 0u32;

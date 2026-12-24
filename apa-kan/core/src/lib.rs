@@ -40,15 +40,16 @@ pub mod vocabulary;
 pub use board::{Board, NodeId};
 pub use clock::{Clock, ClockTick, TimeControl};
 pub use game::{
-	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
-	RuleSet, TurnMode, TurnPhase,
+	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, PatternFinish,
+	Player, RuleSet, TurnMode, TurnPhase,
 };
 pub use pattern::{
-	bits_to_nodes, disjoint_pair_oracle, fixture_crescent_finish, fixture_twins_finish,
-	fixture_two_way, geometric_finishes, nodes_to_bits, occupancy_bits, occupancy_from_board,
-	printed_circle_cycles, skip0_cycle, Bits, Family, PatternGeometryError, PatternHit,
-	PatternMask, PatternReason, PatternReport, PatternSet, PatternThreat, EXAMPLE_CIRCLE, HOME_BOT,
-	HOME_TOP,
+	bits_to_nodes, disjoint_pair_oracle, fixture_crescent_finish, fixture_double_overlap,
+	fixture_hold_armed, fixture_twins_finish, fixture_two_way, geometric_finishes, nodes_to_bits,
+	occupancy_bits, occupancy_from_board, printed_circle_cycles, skip0_cycle, Bits, DoubleKind,
+	Family, PatternGeometryError, PatternHit, PatternHoldEvent, PatternHoldEventKind,
+	PatternHoldState, PatternMask, PatternReason, PatternReport, PatternSet, PatternThreat,
+	EXAMPLE_CIRCLE, HOME_BOT, HOME_TOP,
 };
 pub use pattern_catalog::{
 	all_triples, bits_to_array4, board_automorphisms, book_rng_seed, resolve_pattern_book,

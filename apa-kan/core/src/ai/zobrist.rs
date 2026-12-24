@@ -339,6 +339,19 @@ pub fn hash(game: &Game) -> u64 {
 		if let Some(set) = game.pattern_set() {
 			h ^= set.identity();
 		}
+		match game.rules().pattern_finish {
+			crate::game::PatternFinish::Instant => {}
+			crate::game::PatternFinish::Hold => {
+				h ^= mix_id(0x1370_401D);
+				if let Some(hold) = game.pattern_hold() {
+					h ^= mix_id(0x48u32.wrapping_add(hold.player.index() as u32));
+					for m in &hold.masks {
+						h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ u64::from(m.bits);
+					}
+				}
+			}
+			crate::game::PatternFinish::Double => h ^= mix_id(0x1370_D0B1),
+		}
 	}
 	if game.turn_phase() == crate::game::TurnPhase::Main {
 		h ^= z.two_phase_main;
