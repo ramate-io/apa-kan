@@ -63,9 +63,9 @@ echo "Using wasm-bindgen $got ($WASM_BINDGEN)"
 rustup target add wasm32-unknown-unknown >/dev/null
 
 echo "Building apa-kan for wasm32-unknown-unknown (WebGL2)"
-cargo build -p apa-kan --bin apa-kan --release --locked --target wasm32-unknown-unknown --features desktop
+cargo build -p apa-kan --bin apa-kan --bin apa-kan-sign --release --locked --target wasm32-unknown-unknown --features desktop
 
-WASM_IN="target/wasm32-unknown-unknown/release/apa-kan.wasm"
+WASM_IN="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/apa-kan.wasm"
 [ -f "$WASM_IN" ] || die "cargo did not produce $WASM_IN"
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -78,6 +78,12 @@ mkdir -p "$OUT"
 	die "wasm-bindgen failed; no bundle was written"
 [ -f "$OUT/apa-kan_bg.wasm" ] && [ -f "$OUT/apa-kan.js" ] ||
 	die "wasm-bindgen did not write $OUT/apa-kan.js and $OUT/apa-kan_bg.wasm"
+
+# Separate WASM entrypoint for the module worker. No Bevy startup or key
+# persistence in the worker, and no synchronous signing fallback on the UI.
+"$WASM_BINDGEN" "$(dirname "$WASM_IN")/apa-kan-sign.wasm" \
+	--target web --no-typescript --out-dir "$OUT" --out-name apa-kan-sign
+cp apa-kan/game/web/sign-worker.js "$OUT/"
 
 # wasm-opt must understand the reference types wasm-bindgen emits (externref
 # table). Old binaryen (e.g. Ubuntu 22.04's 105) "optimizes" the bundle into

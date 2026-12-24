@@ -11,7 +11,7 @@
 		Deploy host. The domain is not hardcoded: packaging/scripts/configure-web-host.sh
 		fills these from APAKAN_* env vars (build-web.sh, or the Docker entrypoint at start).
 		A leftover %PLACEHOLDER% means "not set": public URL falls back to
-		window.location.origin, and no API URL keeps /game/<id> offline.
+		window.location.origin, and invitations require a configured API URL.
 	-->
 	<meta name="apakan:public-url" content="%APAKAN_PUBLIC_URL%">
 	<meta name="apakan:api-url" content="%APAKAN_API_URL%">
@@ -108,6 +108,15 @@
 		</div>
 		<noscript>Enable JavaScript to play Ododo.</noscript>
 	</div>
+	<script>
+		// An nginx fallback serves this page at /game/<id>. Keep the client,
+		// the signing worker and board assets relative to the application root.
+		if (/^\/game\/[0-9a-z-]+\/?$/.test(location.pathname)) {
+			const base = document.createElement("base");
+			base.href = "/";
+			document.head.append(base);
+		}
+	</script>
 	<script type="module">
 		const canvas = document.getElementById("bevy-canvas");
 		const status = document.getElementById("status");

@@ -212,6 +212,7 @@ pub(super) enum Panel {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Command {
 	Invite,
+	CancelReply,
 	Back,
 	Forward,
 	Live,
@@ -554,6 +555,21 @@ impl Paint<'_, '_, '_> {
 				&play.warning
 			} else if matches!(s.stage, SetupStage::Reveal) {
 				"Review both benches before choosing reserves."
+			} else if let Some(r) = &play.remote {
+				if !r.online {
+					"Reconnecting. Your picks stay here."
+				} else if r
+					.session
+					.view()
+					.and_then(|v| v.draft.as_ref())
+					.is_some_and(|d| d.commitments[player.index()].is_some())
+				{
+					"Repeat your original picks in order."
+				} else if matches!(s.stage, SetupStage::Opening(_)) {
+					"Both players choose seven in secret."
+				} else {
+					"Both openings are public. Pick four more."
+				}
 			} else if s.can_confirm() {
 				"Ready to confirm."
 			} else if l.phone {
@@ -573,7 +589,8 @@ impl Paint<'_, '_, '_> {
 			);
 			let confirm_y = if l.phone { l.h - 36. } else { l.top + 582. * l.unit };
 			if s.can_confirm() {
-				self.button(x, confirm_y, width, "Confirm", Command::Confirm, true);
+				let text = if play.remote.is_some() { "Lock in picks" } else { "Confirm" };
+				self.button(x, confirm_y, width, text, Command::Confirm, true);
 			} else {
 				self.text(
 					x,
@@ -739,14 +756,38 @@ impl Paint<'_, '_, '_> {
 				"Player 2"
 			}
 		};
-		let end = events::end_notice(g);
-		let open = play.remote.as_ref().is_some_and(|r| r.phase == apa_kan_view::GamePhase::Open);
-		let title = if open {
+		let remote = play.remote.as_ref();
+		let end = if remote.is_none_or(|r| r.phase == apa_kan_view::GamePhase::Finished) {
+			events::end_notice(g)
+		} else {
+			None
+		};
+		let queued = remote.is_some_and(|r| r.session.queued().is_some());
+		let incoming = remote.is_some_and(|r| r.session.incoming());
+		let pending = remote.is_some_and(|r| r.session.pending());
+		let result = remote.and_then(|r| r.session.view()).and_then(|v| v.result.as_ref());
+		let open = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Open);
+		let drafting = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting);
+		let title = if remote.is_some_and(|r| !r.loaded) {
+			"Connecting…".into()
+		} else if drafting {
+			"Bench selection".into()
+		} else if open {
 			"Waiting to play".into()
 		} else if let Some(e) = &end {
 			e.title.clone()
 		} else if !play.history.is_live() {
 			"History".into()
+		} else if let Some(result) = result {
+			result
+				.winner
+				.map_or_else(|| "Draw".to_string(), |winner| format!("P{winner} wins!"))
+		} else if queued {
+			"Reply queued".into()
+		} else if incoming {
+			"Provisional move".into()
+		} else if pending {
+			"Confirming move".into()
 		} else if local == Some(p) {
 			"Your turn".into()
 		} else if local.is_some() {
@@ -765,7 +806,9 @@ impl Paint<'_, '_, '_> {
 			msg = "Thinking…".into();
 		}
 		if let Some(r) = &play.remote {
-			if let Err(reason) = r.can_act(g) {
+			if drafting {
+				msg = r.status().into();
+			} else if let Err(reason) = r.can_act(g) {
 				msg = reason.into();
 			}
 		}
@@ -774,8 +817,19 @@ impl Paint<'_, '_, '_> {
 				msg = t.0.clone();
 			}
 		}
-		if open {
+		if open && local.is_some() {
 			msg = "Share the invite with your opponent.".into();
+		} else if queued && play.selection == Selection::None {
+			msg = "Private until confirmed. Play again to edit.".into();
+		} else if incoming && g.status().is_over() {
+			msg = "Waiting for the server to confirm.".into();
+		} else if let Some(result) = result {
+			if result.reason == "resign" {
+				msg = "Game ended by resignation.".into();
+			}
+			if result.reason == "no_reveal_forfeit" {
+				msg = "The creator did not reveal the deal.".into();
+			}
 		}
 		let warning = !play.warning.is_empty()
 			&& !play.warning.starts_with("Waiting")
@@ -805,7 +859,16 @@ impl Paint<'_, '_, '_> {
 				l.top,
 				width,
 				13.,
-				format!("ROSETTE  8    /    TURN  {}", g.turn_count() + 1),
+				remote.map_or_else(
+					|| format!("ROSETTE  8    /    TURN  {}", g.turn_count() + 1),
+					|r| {
+						if drafting {
+							"ONLINE".into()
+						} else {
+							format!("{}  ·  Turn {}", r.status(), g.turn_count() + 1)
+						}
+					},
+				),
 				TEAL,
 				false,
 				Justify::Left,
@@ -841,9 +904,14 @@ impl Paint<'_, '_, '_> {
 		for side in [Player::One, Player::Two] {
 			self.player(side, g, label(side));
 		}
+		if drafting {
+			return;
+		}
 		let foot = if l.phone { l.h - 26. } else { l.top + 589. * u };
 		self.line(x, foot - 26. * u, width, 1., RULE);
-		if open && local == Some(Player::One) {
+		if queued {
+			self.button(x, foot, 128., "Cancel reply", Command::CancelReply, true);
+		} else if open && local == Some(Player::One) {
 			self.button(x, foot, 128., "Copy invite", Command::Invite, true);
 		} else if g.graveyards_live() {
 			let n = visual::graveyard_sections(g).iter().map(|s| s.tiles.len()).sum::<usize>();
@@ -861,7 +929,9 @@ impl Paint<'_, '_, '_> {
 				foot - 10.,
 				144.,
 				14.,
-				if l.phone {
+				if let Some(r) = remote.filter(|_| l.phone) {
+					r.status().to_owned()
+				} else if l.phone {
 					format!("Turn {}", g.turn_count() + 1)
 				} else {
 					"Move history".into()
@@ -1114,12 +1184,21 @@ impl Paint<'_, '_, '_> {
 				} else {
 					format!("Hold {} of the nine central spots for a turn. The control target can drop.",g.control_need())
 				};
-				let info = if play.setup.is_some() {
+				let info = if play.setup.is_some()
+					|| play
+						.remote
+						.as_ref()
+						.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting)
+				{
 					"Pick seven tiles in secret, then four reserves. Each special type is capped at six rings."
 				} else {
 					"Choose a bench tile and a gold spot to add. Move by the number of marks. Pink shows swaps."
 				};
-				let keys = "Hold or double-click a tile for details. Use Tab and Enter to inspect with the keyboard.";
+				let keys = if play.remote.is_some() {
+					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
+				} else {
+					"Hold or double-click a tile for details. Use Tab and Enter to inspect with the keyboard."
+				};
 				let tips = [goal.as_str(), info, keys];
 				for (i, tip) in tips.iter().enumerate() {
 					self.text(
@@ -1288,6 +1367,10 @@ pub(super) fn update_hud(
 	play.warning.hash(&mut key);
 	if let Some(r) = &play.remote {
 		r.loaded.hash(&mut key);
+		r.status().hash(&mut key);
+		r.session.incoming().hash(&mut key);
+		r.session.pending().hash(&mut key);
+		r.session.queued().is_some().hash(&mut key);
 		r.seat.hash(&mut key);
 		r.invite.is_some().hash(&mut key);
 		(r.phase as u8).hash(&mut key);
@@ -1341,7 +1424,7 @@ fn commit(play: &mut PlayState, l: &ViewLayout, cfg: &GameConfig, tap: Tap) {
 		return;
 	}
 	if let Some(s) = &play.setup {
-		if s.actor_player().is_none_or(|p| cfg.actor(p).is_human()) {
+		if play.remote.is_some() || s.actor_player().is_none_or(|p| cfg.actor(p).is_human()) {
 			try_click_setup(play, l, tap.pos);
 			complete_setup_if_ready(play, cfg.time_control);
 		}
@@ -1374,6 +1457,12 @@ impl Desk {
 		match c {
 			Command::Back | Command::Forward => step_history(play, c == Command::Forward),
 			Command::Close => self.close(),
+			Command::CancelReply => {
+				if let Some(r) = &mut play.remote {
+					r.session.cancel_reply();
+					play.selection = Selection::None;
+				}
+			}
 			Command::Invite => {
 				if let Some(link) = play.remote.as_ref().and_then(|r| r.invite.as_deref()) {
 					share_invite(link);
@@ -1408,7 +1497,18 @@ impl Desk {
 					if fwd { (self.page + 1).min(max) } else { self.page.saturating_sub(1) };
 			}
 			Command::Confirm => {
-				if let Some(session) = play.setup.as_mut() {
+				if let (Some(remote), Some(setup)) = (&mut play.remote, &play.setup) {
+					// Never advance the local draft state machine for a hosted game.
+					// The host chooses when the next round or position becomes public.
+					match setup.bench_indices().and_then(|picks| remote.choose_bench(picks)) {
+						Ok(()) => {
+							play.setup = None;
+							play.warning.clear();
+							play.fingerprint = 0;
+						}
+						Err(message) => play.warning = message,
+					}
+				} else if let Some(session) = play.setup.as_mut() {
 					if session.can_confirm()
 						&& session.actor_player().is_none_or(|p| cfg.actor(p).is_human())
 					{
@@ -1477,8 +1577,15 @@ pub(super) fn handle_click(
 			}
 			play.selection = Selection::None;
 			play.warning.clear();
+		} else if play.remote.as_ref().is_some_and(|r| r.session.queued().is_some()) {
+			desk.command(Command::CancelReply, &mut play, &cfg, &mut prefs, &mut leave);
 		} else if play.from_shell {
-			if play.remote.is_some() && !play.game.status().is_over() {
+			if play.remote.as_ref().is_some_and(|r| {
+				matches!(
+					r.phase,
+					apa_kan_view::GamePhase::Playing | apa_kan_view::GamePhase::Drafting
+				)
+			}) {
 				desk.panel = Panel::Leave;
 			} else {
 				leave.write(LeaveMatch);
@@ -1637,7 +1744,9 @@ pub(super) fn handle_click(
 		turn: play.game.turn_count(),
 		stage: play.setup.as_ref().map(|s| s.stage),
 	};
-	if hit.is_some() {
+	// Online actions use the release frame. Long press, keyboard and the
+	// inspect control stay available without a double-click timeout.
+	if hit.is_some() && play.remote.is_none() {
 		desk.pending = Some(tap)
 	} else {
 		commit(&mut play, &layout, &cfg, tap)

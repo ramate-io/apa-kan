@@ -325,6 +325,26 @@ pub struct GameResultView {
 	pub reason: String,
 }
 
+/// Each round seals both choices before either seat can open its pick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftRound {
+	#[default]
+	Opening,
+	Extend,
+}
+
+/// Public progress of an opt-in 7+4 draft. Indices are absolute positions in
+/// each seat's full collection, never positions in a filtered reserve list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BenchDraft {
+	pub seed: Option<u64>,
+	pub round: DraftRound,
+	pub commitments: [Option<String>; 2],
+	pub picks: [Option<Vec<u8>>; 2],
+	pub opening: [Vec<u8>; 2],
+}
+
 /// Lifecycle of a hosted game stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -334,6 +354,8 @@ pub enum GamePhase {
 	/// Both seats in; waiting for the creator to reveal the committed salt
 	/// that fixes the deal. The joiner may cancel (`no_reveal`).
 	Revealing,
+	/// Both players choose their public benches in two rounds.
+	Drafting,
 	Playing,
 	Finished,
 	/// Creator cancelled before anyone joined.
@@ -354,7 +376,10 @@ pub struct HostedGameView {
 	/// Why the game was cancelled, if it was.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cancel_reason: Option<String>,
-	/// Position, once the creator has revealed (the deal is fixed then).
+	/// Present from game.create_draft until the bench is finalized.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub draft: Option<BenchDraft>,
+	/// Position after setup is complete.
 	pub game: Option<GameView>,
 	/// Rating-ready result once the game is decided.
 	#[serde(default, skip_serializing_if = "Option::is_none")]

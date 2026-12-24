@@ -19,6 +19,7 @@ use crate::state::AppState;
 #[derive(Serialize)]
 pub struct HealthResponse {
 	pub status: &'static str,
+	pub version: &'static str,
 	pub compatibility: serde_json::Value,
 }
 
@@ -61,6 +62,7 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/ledger", get(ledger_info))
 		.route("/v1/tx", post(submit_tx))
 		.route("/v1/games/{game_id}", get(get_game))
+		.route("/v1/games/{game_id}/live", get(crate::live::upgrade))
 		.route("/v1/games/{game_id}/txs", get(get_game_txs))
 		.route("/v1/accounts/{account_id}", get(get_account))
 		.route("/v1/accounts/{account_id}/keys", get(get_account_keys))
@@ -250,9 +252,10 @@ async fn health() -> Json<HealthResponse> {
 	let epoch = 0;
 	Json(HealthResponse {
 		status: "ok",
+		version: env!("CARGO_PKG_VERSION"),
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
-			"rules": 2, "projection": 1, "epoch": epoch
+			"rules": 2, "projection": 1, "epoch": epoch, "bench_draft": 1
 		}),
 	})
 }

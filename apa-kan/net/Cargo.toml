@@ -1,0 +1,56 @@
+[package]
+name = "apa-kan-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+apa-kan-account.workspace = true
+apa-kan-core.workspace = true
+apa-kan-tx.workspace = true
+apa-kan-view.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+rand.workspace = true
+ehttp = { version="0.7", optional=true }
+ewebsock = { version="0.8", features=["tls"], optional=true }
+send_wrapper = { version="0.6", optional=true }
+
+[lints]
+workspace = true
+
+[features]
+host = ["dep:ewebsock","dep:ehttp","dep:send_wrapper"]
+webrtc = ["dep:webrtc", "dep:tokio", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+webrtc = { version = "0.14", optional = true }
+tokio = { workspace = true, features = ["sync"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1", features = ["sync"], optional = true }
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", optional = true, features = [
+  "Event", "MessageEvent", "RtcConfiguration", "RtcDataChannel",
+  "RtcDataChannelInit", "RtcDataChannelType", "RtcIceCandidate",
+  "RtcIceCandidateInit", "RtcIceConnectionState", "RtcIceServer", "RtcPeerConnection",
+  "RtcPeerConnectionIceEvent", "RtcSdpType", "RtcSessionDescriptionInit",
+] }
+
+[[example]]
+name = "peer_probe"
+required-features = ["webrtc"]
+
+[[example]]
+name = "race"
+required-features = ["host","webrtc"]
+
+[[example]]
+name = "host_probe"
+required-features = ["host","webrtc"]
