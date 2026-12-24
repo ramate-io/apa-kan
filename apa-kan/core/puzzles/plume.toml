@@ -1,6 +1,6 @@
 name = "Peacock Court"
 par = 18
-description = "Thread the five feathers. A blue hunter pursues you through the fan."
+description = "Thread the five feathers. Time your crossing through the rival’s two rings."
 
 [theme]
 name = "plume"
@@ -108,18 +108,21 @@ color = "orange"
 [[hand]]
 colors = ["green"]
 dots = 2
+capture = "dot"
 
 [[hand]]
-colors = ["teal"]
+colors = ["teal", "green"]
 dots = 3
 
 [[hand]]
-colors = ["blue"]
+colors = ["blue", "pink", "orange"]
 dots = 1
+capture = "dot"
 
 [[hand]]
-colors = ["pink"]
+colors = ["pink", "orange"]
 dots = 3
+capture = "dot"
 
 [[hand]]
 colors = ["orange"]
@@ -128,10 +131,14 @@ dots = 2
 [[opponents]]
 node = 7
 kind = "fixed"
-color = "green"
+colors = ["green", "orange"]
+dots = 2
+capture = "triangle"
 
 [[opponents]]
 node = 9
 kind = "bot"
-color = "blue"
+colors = ["blue", "orange"]
+dots = 1
+capture = "dot"
 patrol = [8, 9, 10, 15, 16, 17]

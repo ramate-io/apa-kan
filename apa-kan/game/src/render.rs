@@ -63,6 +63,7 @@ fn png_layout(game: &Game, width: u32, height: u32) -> ViewLayout {
 			layout.origin_y += layout.tile_radius;
 		}
 		crate::tree_art::fit_nodes(&mut layout);
+		crate::puzzle_view::size_tiles(&mut layout, game);
 		layout
 	} else {
 		ViewLayout::from_window_with_deck(

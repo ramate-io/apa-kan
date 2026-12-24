@@ -1,12 +1,14 @@
 //! Opposing pieces in solo puzzles. Their tiles participate in edge scoring
-//! and hopping just like ordinary dark tiles. Only the patrol may move them.
+//! and pass-through just like ordinary dark tiles. Only the patrol may move them.
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 
 use serde::Deserialize;
 
 use crate::board::NodeId;
-use crate::game::{Action, Game, Player, Removal, TileColor};
+use crate::game::{
+	Action, CaptureMark, Game, Player, Removal, RingType, TileColor, MAX_COLOR_RINGS,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -20,12 +22,28 @@ pub enum Kind {
 pub struct Opponent {
 	pub kind: Kind,
 	pub node: NodeId,
-	pub color: String,
+	#[serde(alias = "color", deserialize_with = "ring_list")]
+	pub colors: Vec<String>,
+	pub capture: Option<String>,
 	#[serde(default = "one")]
 	pub dots: u8,
 	/// Allowed positions, including the starting node. Empty means unrestricted.
 	#[serde(default)]
 	pub patrol: Vec<NodeId>,
+}
+
+// Keep solo files written with the original single-color field playable.
+fn ring_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+	#[derive(Deserialize)]
+	#[serde(untagged)]
+	enum Rings {
+		Single(String),
+		Multiple(Vec<String>),
+	}
+	Ok(match Rings::deserialize(d)? {
+		Rings::Single(c) => vec![c],
+		Rings::Multiple(cs) => cs,
+	})
 }
 
 fn one() -> u8 {
@@ -71,8 +89,25 @@ pub(super) fn install(game: &mut Game, pieces: &[Opponent]) -> Result<(), String
 		{
 			return Err(err("a patrol must include the bot and only non-crown board nodes"));
 		}
-		let color = TileColor::parse(&piece.color).map_err(|msg| err(&msg))?;
-		let tile = game.alloc_tile(Player::Two, color, 1, piece.dots);
+		if !(1..=MAX_COLOR_RINGS as usize).contains(&piece.colors.len()) {
+			return Err(err("expected 1–3 ring colors"));
+		}
+		let parts = piece
+			.colors
+			.iter()
+			.map(|c| TileColor::parse(c).map(|color| (color, RingType::Normal)))
+			.collect::<Result<Vec<_>, _>>()
+			.map_err(|msg| err(&msg))?;
+		let capture = piece
+			.capture
+			.as_deref()
+			.map(CaptureMark::parse)
+			.transpose()
+			.map_err(|msg| err(&msg))?
+			.unwrap_or_default();
+		let tile = game
+			.alloc_typed_rings(Player::Two, &parts, parts.len() as u8, piece.dots)
+			.with_capture(capture);
 		game.place_tile(node, tile);
 		state.guards.push(Guard {
 			tile_id: tile.id,
@@ -323,6 +358,43 @@ patrol = [3, 5]
 		assert_eq!(game.opponent_kind(4), Some(Kind::Bot));
 		assert_eq!(game.opponent_kind(5), Some(Kind::Bot));
 		assert_eq!(game.tile_at(2), None);
+	}
+
+	#[test]
+	fn patrol_keeps_its_rings_and_mark_when_it_moves() {
+		let mut game = build(
+			r#"
+[[opponents]]
+kind = "bot"
+node = 3
+colors = ["blue", "orange", "blue"]
+capture = "dot"
+patrol = [3, 5]
+"#,
+		)
+		.unwrap();
+		let original = game.tile_at(3).unwrap();
+		assert_eq!(original.ring_colors(), &[TileColor::Blue, TileColor::Orange, TileColor::Blue]);
+		assert_eq!(original.weight, 3);
+		assert_eq!(original.capture, CaptureMark::Dot);
+		game.apply(ADD).unwrap();
+		assert_eq!(game.tile_at(5), Some(original));
+	}
+
+	#[test]
+	fn invalid_ring_lists_and_marks_are_rejected() {
+		for spec in [
+			"colors = []",
+			"colors = ['blue', 'green', 'blue', 'teal']",
+			"colors = ['blue', 'unknown']",
+			"colors = ['green']\ncapture = 'key'",
+			"color = 'green'\ncolors = ['blue']",
+		] {
+			assert!(
+				build(&format!("[[opponents]]\nkind = 'fixed'\nnode = 1\n{spec}")).is_err(),
+				"{spec}"
+			);
+		}
 	}
 
 	#[test]

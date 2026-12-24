@@ -919,7 +919,15 @@ impl Paint<'_, '_, '_> {
 				top,
 				w - 68.,
 				15.,
-				format!("{}    /    TILE DETAILS", tile.owner.label()),
+				format!(
+					"{}    /    TILE DETAILS",
+					match role {
+						Some(Kind::Fixed) => "CHARCOAL",
+						Some(Kind::Bot) => "RED",
+						None if g.rules().solo => "YOUR TILE",
+						None => tile.owner.label(),
+					}
+				),
 				TEAL,
 				false,
 				Justify::Left,
@@ -967,15 +975,16 @@ impl Paint<'_, '_, '_> {
 				e => title(e.name()),
 			};
 			let rows = match role {
-				Some(Kind::Fixed) => [
-					("Color", rings),
-					("Movement", "Stays put".into()),
-					("Tactic", "Match its color to hop over it".into()),
-				],
-				Some(Kind::Bot) => [
-					("Color", rings),
-					("Movement", "One step after you".into()),
-					("Tactic", "Block its path or hop over it".into()),
+				Some(Kind::Fixed) => {
+					[("Rings", rings), ("Marks", marks), ("Movement", "Stays in place".into())]
+				}
+				Some(Kind::Bot) => {
+					[("Rings", rings), ("Marks", marks), ("Movement", "One step after you".into())]
+				}
+				None if g.rules().solo && tile.emblem.is_none() => [
+					("Rings", rings),
+					("Marks", marks),
+					("Cross", format!("{}+ rings, shared color", tile.n_rings)),
 				],
 				None => [("Rings", rings), ("Marks", marks), ("Emblem", emblem)],
 			};
@@ -1196,10 +1205,10 @@ impl Paint<'_, '_, '_> {
 			"Select your tile. Each mark is one step.".into()
 		} else {
 			match g.board().name() {
-				"Lily Delta" => "Hop over a lock with a matching color.",
-				"Peacock Court" => "The chevrons move after your turn.",
-				_ if l.phone => "Match the leaf colors. Pinch to zoom.",
-				_ => "Match the leaf colors   ·   Scroll to zoom   ·   F to fit",
+				"Lily Delta" => "Charcoal guardians stay in place.",
+				"Peacock Court" => "The red rival moves after you.",
+				_ if l.phone => "Match any ring to a leaf. Pinch to zoom.",
+				_ => "Match any ring to a leaf   ·   Scroll to zoom   ·   F to fit",
 			}
 			.into()
 		};

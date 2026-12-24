@@ -890,8 +890,9 @@ fn sync_layout(
 	time: Res<Time>,
 ) {
 	let Some(w) = windows.iter().next() else { return };
-	let next = desk::Layout::new(w.width(), w.height())
+	let mut next = desk::Layout::new(w.width(), w.height())
 		.view(play.game.rules().bag_size as usize, play.game.rules().solo);
+	puzzle_view::size_tiles(&mut next, &play.game);
 	if layout.0 != next {
 		layout.0 = next;
 		play.fingerprint = 0;
@@ -1126,8 +1127,10 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 					play.notice = Some((format!("{} {verb} {piece}.", mover.label()), 1.65));
 				}
 			}
-			if !play.game.last_bot_moves().is_empty() {
-				play.notice = Some(("The rival moved. Watch the chevrons.".into(), 1.8));
+			if play.game.rules().solo && !outcome.removals.is_empty() {
+				play.notice = Some(("Captured tiles return to your hand.".into(), 2.4));
+			} else if !play.game.last_bot_moves().is_empty() {
+				play.notice = Some(("The red rival moved one step.".into(), 1.8));
 			}
 			play.flash = visual::CaptureFlash::from_outcome(&outcome);
 			play.light =

@@ -1,6 +1,6 @@
 name = "Lily Delta"
 par = 16
-description = "Reach the four lilies. Leap over a matching guard or take a quieter channel."
+description = "Cross the two-ring guardian on the left or the three-ring guardian on the right. Match a ring to each lily."
 
 [theme]
 name = "delta"
@@ -92,28 +92,36 @@ color = "blue"
 node = 24
 color = "orange"
 
+# The two-step tiles both share green with the guardians. Only the
+# lighter of the two fits through the western channel.
 [[hand]]
 colors = ["pink"]
 dots = 3
+capture = "dot"
 
 [[hand]]
-colors = ["teal"]
+colors = ["teal", "green"]
 dots = 2
 
 [[hand]]
-colors = ["blue"]
+colors = ["blue", "orange", "green"]
 dots = 2
+capture = "dot"
 
 [[hand]]
-colors = ["orange"]
+colors = ["orange", "pink"]
 dots = 3
 
 [[opponents]]
 node = 9
 kind = "fixed"
-color = "teal"
+colors = ["blue", "green"]
+dots = 2
+capture = "dot"
 
 [[opponents]]
 node = 13
 kind = "fixed"
-color = "blue"
+colors = ["teal", "green", "pink"]
+dots = 2
+capture = "triangle"

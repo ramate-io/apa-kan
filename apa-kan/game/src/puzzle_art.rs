@@ -289,10 +289,29 @@ mod tests {
 	}
 
 	#[test]
-	fn lily_delta_hops_over_both_matching_guards() -> Result<(), String> {
+	fn lily_delta_western_guard_only_admits_the_lighter_two_step_tile() -> Result<(), String> {
+		let puzzle = PuzzleSpec::load("delta")?;
+		for index in [1, 2] {
+			let mut game = puzzle.build_game()?;
+			game.apply(Action::Add { bench_index: index, node: 0 })?;
+			game.apply(Action::Move { from: 0, to: 5 })?;
+			let mover = game.tile_at(5).ok_or("missing mover")?;
+			let guard = game.tile_at(9).ok_or("missing guardian")?;
+			assert_eq!(mover.dots, 2);
+			assert!(mover.shares_normal(guard));
+			assert_eq!(guard.n_rings, 2);
+			assert_eq!(mover.n_rings, index as u8 + 1);
+			assert_eq!(game.legal_destinations(5).contains(&14), index == 1);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn lily_delta_passes_through_both_matching_guardians() -> Result<(), String> {
 		play_to_par(
 			"delta",
 			&[
+				// Cross first. Filling 21 before stepping onto 14 dislodges the pink tile.
 				(1, &[0, 5, 14, 22]),
 				(0, &[0, 2, 15, 21]),
 				(0, &[1, 8, 17, 23]),

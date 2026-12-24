@@ -400,7 +400,8 @@ async function puzzleGrove(browser) {
 	await shot(page, "26-puzzle-retry");
 
 	for (const [board, id, guard, index, stops] of [
-		["Lily Delta", "27-delta", 9, 0, [0, 2, 15, 21]],
+		// Teal-green crosses the two-ring guardian at 9 on the way from 5 to 14.
+		["Lily Delta", "27-delta", 9, 1, [0, 5, 14, 22]],
 		["Peacock Court", "28-plume", 9, 1, [0, 13, 24]],
 	]) {
 		await clickButton(page, "Home");
@@ -421,6 +422,14 @@ async function puzzleGrove(browser) {
 		}
 		await shot(page, id + "-play");
 	}
+	// Inspect the rival at its new position on a narrow screen.
+	await page.setViewportSize({ width: 390, height: 844 });
+	const mobile = await waitSnap(page, (s) => s.viewport[0] === 390 && s.match?.patrol.length, "portrait patrol");
+	await shot(page, "29-plume-phone");
+	const [, rival] = mobile.match.patrol[0];
+	await page.mouse.click(...mobile.match.nodes[rival]);
+	await waitSnap(page, (s) => s.details && s.match.moves === mobile.match.moves, "inspect moved rival");
+	await shot(page, "29-plume-phone-detail");
 	await ctx.close();
 }
 

@@ -37,76 +37,99 @@ fn disc(x: f32, y: f32, r: f32) -> Vec<[f32; 2]> {
 		.collect()
 }
 
-/// Draw in unit-radius local coordinates, with y increasing up. Complex
-/// authored tiles keep the regular renderer for their extra ring effects.
+/// The pond and fan have more than a board unit between neighboring
+/// nodes. Use that space to keep three rings readable at fit zoom.
+pub(crate) fn size_tiles(layout: &mut ViewLayout, game: &Game) {
+	if game.rules().solo && matches!(game.board().name(), "Lily Delta" | "Peacock Court") {
+		layout.tile_radius = layout.scale * 0.345;
+	}
+}
+
+/// Draw the same rings and centered stride marks on all standard pieces.
+/// The backing shows allegiance. Special rings retain their regular renderer.
 pub(crate) fn face(tile: Tile, role: Option<Kind>) -> Option<Vec<Layer>> {
-	if tile.ring_strokes() != 1
-		|| tile.ring_type_at(0) != RingType::Normal
-		|| !tile.emblem.is_none()
-	{
+	let n = tile.ring_strokes();
+	if !tile.emblem.is_none() || (0..n).any(|k| tile.stroke_type(k) != RingType::Normal) {
 		return None;
 	}
-	let ink = [0.054, 0.167, 0.166];
 	let pearl = [1., 0.978, 0.902];
-	let brass = [1., 0.80, 0.41];
-	let ground = match role {
-		Some(Kind::Fixed) => [0.103, 0.123, 0.243],
-		Some(Kind::Bot) => [0.309, 0.089, 0.213],
-		None => pearl,
+	let (back, ink) = match role {
+		Some(Kind::Fixed) => ([0.065, 0.105, 0.15], pearl),
+		Some(Kind::Bot) => ([0.66, 0.08, 0.25], pearl),
+		None => (pearl, [0.054, 0.167, 0.166]),
 	};
-	let mut layers = vec![
-		(disc(0., 0., 1.), if role.is_some() { brass } else { pearl }),
-		(disc(0., 0., 0.92), visual::tile_rgb(tile.primary())),
-		(disc(0., 0., 0.74), ground),
-	];
-	match role {
-		Some(Kind::Fixed) => {
-			layers.extend([
-				(disc(0., 0.23, 0.33), brass),
-				(disc(0., 0.23, 0.17), ground),
-				(
-					vec![
-						[-0.42, 0.14],
-						[0.42, 0.14],
-						[0.42, -0.35],
-						[0.32, -0.45],
-						[-0.32, -0.45],
-						[-0.42, -0.35],
-					],
-					brass,
-				),
-				(disc(0., -0.12, 0.106), ground),
-				(vec![[0., -0.09], [-0.08, -0.31], [0.08, -0.31]], ground),
-			]);
-		}
-		Some(Kind::Bot) => {
-			for y in [0.56, 0.12] {
-				layers.push((
-					vec![
-						[-0.46, y - 0.32],
-						[0., y],
-						[0.46, y - 0.32],
-						[0.46, y - 0.6],
-						[0., y - 0.28],
-						[-0.46, y - 0.6],
-					],
-					pearl,
-				));
-			}
-		}
-		None => {
-			let count = visual::capture_mark_count(tile);
-			for i in 0..count {
-				let x = (i as f32 - (count - 1) as f32 * 0.5) * 0.42;
-				let mark = match tile.capture {
-					CaptureMark::Triangle => {
-						vec![[x, 0.22], [x - 0.193, -0.145], [x + 0.193, -0.145]]
-					}
-					_ => disc(x, 0., 0.161),
-				};
-				layers.push((mark, ink));
-			}
-		}
+	// Keep a narrow paper separation even between repeated colors.
+	let (width, gap) = match n {
+		1 => (0.18, 0.),
+		2 => (0.148, 0.078),
+		_ => (0.115, 0.057),
+	};
+	let mut layers = vec![(disc(0., 0., 1.), pearl)];
+	for (i, &color) in tile.ring_colors().iter().enumerate() {
+		let radius = 0.928 - i as f32 * (width + gap);
+		layers.push((disc(0., 0., radius), visual::tile_rgb(color)));
+		layers.push((
+			disc(0., 0., radius - width),
+			if i + 1 == usize::from(n) { back } else { pearl },
+		));
+	}
+	let count = visual::capture_mark_count(tile);
+	// Only the longest stride needs narrower marks on a crowded face.
+	let scale = match (n, count) {
+		(3, 3) => 0.73,
+		(2, 3) => 0.88,
+		_ => 1.,
+	};
+	for i in 0..count {
+		let x = (f32::from(i) - f32::from(count - 1) * 0.5) * 0.42 * scale;
+		let mark = match tile.capture {
+			CaptureMark::Triangle => vec![
+				[x, 0.22 * scale],
+				[x - 0.19 * scale, -0.145 * scale],
+				[x + 0.19 * scale, -0.145 * scale],
+			],
+			CaptureMark::Dot => disc(x, 0., 0.163 * scale),
+		};
+		layers.push((mark, ink));
 	}
 	Some(layers)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::game::{Player, TileColor};
+
+	#[test]
+	fn every_backing_preserves_all_rings_and_stride_marks() -> Result<(), String> {
+		let colors = [TileColor::Green, TileColor::Orange, TileColor::Blue];
+		for count in 1..=3 {
+			for dots in 1..=3 {
+				for mark in [CaptureMark::Triangle, CaptureMark::Dot] {
+					let tile =
+						Tile::with_rings(1, Player::One, &colors[..count], count as u8, dots)
+							.with_capture(mark);
+					let player = face(tile, None).ok_or("missing player face")?;
+					let guard = face(tile, Some(Kind::Fixed)).ok_or("missing guard face")?;
+					let bot = face(tile, Some(Kind::Bot)).ok_or("missing bot face")?;
+					let center = 2 * count;
+					assert_eq!(player.len(), center + 1 + dots as usize);
+					assert_ne!(guard[center].1, bot[center].1);
+					for other in [&guard, &bot] {
+						assert_ne!(player[center].1, other[center].1);
+						assert_eq!(player[..center], other[..center]);
+						assert_eq!(player.len(), other.len());
+						for (a, b) in player.iter().zip(other) {
+							assert_eq!(a.0, b.0);
+						}
+						for (poly, ink) in &other[center + 1..] {
+							assert_ne!(ink, &other[center].1);
+							assert!(poly.iter().all(|p| p[0].hypot(p[1]) < other[center].0[0][0]));
+						}
+					}
+				}
+			}
+		}
+		Ok(())
+	}
 }

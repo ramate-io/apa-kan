@@ -562,15 +562,33 @@ pub(super) fn build(
 		}
 		ShellPage::HeadToHead => lobby(commands, font, shell, &mut items),
 		ShellPage::Puzzles => {
-			items.push(copy(commands,font,"Place a tile on gold. Each mark is one step. Reach every goal with a matching color.",MUTED));
-			for (key,label,description) in [
-                ("crown","Crown Ascent","Climb the tree to eight leaves. Try three different deals at your own pace."),
-                ("delta","Lily Delta","Find a route to the lilies. Locked guardians stay put. Hop over one with a matching color."),
-                ("plume","Peacock Court","Thread the feathers past the locks. The rival with twin chevrons moves after you."),
-            ] {
-                items.push(button(commands,font,label,ShellBtn::PlayPuzzle(key),Style::Menu));
-                items.push(copy(commands,font,description,MUTED));
-            }
+			items.push(copy(
+				commands,
+				font,
+				"Start on gold. Each mark counts as one step. Match any ring to a goal. \
+				 To pass through a tile, share a color and use the same number of rings or fewer.",
+				MUTED,
+			));
+			for (key, label, description) in [
+				(
+					"crown",
+					"Crown Ascent",
+					"Guide eight tiles to the leaves. Try three deals with different routes through the branches.",
+				),
+				(
+					"delta",
+					"Lily Delta",
+					"Reach four lilies. The charcoal tiles stay in place, so plan which tiles can pass through them.",
+				),
+				(
+					"plume",
+					"Peacock Court",
+					"Fill five feathers. A red rival moves after you while the charcoal guardian stays put.",
+				),
+			] {
+				items.push(button(commands, font, label, ShellBtn::PlayPuzzle(key), Style::Menu));
+				items.push(copy(commands, font, description, MUTED));
+			}
 		}
 		ShellPage::Market => {
 			items.push(copy(
