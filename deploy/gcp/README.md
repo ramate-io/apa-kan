@@ -32,7 +32,7 @@ The [Ododo delivery workflow](../../.github/workflows/ododo.yml) is the applicat
 | --- | --- |
 | Merge to main | Check the code, build all images once with Cloud Build and deploy staging. |
 | Publish a release at a fully verified staging commit | Wait for production environment approval. Copy those exact digests, then verify production. |
-| Run workflow on main with `stage` | Build or reuse the checked-out main SHA. Leave the target blank. Only a complete staging run can authorize promotion. |
+| Run workflow on main with `stage` | Build or reuse the checked-out main SHA. Leave the target blank for main or give a cached build SHA to retry. Only a complete staging run can authorize promotion. |
 | Run `promote` in production | Supply the 40-character staging SHA. Select all or a single service. |
 | Run `rollback` | Supply the environment's earlier history ID and select all or one service. No database downgrade runs. |
 | Run `audit` | Supply the live server source SHA and select all. Replay every signed game into the disposable audit projection. |
@@ -40,7 +40,7 @@ The [Ododo delivery workflow](../../.github/workflows/ododo.yml) is the applicat
 
 Allow staging to finish before publishing. The production approval applies to manual operations too. The owner can approve their own release. The workflow accepts only main and serializes deployments per environment. Each environment has a dedicated OIDC pool and service account bound to the numeric repository and owner IDs, workflow file, ref, event and environment. Actions has no state access, IAM editing or direct Secret Manager reads. A deployer controls the code running under the runtime identities and must be treated as trusted with the data those identities can reach. The migration identity uses the existing application database role and has no signing keys.
 
-[rollout.py](rollout.py) prepares zero-traffic revisions, checks Cloud Run readiness and moves traffic one service at a time, API first. The API probes HTTP health. Default Cloud Run URLs remain disabled, so public HTTPS, hosted play, reconnect, CORS, login, IAP denial and ledger checks run after cutover. A caught failure restores the prior revisions in reverse order. Readiness does not guarantee a successful public smoke test. A failed cutover may be briefly visible.
+[rollout.py](rollout.py) tags each zero-traffic candidate to activate its startup probe, requires both Ready and ContainerHealthy for the expected digest, removes the temporary tag at cutover and moves traffic one service at a time, API first. The API probes HTTP health. Default Cloud Run URLs remain disabled, so public HTTPS, hosted play, reconnect, CORS, login, IAP denial and ledger checks run after cutover. A caught failure restores the prior revisions in reverse order. Readiness does not guarantee a successful public smoke test. A failed cutover may be briefly visible.
 
 Release history is append-only for the deployer. The initial record is `00000000000000000000-0`. Inspect history in the release bucket. Use the filename stem as a rollback target. For mixed releases check individual `sources` entries. Verify the running service against the latest successful record.
 

@@ -100,14 +100,14 @@ class Archive:
 
 
 def build(archive, sha):
-    require(re.fullmatch("[0-9a-f]{40}", sha) and command("git", "rev-parse", "HEAD") == sha,
-            "Build must match checked out main")
+    require(re.fullmatch("[0-9a-f]{40}", sha), "Expected full build SHA")
     project = project_for("staging")
     key = f"builds/{sha}.json"
     if key in archive.names:
         previous = archive.get(key)
         require(previous["sha"] == sha, "Wrong cached build")
         return previous
+    require(command("git", "rev-parse", "HEAD") == sha, "New build must match checkout")
     flags = ["--region=" + REGION, "--project=" + project]
     build_id = command("gcloud", "builds", "submit", ".", *flags, "--async", "--format=value(id)",
         "--service-account=projects/" + project + "/serviceAccounts/ododo-builder@" + project + ".iam.gserviceaccount.com",
@@ -159,17 +159,24 @@ class Run:
         return active[0]
 
     def prepare(self, key, digest):
-        self.cloud("services", "update", "ododo-" + key, "--image=" + image(self.env, key, digest), "--no-traffic")
+        # Untagged 0% revisions can be retired without ever starting. A tag
+        # activates the startup probe while the disabled public URL stays disabled.
+        self.cloud("services", "update", "ododo-" + key, "--image=" + image(self.env, key, digest),
+                   "--no-traffic", "--tag=ododo-candidate")
         status = self.service(key)
-        require(status["latestReadyRevisionName"] == status["latestCreatedRevisionName"], "Candidate unready")
-        candidate = status["latestReadyRevisionName"]
+        candidate = status["latestCreatedRevisionName"]
+        require(any(t.get("tag") == "ododo-candidate" and t.get("revisionName") == candidate
+                    and not t.get("percent") for t in status["traffic"]), "Missing zero-traffic candidate")
         revision = json.loads(self.cloud("revisions", "describe", candidate, "--format=json"))
+        healthy = {c["type"] for c in revision["status"]["conditions"] if c["status"] == "True"}
+        require({"Ready", "ContainerHealthy"} <= healthy, "Candidate startup probe failed")
         require(revision["spec"]["containers"][0]["image"] == image(self.env, key, digest),
                 "Unexpected candidate digest")
         return candidate
 
     def route(self, key, revision):
-        self.cloud("services", "update-traffic", "ododo-" + key, "--to-revisions=" + revision + "=100")
+        self.cloud("services", "update-traffic", "ododo-" + key, "--to-revisions=" + revision + "=100",
+                   "--remove-tags=ododo-candidate")
 
     def migrate(self, manifest, phase):
         if "compatibility" not in manifest:

@@ -107,3 +107,20 @@ class Releases(unittest.TestCase):
         store.create("history/001-1.json", self.live)
         self.assertIn("--if-generation-match=0", command.call_args.args)
         self.assertIn("gs://ododo-production-970923-releases/history/001-1.json", command.call_args.args)
+
+    def test_candidate_must_actually_start(self):
+        from rollout import Run, image
+        run = Run("staging")
+        digest = self.next["images"]["server"]
+        status = dict(latestCreatedRevisionName="new", latestReadyRevisionName="old",
+                      traffic=[dict(tag="ododo-candidate", revisionName="new"), dict(percent=100, revisionName="old")])
+        revision = dict(spec=dict(containers=[dict(image=image("staging", "server", digest))]),
+                        status=dict(conditions=[dict(type="Ready", status="True", reason="Retired")]))
+        with patch.object(run, "service", return_value=status), patch.object(run, "cloud") as cloud:
+            cloud.return_value = json.dumps(revision)
+            with self.assertRaisesRegex(ValueError, "startup probe"):
+                run.prepare("server", digest)
+            revision["status"]["conditions"].append(dict(type="ContainerHealthy", status="True"))
+            cloud.return_value = json.dumps(revision)
+            self.assertEqual(run.prepare("server", digest), "new")
+            self.assertIn("--tag=ododo-candidate", cloud.call_args_list[0].args)
