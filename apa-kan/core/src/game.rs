@@ -9,7 +9,6 @@ use rand::Rng;
 use crate::board::{Board, NodeId, VisitSet};
 use crate::characters::CharacterId;
 pub use crate::clock::{Clock, ClockTick, TimeControl};
-pub use crate::contact::CaptureRule;
 use crate::pattern::{PatternHit, PatternHoldState, PatternReport, PatternSet};
 use crate::pattern_catalog::PatternBook;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -867,8 +866,8 @@ pub enum Emblem {
 	/// Mismatches equal to the tile's rings do not overwhelm it when it has
 	/// exactly one occupied neighbor. Strictly greater still overwhelms.
 	CrescentMoon = 1,
-	/// Each incident edge that already has a zag mismatch scores +1 more on
-	/// this tile's zag channel.
+	/// A positive zag mismatch gains one on both endpoints, once per arc.
+	/// Legacy games and puzzles apply this only to the emblem bearer.
 	TwoZagZs = 2,
 	/// Other tiles cannot traverse this tile as a MOVE intermediate
 	/// (counted pass-through and hop flood). See [`BlockerBlocks`].
@@ -2217,10 +2216,7 @@ impl BeadScoring {
 	}
 }
 
-/// How overwhelmed tiles leave the board after an action.
-///
-/// CLI: `--capture-mode local-claim` (this branch's default) or
-/// `--capture-mode cascade` (PR #70 simultaneous full-board sweep).
+/// Developed C uses local captures. Earlier variants are for legacy games and puzzles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum CaptureMode {
 	/// After ADD/MOVE, remove only the placed/moved tile (if self-overwhelmed)
@@ -2232,6 +2228,8 @@ pub enum CaptureMode {
 	/// After ADD/MOVE, remove every currently overwhelmed tile (PR #70).
 	/// Claim is not a legal action. CLI: `--capture-mode cascade`.
 	Cascade,
+	/// Only the landing sites and their neighbors are evaluated. No CLAIM.
+	Local,
 }
 
 impl CaptureMode {
@@ -2239,13 +2237,17 @@ impl CaptureMode {
 		match s.to_ascii_lowercase().as_str() {
 			"local-claim" | "local_claim" | "local" | "claim" => Ok(Self::LocalClaim),
 			"cascade" | "full" | "sweep" | "global" => Ok(Self::Cascade),
-			other => Err(format!("unknown capture-mode '{other}' (expected local-claim|cascade)")),
+			"local-only" => Ok(Self::Local),
+			other => Err(format!(
+				"unknown capture-mode '{other}' (expected local-only|local-claim|cascade)"
+			)),
 		}
 	}
 
 	pub fn name(self) -> &'static str {
 		match self {
 			Self::LocalClaim => "local-claim",
+			Self::Local => "local-only",
 			Self::Cascade => "cascade",
 		}
 	}
@@ -2958,8 +2960,7 @@ pub struct RuleSet {
 	/// stay; see [`Game::finish_turn`].
 	pub opening_double: bool,
 
-	/// Max total rings on the picked 11-tile bench (0 = off).
-	/// `--bench-ring-cap`.
+	/// Draft cost limit in Developed C (legacy total rings, 0 disables the limit).
 	pub bench_ring_cap: u8,
 	/// Max rings of any one color on the picked 11-tile bench (0 = off).
 	/// `--bench-color-ring-cap`. Counted by ring slots across every type;
@@ -2971,9 +2972,8 @@ pub struct RuleSet {
 	/// `--mirror-palette permute`.
 	pub mirror_palette: bool,
 
-	/// Set only for Pattern Maker. The board and both players use the same book.
+	/// Some(Developed) for new games. None for puzzles and signed v1 Control.
 	pub pattern_book: Option<PatternBook>,
-	pub capture_rule: CaptureRule,
 	/// Single-player puzzle board with its own goal and no opposing seat.
 	pub solo: bool,
 }
@@ -3027,6 +3027,13 @@ pub fn permute_palette(c: TileColor) -> TileColor {
 
 impl Default for RuleSet {
 	fn default() -> Self {
+		Self::pattern_maker()
+	}
+}
+
+impl RuleSet {
+	/// Frozen v1 Control rules for folding existing games and building solo puzzles.
+	pub fn legacy_control() -> Self {
 		Self {
 			starting_bench_size: STARTING_TOKENS_DEFAULT,
 			bag_size: BAG_SIZE_DEFAULT as u8,
@@ -3084,14 +3091,11 @@ impl Default for RuleSet {
 			bench_color_ring_cap: 0,
 			mirror_palette: false,
 			pattern_book: None,
-			capture_rule: CaptureRule::Additive,
 			solo: false,
 		}
 	}
-}
 
-impl RuleSet {
-	/// Solo puzzles use live movement and return casualties to their owners.
+	/// Solo puzzles retain their movement and return casualties to their owners.
 	pub fn puzzle() -> Self {
 		Self {
 			solo: true,
@@ -3103,7 +3107,7 @@ impl RuleSet {
 			bag_one_of_each_kind: false,
 			identical_bags: false,
 			endgame_rule: EndgameRule::LowValue,
-			..Self::default()
+			..Self::legacy_control()
 		}
 	}
 
@@ -3111,10 +3115,12 @@ impl RuleSet {
 		Self::default()
 	}
 
-	pub fn pattern_maker(book: PatternBook, capture_rule: CaptureRule) -> Self {
+	/// The only ruleset for new head-to-head matches.
+	pub fn pattern_maker() -> Self {
 		Self {
-			pattern_book: Some(book),
-			capture_rule,
+			pattern_book: Some(PatternBook::Developed),
+			capture_mode: CaptureMode::Local,
+			starting_bench_size: 0,
 			color_drift: color_drift_zero(),
 			ring_count_weights: RingCountWeights { singles: 10, doubles: 3, triples: 1 },
 			bench_ring_cap: 17,
@@ -3125,11 +3131,11 @@ impl RuleSet {
 			cascade_winner_swap: false,
 			ratchet_cascade: false,
 			turn_limit: PATTERN_TURN_LIMIT,
-			..Self::default()
+			..Self::legacy_control()
 		}
 	}
 	pub fn additive() -> Self {
-		Self { braid_scoring: BraidScoring::Current, ..Self::default() }
+		Self { braid_scoring: BraidScoring::Current, ..Self::legacy_control() }
 	}
 	pub fn folds_beads_into_normal(self) -> bool {
 		self.bead_scoring == BeadScoring::SharedChannel
@@ -3152,7 +3158,7 @@ pub enum Action {
 		from: NodeId,
 		to: NodeId,
 	},
-	/// Remove one currently overwhelmed tile (own or opponent). Legal only
+	/// Legacy only. Remove one currently overwhelmed tile (own or opponent). Legal only
 	/// under [`CaptureMode::LocalClaim`]. Always awards a spawn token; does
 	/// not spend a token and does not cascade.
 	Claim {
@@ -3217,7 +3223,7 @@ pub struct Removal {
 	pub tile: Tile,
 	pub matches: i32,
 	pub mismatches: i32,
-	/// Where this removal went. Same for every removal of one action.
+	/// Destination after applying the acting mark and casualty ownership.
 	pub dest: CaptureDest,
 	/// Some incident edge had a non-zero bead match or bead mismatch.
 	pub bead_contrib: bool,
@@ -3236,9 +3242,10 @@ pub struct EmblemTrigger {
 	/// Crescent tiles that would have been overwhelmed under the ordinary
 	/// `eff >= weight` test but were saved by the 1-adjacency exception.
 	pub crescent_saves: u8,
-	/// Two Zag Zs +1 applications: one per incident edge of a Zs tile
-	/// whose zag-mismatch (before the bonus) was already > 0.
+	/// Raw Two Zag Zs triggers. Developed C counts each scoring arc once.
 	pub zs_bonuses: u8,
+	/// Triggered arcs whose emitted score actually changed in Developed C.
+	pub zs_score_changes: u8,
 }
 
 /// One surround-flip: the tile stays on `node` and changes owner.
@@ -3277,11 +3284,11 @@ pub struct Game {
 	consecutive_passes: u8,
 	next_tile_id: u32,
 	seed: u64,
-	/// Tile id moved on each player's most recent completed turn.
+	/// Legacy only. Tile id moved on each player's most recent completed turn.
 	last_moved: [Option<u32>; 2],
 	/// Tile id moved so far this turn (cleared when the turn ends).
 	moved_this_turn: Option<u32>,
-	/// Unordered tile-id pair last SWAPped by each player. Used to ban
+	/// Legacy only. Unordered tile-id pair last SWAPped by each player. Used to ban
 	/// echoing the same pair on the immediately following action.
 	last_swap: [Option<(u32, u32)>; 2],
 	/// Unordered tile-id pair SWAPped so far this turn.
@@ -3355,11 +3362,8 @@ pub struct Game {
 	/// Both players can recover from this pile, oldest first.
 	graveyard: Vec<Tile>,
 	position_history: Vec<u64>,
-	/// Tile and origin on each player's last completed turn.
-	return_block: [Vec<(u32, NodeId)>; 2],
-	/// Same, for tiles moved so far this turn (latest move per tile).
-	moved_from_this_turn: Vec<(u32, NodeId)>,
-	/// (tile id, origin, turn count before moving).
+	/// Developed C only. (Stable tile ID, origin, age in completed actions).
+	/// Oldest first, sorted by tile ID within one action.
 	left_nodes: Vec<(u32, NodeId, u32)>,
 	/// Match clock. `None` on today's unclocked games and fixtures so
 	/// [`Self::apply`] is unchanged.
@@ -3593,8 +3597,6 @@ impl Game {
 			graveyard: Vec::new(),
 			left_nodes: Vec::new(),
 			position_history: Vec::new(),
-			return_block: [Vec::new(), Vec::new()],
-			moved_from_this_turn: Vec::new(),
 			clock: None,
 			crown_slots: Vec::new(),
 			palette: None,
@@ -4192,7 +4194,7 @@ impl Game {
 	/// and the ratchet is still 5. Claiming the leftover drops 5→4.
 	#[cfg(test)]
 	pub(crate) fn cascade_unique_holder_drop_position(hold_turns: u8) -> (Self, NodeId) {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.petal_majority_win = false;
 		rules.control_win = true;
@@ -4258,7 +4260,7 @@ impl Game {
 
 	#[cfg(any(test, feature = "test-helpers"))]
 	fn cascade_turn_gain_base(p1_control: usize) -> Self {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.petal_majority_win = false;
 		rules.control_win = true;
@@ -4337,7 +4339,7 @@ impl Game {
 		// pre-overwhelmed by a P1 origin. Those two inners are not adjacent
 		// (unlike a spawn's outer pair), so same-color 1-rings stay unclaimable
 		// until the ADD, then both fall.
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.petal_majority_win = false;
 		rules.control_win = true;
@@ -4887,7 +4889,7 @@ impl Game {
 		self.edge_channels(tile, other).score_for_rules(&self.rules)
 	}
 
-	/// Sum of per-edge `mismatch − match` against every scoring neighbor of
+	/// Mismatch minus defense beyond the tile's rings (legacy subtracts every match) at
 	/// `node`. Default walks generating-circle arcs, so inner↔center is two
 	/// petals. [`RuleSet::score_unique_neighbors`] walks unique node pairs
 	/// instead (center↔inner once).
@@ -4947,9 +4949,10 @@ impl Game {
 				x += ex;
 			}
 		}
-		self.pressure(m, x, tile.weight)
+		self.pressure(m, x, tile.n_rings)
 	}
-	/// In Pattern Maker matches only add defense above the ring count.
+	/// Comparing this pressure against the ring count is equivalent in Developed C
+	/// to comparing mismatches against max(matches, physical rings).
 	fn pressure(&self, m: i32, x: i32, weight: u8) -> i32 {
 		if self.rules.is_pattern() {
 			x - (m - i32::from(weight)).max(0)
@@ -5022,8 +5025,8 @@ impl Game {
 	}
 	pub fn move_is_supported(&self, node: NodeId, tile: Tile) -> bool {
 		!self.rules.is_pattern()
-			|| tile.weight <= 1
-			|| self.support_count(node) + 1 >= usize::from(tile.weight)
+			|| tile.n_rings <= 1
+			|| self.support_count(node) + 1 >= usize::from(tile.n_rings)
 	}
 
 	/// Tiles whose every unique graph neighbor holds a tile of the other
@@ -5042,24 +5045,34 @@ impl Game {
 		out
 	}
 
-	/// Two Zag Zs +1 count for `tile` at `node`: incident scoring edges whose
-	/// pre-bonus zag mismatch is already > 0.
+	/// Scoring arcs on which this endpoint received a Two Zag Zs bonus.
 	pub fn zs_bonus_count(&self, node: NodeId, tile: Tile) -> u8 {
-		if !tile.emblem.is_two_zag_zs() {
-			return 0;
-		}
-		let mut n = 0u8;
+		self.zs_triggers(node, tile, false).0
+	}
+
+	fn zs_triggers(&self, node: NodeId, tile: Tile, once_per_arc: bool) -> (u8, u8) {
+		let mut raw = 0u8;
+		let mut changed = 0u8;
 		for nb in self.scoring_neighbors(node) {
+			if once_per_arc && nb < node {
+				continue;
+			}
 			let Some(other) = self.tile_at(nb) else {
 				continue;
 			};
-			let mut probe = tile;
-			probe.emblem = Emblem::None;
-			if self.edge_channels(probe, other).zag_mismatch > 0 {
-				n = n.saturating_add(1);
+			if !tile.emblem.is_two_zag_zs() && !other.emblem.is_two_zag_zs() {
+				continue;
+			}
+			let before = EdgeChannels::between_without_zs(tile, other, &self.rules);
+			let after = self.edge_channels(tile, other);
+			if after.zag_mismatch > before.zag_mismatch {
+				raw = raw.saturating_add(1);
+				if self.rules.is_pattern() && before.extremum_score() != after.extremum_score() {
+					changed = changed.saturating_add(1);
+				}
 			}
 		}
-		n
+		(raw, changed)
 	}
 
 	/// Overwhelm using the live capture threshold (`eff` vs `n_rings` /
@@ -5069,14 +5082,14 @@ impl Game {
 		if tile.emblem.is_crescent() && occupied_adj == 1 {
 			effective > i32::from(tile.n_rings.max(1))
 		} else {
-			effective >= i32::from(tile.weight)
+			effective >= i32::from(tile.n_rings)
 		}
 	}
 
 	/// Ordinary `eff >= weight` test, ignoring Crescent Moon. Used to count
 	/// crescent saves.
 	pub fn overwhelms_without_crescent(tile: Tile, effective: i32) -> bool {
-		effective >= i32::from(tile.weight)
+		effective >= i32::from(tile.n_rings)
 	}
 
 	/// Occupied-edge braid stats: `(edges with a braid, satisfied of those)`.
@@ -5128,9 +5141,11 @@ impl Game {
 		(with_braid, satisfied)
 	}
 
+	/// Defense and total emitted mismatches. In Developed C the ring count
+	/// is a floor for defense. The legacy rules add it to emitted matches.
 	pub fn tile_score(&self, node: NodeId) -> Option<(i32, i32)> {
 		let tile = self.tile_at(node)?;
-		let mut matches = i32::from(tile.weight);
+		let mut matches = 0;
 		let mut mismatches = 0i32;
 		for nb in self.scoring_neighbors(node) {
 			if let Some(other) = self.tile_at(nb) {
@@ -5139,7 +5154,12 @@ impl Game {
 				mismatches += x;
 			}
 		}
-		Some((matches, mismatches))
+		let defense = if self.rules.is_pattern() {
+			matches.max(i32::from(tile.n_rings))
+		} else {
+			matches + i32::from(tile.weight)
+		};
+		Some((defense, mismatches))
 	}
 
 	pub fn is_overwhelmed(&self, node: NodeId) -> bool {
@@ -5202,8 +5222,8 @@ impl Game {
 			without_m += m0;
 			without_x += x0;
 		}
-		let with = self.pressure(with_m, with_x, tile.weight);
-		let without = self.pressure(without_m, without_x, tile.weight);
+		let with = self.pressure(with_m, with_x, tile.n_rings);
+		let without = self.pressure(without_m, without_x, tile.n_rings);
 
 		let adj = self.occupied_adjacency_count(node);
 		let needed = Self::overwhelms(tile, adj, with) && !Self::overwhelms(tile, adj, without);
@@ -5274,28 +5294,27 @@ impl Game {
 		out
 	}
 
-	/// Removals that this action actually applies. Cascade sweeps the whole
-	/// board; local-claim keeps the destination(s) and their immediate
-	/// neighbors. SWAP checks both landing nodes. Claim never cascades.
+	/// Collect from the post-placement board before removing anything.
+	/// The same site reached from both SWAP destinations is evaluated once.
 	pub fn collect_captures_for(&self, action: Action) -> Vec<Removal> {
+		let cascade = !self.rules.is_pattern() && self.rules.capture_mode == CaptureMode::Cascade;
 		match action {
 			Action::Pass | Action::Recover => Vec::new(),
-			Action::Claim { node } => self.claim_removal(node).into_iter().collect(),
-			Action::Add { node, .. } | Action::Move { to: node, .. } => {
-				match self.rules.capture_mode {
-					CaptureMode::Cascade => self.collect_removals(),
-					CaptureMode::LocalClaim => self.collect_local_removals(node),
-				}
+			Action::Claim { node } if self.claims_allowed() => {
+				self.claim_removal(node).into_iter().collect()
 			}
-			Action::Swap { from, to } => match self.rules.capture_mode {
-				CaptureMode::Cascade => self.collect_removals(),
-				CaptureMode::LocalClaim => self.collect_local_removals_pair(from, to),
-			},
-			Action::Convert { node } => match self.rules.capture_mode {
-				CaptureMode::Cascade => self.collect_removals(),
-				CaptureMode::LocalClaim => self.collect_local_removals(node),
-			},
+			Action::Claim { .. } => Vec::new(),
+			Action::Convert { .. } if self.rules.is_pattern() => Vec::new(),
+			_ if cascade => self.collect_removals(),
+			Action::Add { node, .. } | Action::Move { to: node, .. } | Action::Convert { node } => {
+				self.collect_local_removals(node)
+			}
+			Action::Swap { from, to } => self.collect_local_removals_pair(from, to),
 		}
+	}
+
+	fn claims_allowed(&self) -> bool {
+		!self.rules.is_pattern() && self.rules.capture_mode.allows_claim()
 	}
 
 	fn claim_removal(&self, node: NodeId) -> Option<Removal> {
@@ -5336,7 +5355,9 @@ impl Game {
 					trigger.crescent_saves = trigger.crescent_saves.saturating_add(1);
 				}
 			}
-			trigger.zs_bonuses = trigger.zs_bonuses.saturating_add(self.zs_bonus_count(node, tile));
+			let (raw, changed) = self.zs_triggers(node, tile, self.rules.is_pattern());
+			trigger.zs_bonuses = trigger.zs_bonuses.saturating_add(raw);
+			trigger.zs_score_changes = trigger.zs_score_changes.saturating_add(changed);
 		}
 		trigger
 	}
@@ -5352,11 +5373,14 @@ impl Game {
 		}
 		acts.extend(self.legal_moves());
 		acts.extend(self.legal_swaps());
-		acts.extend(self.legal_converts());
-		acts.extend(self.legal_claims());
-		acts.extend(self.legal_recovers());
-		if acts.is_empty() && !self.rules.no_moves_loses {
-			acts.push(Action::Pass);
+		if self.rules.is_pattern() {
+			acts.extend(self.legal_recovers());
+		} else {
+			acts.extend(self.legal_converts());
+			acts.extend(self.legal_claims());
+			if acts.is_empty() && !self.rules.no_moves_loses {
+				acts.push(Action::Pass);
+			}
 		}
 		acts
 	}
@@ -5364,10 +5388,7 @@ impl Game {
 	/// Claim any one currently overwhelmed tile. Own and opponent tiles are
 	/// both legal. Empty under [`CaptureMode::Cascade`].
 	pub fn legal_claims(&self) -> Vec<Action> {
-		if self.status.is_over()
-			|| !self.rules.capture_mode.allows_claim()
-			|| self.team_opening_forces_add()
-		{
+		if self.status.is_over() || !self.claims_allowed() {
 			return Vec::new();
 		}
 		let mut acts = Vec::new();
@@ -5444,12 +5465,12 @@ impl Game {
 				continue;
 			}
 			let restricted = self.same_piece_is_restricted(tile.id);
-			let back = self.return_blocked_node(tile.id);
+
 			for dest in self.destinations(node) {
 				if restricted && !self.move_removes_opponent(node, dest) {
 					continue;
 				}
-				if back == Some(dest) || self.no_return_blocks(tile.id, dest) {
+				if self.no_return_blocks(tile.id, dest) {
 					continue;
 				}
 				acts.push(Action::Move { from: node, to: dest });
@@ -5504,11 +5525,10 @@ impl Game {
 			return Vec::new();
 		}
 		let restricted = self.same_piece_is_restricted(init.id);
-		let back = self.return_blocked_node(init.id);
+
 		let mut out = Vec::new();
 		for (to, partner) in self.tiles() {
 			if to == from
-				|| back == Some(to)
 				|| self.no_return_blocks(init.id, to)
 				|| self.no_return_blocks(partner.id, from)
 			{
@@ -5546,6 +5566,9 @@ impl Game {
 		if !self.extra_swap_active() && !self.board.neighbors(from).contains(&to) {
 			return false;
 		}
+		if self.rules.is_pattern() {
+			return true;
+		}
 		let key = swap_pair_key(init.id, partner.id);
 		if self.swapped_this_turn == Some(key)
 			|| self.last_swap[0] == Some(key)
@@ -5575,56 +5598,34 @@ impl Game {
 			.any(|r| r.tile.owner == opponent)
 	}
 
-	/// Origin of the current player’s previous voluntary move of this tile.
-	pub fn return_blocked_node(&self, tile_id: u32) -> Option<NodeId> {
-		if !self.rules.is_pattern() {
-			return None;
-		}
-		self.moved_from_this_turn
-			.iter()
-			.chain(self.return_block[self.current.index()].iter())
-			.find(|(id, _)| *id == tile_id)
-			.map(|&(_, n)| n)
-	}
-
-	/// `(tile id, node it left)` records for `player`'s last completed turn.
-	pub fn return_block(&self, player: Player) -> &[(u32, NodeId)] {
-		&self.return_block[player.index()]
-	}
-
-	/// `(tile id, node it left)` records for tiles moved so far this turn.
-	pub fn moved_from_this_turn(&self) -> &[(u32, NodeId)] {
-		&self.moved_from_this_turn
-	}
-
-	fn record_return_block(&mut self, tile_id: u32, from: NodeId) {
-		if !self.rules.is_pattern() {
-			return;
-		}
-		self.moved_from_this_turn.retain(|(id, _)| *id != tile_id);
-		self.moved_from_this_turn.push((tile_id, from));
-	}
-
-	/// Position bans apply to both participants of a SWAP, even across a flip.
+	/// Every origin from the previous two completed actions, independent of owner.
 	pub fn left_node_records(&self) -> impl Iterator<Item = (u32, NodeId, u32)> + '_ {
-		self.left_nodes
-			.iter()
-			.map(|&(id, at, t)| (id, at, self.turn_count - t))
-			.filter(|&(_, _, age)| age <= RETURN_PLIES)
+		self.left_nodes.iter().copied()
 	}
+
 	pub fn no_return_blocks(&self, tile_id: u32, node: NodeId) -> bool {
 		self.left_node_records().any(|(id, at, _)| id == tile_id && at == node)
 	}
-	fn record_left_node(&mut self, tile_id: u32, from: NodeId) {
-		if self.rules.is_pattern() {
-			self.left_nodes.push((tile_id, from, self.turn_count));
-		}
-	}
 
-	fn forget_return_block(&mut self, tile_id: u32) {
-		self.moved_from_this_turn.retain(|(id, _)| *id != tile_id);
-		for b in &mut self.return_block {
-			b.retain(|(id, _)| *id != tile_id);
+	/// Called only for an accepted action, after placement and before casualties.
+	/// Half-position previews neither age nor install records.
+	fn advance_return_window(&mut self, action: Action) {
+		self.left_nodes.retain_mut(|(_, _, age)| {
+			*age += 1;
+			*age <= RETURN_PLIES
+		});
+		let start = self.left_nodes.len();
+		if let Action::Move { from, to } | Action::Swap { from, to } = action {
+			if let Some(tile) = self.tile_at(to) {
+				self.left_nodes.push((tile.id, from, 1));
+			}
+			if matches!(action, Action::Swap { .. }) {
+				if let Some(partner) = self.tile_at(from) {
+					self.left_nodes.push((partner.id, to, 1));
+				}
+				// Opposite initiators can produce exactly the same position.
+				self.left_nodes[start..].sort_unstable();
+			}
 		}
 	}
 
@@ -5633,7 +5634,7 @@ impl Game {
 	}
 
 	fn same_piece_is_restricted_for(&self, player: Player, tile_id: u32) -> bool {
-		if self.last_moved[player.index()] != Some(tile_id) {
+		if self.rules.is_pattern() || self.last_moved[player.index()] != Some(tile_id) {
 			return false;
 		}
 		match self.rules.no_same_piece_twice {
@@ -5699,9 +5700,11 @@ impl Game {
 		self.add_options().next().is_some()
 			|| !self.legal_moves().is_empty()
 			|| !self.legal_swaps().is_empty()
-			|| !self.legal_converts().is_empty()
-			|| !self.legal_claims().is_empty()
-			|| !self.legal_recovers().is_empty()
+			|| if self.rules.is_pattern() {
+				!self.legal_recovers().is_empty()
+			} else {
+				!self.legal_converts().is_empty() || !self.legal_claims().is_empty()
+			}
 	}
 
 	/// Destinations that are legal for the tile at `from` under path rules
@@ -5721,11 +5724,10 @@ impl Game {
 			return Vec::new();
 		}
 		let restricted = self.same_piece_is_restricted(tile.id);
-		let back = self.return_blocked_node(tile.id);
+
 		self.destinations(from)
 			.into_iter()
 			.filter(|&to| !restricted || self.move_removes_opponent(from, to))
-			.filter(|&to| back != Some(to))
 			.filter(|&to| !self.no_return_blocks(tile.id, to))
 			.collect()
 	}
@@ -5922,22 +5924,39 @@ impl Game {
 	/// position is the position before the claim (the claim *is* the
 	/// capture). Display only; `None` when the action is illegal here.
 	pub fn half_position(&self, action: Action) -> Option<Game> {
-		if self.status.is_over() {
-			return None;
-		}
-		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
-			return None;
-		}
 		let mut g = self.clone();
-		let placed = match action {
-			Action::Add { bench_index, node } => g.apply_add(bench_index, node),
-			Action::Move { from, to } => g.apply_move(from, to),
-			Action::Swap { from, to } => g.apply_swap(from, to),
-			Action::Convert { node } => g.apply_convert(node),
-			Action::Recover => g.apply_recover(),
-			Action::Claim { .. } | Action::Pass => Ok(()),
-		};
-		placed.ok().map(|_| g)
+		g.place_action(action).ok()?;
+		Some(g)
+	}
+
+	/// The same preflight and placement for preview, replay, search and play.
+	fn place_action(&mut self, action: Action) -> Result<(), String> {
+		if self.status.is_over() {
+			return Err("game is over".into());
+		}
+		if self.rules.is_pattern() {
+			if self.pattern_set.is_none() {
+				return Err("Developed C requires the printed circles of Rosette 8".into());
+			}
+			if matches!(action, Action::Pass | Action::Claim { .. } | Action::Convert { .. }) {
+				return Err("Developed C allows only ADD, MOVE, SWAP and RECOVER".into());
+			}
+			if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
+				return Err("team-spawn opening: the first ADDs are forced".into());
+			}
+		}
+		match action {
+			Action::Add { bench_index, node } => self.apply_add(bench_index, node),
+			Action::Move { from, to } => self.apply_move(from, to),
+			Action::Swap { from, to } => self.apply_swap(from, to),
+			Action::Convert { node } => self.apply_convert(node),
+			Action::Recover => self.apply_recover(),
+			Action::Claim { node } => self.apply_claim(node),
+			Action::Pass if self.has_add_or_move() => {
+				Err("pass is only legal when no ADD, MOVE, SWAP, CLAIM, or CONVERT exists".into())
+			}
+			Action::Pass => Ok(()),
+		}
 	}
 
 	fn pass_through_ok(&self, occupant: Tile, mover: Tile) -> bool {
@@ -6039,9 +6058,6 @@ impl Game {
 
 	fn remove_captured(&mut self, rem: &Removal) {
 		self.tiles[rem.node as usize] = None;
-		if self.rules.is_pattern() {
-			self.forget_return_block(rem.tile.id);
-		}
 		self.left_nodes.retain(|&(id, _, _)| id != rem.tile.id);
 	}
 
@@ -6066,22 +6082,21 @@ impl Game {
 		action: Action,
 		diagnostics: bool,
 	) -> Result<ActionOutcome, String> {
-		if self.status.is_over() {
-			return Err("game is over".into());
-		}
-		if self.rules.is_pattern() && self.pattern_set.is_none() {
-			return Err(
-				"pattern: unsupported board geometry (need generating-circle skip-0 6-cycles on rosette-8; concentric rings are not printed circles)"
-					.into(),
-			);
-		}
-		if self.rules.is_pattern() && action.is_pass() {
-			return Err("Pattern Maker has no pass".into());
-		}
 		// Fixtures may install pieces before their first action. Count that initial
 		// position exactly once and only after accepting a legal action.
 		let initial = (self.rules.is_pattern() && self.position_history.is_empty())
 			.then(|| self.repetition_hash());
+		let pre_p1_mat = self.total_material(Player::One);
+		let pre_p2_mat = self.total_material(Player::Two);
+		let pre_p1_tok = self.budget_token_count(Player::One);
+		let pre_p2_tok = self.budget_token_count(Player::Two);
+		let pre_center_id = self.tile_at(self.board.center()).map(|t| t.id);
+		let player = self.current;
+
+		self.place_action(action)?;
+		if action.is_pass() && self.rules.no_moves_loses {
+			self.status = GameStatus::Won { winner: player.other(), reason: EndReason::LockedOut };
+		}
 		self.last_turn_gain = None;
 		self.last_fight_gain = None;
 		self.last_ratchet_kind = None;
@@ -6094,38 +6109,9 @@ impl Game {
 				|| (self.opening_stays_left[self.current.index()] > 0
 					&& !self.playing_ratchet_reward
 					&& !self.playing_extra_turn));
-		let pre_p1_mat = self.total_material(Player::One);
-		let pre_p2_mat = self.total_material(Player::Two);
-		let pre_p1_tok = self.budget_token_count(Player::One);
-		let pre_p2_tok = self.budget_token_count(Player::Two);
-		let pre_center_id = self.tile_at(self.board.center()).map(|t| t.id);
-		let player = self.current;
-
-		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
-			return Err("team-spawn opening: the first ADDs are forced".into());
-		}
-		match action {
-			Action::Add { bench_index, node } => self.apply_add(bench_index, node)?,
-			Action::Move { from, to } => self.apply_move(from, to)?,
-			Action::Claim { node } => self.apply_claim(node)?,
-			Action::Swap { from, to } => self.apply_swap(from, to)?,
-			Action::Convert { node } => self.apply_convert(node)?,
-			Action::Recover => self.apply_recover()?,
-			Action::Pass => {
-				if self.has_add_or_move() {
-					return Err(
-						"pass is only legal when no ADD, MOVE, SWAP, CLAIM, or CONVERT exists"
-							.into(),
-					);
-				}
-				if self.rules.no_moves_loses {
-					self.status =
-						GameStatus::Won { winner: player.other(), reason: EndReason::LockedOut };
-				}
-			}
-		}
-
-		if action.is_pass() {
+		if self.rules.is_pattern() {
+			self.advance_return_window(action);
+		} else if action.is_pass() {
 			self.consecutive_passes = self.consecutive_passes.saturating_add(1);
 		} else {
 			self.consecutive_passes = 0;
@@ -6140,12 +6126,16 @@ impl Game {
 		let removed_before_routing = diagnostics.then(|| removals.clone());
 		let attacker_tile_id = self.acting_tile_id(action);
 		let destination = Self::action_destination(action);
-		let emblem = if diagnostics { self.emblem_triggers() } else { EmblemTrigger::default() };
+		let emblem = if diagnostics && action != Action::Recover {
+			self.emblem_triggers()
+		} else {
+			EmblemTrigger::default()
+		};
 		for rem in &mut removals {
 			rem.dest = if self.rules.solo {
 				CaptureDest::Owner
 			} else if self.rules.is_pattern() {
-				// Triangle discards enemies and circle discards friendlies. CLAIM is triangle.
+				// Triangle discards enemies and circle discards friendlies.
 				if mark.is_triangle() == (rem.tile.owner == player) {
 					CaptureDest::SharedGraveyard
 				} else {
@@ -6195,15 +6185,12 @@ impl Game {
 			}
 		}
 		let mut flips = Vec::new();
-		if self.rules.is_pattern() && !matches!(action, Action::Pass | Action::Recover) {
+		if self.rules.is_pattern() && action != Action::Recover {
 			for node in self.surrounded_nodes() {
 				if let Some(t) = self.tiles[node as usize].as_mut() {
 					let from_owner = t.owner;
 					t.owner = t.owner.other();
 					flips.push(FlipEvent { node, tile_id: t.id, from_owner, to_owner: t.owner });
-				}
-				if let Some(t) = self.tiles[node as usize] {
-					self.forget_return_block(t.id);
 				}
 			}
 		}
@@ -6298,10 +6285,6 @@ impl Game {
 	fn finish_pattern_turn(&mut self, player: Player) {
 		self.last_turn_completed = true;
 		self.turn_count += 1;
-		self.last_moved[player.index()] = self.moved_this_turn.take();
-		self.last_swap[player.index()] = self.swapped_this_turn.take();
-		self.return_block[player.index()] = std::mem::take(&mut self.moved_from_this_turn);
-		self.left_nodes.retain(|&(_, _, t)| self.turn_count - t <= RETURN_PLIES);
 
 		if let Some(hold) = self.pattern_hold.take() {
 			let winner = hold.player;
@@ -6340,7 +6323,6 @@ impl Game {
 	pub fn repetition_hash(&self) -> u64 {
 		let mut h = DefaultHasher::new();
 		self.rules.pattern_book.hash(&mut h);
-		self.rules.capture_rule.hash(&mut h);
 		self.current.hash(&mut h);
 		self.tiles.hash(&mut h);
 		self.benches.hash(&mut h);
@@ -6348,11 +6330,7 @@ impl Game {
 		for p in [Player::One, Player::Two] {
 			self.team_opening_adds_owed(p).hash(&mut h);
 		}
-		self.last_swap.hash(&mut h);
-		self.return_block.hash(&mut h);
-		for record in self.left_node_records() {
-			record.hash(&mut h);
-		}
+		self.left_nodes.hash(&mut h);
 		self.pattern_hold.as_ref().map(|hold| hold.player).hash(&mut h);
 		if let Some(hold) = &self.pattern_hold {
 			// PatternSet emits masks in fixed catalog order.
@@ -6390,7 +6368,6 @@ impl Game {
 
 	fn finish_turn(&mut self, who: Player) {
 		self.last_moved[who.index()] = self.moved_this_turn.take();
-		self.return_block[who.index()] = std::mem::take(&mut self.moved_from_this_turn);
 		self.last_swap[who.index()] = self.swapped_this_turn.take();
 		self.update_center_hold(who);
 		if !self.status.is_over() {
@@ -6885,7 +6862,7 @@ impl Game {
 	}
 
 	fn apply_claim(&self, node: NodeId) -> Result<(), String> {
-		if !self.rules.capture_mode.allows_claim() {
+		if !self.claims_allowed() {
 			return Err("CLAIM is only legal under local-claim capture mode".into());
 		}
 		let _tile = self.tile_at(node).ok_or_else(|| "no tile to claim".to_string())?;
@@ -6944,17 +6921,14 @@ impl Game {
 					.into(),
 			);
 		}
-		if self.return_blocked_node(tile.id) == Some(to) {
-			return Err("cannot move a tile straight back to the node it just left".into());
-		}
 		if self.no_return_blocks(tile.id, to) {
 			return Err("that tile left this node too recently".into());
 		}
 		self.tiles[from as usize] = None;
 		self.tiles[to as usize] = Some(tile);
-		self.moved_this_turn = Some(tile.id);
-		self.record_return_block(tile.id, from);
-		self.record_left_node(tile.id, from);
+		if !self.rules.is_pattern() {
+			self.moved_this_turn = Some(tile.id);
+		}
 		Ok(())
 	}
 
@@ -6976,24 +6950,12 @@ impl Game {
 		if !self.legal_swap_partners(from).contains(&to) {
 			return Err("illegal SWAP partner".into());
 		}
-		if self.same_piece_is_restricted(init.id) && !self.swap_removes_opponent(from, to) {
-			return Err(
-				"cannot swap the same tile on two consecutive turns unless the swap captures"
-					.into(),
-			);
-		}
-		if self.no_return_blocks(init.id, to) || self.no_return_blocks(partner.id, from) {
-			return Err("a swapped tile left its new node too recently".into());
-		}
 		self.tiles[from as usize] = Some(partner);
 		self.tiles[to as usize] = Some(init);
-		self.moved_this_turn = Some(init.id);
-		// Only the initiator moved of its own accord; see no_immediate_return.
-		self.record_return_block(init.id, from);
-		// Positional no-return tracks both tiles.
-		self.record_left_node(init.id, from);
-		self.record_left_node(partner.id, to);
-		self.swapped_this_turn = Some(swap_pair_key(init.id, partner.id));
+		if !self.rules.is_pattern() {
+			self.moved_this_turn = Some(init.id);
+			self.swapped_this_turn = Some(swap_pair_key(init.id, partner.id));
+		}
 		Ok(())
 	}
 
@@ -7298,8 +7260,8 @@ mod tests {
 
 	#[test]
 	fn opening_deal_is_full_public_deck_with_seven_tokens() {
-		let a = Game::new(RuleSet::default(), 7);
-		let b = Game::new(RuleSet::default(), 7);
+		let a = Game::new(RuleSet::legacy_control(), 7);
+		let b = Game::new(RuleSet::legacy_control(), 7);
 		assert_eq!(a.bench(Player::One).len(), BAG_SIZE_DEFAULT);
 		assert_eq!(a.bench(Player::Two).len(), BAG_SIZE_DEFAULT);
 		assert_eq!(a.budget(Player::One), 7);
@@ -7323,7 +7285,7 @@ mod tests {
 
 	#[test]
 	fn opening_tokens_are_independent_of_deck_size() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.starting_bench_size = 5;
 		let game = Game::new(rules, 1);
 		assert_eq!(game.bench(Player::One).len(), BAG_SIZE_DEFAULT);
@@ -7337,7 +7299,7 @@ mod tests {
 
 	#[test]
 	fn visual_deck_shows_only_unplaced_tiles() {
-		let mut game = Game::new(RuleSet::default(), 3);
+		let mut game = Game::new(RuleSet::legacy_control(), 3);
 		let before = game.deck_slots(Player::One);
 		assert_eq!(before.len(), BAG_SIZE_DEFAULT);
 		assert_eq!(before.iter().filter(|s| s.is_live()).count(), BAG_SIZE_DEFAULT);
@@ -7358,7 +7320,7 @@ mod tests {
 
 	#[test]
 	fn opening_deal_respects_bag_size_eleven() {
-		let game = Game::new(RuleSet::default(), 1);
+		let game = Game::new(RuleSet::legacy_control(), 1);
 		assert_eq!(game.rules().bag_size, BAG_SIZE_DEFAULT as u8);
 		assert_eq!(game.rules().deck_size, BAG_SIZE as u8);
 		assert_eq!(game.bench(Player::One).len(), BAG_SIZE_DEFAULT);
@@ -7371,7 +7333,7 @@ mod tests {
 
 	#[test]
 	fn opening_deal_respects_deck_size_twenty_seven() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.deck_size = BAG_SIZE as u8;
 		let game = Game::new(rules, 1);
 		assert_eq!(game.collection(Player::One).len(), BAG_SIZE);
@@ -7382,7 +7344,7 @@ mod tests {
 
 	#[test]
 	fn opening_deal_respects_deck_size_thirteen() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.deck_size = 13;
 		let game = Game::new(rules, 2);
 		assert_eq!(game.collection(Player::One).len(), 13);
@@ -7393,7 +7355,7 @@ mod tests {
 
 	#[test]
 	fn tokens_can_exceed_a_small_deck() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.deck_size = 7;
 		rules.starting_bench_size = 7;
 		let game = Game::new(rules, 3);
@@ -7404,8 +7366,8 @@ mod tests {
 	}
 
 	#[test]
-	fn default_rules_are_control_win_with_seven_tokens() {
-		let rules = RuleSet::default();
+	fn legacy_rules_are_control_win_with_seven_tokens() {
+		let rules = RuleSet::legacy_control();
 		assert!(!rules.is_pattern());
 		assert!(!rules.center_hold_win);
 		assert!(rules.control_win);
@@ -7453,7 +7415,7 @@ mod tests {
 
 	#[test]
 	fn reserves_are_never_legal_adds() {
-		let game = Game::new(RuleSet::default(), 4);
+		let game = Game::new(RuleSet::legacy_control(), 4);
 		let reserve_ids: Vec<u32> = game.bag(Player::One).iter().map(|t| t.id).collect();
 		assert_eq!(reserve_ids.len(), BAG_SIZE - BAG_SIZE_DEFAULT);
 		for action in game.legal_adds() {
@@ -7470,12 +7432,12 @@ mod tests {
 	#[test]
 	fn from_setup_record_installs_the_draft() {
 		let rec = crate::deck::deal_and_pick(
-			&RuleSet::default(),
+			&RuleSet::legacy_control(),
 			&crate::deck::SetupConfig::for_seed(11),
 			11,
 			&mut 1u32,
 		);
-		let game = Game::from_setup_record(RuleSet::default(), 11, rec.clone());
+		let game = Game::from_setup_record(RuleSet::legacy_control(), 11, rec.clone());
 		assert_eq!(game.bench(Player::One), rec.bench(Player::One));
 		assert_eq!(game.bag(Player::One), rec.reserves(Player::One));
 		assert_eq!(game.collection(Player::One).len(), BAG_SIZE);
@@ -7522,7 +7484,7 @@ mod tests {
 
 	#[test]
 	fn mismatch_weight_option_counts_neighbor_weight() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.mismatch_uses_neighbor_weight = true;
 		let mut game = Game::empty(rules);
 		let spawn = game.board().spawns()[2];
@@ -7630,7 +7592,7 @@ mod tests {
 	}
 
 	fn hop_rules() -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.counted_pass_through = false;
 		rules
 	}
@@ -7764,7 +7726,7 @@ mod tests {
 	}
 
 	fn pass_through_with(cmp: PassThroughRingCmp) -> Game {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.counted_pass_through = true;
 		rules.pass_through_ring_cmp = cmp;
 		Game::empty(rules)
@@ -8098,7 +8060,7 @@ mod tests {
 
 	#[test]
 	fn double_pass_is_a_draw() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.no_moves_loses = false;
 		rules.control_win = false;
 		rules.swap_mode = SwapMode::Off;
@@ -8112,7 +8074,7 @@ mod tests {
 
 	#[test]
 	fn turn_limit_is_a_draw() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.no_moves_loses = false;
 		rules.control_win = false;
 		rules.swap_mode = SwapMode::Off;
@@ -8131,7 +8093,7 @@ mod tests {
 
 	#[test]
 	fn turn_limit_without_double_pass() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.turn_limit = 1;
 		let mut game = Game::empty(rules);
 		let spawn = game.board().spawns()[0];
@@ -8159,7 +8121,7 @@ mod tests {
 
 	#[test]
 	fn new_game_has_legal_adds_on_all_spawns() {
-		let game = Game::new(RuleSet::default(), 1);
+		let game = Game::new(RuleSet::legacy_control(), 1);
 		let adds = game.legal_adds();
 		assert_eq!(adds.len(), BAG_SIZE_DEFAULT * 8);
 		assert!(game.legal_moves().is_empty());
@@ -8176,7 +8138,7 @@ mod tests {
 
 	#[test]
 	fn locked_down_player_loses_instead_of_passing() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.swap_mode = SwapMode::Off;
 		let mut game = Game::empty(rules);
@@ -8194,7 +8156,7 @@ mod tests {
 
 	#[test]
 	fn opponent_is_locked_out_immediately_after_turn_switch() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.no_moves_loses = true;
 		rules.control_win = false;
 		rules.swap_mode = SwapMode::Off;
@@ -8225,7 +8187,7 @@ mod tests {
 
 	#[test]
 	fn center_hold_wins_at_exactly_n() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.center_hold_win = true;
 		rules.center_hold_n = 2;
@@ -8277,7 +8239,7 @@ mod tests {
 
 	#[test]
 	fn center_hold_resets_when_vacated() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.center_hold_win = true;
 		rules.center_hold_n = 5;
@@ -8323,7 +8285,7 @@ mod tests {
 
 	#[test]
 	fn petal_majority_wins_at_end_of_turn_when_n_is_one() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = false;
 		rules.petal_majority_win = true;
@@ -8361,7 +8323,7 @@ mod tests {
 
 	#[test]
 	fn petal_majority_n_three_requires_three_own_turns() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.center_hold_win = false;
 		rules.control_win = false;
@@ -8462,7 +8424,7 @@ mod tests {
 
 	#[test]
 	fn control_win_needs_five_of_nine_not_center_alone() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = true;
 		rules.control_n = 5;
@@ -8494,7 +8456,7 @@ mod tests {
 
 	#[test]
 	fn control_win_at_end_of_turn_when_t_is_one() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.control_win = true;
 		rules.control_n = 5;
@@ -8525,7 +8487,7 @@ mod tests {
 
 	#[test]
 	fn control_hold_t_three_requires_three_own_turns() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.center_hold_win = false;
 		rules.control_win = true;
@@ -8609,7 +8571,7 @@ mod tests {
 	}
 
 	fn cascade_rules() -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.petal_majority_win = false;
 		rules.control_win = true;
@@ -8989,7 +8951,7 @@ mod tests {
 
 	#[test]
 	fn small_deck_opening_stays_above_insufficient_floor() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.deck_size = 11;
 		rules.insufficient_tiles_loss = InsufficientTilesLoss::Strict;
 		let game = Game::new(rules, 1);
@@ -9001,7 +8963,7 @@ mod tests {
 
 	#[test]
 	fn insufficient_tiles_strict_loses_below_five_ignoring_hidden_bag() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.insufficient_tiles_loss = InsufficientTilesLoss::Strict;
 		let mut game = Game::empty(rules);
@@ -9036,7 +8998,7 @@ mod tests {
 
 	#[test]
 	fn insufficient_tiles_strict_allows_exactly_five() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.insufficient_tiles_loss = InsufficientTilesLoss::Strict;
 		let mut game = Game::empty(rules);
@@ -9057,7 +9019,7 @@ mod tests {
 
 	#[test]
 	fn insufficient_no_recapture_loses_without_a_capturing_move() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.insufficient_tiles_loss = InsufficientTilesLoss::NoRecapture;
 		let mut game = Game::empty(rules);
@@ -9083,7 +9045,7 @@ mod tests {
 
 	#[test]
 	fn insufficient_no_recapture_does_not_gain_from_capture() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.insufficient_tiles_loss = InsufficientTilesLoss::NoRecapture;
 		rules.no_same_piece_twice = SamePieceTwice::Off;
@@ -9138,7 +9100,7 @@ mod tests {
 
 	#[test]
 	fn insufficient_no_recapture_legacy_draw_still_saves() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.insufficient_tiles_loss = InsufficientTilesLoss::NoRecapture;
 		rules.no_same_piece_twice = SamePieceTwice::Off;
@@ -9184,7 +9146,7 @@ mod tests {
 
 	#[test]
 	fn insufficient_both_players_is_a_draw() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.center_hold_win = false;
 		rules.insufficient_tiles_loss = InsufficientTilesLoss::Strict;
 		let mut game = Game::empty(rules);
@@ -9207,7 +9169,7 @@ mod tests {
 
 	#[test]
 	fn no_same_piece_twice_defaults_to_off() {
-		assert_eq!(RuleSet::default().no_same_piece_twice, SamePieceTwice::Off);
+		assert_eq!(RuleSet::legacy_control().no_same_piece_twice, SamePieceTwice::Off);
 		let mut rules = RuleSet::additive();
 		rules.opening_double = false;
 		let mut game = Game::empty(rules);
@@ -9234,7 +9196,7 @@ mod tests {
 
 	#[test]
 	fn no_same_piece_twice_blocks_repeat_unless_capture() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.no_same_piece_twice = SamePieceTwice::Always;
 		let mut game = Game::empty(rules);
@@ -9284,7 +9246,7 @@ mod tests {
 
 	#[test]
 	fn no_same_piece_twice_allows_repeat_that_captures() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.no_same_piece_twice = SamePieceTwice::Always;
 		rules.no_moves_loses = false;
 		let mut game = Game::empty(rules);
@@ -9365,7 +9327,7 @@ mod tests {
 
 	#[test]
 	fn no_same_piece_twice_when_deck_empty_only() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		rules.no_same_piece_twice = SamePieceTwice::WhenDeckEmpty;
 		let mut game = Game::empty(rules);
@@ -9393,7 +9355,7 @@ mod tests {
 
 	#[test]
 	fn color_restricted_hops_only_lighter_same_color() {
-		assert_eq!(RuleSet::default().hop_weight_cmp, HopWeightCmp::Le);
+		assert_eq!(RuleSet::legacy_control().hop_weight_cmp, HopWeightCmp::Le);
 		let mut rules = hop_rules();
 		rules.color_restricted_hops = true;
 		rules.hop_weight_cmp = HopWeightCmp::Lt;
@@ -9462,7 +9424,7 @@ mod tests {
 	#[test]
 	fn edge_revisit_path_legal_only_under_no_edge_revisit() {
 		fn dests(constraint: PathConstraint) -> Vec<NodeId> {
-			let mut rules = RuleSet::default();
+			let mut rules = RuleSet::legacy_control();
 			rules.path_constraint = constraint;
 			let mut game = Game::empty(rules);
 			let inner = inner_ring(&game);
@@ -9524,7 +9486,7 @@ mod tests {
 	#[test]
 	fn center_move_counts_by_path_constraint() {
 		fn count(dots: u8, constraint: PathConstraint) -> usize {
-			let mut rules = RuleSet::default();
+			let mut rules = RuleSet::legacy_control();
 			rules.path_constraint = constraint;
 			let mut game = Game::empty(rules);
 			let center = game.board().center();
@@ -9551,7 +9513,7 @@ mod tests {
 		assert_eq!((node_d3, edge_d3, both_d3), (16, 16, 16), "d=3 from center: 8 inner + 8 outer");
 		assert_eq!((node_d4, edge_d4, both_d4), (16, 16, 16), "d=4 from center: 16 dests");
 		fn inner_count(dots: u8, constraint: PathConstraint) -> usize {
-			let mut rules = RuleSet::default();
+			let mut rules = RuleSet::legacy_control();
 			rules.path_constraint = constraint;
 			let mut game = Game::empty(rules);
 			let start = inner_ring(&game)[0];
@@ -9565,7 +9527,7 @@ mod tests {
 
 	#[test]
 	fn turn_limit_still_draws_under_new_defaults() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.turn_limit = 1;
 		let mut game = Game::empty(rules);
 		let spawn = game.board().spawns()[0];
@@ -9756,9 +9718,9 @@ mod tests {
 	#[test]
 	fn color_drift_across_a_collection_leans_toward_fewer_colors() {
 		use crate::deck::{generate_archetype_collection, DeckArchetype};
-		let mut zero_rules = RuleSet::default();
+		let mut zero_rules = RuleSet::legacy_control();
 		zero_rules.color_drift = color_drift_zero();
-		let mut strong_rules = RuleSet::default();
+		let mut strong_rules = RuleSet::legacy_control();
 		strong_rules.color_drift = color_drift_diagonal(160);
 		let mut mean_zero = 0.0;
 		let mut mean_strong = 0.0;
@@ -9815,7 +9777,7 @@ mod tests {
 		let mut prev_multi = f64::INFINITY;
 		let mut prev_deck = f64::INFINITY;
 		for n in [0i32, 40, 160] {
-			let mut rules = RuleSet::default();
+			let mut rules = RuleSet::legacy_control();
 			rules.ring_count_weights = weights;
 			rules.color_drift = color_drift_diagonal(n);
 			let mut multi = 0u32;
@@ -9877,7 +9839,7 @@ mod tests {
 
 	#[test]
 	fn same_deck_both_players_start_with_identical_27_tile_collections() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::legacy_control();
 		assert!(rules.identical_bags, "same-deck is the live default");
 		assert_eq!(rules.deck_size as usize, BAG_SIZE);
 		let setup = crate::deck::SetupConfig::same_deck();
@@ -9904,7 +9866,7 @@ mod tests {
 
 	#[test]
 	fn sampled_decks_are_mirrored_and_size_11() {
-		let game = Game::new(RuleSet::default(), 11);
+		let game = Game::new(RuleSet::legacy_control(), 11);
 		assert_eq!(game.rules().bag_size as usize, BAG_SIZE_DEFAULT);
 		assert_eq!(game.collection(Player::One).len(), BAG_SIZE);
 		assert_eq!(game.bench(Player::One).len(), BAG_SIZE_DEFAULT);
@@ -9928,7 +9890,7 @@ mod tests {
 
 	#[test]
 	fn max_rings_one_never_deals_extra_rings() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.max_rings = 1;
 		let game = Game::new(rules, 3);
 		for t in game.bench(Player::One).iter().chain(game.bag(Player::One)) {
@@ -10696,7 +10658,7 @@ mod tests {
 
 	#[test]
 	fn zag_off_deal_matches_pre_zag_ring_process() {
-		let mut off = RuleSet::default();
+		let mut off = RuleSet::legacy_control();
 		off.zag_numer = 0;
 		let game = Game::new(off, 11);
 		assert!(game
@@ -10708,7 +10670,7 @@ mod tests {
 
 	#[test]
 	fn braid_off_deal_has_no_braid_rings() {
-		let mut off = RuleSet::default();
+		let mut off = RuleSet::legacy_control();
 		off.braid_numer = 0;
 		let game = Game::new(off, 11);
 		assert!(game
@@ -10796,7 +10758,7 @@ mod tests {
 
 	#[test]
 	fn shuffle_bags_does_not_touch_the_public_bench() {
-		let mut game = Game::new(RuleSet::default(), 12);
+		let mut game = Game::new(RuleSet::legacy_control(), 12);
 		assert_eq!(game.bag_len(Player::One), BAG_SIZE - BAG_SIZE_DEFAULT);
 		let snapshot =
 			|g: &Game, p: Player| g.bench(p).iter().map(|t| t.kind_index()).collect::<Vec<_>>();
@@ -10831,7 +10793,7 @@ mod tests {
 	}
 
 	fn low_value_rules() -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.center_hold_win = false;
 		rules.petal_majority_win = false;
@@ -10841,7 +10803,7 @@ mod tests {
 
 	#[test]
 	fn capture_budget_starts_at_seven_and_add_spends_one() {
-		let mut game = Game::new(RuleSet::default(), 3);
+		let mut game = Game::new(RuleSet::legacy_control(), 3);
 		assert_eq!(game.budget(Player::One), 7);
 		assert_eq!(game.budget_tokens(Player::One).len(), 7);
 		assert!(game.budget_tokens(Player::One).iter().all(|t| matches!(t, BudgetToken::Blank)));
@@ -11000,7 +10962,7 @@ mod tests {
 	}
 
 	fn self_capture_rules(refund: bool) -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.self_capture_budget = refund;
 		// Distant MOVE sweeping a pre-overwhelmed own tile is cascade behavior.
 		rules.capture_mode = CaptureMode::Cascade;
@@ -11118,7 +11080,7 @@ mod tests {
 
 	#[test]
 	fn empty_bag_skips_legacy_capture_draw_on_move() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.capture_draw_on_move = true;
 		let mut game = Game::empty(rules);
 		let spawn = game.board().spawns()[0];
@@ -11587,7 +11549,7 @@ mod tests {
 		// Two mismatching inner 2-braids vs a 2-braid at the origin. Each
 		// center↔petal pair is two edges at +1, so the petal is +2 and the
 		// center is +4. Capture is simultaneous on the pre-removal board.
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.add_only_on_spawns = false;
 		let mut game = Game::empty(rules);
 		let center = game.board().center();
@@ -11627,7 +11589,7 @@ mod tests {
 
 	#[test]
 	fn failed_double_braid_weight_variant_still_pops_center_and_both_petals() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.add_only_on_spawns = false;
 		rules.braid_fail_mismatch = BraidFailMismatch::Weight;
 		let mut game = Game::empty(rules);
@@ -11681,7 +11643,7 @@ mod tests {
 		// Center 2 >= 2 pops; each 1-ring neighbor 1 >= 1 pops. If capture
 		// popped the center first and re-scored, the neighbors would survive
 		// (pressure gone). We evaluate everyone on the pre-removal board.
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.add_only_on_spawns = false;
 		let mut game = Game::empty(rules);
 		let center = game.board().center();
@@ -11749,7 +11711,7 @@ mod tests {
 
 	#[test]
 	fn failed_braid_sum_variant_adds_every_braid_on_the_edge() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.braid_fail_mismatch = BraidFailMismatch::Sum;
 		let mut game = Game::empty(rules);
 		let two = orange_green_braid(&mut game, Player::One);
@@ -12358,7 +12320,7 @@ mod tests {
 
 	#[test]
 	fn bead_off_deal_has_no_bead_rings() {
-		let mut off = RuleSet::default();
+		let mut off = RuleSet::legacy_control();
 		off.bead_numer = 0;
 		let game = Game::new(off, 11);
 		assert!(game
@@ -12623,7 +12585,7 @@ mod tests {
 
 	#[test]
 	fn single_braids_use_the_existing_heavy_coin() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.allow_single_braids = true;
 		rules.ring_count_weights = RingCountWeights { singles: 4, doubles: 3, triples: 1 };
 		let mut rng = StdRng::seed_from_u64(7);
@@ -13088,7 +13050,7 @@ mod tests {
 
 	#[test]
 	fn dealt_dot_capture_puts_own_and_opponent_in_mover_hand() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.capture_mode = CaptureMode::Cascade;
 		let mut game = Game::new(rules, 1);
 		let spawn = game.board().spawns()[0];
@@ -13156,7 +13118,7 @@ mod tests {
 
 	#[test]
 	fn dealt_triangle_capture_earns_mover_tokens_not_hand_tiles() {
-		let mut game = Game::new(RuleSet::default(), 1);
+		let mut game = Game::new(RuleSet::legacy_control(), 1);
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let land = nbs[0];
@@ -13589,7 +13551,7 @@ mod tests {
 
 	#[test]
 	fn blocker_blocks_off_restores_pass_through() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.blocker_blocks = BlockerBlocks::Off;
 		let mut game = Game::empty(rules);
 		let b = game.board().clone();
@@ -13678,7 +13640,7 @@ mod tests {
 	}
 
 	fn local_claim_rules() -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		rules.braid_scoring = BraidScoring::Current;
 		rules
@@ -13762,7 +13724,7 @@ mod tests {
 
 	#[test]
 	fn claim_own_overwhelmed_tile_awards_a_spawn_token() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.self_capture_budget = false;
 		let mut game = Game::empty(rules);
 		let spawn = game.board().spawns()[0];
@@ -13901,7 +13863,7 @@ mod tests {
 
 	#[test]
 	fn claim_prevents_locked_out() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.control_win = false;
 		let mut game = Game::empty(rules);
 		fill_board_all_green(&mut game);
@@ -13954,7 +13916,7 @@ mod tests {
 	}
 
 	fn swap_on() -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.no_moves_loses = false;
 		rules.swap_mode = SwapMode::On;
 		rules
@@ -14220,7 +14182,7 @@ mod tests {
 	}
 
 	fn fight_gain_rules() -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.cascade_winner_swap = true;
 		rules.cascade_turn_gain = false;
 		rules.opening_double = false;
@@ -14276,7 +14238,7 @@ mod tests {
 
 	#[test]
 	fn unmatched_center_single_sits_without_synthetic_mismatch() {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let center = game.board().center();
 		put(&mut game, center, Player::One, TileColor::Green, 1, 1);
 		assert!(!game.is_overwhelmed(center));
@@ -14551,7 +14513,7 @@ mod tests {
 	}
 
 	fn opening_double_rules() -> RuleSet {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = true;
 		rules.control_win = false;
 		rules.center_hold_win = false;
@@ -14589,7 +14551,7 @@ mod tests {
 
 	#[test]
 	fn opening_double_off_alternates_after_one_action() {
-		let mut rules = RuleSet::default();
+		let mut rules = RuleSet::legacy_control();
 		rules.opening_double = false;
 		let game_off = seating_game(rules);
 		assert!(!game_off.rules().opening_double);
@@ -14670,9 +14632,9 @@ mod tests {
 
 	#[test]
 	fn pattern_deal_and_human_bot_setup_agree_on_caps() {
-		let rules = RuleSet::pattern_maker(PatternBook::Classic, CaptureRule::Extremum);
+		let rules = RuleSet::pattern_maker();
 		let game = Game::new(rules, 300);
-		assert_eq!(game.rules().capture_rule, CaptureRule::Extremum);
+		assert_eq!(game.rules().pattern_book, Some(PatternBook::Developed));
 		assert_eq!(game.rules().bench_color_ring_cap, 5);
 		let rec = game.setup_record().unwrap();
 		let _g = crate::deck::BenchCapGuard::install(game.rules());
@@ -14681,14 +14643,13 @@ mod tests {
 			assert_eq!(bench, rec.bench(p).as_slice());
 			assert!(crate::deck::respects_type_cap(bench));
 			assert!(crate::deck::max_color_rings(bench) <= 5);
-			assert!(crate::deck::ring_sum(bench) <= 17);
+			assert!(crate::deck::bench_cost(bench) <= 17);
 		}
 	}
 
 	#[test]
 	fn recover_can_exceed_draft_color_and_ring_caps() {
-		let mut game =
-			Game::empty(RuleSet::pattern_maker(PatternBook::Classic, CaptureRule::Extremum));
+		let mut game = Game::empty(RuleSet::pattern_maker());
 		game.adds_made = [3, 3];
 		let far = game.board().spawns()[4];
 		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
@@ -14716,7 +14677,7 @@ mod tests {
 
 	#[test]
 	fn mirror_palette_permutes_p2_colors() {
-		let mut r = RuleSet::pattern_maker(PatternBook::Classic, CaptureRule::Extremum);
+		let mut r = RuleSet::pattern_maker();
 		r.mirror_palette = true;
 		let mut setup = crate::deck::SetupConfig::for_seed(5);
 		setup.apply_same_deck();
@@ -14745,10 +14706,7 @@ mod display_route_tests {
 	fn move_path_traces_every_legal_move() {
 		let mut checked = 0;
 		for seed in [300u64, 301, 302] {
-			let mut game = Game::new(
-				RuleSet::pattern_maker(PatternBook::Classic, CaptureRule::Extremum),
-				seed,
-			);
+			let mut game = Game::new(RuleSet::pattern_maker(), seed);
 			let mut rng = StdRng::seed_from_u64(seed);
 			for _ in 0..60 {
 				if game.status().is_over() {
@@ -14813,8 +14771,7 @@ mod display_route_tests {
 
 	#[test]
 	fn half_position_places_without_resolving() {
-		let game =
-			Game::new(RuleSet::pattern_maker(PatternBook::Classic, CaptureRule::Extremum), 300);
+		let game = Game::new(RuleSet::pattern_maker(), 300);
 		let action = game.legal_actions()[0];
 		let half = game.half_position(action).expect("legal");
 		let mut live = game.clone();
@@ -14834,8 +14791,8 @@ mod pattern_turns {
 	use crate::game::Player::{One, Two};
 	use crate::game::TileColor::{Blue, Green};
 
-	fn position(capture: CaptureRule) -> Game {
-		let mut game = Game::empty(RuleSet::pattern_maker(PatternBook::Classic, capture));
+	fn position() -> Game {
+		let mut game = Game::empty(RuleSet::default());
 		game.force_post_opening();
 		game
 	}
@@ -14855,114 +14812,107 @@ mod pattern_turns {
 	}
 
 	#[test]
-	fn each_book_and_capture_use_the_same_draft_and_alternating_opening() {
-		for book in [PatternBook::Classic, PatternBook::Developed] {
-			for capture in CaptureRule::ALL {
-				let rules = RuleSet::pattern_maker(book, capture);
-				assert_eq!(rules.color_drift, color_drift_zero());
-				assert_eq!(
-					rules.ring_count_weights,
-					RingCountWeights { singles: 10, doubles: 3, triples: 1 }
-				);
-				let game = Game::new(rules, 300);
-				let rec = game.setup_record().unwrap();
-				for i in 0..2 {
-					assert_eq!(
-						(rec.decks[i].len(), rec.pick7[i].len(), rec.extend[i].len()),
-						(27, 7, 4)
-					);
-				}
-				for (a, b) in rec.decks[0].iter().zip(&rec.decks[1]) {
-					assert_eq!(a.collection_kind(), b.collection_kind());
-				}
-				let mut g = Game::empty(rules);
-				for p in [One, Two] {
-					let bench = (0..4).map(|_| g.alloc_tile(p, Green, 1, 1)).collect();
-					g.set_bench(p, bench);
-					g.set_budget_tokens(p, vec![]);
-				}
-				pile(&mut g, 1);
-				for (i, node) in [17, 5, 18, 6, 19, 7].into_iter().enumerate() {
-					let p = if i % 2 == 0 { One } else { Two };
-					assert_eq!(g.current_player(), p);
-					assert_eq!(g.team_opening_adds_owed(p), 3 - (i / 2) as u8);
-					assert!(g.legal_actions().iter().all(
-						|a| matches!(a, Action::Add { node, .. } if g.team_spawn_zone(p).contains(node))
-					));
-					assert!(g.apply(Action::Recover).is_err());
-					g.apply(Action::Add { bench_index: 0, node }).unwrap();
-					assert!(g.last_turn_completed());
-					assert_eq!(g.turn_count(), i as u32 + 1);
-				}
-				assert!(!g.team_opening_forces_add());
-				assert!(g.legal_actions().contains(&Action::Move { from: 18, to: 0 }));
-				assert!(g.apply(Action::Pass).is_err());
-				g.apply(Action::Recover).unwrap();
-				assert_eq!(g.current_player(), Two);
-			}
+	fn new_games_use_developed_c_and_alternate_three_opening_adds() {
+		let rules = RuleSet::default();
+		assert_eq!(rules.pattern_book, Some(PatternBook::Developed));
+		assert!(!rules.capture_mode.allows_claim());
+		assert!(!rules.control_wins_active());
+		assert_eq!(rules.turn_limit, 200);
+		assert_eq!(rules.color_drift, color_drift_zero());
+		assert_eq!(
+			rules.ring_count_weights,
+			RingCountWeights { singles: 10, doubles: 3, triples: 1 }
+		);
+		let game = Game::new(rules, 300);
+		let rec = game.setup_record().unwrap();
+		for i in 0..2 {
+			assert_eq!((rec.decks[i].len(), rec.pick7[i].len(), rec.extend[i].len()), (27, 7, 4));
 		}
+		for (a, b) in rec.decks[0].iter().zip(&rec.decks[1]) {
+			assert_eq!(a.collection_kind(), b.collection_kind());
+		}
+		let mut g = Game::empty(rules);
+		for p in [One, Two] {
+			let bench = (0..4).map(|_| g.alloc_tile(p, Green, 1, 1)).collect();
+			g.set_bench(p, bench);
+			g.set_budget_tokens(p, vec![]);
+		}
+		pile(&mut g, 1);
+		for (i, node) in [17, 5, 18, 6, 19, 7].into_iter().enumerate() {
+			let p = if i % 2 == 0 { One } else { Two };
+			assert_eq!(g.current_player(), p);
+			assert_eq!(g.team_opening_adds_owed(p), 3 - (i / 2) as u8);
+			assert!(g.legal_actions().iter().all(
+				|a| matches!(a, Action::Add { node, .. } if g.team_spawn_zone(p).contains(node))
+			));
+			assert!(g.apply(Action::Recover).is_err());
+			g.apply(Action::Add { bench_index: 0, node }).unwrap();
+			assert!(g.last_turn_completed());
+			assert_eq!(g.turn_count(), i as u32 + 1);
+		}
+		assert!(!g.team_opening_forces_add());
+		assert!(g.legal_actions().contains(&Action::Move { from: 18, to: 0 }));
+		assert!(g.apply(Action::Pass).is_err());
+		g.apply(Action::Recover).unwrap();
+		assert_eq!(g.current_player(), Two);
 	}
 
 	#[test]
 	fn strict_add_requires_an_enemy_casualty_and_routes_both_marks() {
-		for capture in CaptureRule::ALL {
-			for mark in [CaptureMark::Dot, CaptureMark::Triangle] {
-				let mut g = position(capture);
-				let incoming =
-					g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1).with_capture(mark);
-				let other = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
-				g.set_bench(One, vec![incoming]);
-				g.place_tile(17, other);
-				let action = Action::Add { bench_index: 0, node: 18 };
-				assert!(!g.legal_actions().contains(&action));
-				assert!(g.apply(action).is_err());
-				g.place_tile(17, Tile { owner: Two, ..other });
-				assert!(g.legal_actions().contains(&action));
-				let r = g.apply(action).unwrap();
-				assert_eq!(r.removals.len(), 2);
-				let saved = if mark.is_triangle() { incoming.id } else { other.id };
-				assert_eq!(g.graveyard(One), g.graveyard(Two));
-				assert_eq!(g.graveyard(One).len(), 1);
-				assert_eq!(g.graveyard(One)[0].id, saved);
-				assert_eq!(g.status(), GameStatus::InProgress);
-				assert_eq!(g.legal_actions(), vec![Action::Recover]);
-				g.apply(Action::Recover).unwrap();
-				assert_eq!(g.bench(Two)[0].owner, Two);
-				assert_eq!(g.bench(Two)[0].id, saved);
-				assert_eq!(
-					g.status(),
-					GameStatus::Won { winner: Two, reason: EndReason::Elimination }
-				);
-			}
+		for mark in [CaptureMark::Dot, CaptureMark::Triangle] {
+			let mut g = position();
+			let incoming =
+				g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1).with_capture(mark);
+			let other = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+			g.set_bench(One, vec![incoming]);
+			g.place_tile(17, other);
+			let action = Action::Add { bench_index: 0, node: 18 };
+			assert!(!g.legal_actions().contains(&action));
+			assert!(g.apply(action).is_err());
+			g.place_tile(17, Tile { owner: Two, ..other });
+			assert!(g.legal_actions().contains(&action));
+			let r = g.apply(action).unwrap();
+			assert_eq!(r.removals.len(), 2);
+			let saved = if mark.is_triangle() { incoming.id } else { other.id };
+			assert_eq!(g.graveyard(One), g.graveyard(Two));
+			assert_eq!(g.graveyard(One).len(), 1);
+			assert_eq!(g.graveyard(One)[0].id, saved);
+			assert_eq!(g.status(), GameStatus::InProgress);
+			assert_eq!(g.legal_actions(), vec![Action::Recover]);
+			g.apply(Action::Recover).unwrap();
+			assert_eq!(g.bench(Two)[0].owner, Two);
+			assert_eq!(g.bench(Two)[0].id, saved);
+			assert_eq!(g.status(), GameStatus::Won { winner: Two, reason: EndReason::Elimination });
 		}
 	}
 
 	#[test]
-	fn claim_is_a_triangle_and_prevents_lockout_even_if_no_add_or_move_exists() {
-		for capture in CaptureRule::ALL {
-			let mut g = position(capture);
-			let a = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
-			let b = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
-			g.place_tile(5, a);
-			g.place_tile(6, b);
-			let blocked = g.alloc_rings(Two, &[Green, Blue], 2, 1);
-			g.place_tile(12, blocked);
-			pile(&mut g, 1);
-			g.apply(Action::Recover).unwrap();
-			assert_eq!(
-				g.legal_actions(),
-				vec![Action::Claim { node: 5 }, Action::Claim { node: 6 }]
-			);
-			let outcome = g.apply(Action::Claim { node: 5 }).unwrap();
-			assert_eq!(outcome.removals[0].dest, CaptureDest::Discard);
-			assert!(g.graveyard(Two).is_empty());
+	fn remote_pressure_survives_recover_and_cannot_prevent_lockout() {
+		let mut g = position();
+		for node in [5, 6] {
+			let zag = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+			g.place_tile(node, zag);
 		}
+		let blocked = g.alloc_rings(Two, &[Green, Blue], 2, 1);
+		g.place_tile(12, blocked);
+		pile(&mut g, 1);
+		assert_eq!(g.overwhelmed_nodes(), vec![5, 6]);
+		for action in [Action::Claim { node: 5 }, Action::Pass, Action::Convert { node: 12 }] {
+			assert!(!g.legal_actions().contains(&action));
+			assert!(g.half_position(action).is_none());
+			assert!(g.apply(action).is_err());
+			assert!(g.apply_search(action).is_err());
+			assert!(g.position_history().is_empty());
+		}
+		let outcome = g.apply(Action::Recover).unwrap();
+		assert!(outcome.removals.is_empty() && outcome.flips.is_empty());
+		assert_eq!(g.overwhelmed_nodes(), vec![5, 6]);
+		assert_eq!(g.status(), GameStatus::Won { winner: One, reason: EndReason::LockedOut });
 	}
 
 	#[test]
 	fn opening_without_any_legal_add_can_recover_the_oldest_shared_tile() {
-		let mut g =
-			Game::empty(RuleSet::pattern_maker(PatternBook::Classic, CaptureRule::Additive));
+		let mut g = Game::empty(RuleSet::default());
 		pile(&mut g, 2);
 		let first = g.graveyard[0].id;
 		let second = g.graveyard[1].id;
@@ -14976,32 +14926,47 @@ mod pattern_turns {
 	}
 
 	#[test]
-	fn swap_echo_and_both_origin_bans_age_once_per_action() {
-		for capture in CaptureRule::ALL {
-			let mut g = position(capture);
-			singles(&mut g, One, &[18]);
-			singles(&mut g, Two, &[0]);
-			pile(&mut g, 2);
-			let a = g.tile_at(18).unwrap().id;
-			let b = g.tile_at(0).unwrap().id;
-			let swap = Action::Swap { from: 18, to: 0 };
-			g.apply(swap).unwrap();
-			assert!(g.no_return_blocks(a, 18) && g.no_return_blocks(b, 0));
-			assert!(!g.legal_actions().contains(&swap));
-			assert!(g.apply(swap).is_err());
-			assert_eq!(g.turn_count(), 1);
-			g.apply(Action::Recover).unwrap();
-			assert!(g.no_return_blocks(a, 18) && g.no_return_blocks(b, 0));
-			assert_eq!(g.return_blocked_node(a), Some(18));
-			g.apply(Action::Recover).unwrap();
-			assert!(g.left_node_records().next().is_none());
-			assert!(g.legal_swaps().contains(&swap));
-		}
+	fn swap_tracks_both_origins_and_expires_after_add_and_recover() {
+		let mut g = position();
+		singles(&mut g, One, &[18]);
+		singles(&mut g, Two, &[0]);
+		let bench = g.alloc_tile(Two, Green, 1, 1);
+		g.set_bench(Two, vec![bench]);
+		pile(&mut g, 1);
+		let a = g.tile_at(18).unwrap().id;
+		let b = g.tile_at(0).unwrap().id;
+		let swap = Action::Swap { from: 18, to: 0 };
+		let reverse = Action::Swap { from: 0, to: 18 };
+		g.apply(swap).unwrap();
+		assert_eq!(g.left_nodes, vec![(a, 18, 1), (b, 0, 1)]);
+		let key = g.repetition_hash();
+		assert!(!g.legal_actions().contains(&swap));
+		assert!(g.apply(swap).is_err());
+		assert!(g.half_position(swap).is_none());
+		assert_eq!(g.turn_count(), 1);
+		let add = Action::Add { bench_index: 0, node: 5 };
+		let half = g.half_position(add).unwrap();
+		assert_eq!(half.left_nodes, g.left_nodes);
+		assert_eq!(g.repetition_hash(), key);
+		let mut undo = g.clone();
+		g.apply(add).unwrap();
+		assert!(!g.legal_swaps().contains(&reverse));
+		assert!(g.apply(reverse).is_err());
+		assert_eq!(g.left_nodes, vec![(a, 18, 2), (b, 0, 2)]);
+		assert_eq!(undo.repetition_hash(), key);
+		undo.apply_search(add).unwrap();
+		assert_eq!(undo.repetition_hash(), g.repetition_hash());
+		assert_eq!(undo.position_history(), g.position_history());
+		assert_eq!(undo.legal_actions(), g.legal_actions());
+		g.apply(Action::Recover).unwrap();
+		assert!(g.left_node_records().next().is_none());
+		assert!(g.legal_swaps().contains(&swap));
+		g.apply(swap).unwrap();
 	}
 
 	#[test]
 	fn surround_flip_resolves_before_material() {
-		let mut g = position(CaptureRule::Extremum);
+		let mut g = position();
 		singles(&mut g, One, &[18]);
 		singles(&mut g, Two, &[0, 17]);
 		let t = g.alloc_tile(Two, Green, 1, 1);
@@ -15018,7 +14983,7 @@ mod pattern_turns {
 
 	#[test]
 	fn survivor_wins_before_elimination_on_the_last_reply() {
-		let mut g = position(CaptureRule::Additive);
+		let mut g = position();
 		singles(&mut g, One, &[1, 3, 6, 9]);
 		let blocker = g.alloc_typed_rings(One, &[(Green, RingType::Normal); 3], 3, 1);
 		g.place_tile(20, blocker);
@@ -15046,7 +15011,7 @@ mod pattern_turns {
 
 	#[test]
 	fn new_hold_cannot_extend_turn_cap_and_lockout_beats_it() {
-		let mut g = position(CaptureRule::Extremum);
+		let mut g = position();
 		singles(&mut g, One, &[1, 3, 6, 9]);
 		singles(&mut g, Two, &[18]);
 		pile(&mut g, 1);
@@ -15063,7 +15028,7 @@ mod pattern_turns {
 
 	#[test]
 	fn same_visible_board_with_different_pending_or_temporary_state_is_distinct() {
-		let mut g = position(CaptureRule::ReducedExtremum);
+		let mut g = position();
 		singles(&mut g, One, &[1, 3, 6, 9]);
 		singles(&mut g, Two, &[18]);
 		pile(&mut g, 2);
@@ -15078,7 +15043,7 @@ mod pattern_turns {
 		changed.graveyard.swap(0, 1);
 		assert_ne!(changed.repetition_hash(), key);
 		changed = g.clone();
-		changed.left_nodes.push((1, 0, 122));
+		changed.left_nodes.push((1, 0, 1));
 		assert_ne!(changed.repetition_hash(), key);
 		changed = g.clone();
 		changed.adds_made[1] = 2;
@@ -15093,7 +15058,7 @@ mod pattern_turns {
 
 	#[test]
 	fn third_occurrence_counts_playable_starts_and_precedes_turn_cap() {
-		let mut g = position(CaptureRule::ReducedExtremum);
+		let mut g = position();
 		singles(&mut g, One, &[17]);
 		singles(&mut g, Two, &[5]);
 		g.set_turn_count_for_test(182);
@@ -15111,7 +15076,7 @@ mod pattern_turns {
 
 	#[test]
 	fn material_is_independent_of_unused_reserves() {
-		let mut g = position(CaptureRule::Additive);
+		let mut g = position();
 		let reserve = g.alloc_tile(Two, Green, 1, 1);
 		g.set_bag(Two, vec![reserve]);
 		g.check_elimination();
@@ -15120,43 +15085,39 @@ mod pattern_turns {
 
 	#[test]
 	fn enemyless_suicide_is_banned_even_when_an_opening_add_is_owed() {
-		for capture in CaptureRule::ALL {
-			let mut g = position(capture);
-			g.adds_made = [0, 0];
-			let base = g.alloc_typed_rings(Two, &[(Green, RingType::Normal); 3], 3, 1);
-			g.place_tile(17, base);
-			let incoming = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
-			g.set_bench(One, vec![incoming]);
-			let suicide = Action::Add { bench_index: 0, node: 18 };
-			assert!(g.team_opening_forces_add());
-			assert!(g.add_is_banned_suicide(0, 18));
-			assert!(!g.legal_actions().contains(&suicide));
-			assert!(g.apply(suicide).is_err());
-			assert_eq!(g.bench(One), &[incoming]);
-		}
+		let mut g = position();
+		g.adds_made = [0, 0];
+		let base = g.alloc_typed_rings(Two, &[(Green, RingType::Normal); 3], 3, 1);
+		g.place_tile(17, base);
+		let incoming = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+		g.set_bench(One, vec![incoming]);
+		let suicide = Action::Add { bench_index: 0, node: 18 };
+		assert!(g.team_opening_forces_add());
+		assert!(g.add_is_banned_suicide(0, 18));
+		assert!(!g.legal_actions().contains(&suicide));
+		assert!(g.apply(suicide).is_err());
+		assert_eq!(g.bench(One), &[incoming]);
 	}
 
 	#[test]
 	fn moving_a_double_needs_support_at_the_origin() {
-		for capture in CaptureRule::ALL {
-			let mut g = position(capture);
-			let mover = g.alloc_rings(One, &[Blue, Green], 2, 1);
-			g.place_tile(18, mover);
-			singles(&mut g, Two, &[17]);
-			let step = Action::Move { from: 18, to: 0 };
-			assert!(g.destinations(18).contains(&0));
-			assert!(!g.legal_moves().contains(&step));
-			assert!(g.apply(step).is_err());
-			singles(&mut g, One, &[20]);
-			assert!(g.legal_moves().contains(&step));
-			g.apply(step).unwrap();
-			assert_eq!(g.tile_at(0).unwrap().id, mover.id);
-		}
+		let mut g = position();
+		let mover = g.alloc_rings(One, &[Blue, Green], 2, 1);
+		g.place_tile(18, mover);
+		singles(&mut g, Two, &[17]);
+		let step = Action::Move { from: 18, to: 0 };
+		assert!(g.destinations(18).contains(&0));
+		assert!(!g.legal_moves().contains(&step));
+		assert!(g.apply(step).is_err());
+		singles(&mut g, One, &[20]);
+		assert!(g.legal_moves().contains(&step));
+		g.apply(step).unwrap();
+		assert_eq!(g.tile_at(0).unwrap().id, mover.id);
 	}
 
 	#[test]
 	fn a_reply_that_completes_a_counterpattern_still_loses_to_the_existing_hold() {
-		let mut g = position(CaptureRule::Extremum);
+		let mut g = position();
 		singles(&mut g, One, &[1, 3, 6, 9]);
 		singles(&mut g, Two, &[12, 16, 21, 17]);
 		pile(&mut g, 1);
