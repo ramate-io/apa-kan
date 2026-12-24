@@ -146,7 +146,8 @@ pub(super) fn build(
 			_ => 0.8,
 		};
 		let h = if mobile && p.course == Course::Duel {
-			board_width.min((available - 240.).max(285.))
+			// Reserve room for the hand and retry controls on short phones.
+			board_width.min((available - 271.).max(245.))
 		} else if mobile {
 			(board_width * shape).min(available * if small { 0.38 } else { 0.54 }).max(156.)
 		} else {
@@ -701,6 +702,15 @@ fn board(
 				SAGE,
 				if size.x < 400. { 1. } else { 2. },
 			);
+		}
+		// Join only the four sites in the live Fan. Home sites and the
+		// three remaining pieces of a broken Fan stay visually separate.
+		let mask = if lesson.gold.contains(&0) { &lesson.gold } else { &lesson.outline };
+		if mask.len() == 4 && mask.contains(&0) {
+			let color = if lesson.gold.contains(&0) { RUST } else { TEAL };
+			for &site in mask.iter().filter(|&&id| id != 0) {
+				line(c, stage, point(0), point(site), diameter * 0.32, color);
+			}
 		}
 	} else {
 		if puzzle {

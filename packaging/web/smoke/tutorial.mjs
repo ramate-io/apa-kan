@@ -124,6 +124,13 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await capture("05-match");
 		await select("Hand(1)");
 		await capture("06-selected");
+		if (name === "desktop") {
+			await tap("Inspect");
+			await button("Close");
+			await capture("06-inspection");
+			await tap("Close");
+			await wait(s => s.tutorial?.selected === "Hand(1)" && match(s, "Site(1)"), "inspect preserves selection");
+		}
 		await solve("Site(1)");
 		await capture("07-joined");
 		await tap("Next");
@@ -191,6 +198,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await practice("Duel", 2);
 		await capture("23-rival-fan");
 		await select("Site(18)");
+		await capture("23-selected");
 		await wrong("Site(17)");
 		await select("Site(18)");
 		await phase("Site(0)");
@@ -243,7 +251,8 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 	}
 	async function skip() {
 		await tap("Skip");
-		await tap("Puzzles");
+		// The featured shortcut on Home is also a first Puzzles visit.
+		await tap("Play puzzle");
 		await practice("Puzzle", 1);
 		await select("Hand(0)");
 		await solve("Site(0)");

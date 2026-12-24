@@ -31,3 +31,15 @@ On desktop, close the game and move the file `$XDG_DATA_HOME/apa-kan/ododo.tutor
 Run `cargo test --locked -p apa-kan --no-default-features --lib tutorial` for the exercises and `cargo test --locked -p apa-kan --lib shell` for shell state. The web CI job runs the compiled game with a disposable host. To reproduce locally use `SMOKE_TUTORIAL=all cargo run --release --locked -p apa-kan-smoke -- --build --hosted --out smoke-out`. Open `smoke-out/tutorial.html` alongside its PNG files for the full gallery. See [web testing](../../packaging/web/README.md) for individual profiles.
 
 The browser driver uses pointer, keyboard and touch input on the canvas. It checks that no gameplay requests or sockets start during practice. The web account screen runs separately before the game. These automated runs do not measure how quickly new players learn.
+
+## Captures from the game
+
+![Two rows compare tile anatomy, pressure before removal and the two-action tree solution on desktop and phone](frames/tutorial-contact.png)
+
+| Exercise | Desktop | Portrait phone |
+| --- | --- | --- |
+| Count the dots below Harteld | [Anatomy](frames/tutorial-desktop-01-anatomy.png) | [Anatomy](frames/tutorial-phone-01-anatomy.png) |
+| See one hit on each tile before the rival falls | [Pressure](frames/tutorial-desktop-09-pressure.png) | [Pressure](frames/tutorial-phone-09-pressure.png) |
+| Fill both leaves at par | [Crown Ascent](frames/tutorial-desktop-20-leaves.png) | [Crown Ascent](frames/tutorial-phone-20-leaves.png) |
+
+The Web WASM workflow publishes the larger gallery, including the Fan reversal, narrow layout and phone rotation, in the web-smoke artifact.

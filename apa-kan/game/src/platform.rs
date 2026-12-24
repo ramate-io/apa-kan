@@ -105,6 +105,13 @@ pub fn browser_href() -> Option<String> {
 	}
 }
 
+// The shell applies its own navigation immediately. Polling a replaceState
+// as a second navigation can close Help on the very next click.
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+	static REPLACED: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
 /// Update the address bar to a hash route (static hosts need no rewrite).
 pub fn replace_browser_route(route: &Route) {
 	#[cfg(target_arch = "wasm32")]
@@ -116,8 +123,12 @@ pub fn replace_browser_route(route: &Route) {
 			return;
 		};
 		let hash = route.hash_path();
-		let _ =
-			history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(hash.as_str()));
+		if history
+			.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(hash.as_str()))
+			.is_ok()
+		{
+			REPLACED.set(browser_href());
+		}
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -170,6 +181,10 @@ fn poll_browser_location(mut loc: ResMut<BrowserLocation>) {
 	let Some(href) = browser_href() else {
 		return;
 	};
+	#[cfg(target_arch = "wasm32")]
+	if let Some(written) = REPLACED.take() {
+		loc.last = written;
+	}
 	if href == loc.last {
 		return;
 	}

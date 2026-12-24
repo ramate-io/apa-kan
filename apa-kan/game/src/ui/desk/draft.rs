@@ -194,8 +194,10 @@ mod tests {
 			12,
 			apa_kan_view::DraftRound::Extend,
 			[opening, Vec::new()],
+			Some([11, 22]),
 		);
 		let Some(mut s) = picker else { panic!("missing picker") };
+		assert_eq!(s.decks, deck::starter_decks(&RuleSet::default(), [11, 22]));
 		let tile = |i: usize, n: usize| {
 			Tile::with_typed_rings(
 				i as u32 + 1,
