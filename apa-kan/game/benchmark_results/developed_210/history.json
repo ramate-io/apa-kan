@@ -1,0 +1,1552 @@
+{
+  "refs": [
+    "0764b6396cb25146d3288c5d027a1a3cde34e5e4",
+    "1a61ccacad31c758b05f52209fc1356017330e5a",
+    "1acd51b9ae8549719f13f12d48e56d1a96a6a7b0",
+    "21d9975b02afa04d8280f51611e041c054e8d568",
+    "57610c1ed82bda58100a709cd8e67e5da29510bc",
+    "5878d13455a65d879b46e25374da2534a6f40f63",
+    "5c5575fd7ee2f77e2dd4c567d29fd5d18504d968",
+    "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "7073baff52caf0a7ee0eca7d278d4cf672fddba9",
+    "72ad41279a420fd73a806f5748daf223d19d8ab8",
+    "837db6f6f9839fc28d58bfa56ae15fe819c59408",
+    "8781f304f11b5c50aa6ff73006d07d269260ff0b",
+    "8ecf9657ff69447c67e85dbc66ddb44f02803d60",
+    "9e12317a663b9c93afb39897562be123fe1edfce",
+    "a650bee81631425190e5375f805665bafaf21035",
+    "ba0157e44ec96a141541aeba68a7a4ba14af085d",
+    "bd7d9e10c0af758cfa58ee95498c14fd8a3195f5",
+    "bdffd7ecca1485da3508464b738450c3d2b3308f",
+    "c7767fe0f120b7e44d68be95fd24fbb6518488b4",
+    "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "d0a48af77764f2cd65abea7e04e69a99bb6bc13d",
+    "e2456c923b856a5631ad1472a6640728f4748891",
+    "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "e66b1d00f32ffd91d4fd5618859df57e0663255b",
+    "ebc89ed0b28b8655dc04016d841eb89306e004b0"
+  ],
+  "archives": 303,
+  "fields": {
+    "seed": 88547,
+    "deck_seed": 28342
+  },
+  "matches": [],
+  "inputs": [
+    {
+      "blob": "00f2e5de9dfd43960d66e47a18b3cf3131facbe1",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_noreturn_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "01ef0475c9086db7d5debb83683f28f2c3505d3d",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_w40_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "0220ed1c72577d5e8bb5d9cda51401f883234261",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_unlimited.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "0283589489bbcf3be41d3d25ee03480f5244923e",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n3_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "04c8004d386cd1e9c83d2a90f4b495f356c88f2b",
+      "path": "apa-kan/game/benchmark_results/exactplay/distill/roots_deep4x_self.jsonl.gz",
+      "fields": 0
+    },
+    {
+      "blob": "05163a455a7957bb06d6b15496336fa92e4e4643",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_432_imax.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "06edfc71f660a2262ef3dc1ac91fc63338e660d6",
+      "path": "apa-kan/game/benchmark_results/pattern_sprint/confirm.tar.gz",
+      "fields": 19026
+    },
+    {
+      "blob": "07db372df82c3962553dad02b3c9a54fddad5311",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_deep8x_self.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "095082f6d3938ecc22eaa0224a599a857845a8a7",
+      "path": "apa-kan/game/benchmark_results/search_pruning/h2h_mcts_classic_vs_enhanced.jsonl.gz",
+      "fields": 12
+    },
+    {
+      "blob": "0a4b6667ec565efa0be8edfb6c1bee4d3e8f69ba",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "0a5706c303a60a588dbdf9987be0a63dd32b346d",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_capture_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "0babb7bf6bd1ee5a03fe900cf4e706cfcbc2b140",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s6_m200_c180_i55_p50_cand_p1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "0d62046d5b2f87644c9a9ced2f6e7cbc6fe57a6a",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_unl_combo.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "0ecaf1f9efc1e39f9c130b9a6b3e3c3532699bf8",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_r2.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "0fdd35086099f15659ed6c5fab4c894960f05a4c",
+      "path": "apa-kan/game/benchmark_results/control_ring58/h2h_capture_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "106767554f9d06469a564529c9ff8a08047dfafb",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_adj_any_enhanced.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "107fc7acb32ee35c2b9e361613d974d21568ffe0",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n4_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "10b722762b2d5ba54ef98912802abc9e618cd4c4",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_cf1_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "13f3aa20560fded62186a25b7745199ce6deab04",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "14cb755991204eb0370da4da75d9cd82db4c3b8a",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s2_m200_c120_i55_p0_cand_p1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "157fd38b66ddad56a279561fa1c213d720af3e4f",
+      "path": "apa-kan/game/benchmark_results/pattern_sprint/smoke.tar.gz",
+      "fields": 1158
+    },
+    {
+      "blob": "17135d67d8e5ac4ab6fe3137f180772b20276c3a",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s1_m250_c180_i55_p0_cand_p2.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "17397e46252260d1c34ee6f528b48c3260933bc7",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_t8_mm.jsonl.gz",
+      "fields": 160
+    },
+    {
+      "blob": "1814c1e5e89a9e36fd995b58d5431c7f2b515140",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/book_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "18913a7efea7b6b665f77e44dd24b70bef197e14",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_counter_vs_enh_p2.jsonl.gz",
+      "fields": 100
+    },
+    {
+      "blob": "19f7fb8352486c174e5a21707350906336246996",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_weight80_mm.jsonl.gz",
+      "fields": 80
+    },
+    {
+      "blob": "1a22d314abb182951a35c3679fb45bff10a92b46",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/mirror/h2h_n300_mm_r1.jsonl.gz",
+      "fields": 600
+    },
+    {
+      "blob": "1a52bdd711e84a5df6c06cbf404559f872821b52",
+      "path": "apa-kan/game/benchmark_results/opening_2211/h2h_n300_mm_baseline.jsonl.gz",
+      "fields": 600
+    },
+    {
+      "blob": "1afac645faf00d2794cc7090d3c2efd073aca3ec",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v5_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "1ccd1d0864810a54fabdec4440c408d682083532",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s4_m200_c180_i40_p0_cand_p1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "1e05dccf1690c4d52e3927993361999c398051b3",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_unl_noreturn.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "1e23d545003220b80ed92d18a63aa59c815dfdf5",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cd_near_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "2069831dffe882aa8900f11f93d18d339b017305",
+      "path": "apa-kan/game/benchmark_results/search_pruning/h2h_mm_enhanced_vs_classic.jsonl.gz",
+      "fields": 12
+    },
+    {
+      "blob": "2077dba6fa9fb2a94f6634bd276e8255673a82f9",
+      "path": "apa-kan/game/benchmark_results/exactplay/explore/h2h_wide8_p2.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "2255f7188b8e608f5f7de10a627eda7ae1810329",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_mcts.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "22689cf8770aa85c49a5c2ac283b7a54785e80ba",
+      "path": "apa-kan/game/benchmark_results/bead_shared_channel/shared_deep.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "22aa537d8990c536b305900821019c61a6820ec0",
+      "path": "apa-kan/game/benchmark_results/single_braid_exact_swap/h2h_full_double_nobraid.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "22dd9149da6198eca736f74e9afe90f775343417",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_w80_mm.jsonl.gz",
+      "fields": 80
+    },
+    {
+      "blob": "2347078d0f6bcc86638c0797655a1df198f89fce",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_deep4x_r1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "2358fa16d7bd48e91e7784e94287ac8ee9d06015",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_capture_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "23b7dfeb45bb23b1d001d23a1855f9dfd49c2965",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_ce_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "24559cbbeb2dcd33c92a1fa721cd887cf86c964d",
+      "path": "apa-kan/game/benchmark_results/control_ring58/h2h_ring58_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "25039670b238d66bc6b9d6d90325f7cd8175bea9",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_w160_mm.jsonl.gz",
+      "fields": 80
+    },
+    {
+      "blob": "25c123c27d639a4ed77d5a6df7cf62dd4fb94764",
+      "path": "apa-kan/game/benchmark_results/single_braid_exact_swap/h2h_full_double.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "263296ab8fed21e047287ccdd500779f96bf9f7a",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_cas_unlim_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "2656fbce00b244354f74b9746a8de2f41dbf2801",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_weight160_mm.jsonl.gz",
+      "fields": 80
+    },
+    {
+      "blob": "27e93330d389948c1f6c13b70b7f30ec68583658",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "27faafb739544529328ea2118e44f10a3ce80f31",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_capturer_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "28d3b7a622300754a61fb1222b754360015cad5c",
+      "path": "apa-kan/game/benchmark_results/bead_shared_channel/groups/groups_shallow.jsonl.gz",
+      "fields": 100
+    },
+    {
+      "blob": "29d5c0f7a220ef122dd7a3df48eddb758ad2b19c",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_150_s700_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "2a284b4a251959732c55f9cfdbbd89f5dcfc73e3",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n2_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "2a89453da30a2f3ed44ae6fffe507e93e38049f4",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/challenger_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "2bfb698b65682c5e9f012025a111ebb89ffbb1bd",
+      "path": "apa-kan/game/benchmark_results/doubles_disallowed.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "2c5e37f76aa0362fc909972395b2a2e7ef5c7373",
+      "path": "apa-kan/game/benchmark_results/weight_from_rings_deck11.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "2c6ed759722c822acea73ed8cfdf140ccd428d1a",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l3_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "2ea6a9526afccffeb479e8a14076e625a2960e8e",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_432_imax_drift160.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "2eafee7252389cc92288b47000b736b622130d94",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v3_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "30fd3aefdf01d34c7ffa9ed4d8b36dda6a55f6ba",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_mark_a_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "312b91d6723cc794e4545359e184c54520cd4292",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_two_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "31faaace7bb093191e06ca80a226dc8da4b3efe3",
+      "path": "apa-kan/game/benchmark_results/capture_modifiers/h2h.jsonl.gz",
+      "fields": 216
+    },
+    {
+      "blob": "3200c42e36b965711d16f3331ae01f66940efb1d",
+      "path": "apa-kan/game/benchmark_results/braid_fail_weight.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "32054515fda4280bf89d8892b31cdca58242f77f",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_431_imax.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "32967d84b9c57675e1bd9c11e7541df1c729a1e2",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/triples_300_374.json",
+      "fields": 0
+    },
+    {
+      "blob": "32cb3a8baa9d13bcaf5c7cca339d295bd90c139e",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_both.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "3444ea4ca26025ec08e1d20d1d82cbbc5baf53dc",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_431_imax.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "354fde776374b71c49b7518859235edad1cf5bcd",
+      "path": "apa-kan/game/benchmark_results/exactplay/explore/h2h_wide8_p1.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "363aeabfaf2e2d2fe7b0d7e71bdf4e021960ee24",
+      "path": "apa-kan/game/benchmark_results/exactplay/explore/h2h_wide4_p2_s11.jsonl.gz",
+      "fields": 12
+    },
+    {
+      "blob": "364d08706dacbc90ee63d33abda5d53fdd2eb74a",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_majority.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "36f0845c0f5fcb788fbabf20fe90c652d8bae254",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_exact_as_p2.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "3764ea613b7afbc17428a4e0b3806be015282481",
+      "path": "apa-kan/game/benchmark_results/pattern_sprint/comparison.json.gz",
+      "fields": 0
+    },
+    {
+      "blob": "38571a1c59a1c196689ee3ef845b89a041552a63",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_shared_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "38883717fe31c415a15c6a3eac12c0c9e80b1e60",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_center_mm.jsonl.gz",
+      "fields": 160
+    },
+    {
+      "blob": "38b396cc780e3d08c412c9d1f24dba90b6414ed4",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_l3_cap17_flip_nosuicide_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "391d2abe6408844ed014e0b32bfb3132df8592f6",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_cf2_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "39473c1bea919135d8486c640589c62a881aa355",
+      "path": "apa-kan/game/benchmark_results/independent_max/h2h_additive.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "3999992d0f6141c6e1a77843605fe3673f2266da",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/double/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "39a14aa6b4ea849c52ff53b672e431308fd32d2b",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_b_imax_enhanced.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "3cee76b2946f9126b2c358e61d141686b3cbcb71",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_base_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "3e9b001699ec43ab5d80e6ec3366339ae9b43d81",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/edge/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "3ebd93329d0fa559380751fe0b4b360519e13725",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/deck_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "40d7467360316ed5ab44a84f6e598334f6cb2119",
+      "path": "apa-kan/game/benchmark_results/low_value_pairs_deck11_on.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "40f09c699d85097d3a7e8333d53aca113518e4b4",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_cf2_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "4105411f114e2e86f512ba20fa45954756537ce3",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_weight400.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "41692e3d3609e9d5794cd3a368844958568d4041",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mcts_enhanced_vs_deep.jsonl.gz",
+      "fields": 32
+    },
+    {
+      "blob": "41db53bc055da0820748f52128aec814750a9fb0",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_l3_cap17_flip_nosuicide_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "41f443230bdea589e1d29df1c87e968d231a206f",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_l3_cap17_flip_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "42c304fc55f8d15cedc5c7b8828aaa8bf1a99025",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v4_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "42f568ab4f1f85121699858272dddf6fe01b962b",
+      "path": "apa-kan/game/benchmark_results/capture_forced_add/h2h_forced_add_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "43c9f189e6f8c3ce6550e7876cafd67de71e1db2",
+      "path": "apa-kan/game/benchmark_results/work_budget_doubles_allowed/h2h.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "447283b04fa7b5d6bb312e45979045f0de3f7a4b",
+      "path": "apa-kan/game/benchmark_results/center_double_edge_doubles_allowed/h2h.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "463b2c05aa2cbbcbfc464268a46c1698573677bb",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_maj_cas_unlim_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "4660d70fcaa33769ce4a5b6f5c4d83817ce44511",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_own_counterplay.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "472944d86909209889368b36050879447cb977fd",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_r1.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "473d3dfbca280fa315630719da153721f63a1f50",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_exact_as_p1.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "4a0725880eb42c7182d965c5e0cb0be383351f53",
+      "path": "apa-kan/game/benchmark_results/control_ring58/smoke_ring58.jsonl.gz",
+      "fields": 4
+    },
+    {
+      "blob": "4aa8430101b2c10557d0cdd9d53ffac66ea30d83",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_754_add.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "4aaebfe8182b686b9bbca959c5bf284188f856c9",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_ce_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "4ad9473446ea3ea1303e9cf6e0c81f49b74e7944",
+      "path": "apa-kan/game/benchmark_results/opening_2211/h2h_n300_mm_r1.jsonl.gz",
+      "fields": 600
+    },
+    {
+      "blob": "4b6f33f2a44eb8a60865ff8537f8c65b76cf7dca",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_maj_unlim_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "4c36df3a4e564c4cde2ac72ee9415b06ea436c08",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_l3_cap17_flip_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "4d43dc809277f4512cf10d2e2bf80429c1b490fc",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add_two/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "4f29410e30c2c04ac50e29e5ea4a1519646af5c7",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cd_near_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "4ff44b318278a5c248be8713232919720b74bfaf",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_inner_mm.jsonl.gz",
+      "fields": 160
+    },
+    {
+      "blob": "502023a41a5d02f6f29983f40da96ae35ee5074f",
+      "path": "apa-kan/game/benchmark_results/emblems/mcts_long_blocker_rosette.jsonl.gz",
+      "fields": 60
+    },
+    {
+      "blob": "526e3ee53c4b6a98ea0da7e7876e1e7f6d492617",
+      "path": "apa-kan/game/benchmark_results/control_ring58/smoke_capture.jsonl.gz",
+      "fields": 4
+    },
+    {
+      "blob": "53bcbe07e1af4438ceab2c19bbfab9ccd97dca01",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_any_counterplay.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "540ceb637c7c011b72b1b17794c351419d4e381c",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_754_imax.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "540fce7f6e3b7ebcb288636fd8611de364719d2f",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_431_add_bom.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "563f87fc8786b71944e7bf421f7b30b363aae412",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mm_enhanced_vs_mcts_deep.jsonl.gz",
+      "fields": 24
+    },
+    {
+      "blob": "5779bc54ea30e6931aa665c88e1a38acf6852479",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_b_imax_counterplay.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "59cea197a91fcbbc2a7ac6f446abb60260c727c7",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "5a48df233c81c936f4702ca8a2e9143175c742ac",
+      "path": "apa-kan/game/benchmark_results/emblems/h2h.jsonl.gz",
+      "fields": 96
+    },
+    {
+      "blob": "5abd74cd07eaa1134f979690de5fba94e6a347fa",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_counter_vs_enh_p1.jsonl.gz",
+      "fields": 100
+    },
+    {
+      "blob": "5b4bb45f0b571c0934fbe9ea194b86c8a79d601d",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_stepon_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "5bea67c702722ff89a8d433576cc52ecee9a4c87",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/discovery.json",
+      "fields": 0
+    },
+    {
+      "blob": "5c1f42bab008337dc6fdb6476ccf0ba479ae3ca2",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "5cabda38dd7698b9a0425cee14c67f70a2643379",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_stepon_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "5e4ed8ab7ee3fd905048714fb20967070a786566",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_431_add.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "5fd6ada9803672c7e7228240fdce87463e75cbae",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_locked_counterplay.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "6204dce010db2006e9f740252c9059e4589fb038",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_capture_b_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "62099e55adb50d05e63229252ce1a40cff09621a",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_center_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "627d5f3d330b1bb0ead43f22301c5150562dc549",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_self.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "633ebcd458486875e35c93b3d50254001ec0411b",
+      "path": "apa-kan/game/benchmark_results/defaults_bag11.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "6374cda5428cf479ae5fd140b34aa86047082d0f",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_mark_adiscard_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "651517a8ce29533f10524fd573e28d148b7568c0",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_all_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "6790620fd196f0904d11238936f50804b8e3b9d7",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/legacy_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "68a728e8b1d74ee9b25bfbf62138dbce1e6acaec",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mcts_enhanced_vs_priors.jsonl.gz",
+      "fields": 16
+    },
+    {
+      "blob": "6a5afd1f09692a7e6fecfeb3384258f9d256c399",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/mirror/h2h_n300_mm_baseline.jsonl.gz",
+      "fields": 600
+    },
+    {
+      "blob": "6aa293f703ce5c3cd042cfc703f1bdea96279e85",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s0_m150_c180_i55_p0_cand_p1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "6b0ad8d8c5daae3d7a3b2ec0bad5a9fc51446279",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/frozen_challenger.json",
+      "fields": 0
+    },
+    {
+      "blob": "6bd530e6ce082c0cd4d1cb2a3801e21f6b50f9ff",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/trajectory.jsonl",
+      "fields": 24
+    },
+    {
+      "blob": "6ed6ad4d5e9dfd8dd0ee8454f8f5ab64cf918bf0",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_t4_mm.jsonl.gz",
+      "fields": 160
+    },
+    {
+      "blob": "73705afc345d698ec1dafd8e99840c5c06617a92",
+      "path": "apa-kan/game/benchmark_results/exactplay/explore/h2h_wide4_p2.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "73f05e51537b6c2fa9793d9e18d83ea7382709b4",
+      "path": "apa-kan/game/benchmark_results/emblems/mcts_long.jsonl.gz",
+      "fields": 60
+    },
+    {
+      "blob": "7481621e65c21a70c99bdc6ef9a32ac9f58e99e5",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "757f9622f9a9343623a64f6a8fb79d5743783890",
+      "path": "apa-kan/game/benchmark_results/opening_2211/sanity_defaults.jsonl.gz",
+      "fields": 24
+    },
+    {
+      "blob": "759699d43cdfc261da6bfc78c6f3d1581362ca65",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s3_m200_c240_i55_p0_cand_p1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "775c279022a38cf92ae6bfa0c25e0ec8faf8f1dc",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_two/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "77a45d853c20ce44c2d8d2ed8430b08990671d0c",
+      "path": "apa-kan/game/benchmark_results/search_pruning/h2h_mm_classic_vs_enhanced.jsonl.gz",
+      "fields": 12
+    },
+    {
+      "blob": "7953a2ec409ac57cc500072f14dac4eb5584c405",
+      "path": "apa-kan/game/benchmark_results/pattern_sprint/history.json",
+      "fields": 0
+    },
+    {
+      "blob": "795cb6e39d89a4e2e50935e6ac0e457703a54e92",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s4_m200_c180_i40_p0_cand_p2.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "7a2f51e67bf535ac62d3bf1aeaec52350f494081",
+      "path": "apa-kan/game/benchmark_results/control_cascade/h2h_shallow_ratchet.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "7b32e3734ef1a61d48df4380409f5a333e75fe73",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/double_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "7b5660a63c94da86dd369dd98a7a7d0eb8af3c9c",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_w40_mm.jsonl.gz",
+      "fields": 80
+    },
+    {
+      "blob": "7cfa46cbac8ee17ede42fe98307f0ca99f3c1040",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_431_add.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "7d5d4e2dcc15174d7508f6be1408ff5887c81e6c",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_adj_own_counterplay.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "7d88d806cff070697d355f3fcb2fb86f4887824d",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_754_add_bom.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "7e50d4bcec96d1cd132b01f4ac144efdc217ba54",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_baseline.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "7eceb4e886139d553b99c92d0cd0986706231981",
+      "path": "apa-kan/game/benchmark_results/capture_forced_add/h2h_forced_add_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "812084cd2d625d5c1152b6824388772c935fcde3",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_cascade.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "81679bc8750640205ce188b3c127588a5611e4af",
+      "path": "apa-kan/game/benchmark_results/team_spawn/smoke_cd.jsonl.gz",
+      "fields": 4
+    },
+    {
+      "blob": "8228f4e6898bbc91badda6bb280f7ef3cbd4af79",
+      "path": "apa-kan/game/benchmark_results/independent_max/h2h.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "82e02a748340d7b94d9568020844cb5cf5e20de4",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_adj_own_enhanced.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "8439cc7ecbba20acb5538d9774c319d18473ac40",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_control_mcts.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "846eb3507815334aceddb59373e50f28fce649f0",
+      "path": "apa-kan/game/benchmark_results/braid_rings_deck11.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "866aff727c17c2129656c08b74ec18c0392c1878",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_strict_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "89b861e4ce3a2129cbb526e72baa8b4916dc0d3f",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_r1.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "89c44d4ab98e0962123d159fc095c6abc1de3ed1",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_capture_b_penalty_matchpoint_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "8abf17c66199a4d103a7cc4a3636df9d9455bed1",
+      "path": "apa-kan/game/benchmark_results/pattern_sprint/screen.tar.gz",
+      "fields": 40039
+    },
+    {
+      "blob": "8afded6735962fe9b558975013fee1228f36a00d",
+      "path": "apa-kan/game/benchmark_results/search_pruning/mcts_long.jsonl.gz",
+      "fields": 60
+    },
+    {
+      "blob": "8b4745065b72e6e32d3be157447f444cd5b033d3",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "8c71f20311395b5f008ee012f8a9942c4b929ddc",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_cascade_mcts.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "8c9417227fa68f04a2c7dd5e36db4d746ab1ca95",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_exact_as_p2.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "8ce7dba03c2b203cdcba75191a7355ce79d20c9f",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s1_m250_c180_i55_p0_cand_p1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "8e265db1145e5df283b310040ffd2b3dcc85d3d6",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_base_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "8eaa739aad474135f22c315fd025c84e6dcb3c90",
+      "path": "apa-kan/game/benchmark_results/exactplay/distill/fit_report.json",
+      "fields": 0
+    },
+    {
+      "blob": "8eebe10a60f71d55ac61fe8ffc4766ba41afc03c",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_adj_any_counterplay.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "8fbb2b9e75b88bca28309608869a6ccb821d15c5",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_432_add_drift160.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "901b72908be6766eea8418aadff648e7da228d28",
+      "path": "apa-kan/game/benchmark_results/emblems/h2h_4x.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "906ff17bafdf5f7f3ca19f40013d70034842177b",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/legal_examples.json",
+      "fields": 18
+    },
+    {
+      "blob": "90cd4ab7582c297d284f3e48518ec1196875c0d6",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "9196bd81d6d7bb87a3be2b7b6b00a059d7f7006f",
+      "path": "apa-kan/game/benchmark_results/zag_color_exclusion/h2h.jsonl.gz",
+      "fields": 216
+    },
+    {
+      "blob": "91bca8fe93d1c3d1b8a5671c0b467d5224355b68",
+      "path": "apa-kan/game/benchmark_results/exactplay/explore/h2h_wide4_p1.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "91fd9bfbe8d282c878c48a6e490dc33df58c1211",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_capturer_rep_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "92007b18a405c2c04082d28248d17688682bbf19",
+      "path": "apa-kan/game/benchmark_results/bead_shared_channel/shared_shallow.jsonl.gz",
+      "fields": 100
+    },
+    {
+      "blob": "932c83db43b16be46f963be1acb8334f4399928b",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_maj_cas_unlim_mm.jsonl.gz",
+      "fields": 160
+    },
+    {
+      "blob": "93d1a96551252e08f1f8ef5cc1e7794c6afaccb9",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "93f0c4bbf52204978eef699304878fe4c882dd75",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_w40_150_s700_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "94f42e40733f2cfbf03b805bc01f516f9bb81850",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/book/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "959d6f3da1ac290c713b08e62e7df36e332a43c8",
+      "path": "apa-kan/game/benchmark_results/local_claim/h2h_shallow.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "96264f1007de16037d30dbd2bfda4fd287c24701",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/mcts_long.jsonl.gz",
+      "fields": 60
+    },
+    {
+      "blob": "96acb67530c9dd26ee953673f170a9b67f835de4",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mcts_deep_vs_enhanced.jsonl.gz",
+      "fields": 32
+    },
+    {
+      "blob": "979c46bc33e1a32a502ecb0beedd29f6186cee29",
+      "path": "apa-kan/game/benchmark_results/search_pruning/enhanced_shallow.jsonl.gz",
+      "fields": 100
+    },
+    {
+      "blob": "97cd1e99869166d9b419ca888de5c2585439872d",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/hold_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "980bfb24ec1ff9d9f35e4a55d2d3b48e8810a183",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "99d956634d1b86451cb3dfaef8f62217ccfa6858",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mcts_live_enhanced_vs_deep.jsonl.gz",
+      "fields": 24
+    },
+    {
+      "blob": "99e71479a767a2def414f5798b9c06f5c59c546f",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_combo_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "9b2c033da377cb9a2805553a75a506c12b64ba3b",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add_two_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "9bbdf9eb42beb5a16f03985b2bcb51071063a202",
+      "path": "apa-kan/game/benchmark_results/control_cascade/h2h_shallow.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "9cab8e65f5b43f66c76b994be1ebf7609e045c29",
+      "path": "apa-kan/game/benchmark_results/control_ring58/h2h_capture_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "9d36a85eeddaa6aea517066163fcee80e3edd3db",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_deep4x_r1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "9f6e096e014219cd142bb8c396ff738364ed51cf",
+      "path": "apa-kan/game/benchmark_results/exactplay/explore/h2h_wide4_p1_s11.jsonl.gz",
+      "fields": 12
+    },
+    {
+      "blob": "9f6fbc69e0e038394234ee832b8522c94fdda393",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v5_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "9ff0bd11c13553282f170c2f9ee604984939d598",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n4_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "a046cfa4d20a2ac6f52e696998585fae37763270",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_capture_b_penalty_always_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "a0d7b8f25a6d774b58f97e413d401a47c12068a9",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "a1ce773af9cccfc43e1aab3ce9cbf646e62cb87d",
+      "path": "apa-kan/game/benchmark_results/public_deck_tokens.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "a3599374e56b6010ab7c790520c8d53d5276ffaf",
+      "path": "apa-kan/game/benchmark_results/singles_swap/h2h_b_adj_any_counterplay_noback.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "a50109b6727b0169c734bb2947f1e3892c32d564",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mcts_live_deep_vs_enhanced.jsonl.gz",
+      "fields": 24
+    },
+    {
+      "blob": "a5f7502470103b8e7867a05a720f8e43cb72ee47",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mcts_deep_vs_mm.jsonl.gz",
+      "fields": 24
+    },
+    {
+      "blob": "a659075ff21c999feab800d0b5b5e106b645de4c",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_w80_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "a95197f9f3f12d6fc9e1535d3c7c7008a0ba152c",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_deep4x_baseline.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "aaec22c1941117c1a8308355a0223a1066be51cb",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "aafc99ffbb1a190013f7811741931f4d36b45f34",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_exact_vs_enh_p2.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "ac736b390a52a5ccb3d81ea9c86d5bf494945824",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_noreturn_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "ad3fcdfe59028768d7860ae8347f200fa6e2b38e",
+      "path": "apa-kan/game/benchmark_results/single_braid_exact_swap/h2h_full_link_once.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "ad6f08182cbaa9bdd1192ba19284366b1825ccd4",
+      "path": "apa-kan/game/benchmark_results/bead_shared_channel/independent_deep.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "ade3ef546e9bc176ae5820fc8257d507de49c33e",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_strict_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "af012b74b0152a12657c36452b6010baf4d38fa5",
+      "path": "apa-kan/game/benchmark_results/capture_routing/h2h_cf1_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "af23e9306c0e9eb54e51e355233cc1f1a2599812",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_weight40_mm.jsonl.gz",
+      "fields": 80
+    },
+    {
+      "blob": "afd47fc28f7c95ae6c369fefffa94ce9ff1ef609",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_all_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "b08999efe5c554fc544c073dacb2525a21c90e89",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/edge_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "b09b9a5cfe756121a9af2e6d4dd84457fbd452d0",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_432_imax_drift40.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "b0e41b460fefa40ca723f769138bc4fdc4103fc5",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/mcts_long_extra.jsonl.gz",
+      "fields": 72
+    },
+    {
+      "blob": "b29d8c24cb9160f9396e21a499bd8aacebd96576",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/MANIFEST.json",
+      "fields": 0
+    },
+    {
+      "blob": "b3769cffbc8d046223f65718133f310cdc3911ed",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_deep4x_vs_light_p2.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "b3ba843c689c0eb440aec49545a7879389395181",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_both.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "b61fc961ecaca3b976986c1c47ddaa5f0b6af5b3",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_base.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "b629bd68cdf8be424aa81a428d997bdb7e26572f",
+      "path": "apa-kan/game/benchmark_results/control_ring58/h2h_ring58_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "b75dea35d45fcbe14b3706c2957973ef73ffe54a",
+      "path": "apa-kan/game/benchmark_results/single_braid_exact_swap/h2h_full_double_noswap.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "b7a18f60ec5cf1e15bbc389f995b41854f7d29ef",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "b8f486e99413674587b50c40fd541b21941408af",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v4_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "bb67c42d180250e3d370920aedb864a4e992729b",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_base_mcts.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "bb6823d4138f388a46b61b05040c0fa812ae9aa2",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_432_add_drift40.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "bb7921c57a5fa9b69bdf28732b17e89512a254c5",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_l3_cap17_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "bc9fca8cc20dfbcf338febae7b7db737f2a663e5",
+      "path": "apa-kan/game/benchmark_results/deep_mcts/h2h_mcts_priors_vs_enhanced.jsonl.gz",
+      "fields": 16
+    },
+    {
+      "blob": "bd1436e2a222e661f47d41aa54fa57860bc0be02",
+      "path": "apa-kan/game/benchmark_results/bead_shared_channel/independent_shallow.jsonl.gz",
+      "fields": 100
+    },
+    {
+      "blob": "bd41c374d381c738748fc06fa56aaf1bcf7907df",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "c0121085e4f9d54786379ac2c77d6eb12fab6007",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l3_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "c299e54ee483bdff61d594a211c52c2489f81842",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v3_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "c32662fb5fc4b9936b5ee431ac8ca6d4e1efb43c",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_unl_mark.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "c4926005cf17c9de931b34be3604df2d3d0206b4",
+      "path": "apa-kan/game/benchmark_results/bead_shared_channel/groups/groups_deep.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "c5990f703a2adde8a1ca4abde23d580c822a5d7b",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "c682c03a275bc95a74c0eec4f328499c83939613",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_l3_cap17_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "c766d4507495d52dd84dab64716dccf368ba289e",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_baseline.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "c8784d17183815f9f2f3d897a0aa756e018bbbb0",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s0_m150_c180_i55_p0_cand_p2.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "c8b1bdc34709b2730ca62958a8c4897c0dbc6700",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_noscore_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "c8f7cd3e85c81d3f262c5a6c3706a3c333ee56e4",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s3_m200_c240_i55_p0_cand_p2.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "cba130093732b69991c48296b6ea95ce04f83fbe",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s2_m200_c120_i55_p0_cand_p2.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "cbc06d18426e7d79280c28a238d67c0dd029b29d",
+      "path": "apa-kan/game/benchmark_results/team_spawn/smoke_ts.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "cc4485487ea430395a95381c8d6c47a3a0560010",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_n300_r1.jsonl.gz",
+      "fields": 600
+    },
+    {
+      "blob": "cea8631c4c4759669a7e72d05f443bf8614e441b",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_r1.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "cf141ad4d46038f39ce7ba6d7fe25dc14314913e",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_mark_b_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "d0844dee1f99aac81cee7a5ff649d8c78dc56aab",
+      "path": "apa-kan/game/benchmark_results/doubles_allowed.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "d22263fb40e112f377e197832a4a6bee1d7fc806",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s5_m200_c180_i70_p0_cand_p1.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "d376b3df9334dd331fb8a8eeb19ad1f9d565b0bb",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/hold/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "d65a88f4f20bb284c260b4c0839518b956208dfe",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_deep4x_baseline.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "d6efd444d0d2af40f8dba767cb13ce2435572264",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/deck/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "d70e8ea3c2ab1aa10ec82d7b5fc9c1528cae98db",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_exact_as_p1.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "d73b9b4d5ac088ef3a948830e237690e2e7c0039",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_noscore_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "d7b4fde1d6e1ad7b47fabdecd9e749bf5480c7b0",
+      "path": "apa-kan/game/benchmark_results/independent_max/h2h_shallow.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "d801a90008d7c48b333e8d2a65364c9c1e79041e",
+      "path": "apa-kan/game/benchmark_results/single_braid_exact_swap/h2h_defaults.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "d88b98d57619dd951ba860b5415953b4f9066b63",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s6_m200_c180_i55_p50_cand_p2.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "d980cea2f2498608b8130459d913b1a2b30b5532",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_capture_b.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "d9ad0634ef2b2690f6c668df92f043e3a19fe3cf",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_754_imax_bom.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "d9f3d5ff380d9a87de7b5910ace3931097ed7cb2",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_control.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "da44c46e28afb86638573b0b7a5c5d72f46b8fa4",
+      "path": "apa-kan/game/benchmark_results/capture_score/smoke_weight80.jsonl.gz",
+      "fields": 8
+    },
+    {
+      "blob": "dbab1c7d12c0a85d4b6e38b1a43f2c759d073e88",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_754_imax.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "dc26491e4e038f6ac7709022b6ae1af38e58bdd6",
+      "path": "apa-kan/game/benchmark_results/center_link_once/h2h_431_imax_bom.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "dc79fdfa40f55a03e6f4f4a4e81563f328745224",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/simple/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "dd82d5945203bb8493691b264b9daf6faf19fde4",
+      "path": "apa-kan/game/benchmark_results/emblems/h2h_blocker_rosette_4x.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "de6f7e6943e7bbd33198a11885a96ec23637e692",
+      "path": "apa-kan/game/benchmark_results/emblems/h2h_blocker_rosette.jsonl.gz",
+      "fields": 104
+    },
+    {
+      "blob": "df3d54660daab2a5eee712d8c9da1a5f5873b342",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unlimited_mcts.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "e19ff52c99eedcc9fc70c85e19859b8cb7fbb8e2",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_a_additive_counterplay.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "e38dd3b39bb1c2ad0d7c901f60189f99e686ed04",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_shared_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "e426582e79e31f0dc46b30d1a05d9d9b80831ab5",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_w40_mcts.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "e43375e8b686d0e8d58d5f093d2066834607d8e1",
+      "path": "apa-kan/game/benchmark_results/center_double_edge_doubles_disallowed/h2h.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "e49b44ac373e0dcd2e81965e8d1ebf19ffb58270",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_graveyard_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "e4d3e88c651de386857ecbd0486f1a3867e622b9",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_deep4x_vs_light_p1.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "e5390a79ba960257248464b7b01a4ce92788b0e3",
+      "path": "apa-kan/game/benchmark_results/control_cascade_turn_gain/h2h_shallow.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "e64decdc84d20cb8c39414a20a0ad12c4dab7c70",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_control_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "e7b31229e7fa6bdf8b8a74e8b5bbd1f3955b6aa6",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_maj_cas_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "e80f94f49a6c9a076271c1a270db8e61f137373b",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n3_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "e8116cb0da26707bee7e863a94eeaebb0ccaa820",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_mark_b_rep_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "e98ccabc148d48d112a8f7fde7724d9eddff150b",
+      "path": "apa-kan/game/benchmark_results/team_spawn/smoke_cc.jsonl.gz",
+      "fields": 4
+    },
+    {
+      "blob": "e9d1ed032ebc8a8212b94d9d6b405577260f6977",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_t8_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "e9d278ec069bf72297e5c39132d59f8ca7a787a5",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/simple_perm/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "ea674514e410616202f134d642ece147a154654e",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_inner_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "eb0462c16c63aefbc71a7e25e4ed3faca2d91e61",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_same_432_add.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "eb4bc449773f12e8a995cf66df6beb325f702e2f",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_majority_t4_150_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "ec9e9e80782f14013e69292784f3f8a7215bd565",
+      "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/legacy/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "edbc7c09c5e05668a47821f6db857d35c925a50d",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n2_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "edfe171b0df28ba9cd31fac56025a14af44c075c",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_t5_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "ee4aad5fd2895fc029d4566c67c083af02555ce2",
+      "path": "apa-kan/game/benchmark_results/search_pruning/enhanced_deep.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "ee690a5d04ec646a82b405984894e4f001fafbfa",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_self.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "ef2ef2ab782186c78c47766a7dc97791df593a06",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_n300_baseline.jsonl.gz",
+      "fields": 600
+    },
+    {
+      "blob": "efd40a52172e4a49eddd8ba9e205b1bcc2c1fcb4",
+      "path": "apa-kan/game/benchmark_results/ring_dist_channels/h2h_a_additive_enhanced.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "f2220ad0fbf397e71e9517a4e4faa855f14fe219",
+      "path": "apa-kan/game/benchmark_results/cascade_winner_swap/h2h_deep4x_both.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "f2221bcf0a9bc53001b92e7a6fb631b9d3d702eb",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_deep4x_self.jsonl.gz",
+      "fields": 20
+    },
+    {
+      "blob": "f371c9137b976d67bd9b7f3840ef36d1c74e286b",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_l1_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "f4990e354de5eca3678bd26865c1549a134a06a5",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/challenger/games.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "f4f0e37c6bdb67ad3755b57735dba5be1e1e2bf7",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_cc_noreturn_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "f5b9593dd632e029788d39a94dfebd7d454ccef0",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_cascade_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "f5cdbaf59923629e8d6c1dc3fba931897b415191",
+      "path": "apa-kan/game/benchmark_results/team_spawn/h2h_ts_base_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "f7f8fe3c97998614547db4d6b81819beea0606a8",
+      "path": "apa-kan/game/benchmark_results/work_budget_doubles_disallowed/h2h.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "f97ae2920c5218a720a23f4d7c45c3b10acac1a0",
+      "path": "apa-kan/game/benchmark_results/search_pruning/h2h_mcts_enhanced_vs_classic.jsonl.gz",
+      "fields": 12
+    },
+    {
+      "blob": "fb730764e6c59be2194b1990b945f66c114721e1",
+      "path": "apa-kan/game/benchmark_results/exactplay/h2h_exact_vs_enh_p1.jsonl.gz",
+      "fields": 200
+    },
+    {
+      "blob": "fc979e16e0191c78b4b2de7f1d6d5703c38b38f3",
+      "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_perm_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "fd185cc03dd86eff7b5b8a41ef23f99a2a084494",
+      "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/triples_10300_10374.json",
+      "fields": 0
+    },
+    {
+      "blob": "fd24ff1a9f91e23f7444ecaa51bd5ee6e39a2f9a",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unlimited_mm.jsonl.gz",
+      "fields": 300
+    },
+    {
+      "blob": "fd607cda73db5993bee39b1b2a9b24f542cc88e4",
+      "path": "apa-kan/game/benchmark_results/exactplay/tune/r0_s5_m200_c180_i70_p0_cand_p2.jsonl.gz",
+      "fields": 40
+    },
+    {
+      "blob": "fecc2117ad6177315866b344e0860a7909f6c4da",
+      "path": "apa-kan/game/benchmark_results/braid_fail_sum.jsonl.gz",
+      "fields": 108
+    },
+    {
+      "blob": "fecede2a317efc2a40c8edcf6391613efa06ceb5",
+      "path": "apa-kan/game/benchmark_results/capture_score/h2h_unl_mark_b_noreturn_mm.jsonl.gz",
+      "fields": 300
+    }
+  ]
+}

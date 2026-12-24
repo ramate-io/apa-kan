@@ -1,6 +1,8 @@
 //! Matched-draft experiment #210. The cell belongs to the benchmark, never to RuleSet.
 
+mod decisions;
 use super::{Action, EdgeChannels, Game, NodeId, RuleSet, Tile};
+pub use decisions::Decision;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
