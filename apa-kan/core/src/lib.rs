@@ -27,6 +27,7 @@ pub mod board;
 pub mod canonical;
 pub mod character_pass;
 pub mod characters;
+pub mod clean;
 pub mod clock;
 pub mod core_pass;
 pub mod deck;
@@ -36,8 +37,11 @@ pub mod scenario;
 pub mod vocabulary;
 
 pub use board::{Board, NodeId};
+pub use clean::{
+	acting_side_wins_clean, clean_action, is_clean_action, unique_action_removals, CleanAction,
+};
 pub use clock::{Clock, ClockTick, TimeControl};
 pub use game::{
 	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
-	RuleSet, TurnMode, TurnPhase,
+	Removal, RuleSet, TurnMode, TurnPhase,
 };

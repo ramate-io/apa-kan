@@ -2036,7 +2036,7 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::LowValue => stats.low_value += 1,
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
-		EndReason::Flag | EndReason::FlagDraw => {}
+		EndReason::Flag | EndReason::FlagDraw | EndReason::CleanCapture => {}
 	}
 }
 

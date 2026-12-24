@@ -187,6 +187,7 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Repetition => "repetition",
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
+		EndReason::CleanCapture => "clean_capture",
 	}
 }
 
@@ -205,6 +206,7 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"repetition" => Ok(EndReason::Repetition),
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
+		"clean_capture" | "clean-capture" => Ok(EndReason::CleanCapture),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -1351,7 +1353,11 @@ impl ActionLog {
 			turn_id: two_phase_turn_id(game_after),
 			missing_marks: None,
 			restoration: None,
-			clean: None,
+			clean: if game_after.rules().is_clean_capture() {
+				game_after.last_resolution().map(crate::clean::is_clean_action)
+			} else {
+				None
+			},
 			dropped_support,
 			neutral_edges,
 			positive_ties,
