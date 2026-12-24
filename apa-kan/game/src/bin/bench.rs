@@ -70,16 +70,21 @@ fn main() -> Result<()> {
 	}
 	let mut game = Game::from_setup_record(rules, seed, picks);
 	game.study_cell(cell);
-	let input: Option<Record> = match (cmd.as_str(), tail) {
+	let raw = match (cmd.as_str(), tail) {
 		("play", []) => None,
-		("replay", [record]) => Some(serde_json::from_slice(&fs::read(record)?)?),
+		("replay", [record]) => Some(fs::read_to_string(record)?),
 		_ => return Err("invalid operation".into()),
 	};
+	let input: Option<Record> = raw.as_deref().map(serde_json::from_str).transpose()?;
 	let result = run(game, cell, palette, input.as_ref())?;
 	let out = serde_json::to_string(&result)?;
-	if let Some(expected) = input {
-		if serde_json::to_string(&expected)? != out {
-			return Err("replay diverged".into());
+	if let Some(expected) = raw {
+		// Compare both JSON documents the same way, avoiding an extra float conversion.
+		if serde_json::from_str::<serde_json::Value>(&expected)?
+			!= serde_json::from_str::<serde_json::Value>(&out)?
+		{
+			let i = expected.bytes().zip(out.bytes()).take_while(|(a, b)| a == b).count();
+			return Err(format!("replay diverged at byte {i}").into());
 		}
 	}
 	println!("{out}");
