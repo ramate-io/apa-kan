@@ -777,7 +777,7 @@ fn violation_score(tiles: &[Tile]) -> u32 {
 
 /// Last-resort repair when the color cap is off: swap the heaviest bench
 /// tile for the lightest reserve until the bench fits `cap`. Legacy
-/// capture-e path; may touch the 7-pick.
+/// behavior for custom live drafts. May touch the 7-pick.
 fn enforce_ring_cap(deck: &[Tile], pick7: &mut [Tile], extend: &mut [Tile], cap: u8) {
 	if cap == 0 {
 		return;
@@ -1137,6 +1137,10 @@ pub fn generate_both_collections(
 	next_id: &mut u32,
 ) -> [Vec<Tile>; 2] {
 	let _caps = BenchCapGuard::install(rules);
+	let mut setup = *setup;
+	if rules.is_pattern() {
+		setup.apply_same_deck();
+	}
 	let size = (rules.deck_size as usize).clamp(1, DECK_SIZE_MAX);
 	let mut rng = StdRng::seed_from_u64(setup.deck_seed(game_seed) ^ 0xDEC0);
 	let p1 =
@@ -1790,7 +1794,11 @@ fn empty_setup_record(
 pub fn pick_setup(decks: &[Vec<Tile>; 2], rules: &RuleSet, setup: &SetupConfig) -> SetupRecord {
 	reset_draft_counters();
 	let _caps = BenchCapGuard::install(rules);
-	let mut rec = pick_setup_inner(decks, rules, setup);
+	let mut config = *setup;
+	if rules.is_pattern() {
+		config.apply_same_deck();
+	}
+	let mut rec = pick_setup_inner(decks, rules, &config);
 	if color_cap_active() {
 		for p in 0..2 {
 			let n = repair_extend_only(&decks[p], &rec.pick7[p], &mut rec.extend[p]);
@@ -2436,8 +2444,8 @@ mod tests {
 
 	#[test]
 	fn deterministic_feasible_completion_does_not_replace_the_revealed_seven() {
-		let mut rules = RuleSet::capture_e();
-		rules.bench_color_ring_cap = 5;
+		let rules =
+			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Additive);
 		let _g = BenchCapGuard::install(&rules);
 		let pick7 = vec![
 			green(1),
@@ -2484,8 +2492,8 @@ mod tests {
 
 	#[test]
 	fn color_cap_generation_zeros_drift_and_picker_respects_caps() {
-		let mut rules = RuleSet::capture_e();
-		rules.bench_color_ring_cap = 5;
+		let rules =
+			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Additive);
 		for (pick, seed) in
 			[(PickStrategy::Greedy, 3u64), (PickStrategy::Heuristic, 5), (PickStrategy::Search, 7)]
 		{
@@ -2521,9 +2529,9 @@ mod tests {
 
 	#[test]
 	fn color_cap_zero_preserves_legacy_drift_and_unlimited_color() {
-		let mut capped = RuleSet::capture_e();
+		let mut capped = RuleSet::default();
 		capped.bench_color_ring_cap = 5;
-		let mut legacy = RuleSet::capture_e();
+		let mut legacy = RuleSet::default();
 		legacy.bench_color_ring_cap = 0;
 		let setup = SetupConfig::for_seed(11);
 		let mut a = 1u32;
@@ -2544,7 +2552,8 @@ mod tests {
 
 	#[test]
 	fn draft_diagnostics_json_field_names_are_stable() {
-		let rules = RuleSet::capture_simple();
+		let rules =
+			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Extremum);
 		let setup = SetupConfig::for_seed(300);
 		let mut next = 1u32;
 		let rec = deal_and_pick(&rules, &setup, 300, &mut next);
@@ -2583,8 +2592,9 @@ mod tests {
 	}
 
 	#[test]
-	fn capture_simple_deal_respects_combined_caps() {
-		let rules = RuleSet::capture_simple();
+	fn pattern_deal_respects_combined_caps() {
+		let rules =
+			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Extremum);
 		for seed in [300u64, 301, 302, 17, 42] {
 			let setup = SetupConfig::for_seed(seed);
 			let mut next = 1u32;
@@ -2614,7 +2624,8 @@ mod tests {
 
 	#[test]
 	fn mirror_palette_permute_stays_legal_under_color_cap() {
-		let mut rules = RuleSet::capture_simple();
+		let mut rules =
+			RuleSet::pattern_maker(crate::PatternBook::Classic, crate::CaptureRule::Extremum);
 		rules.mirror_palette = true;
 		let mut setup = SetupConfig::same_deck().with_seed(5);
 		setup.apply_same_deck();

@@ -28,6 +28,7 @@ pub mod canonical;
 pub mod character_pass;
 pub mod characters;
 pub mod clock;
+pub mod contact;
 pub mod core_pass;
 pub mod deck;
 pub mod game;
@@ -40,20 +41,14 @@ pub mod vocabulary;
 
 pub use board::{Board, NodeId};
 pub use clock::{Clock, ClockTick, TimeControl};
+pub use contact::CaptureRule;
 pub use game::{
-	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, MustAdd,
-	MustAddDiag, PatternFinish, Player, RuleSet, TurnMode, TurnPhase, MUST_ADD_REQUIRED,
+	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
+	RuleSet,
 };
 pub use pattern::{
-	bits_to_nodes, disjoint_pair_oracle, fixture_crescent_finish, fixture_double_overlap,
-	fixture_hold_armed, fixture_twins_finish, fixture_two_way, geometric_finishes, nodes_to_bits,
-	occupancy_bits, occupancy_from_board, printed_circle_cycles, skip0_cycle, Bits, DoubleKind,
-	Family, PatternGeometryError, PatternHit, PatternHoldEvent, PatternHoldEventKind,
-	PatternHoldState, PatternMask, PatternReason, PatternReport, PatternSet, PatternThreat,
-	EXAMPLE_CIRCLE, HOME_BOT, HOME_TOP,
+	bits_to_nodes, nodes_to_bits, occupancy_bits, occupancy_from_board, Bits, Family,
+	PatternGeometryError, PatternHit, PatternHoldState, PatternMask, PatternReport, PatternSet,
+	PatternThreat, HOME_BOT, HOME_TOP,
 };
-pub use pattern_catalog::{
-	all_triples, bits_to_array4, board_automorphisms, book_rng_seed, resolve_pattern_book,
-	select_random_book, Catalog, PatternBook, PatternBookSpec, BRAID_SEED, CATALOG_VERSION,
-	CHALLENGER_TRIPLE, DEFAULT_TRIPLE, RING_I, RING_O, RING_S,
-};
+pub use pattern_catalog::{PatternBook, CATALOG_VERSION, RING_I, RING_O, RING_S};
