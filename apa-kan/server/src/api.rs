@@ -252,7 +252,7 @@ async fn health() -> Json<HealthResponse> {
 		status: "ok",
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
-			"rules": 1, "projection": 1, "epoch": epoch
+			"rules": 2, "projection": 1, "epoch": epoch
 		}),
 	})
 }

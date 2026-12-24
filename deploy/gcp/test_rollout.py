@@ -3,14 +3,14 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from rollout import Archive, COMPAT, ORDER, ROOT, rollout, select
+from rollout import Archive, COMPAT, LEGACY, ORDER, ROOT, rollout, select
 
 
 class Releases(unittest.TestCase):
     def setUp(self):
         self.live = json.loads((ROOT / "releases/production.json").read_text())
         self.next = json.loads((ROOT / "releases/staging.json").read_text())
-        self.next.update(compatibility=COMPAT, images={k: "sha256:"+"f"*64 for k in ORDER})
+        self.next.update(compatibility=LEGACY, images={k: "sha256:"+"f"*64 for k in ORDER})
         self.target, _ = select(self.live, self.next, "all", 0)
 
     def test_select(self):
@@ -19,7 +19,14 @@ class Releases(unittest.TestCase):
         self.assertEqual(result["images"]["server"], self.live["images"]["server"])
         self.assertEqual(result["admin_account"], self.live["admin_account"])
         self.assertNotIn("compatibility", result)
-        self.assertEqual(self.target["compatibility"], COMPAT)
+        self.assertEqual(self.target["compatibility"], LEGACY)
+
+    def test_account_rules_require_explicit_transition(self):
+        self.next.update(compatibility=COMPAT)
+        with self.assertRaisesRegex(ValueError, "Explicit rules transition required"):
+            select(self.live, self.next, "all", 0)
+        upgraded = dict(self.live, compatibility=COMPAT)
+        self.assertEqual(select(upgraded, self.next, "all", 0)[0]["compatibility"], COMPAT)
 
     def test_invalid(self):
         with self.assertRaises(ValueError):
