@@ -37,3 +37,19 @@ For one recording use its cell’s book, capture rule, palette and exact seed.
 - MOVE availability is the fraction of turns with at least one legal MOVE among starts without a compulsory opening ADD. Lockout counts report ADD obstacles by game and classify each stranded tile by its first applicable MOVE obstacle, in order of insufficient support, no geometric path, then remaining restrictions. These counts do not attribute a unique cause to a game.
 - A shared core is an owned triple in eligible masks from multiple families at the active player’s turn start. A verified core has two distinct legal actions that arm different families containing that triple with a reply available. This checks the immediate continuation only. Trace files record the starting legal choices, witnesses and defense count, then the chosen action’s consequences. Each `after` triple is site, owner, tile ID. The longest removal-free run can include progress via moves or flips. Review such sequences before drawing conclusions about stagnation.
 - Depth includes zero-depth decisions. Truncation counts actions reaching the 33,000 node budget. The shared search protocol uses exactplay minimax for both seats, search picks, mixed same-deck collections, SUM zags, 650 iterations in the work limit and no depth probe.
+
+## Recheck archived games
+
+Keep the analysis scripts from the integration branch and build the two release binaries from the engine commit in [SMOKE.md](SMOKE.md). From this directory, check the hashes with `sha256sum -c SHA256SUMS`. From the repository root, set `tools`, `bins` and `out` as above and extract the desired stages into an empty output directory. For example, for the screen use the following commands.
+
+```sh
+mkdir -p "$out"
+tar -xzf "$tools/screen.tar.gz" -C "$out"
+python3 "$tools/run.py" --bin-dir "$bins" --out "$out" --jobs 4 --stage screen \
+  --engine-sha 727830aae1a1920ce8cadb3e282ef771594b6aa8 --replay-only
+python3 "$tools/review.py" "$out/screen" >review.jsonl
+```
+
+Each archive retains the invocation history, manifests and the complete triplet per game under `stage/cell/palette/seed`. The runner validated files in a staging directory before moving them to the published locations, so the commands in the metadata show the original temporary paths. Reusing a prefix validates it again and adds only missing games.
+
+`review.py` emits turn numbers starting at one. It flags shared cores with verified alternatives, replies with exactly one defense, replies facing multiple masks and breaks that arm an immediate counterclaim. For each broken Hold, it checks the claimant’s next four turns for an answered claim in a different family sharing at least two sites. Among candidates it favors survival, then larger overlaps. These are opportunities observed in play, not proof of intent. A quiet run consists of MOVE or SWAP actions without removals, flips, announcements or answers. The trade window counts turns with a removal in the busiest twelve consecutive actions, regardless of owner or destination. A stranded turn has an unsupported piece and no legal MOVE outside a compulsory opening placement. Other actions may still be legal.

@@ -1,0 +1,550 @@
+[
+  {
+    "pr": "122",
+    "sha": "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "path": "apa-kan/game/benchmark_results/control_ring58/RESULTS.md",
+    "bytes": 6760,
+    "sha256": "3aad0a8d63b3c3e336dcb680f78724bdf699955d83dac3c9ce8c7de5c1b7c402"
+  },
+  {
+    "pr": "122",
+    "sha": "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "path": "apa-kan/game/benchmark_results/control_ring58/h2h_capture_mm.jsonl.gz",
+    "bytes": 485666,
+    "sha256": "40eddb0c9652ad7e09f5bc116dbc7d170199fb428da5d19b63fda65e67868277",
+    "records": 150
+  },
+  {
+    "pr": "122",
+    "sha": "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "path": "apa-kan/game/benchmark_results/control_ring58/h2h_capture_perm_mm.jsonl.gz",
+    "bytes": 525689,
+    "sha256": "75475386d0f7a552021583a22ae9874ff2c2f616d3c49ee72e372041274d1cd0",
+    "records": 150
+  },
+  {
+    "pr": "122",
+    "sha": "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "path": "apa-kan/game/benchmark_results/control_ring58/h2h_ring58_mm.jsonl.gz",
+    "bytes": 487117,
+    "sha256": "2716c8713ed82c1d3cf16921b60b1de41f17cd4654a82effe24e0c2ca2022e34",
+    "records": 150
+  },
+  {
+    "pr": "122",
+    "sha": "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "path": "apa-kan/game/benchmark_results/control_ring58/h2h_ring58_perm_mm.jsonl.gz",
+    "bytes": 537805,
+    "sha256": "20bc7d977269a5a7b94a098d589d9790b0cf0b5a60a8e0648999d50c5456ed0d",
+    "records": 150
+  },
+  {
+    "pr": "122",
+    "sha": "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "path": "apa-kan/game/benchmark_results/control_ring58/smoke_capture.jsonl.gz",
+    "bytes": 6284,
+    "sha256": "0f49d227af80e060c9c6cff1ca9189cb2792c138c9e04a580d0caf86a1275cda",
+    "records": 2
+  },
+  {
+    "pr": "122",
+    "sha": "6672cbc4005c38385cca1c22d675f9292f00bd76",
+    "path": "apa-kan/game/benchmark_results/control_ring58/smoke_ring58.jsonl.gz",
+    "bytes": 7515,
+    "sha256": "9020e6e6102f795558fc44b6b7e0ca0901b5c97b5e94464c23dd48fb328a79c9",
+    "records": 2
+  },
+  {
+    "pr": "123",
+    "sha": "8781f304f11b5c50aa6ff73006d07d269260ff0b",
+    "path": "apa-kan/game/benchmark_results/capture_forced_add/RESULTS.md",
+    "bytes": 8720,
+    "sha256": "e4a7ab1f0b452e3945b520e79dd86177f9503b1028cade5b9e1aa4da304a3580"
+  },
+  {
+    "pr": "123",
+    "sha": "8781f304f11b5c50aa6ff73006d07d269260ff0b",
+    "path": "apa-kan/game/benchmark_results/capture_forced_add/h2h_capture_mm.jsonl.gz",
+    "bytes": 638358,
+    "sha256": "186e984fbfaca7caa49f2654a3f351e9c3c9440c2530fe70894a59f1cd97f80b",
+    "records": 150
+  },
+  {
+    "pr": "123",
+    "sha": "8781f304f11b5c50aa6ff73006d07d269260ff0b",
+    "path": "apa-kan/game/benchmark_results/capture_forced_add/h2h_capture_perm_mm.jsonl.gz",
+    "bytes": 531599,
+    "sha256": "249bbc2c75829effdafa6e2722e908a65d261e4f34e364329cc0df7fadf3f693",
+    "records": 150
+  },
+  {
+    "pr": "123",
+    "sha": "8781f304f11b5c50aa6ff73006d07d269260ff0b",
+    "path": "apa-kan/game/benchmark_results/capture_forced_add/h2h_forced_add_mm.jsonl.gz",
+    "bytes": 578041,
+    "sha256": "c65b81a4cd2b958e4586117837f0f8f93b85c1fbcb8413ad5a35db9613f56dc5",
+    "records": 150
+  },
+  {
+    "pr": "123",
+    "sha": "8781f304f11b5c50aa6ff73006d07d269260ff0b",
+    "path": "apa-kan/game/benchmark_results/capture_forced_add/h2h_forced_add_perm_mm.jsonl.gz",
+    "bytes": 494638,
+    "sha256": "4310cceb2e4b3c3c7747c56b365f891e306dd56652b78d62189005aa0b5ee559",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/RESULTS.md",
+    "bytes": 9279,
+    "sha256": "b4cb4cf8dea1110e1880412aef401b8cda0016a342d72f3a6d511ccad9beb547"
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_capture_mm.jsonl.gz",
+    "bytes": 638358,
+    "sha256": "186e984fbfaca7caa49f2654a3f351e9c3c9440c2530fe70894a59f1cd97f80b",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_capture_perm_mm.jsonl.gz",
+    "bytes": 531599,
+    "sha256": "249bbc2c75829effdafa6e2722e908a65d261e4f34e364329cc0df7fadf3f693",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_mm.jsonl.gz",
+    "bytes": 370915,
+    "sha256": "e3e045b92d415b7b631dbf0cdf10019894d90711e3f2c901c588e5fd3c1a11f6",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n2_mm.jsonl.gz",
+    "bytes": 568216,
+    "sha256": "02f882935d506b5f151f313cb75e9804bb6b14cc1746f7074af7797c11f3e87f",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n2_perm_mm.jsonl.gz",
+    "bytes": 516422,
+    "sha256": "969a5ad2b030e7c0e74491fab30a4b64b477fc8a86ef164453baa59070c21dfb",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n3_mm.jsonl.gz",
+    "bytes": 586851,
+    "sha256": "75cf7da7c5f461726005b9f69f2d0aa51014df2c46ec3f1787b2a5627669f38b",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n3_perm_mm.jsonl.gz",
+    "bytes": 525983,
+    "sha256": "07b85787a8f5a21f3802e9ea777cef8fd621566f2d8a22d8dac0badbdf7f6911",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n4_mm.jsonl.gz",
+    "bytes": 596212,
+    "sha256": "48baf359753658d72c786ac132f9565e1e9aa6c9fddf0e1e612c59b3df4229d6",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_n4_perm_mm.jsonl.gz",
+    "bytes": 526204,
+    "sha256": "4bed26226f35d01ce7818bc7e57ed6e4137922528cdd0593fe668e0de6e7e9f3",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_perm_mm.jsonl.gz",
+    "bytes": 454053,
+    "sha256": "0ef074cfcd9d974c253e07be6bf60362906751c9af9882c4d5c8fdecbbcf7a76",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_mm.jsonl.gz",
+    "bytes": 506847,
+    "sha256": "768cc97f652aaec994408457d8259b2286178a6af023f3def7f88bc4ae5c942d",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_noscore_mm.jsonl.gz",
+    "bytes": 549936,
+    "sha256": "dc7cf8801c1202f9d75de06bd5eb4a2a9f74fbe4d4cd2a0f75a86b3db84981fd",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_noscore_perm_mm.jsonl.gz",
+    "bytes": 547366,
+    "sha256": "3d6bb62733f5c2e0b8a4fc4e78ecacede7c841a6670b847bdd6f31932b73233f",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_color_perm_mm.jsonl.gz",
+    "bytes": 505964,
+    "sha256": "a502fe154cb550ecdfa4e54f258ca0df544cc7c0f826c04fc6bf6c7097a26f16",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_mm.jsonl.gz",
+    "bytes": 512227,
+    "sha256": "86d79cd17cfaff3f547b08fbedcef91c6b5453ad4af3cb1545e0d256874aeb26",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_perm_mm.jsonl.gz",
+    "bytes": 506396,
+    "sha256": "37ea6a8692a4bd09f2541c16d105905f4e5f911e1c41c17caf97f7953282a372",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_stepon_mm.jsonl.gz",
+    "bytes": 571372,
+    "sha256": "0fc77b176a213af07ab688a9826a0d7378d449dd847bad89f76244e087f1e944",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_extract_streak_stepon_perm_mm.jsonl.gz",
+    "bytes": 517739,
+    "sha256": "38ed00578f5209da5320e6c872c9f448ce56bb8b0e0074a12eeceebac584969c",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v3_mm.jsonl.gz",
+    "bytes": 609245,
+    "sha256": "bc935d9694ba07184d0e619fd3207d6765355349ca9bf3d6626432e5ab7a9903",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v3_perm_mm.jsonl.gz",
+    "bytes": 533926,
+    "sha256": "6c24a7177e95bfbd3acc9c951897b5c54e2f2d9b68467f379ba7714c646fc9df",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v4_mm.jsonl.gz",
+    "bytes": 648679,
+    "sha256": "83f8c6e9f7eeaffeb20d13506367e3dc5f37f26678b4c986644d96ba6879e48b",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v4_perm_mm.jsonl.gz",
+    "bytes": 602163,
+    "sha256": "b753d27a32f55bf14be56d62c88c433a9eddf577e93cfbffd3da46dee06e1fbc",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v5_mm.jsonl.gz",
+    "bytes": 659170,
+    "sha256": "378a9cd6cf39773944ff4b5eb3c09978d5d73f7a87c00f2a008237183919a763",
+    "records": 150
+  },
+  {
+    "pr": "124",
+    "sha": "21d9975b02afa04d8280f51611e041c054e8d568",
+    "path": "apa-kan/game/benchmark_results/spawn_exit/h2h_v5_perm_mm.jsonl.gz",
+    "bytes": 592999,
+    "sha256": "129138df65b32dfb6230f6e995fa495d3a94dd91a9d5ac079c2a19665d7a1de8",
+    "records": 150
+  },
+  {
+    "pr": "136",
+    "sha": "1a61ccacad31c758b05f52209fc1356017330e5a",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/RESULTS.md",
+    "bytes": 485,
+    "sha256": "c7957a223bcddb5e76303dbefe4896bf08520ed9727516d241d16d903f271c7b"
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/RESULTS.md",
+    "bytes": 12867,
+    "sha256": "1c44a7d0ea72c0e14444b5c618a8c2b915191708e5e9c98d5cd212e55b80627d"
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/deck/games.jsonl.gz",
+    "bytes": 606785,
+    "sha256": "14dcb50315c6956e4d5401e3604328add0ccc17d782be059a4138271b7b2a273",
+    "records": 150
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/deck_perm/games.jsonl.gz",
+    "bytes": 601181,
+    "sha256": "c93c7aff076afb5351b5c60b2c83cac02bd9e79db6d8eee67da4de7f2fb34aec",
+    "records": 150
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/edge/games.jsonl.gz",
+    "bytes": 700103,
+    "sha256": "348d615cce074df7229ea2686db7497dbfc1f7cac61962d4d1aa3631a4ed4fe3",
+    "records": 150
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/edge_perm/games.jsonl.gz",
+    "bytes": 629162,
+    "sha256": "08aeaa78f27bd08cfe61a7e186c8d850b2cd47f5ac390c14e622e5c9c8e5944a",
+    "records": 150
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/legacy/games.jsonl.gz",
+    "bytes": 674070,
+    "sha256": "3d44183b7cacac6d0940e93dc320649ed0ded5b2ddfb1356397104b02dbc4e7a",
+    "records": 150
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/legacy_perm/games.jsonl.gz",
+    "bytes": 598433,
+    "sha256": "9bc685150e9b20d8ee74ec62a542619ac888dd695557a0c938b853c9d05eabc9",
+    "records": 150
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/simple/games.jsonl.gz",
+    "bytes": 619912,
+    "sha256": "0356b8e8a5af7e53f612367847ebbf76ec2f1e3382da41ea17e9a1ac505b91fa",
+    "records": 150
+  },
+  {
+    "pr": "142",
+    "sha": "e50f0b3c47665d723434bf3f7d061734a13a1ab3",
+    "path": "apa-kan/game/benchmark_results/h2h_simplified/stage1/simple_perm/games.jsonl.gz",
+    "bytes": 590364,
+    "sha256": "a38f3e807346c911091e9561443541df30fd4757c6b2220a0279a1d7a519a29b",
+    "records": 150
+  },
+  {
+    "pr": "143",
+    "sha": "a650bee81631425190e5375f805665bafaf21035",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/MANIFEST.txt",
+    "bytes": 290,
+    "sha256": "4e2eefbbf275204c8939600d5af42f2e4f7578d65b50ee5dab484b823db48d3b"
+  },
+  {
+    "pr": "143",
+    "sha": "a650bee81631425190e5375f805665bafaf21035",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/REPORT.md",
+    "bytes": 10054,
+    "sha256": "7c57cd415870a925c54fd304a72a56d8e5ca7b0dbab551cdf65ecfb5eb3292b0"
+  },
+  {
+    "pr": "143",
+    "sha": "a650bee81631425190e5375f805665bafaf21035",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/search_135/frozen_challenger.json",
+    "bytes": 3308,
+    "sha256": "8d549eeabcfd523c28e97240962353e05068b768984432ec6c9f039379c0cccd"
+  },
+  {
+    "pr": "147",
+    "sha": "1acd51b9ae8549719f13f12d48e56d1a96a6a7b0",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/RESULTS.md",
+    "bytes": 1194,
+    "sha256": "dfc76ca8ba796adc788aed1078a9df1c74cb12d335808dbbd92c71ba63229600"
+  },
+  {
+    "pr": "154",
+    "sha": "0764b6396cb25146d3288c5d027a1a3cde34e5e4",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/RESULTS.md",
+    "bytes": 1194,
+    "sha256": "dfc76ca8ba796adc788aed1078a9df1c74cb12d335808dbbd92c71ba63229600"
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/RESULTS.md",
+    "bytes": 32034,
+    "sha256": "41b2275d61d4e4c4989875b95dc4442ea07cc68d234e4b97dabb2c5fbc105d89"
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/SHA256.txt",
+    "bytes": 1514,
+    "sha256": "65eedbe4018f3235257306be97fb24dda7892f0155c375453c24c141e877c1d5"
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/book/games.jsonl.gz",
+    "bytes": 455689,
+    "sha256": "e61c882dd74b81f5e5556499d896e1c754241773055395093c67fd62f72bb1f6",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/book_perm/games.jsonl.gz",
+    "bytes": 470878,
+    "sha256": "478e8d03f44ddeb7579c4eefdb38cd626a5a33181310d8dfa139a7f3317dad87",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/challenger/games.jsonl.gz",
+    "bytes": 551288,
+    "sha256": "05ac6ccf2d4ebc7d10c149ff7534d9dcb6fe056c84d221f421f38036d2a7db42",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/challenger_perm/games.jsonl.gz",
+    "bytes": 569742,
+    "sha256": "ace17e93123ce59929eed0a68ab3212b51fb16a132e9ade4af64b0ae0f0d3cb1",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/double/games.jsonl.gz",
+    "bytes": 560825,
+    "sha256": "52d039686f5264ee7b725aa3fbdd7169948a310d15cd56f7624945568755d850",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/double_perm/games.jsonl.gz",
+    "bytes": 571728,
+    "sha256": "43e7ec106e334693d66a24adf8a99a4e20bea3aa5e3470b3f0147e458da0b93e",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/hold/games.jsonl.gz",
+    "bytes": 510805,
+    "sha256": "06903cb701d593a94f247851f188e12fcf129aca6743b65fe7cbf0bc1bb354ab",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/hold_perm/games.jsonl.gz",
+    "bytes": 527040,
+    "sha256": "9449764058f5caa9ea4484ae9f4ba9a756e060a4a64ab21546f14f22175b1387",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs/games.jsonl.gz",
+    "bytes": 443446,
+    "sha256": "db0e2e73e8026f086d08604fe1c12185ec4321f49d54d4159f86fd1e4d1070e0",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add/games.jsonl.gz",
+    "bytes": 436242,
+    "sha256": "b76f624833920499c712fb1c1fc524c431d3dbb9bca824954b6cf810999d353e",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add_perm/games.jsonl.gz",
+    "bytes": 452952,
+    "sha256": "0cfc7599b9cef588651e8766656b5b5f1b6c70dcd7745c5269e29a67cf6c92ca",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add_two/games.jsonl.gz",
+    "bytes": 401363,
+    "sha256": "169dc8447df3b7b0678ae0f51b8f375dc4ecb07674a61093a7c3b62efe7ddddb",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_add_two_perm/games.jsonl.gz",
+    "bytes": 428862,
+    "sha256": "ca6023fa16b5a155b84e6348dfd3604a77363b664bbf840f736c16c7d053b8b2",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_perm/games.jsonl.gz",
+    "bytes": 470004,
+    "sha256": "d249ffecaf53f155bd8f9cac2700ea7f670438e69b723625a3d23b710a53cae4",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_two/games.jsonl.gz",
+    "bytes": 387737,
+    "sha256": "8b2db99fa0afc55932baa82ec865ec8e04b5d21cf20583603a14152522a08bba",
+    "records": 150
+  },
+  {
+    "pr": "156",
+    "sha": "cc576407f5aa831e22f90c60c18e25965935ea02",
+    "path": "apa-kan/game/benchmark_results/pattern_maker/runs/cells/pairs_two_perm/games.jsonl.gz",
+    "bytes": 420613,
+    "sha256": "79635146e27ec2b49ebd890112d29cd43f8ee80904e4c87cf973eedf49d1d8d8",
+    "records": 150
+  }
+]
