@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod admin;
 pub mod api;
 pub mod games;
+mod live;
 pub mod mailer;
 pub mod service;
 pub mod session;

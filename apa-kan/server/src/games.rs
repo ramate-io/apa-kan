@@ -26,6 +26,7 @@ use apa_kan_view::HostedGameView;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::live::LiveGames;
 pub use crate::streams::CommittedTx;
 use crate::streams::{host_err, ledger_err, now_unix, Machine, Streams};
 
@@ -118,7 +119,8 @@ impl Machine for GameMachine {
 
 pub struct GameHost {
 	streams: Streams<GameMachine>,
-	keys: Arc<dyn KeyDirectory>,
+	pub(crate) keys: Arc<dyn KeyDirectory>,
+	pub(crate) live: LiveGames,
 	max_games: usize,
 }
 
@@ -141,7 +143,12 @@ impl GameHost {
 		chain: impl Into<String>,
 		max_games: usize,
 	) -> Self {
-		Self { streams: Streams::new(ledger, chain, GameMachine), keys, max_games }
+		Self {
+			streams: Streams::new(ledger, chain, GameMachine),
+			keys,
+			max_games,
+			live: LiveGames::default(),
+		}
 	}
 
 	/// Same host with a different key directory.
@@ -202,7 +209,15 @@ impl GameHost {
 		{
 			return Err(host_err("game capacity reached"));
 		}
-		let (next, receipt) = self.streams.commit(&tx, &id, Some(now_unix())).await?;
+		let committed_at_unix = now_unix();
+		let (next, receipt) = self.streams.commit(&tx, &id, Some(committed_at_unix)).await?;
+		// The append and cache swap are complete. No subscriber I/O or awaits here.
+		self.live.publish(CommittedTx {
+			seq: receipt.seq,
+			hash: receipt.tx_id.clone(),
+			committed_at_unix,
+			tx,
+		});
 		Ok(TxResponse { receipt, view: next.view() })
 	}
 
