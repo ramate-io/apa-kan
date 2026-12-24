@@ -44,6 +44,17 @@ pub enum TxPayload {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		preview_pk: Option<String>,
 	},
+	/// Developed C. The tag and setup mode are signed, and every subsequent
+	/// action links back to this transaction through its previous hash.
+	#[serde(rename = "game.create_v3")]
+	GameCreateV3 {
+		manual_bench: bool,
+		seat: Seat,
+		label: String,
+		seed_commit: String,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		preview_pk: Option<String>,
+	},
 	/// Take the open seat. The game then waits for the creator's reveal.
 	/// `preview_pk` as in `game.create`.
 	#[serde(rename = "game.join")]
@@ -155,6 +166,7 @@ impl TxPayload {
 
 	pub fn kind(&self) -> &'static str {
 		match self {
+			TxPayload::GameCreateV3 { .. } => "game.create_v3",
 			TxPayload::GameCreate { .. } => "game.create",
 			TxPayload::GameCreateDraft { .. } => "game.create_draft",
 			TxPayload::GameBenchCommit { .. } => "game.bench_commit",

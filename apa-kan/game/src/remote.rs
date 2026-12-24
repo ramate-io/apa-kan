@@ -127,20 +127,12 @@ pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
 				return None;
 			}
 			let seed_commit = seed_commitment(&stream, &identity::deal_salt(&stream)?);
-			let payload = if manual_bench {
-				TxPayload::GameCreateDraft {
-					seat: 1,
-					label: String::new(),
-					seed_commit,
-					preview_pk: public,
-				}
-			} else {
-				TxPayload::GameCreate {
-					seat: 1,
-					label: String::new(),
-					seed_commit,
-					preview_pk: public,
-				}
+			let payload = TxPayload::GameCreateV3 {
+				manual_bench,
+				seat: 1,
+				label: String::new(),
+				seed_commit,
+				preview_pk: public,
 			};
 			signer.sign(&info.chain, &stream, 0, GENESIS_PREV, payload).ok()
 		};
@@ -157,7 +149,10 @@ pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
 				.ok()
 				.filter(|r| r.ok)
 				.and_then(|r| serde_json::from_slice::<TxResponse>(&r.bytes).ok())
-				.filter(|r| r.view.id == id && Some(r.receipt.tx_id.clone()) == tx.id_hex().ok())
+				.filter(|r| {
+					r.view.v == apa_kan_view::GAME_SCHEMA
+						&& r.view.id == id && Some(r.receipt.tx_id.clone()) == tx.id_hex().ok()
+				})
 				.map(|_| id)
 				.ok_or_else(|| "Host did not confirm game creation.".to_string());
 			complete(result);

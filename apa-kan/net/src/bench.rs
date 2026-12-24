@@ -44,9 +44,10 @@ impl Session {
 	pub fn choose_bench(&mut self, indices: Vec<u8>, salt: [u8; 32]) -> Result<(), String> {
 		let (seed, round, _) = self.bench_prompt().ok_or("No selection due")?;
 		let (d, i) = self.draft().ok_or("No draft")?;
-		validate_bench_pick(&bench_decks(seed)[i], &d.opening[i], round, &indices)
-			.map_err(|e| e.to_string())?;
 		let v = self.view().ok_or("No game")?;
+		let rules = v.rule_set()?;
+		validate_bench_pick(&rules, &bench_decks(&rules, seed)[i], &d.opening[i], round, &indices)
+			.map_err(|e| e.to_string())?;
 		let commitment = bench_commitment(
 			&v.ledger.stream,
 			seed,

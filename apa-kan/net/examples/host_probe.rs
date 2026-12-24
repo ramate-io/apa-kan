@@ -4,7 +4,7 @@
 use apa_kan_account::Seed;
 use apa_kan_net::{Client, HttpWebSocketHost, NoPeer, Session};
 use apa_kan_tx::{TxPayload, TxSigner};
-use apa_kan_view::{ActionWire, GamePhase};
+use apa_kan_view::GamePhase;
 use serde_json::json;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -89,12 +89,7 @@ impl Probe {
 			} else if phase == GamePhase::Playing {
 				let game = c.session.view().unwrap().game.as_ref().unwrap();
 				if game.to_move == self.seat {
-					let action = if game.seq >= 12 && game.legal.contains(&ActionWire::Pass) {
-						ActionWire::Pass
-					} else {
-						game.legal[0]
-					};
-					let job = c.play(&self.key, action).unwrap();
+					let job = c.play(&self.key, game.legal[0]).unwrap();
 					assert!(c.submit(self.key.sign_prepared(job).unwrap()));
 				}
 			}
@@ -112,20 +107,12 @@ fn main() {
 	let id = args.next().unwrap();
 	let mut probe = Probe::new(&base, &id, 1);
 	let stream = game_stream(&id);
-	let create = if args.next().as_deref() == Some("--draft") {
-		TxPayload::GameCreateDraft {
-			seat: 1,
-			label: String::new(),
-			seed_commit: seed_commitment(&stream, &SALT),
-			preview_pk: None,
-		}
-	} else {
-		TxPayload::GameCreate {
-			seat: 1,
-			label: String::new(),
-			seed_commit: seed_commitment(&stream, &SALT),
-			preview_pk: None,
-		}
+	let create = TxPayload::GameCreateV3 {
+		manual_bench: args.next().as_deref() == Some("--draft"),
+		seat: 1,
+		label: String::new(),
+		seed_commit: seed_commitment(&stream, &SALT),
+		preview_pk: None,
 	};
 	let tx = probe.key.sign("apa-kan-local", &stream, 0, GENESIS_PREV, create).unwrap();
 	let mut req = ehttp::Request::post(format!("{base}/v1/tx"), serde_json::to_vec(&tx).unwrap());

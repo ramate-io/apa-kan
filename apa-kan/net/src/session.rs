@@ -7,7 +7,7 @@ use apa_kan_tx::{
 	game_stream, live::CommittedTx, preview::Preview, GameState, PreparedTx, TxPayload, TxSigner,
 	TX_DOMAIN,
 };
-use apa_kan_view::{ActionWire, GamePhase, HostedGameView, Seat, VIEW_SCHEMA};
+use apa_kan_view::{ActionWire, GamePhase, HoldView, HostedGameView, Seat};
 
 /// A presentation instruction, consumed once. Only changed views can have results.
 /// A promotion changes the confirmed view without replacing the displayed position.
@@ -242,7 +242,7 @@ impl Session {
 		}
 		let next = match self.view() {
 			Some(v) => GameState::apply_after_view(v, self.confirmed.as_ref(), &e.tx, &id),
-			None => GameState::apply(None, &e.tx, &id).map(|(s, _)| s),
+			None => GameState::apply_committed(None, &e.tx, &id).map(|(s, _)| s),
 		}
 		.map_err(|e| e.to_string())?;
 		Ok(self.advance(next.view(), next.game))
@@ -252,16 +252,18 @@ impl Session {
 	/// When a record already exists only apply its suffix.
 	pub fn snapshot(&mut self, v: &HostedGameView) -> Result<Change, String> {
 		let h = &v.ledger;
+		v.rule_set()?;
 		if v.id != self.id
 			|| h.stream != game_stream(&self.id)
-			|| v.v != VIEW_SCHEMA
 			|| h.seq == 0
 			|| hex::decode(&h.head).map_or(true, |id| id.len() != 32)
 		{
 			return Err("Invalid game identity".into());
 		}
 		if let Some(old) = self.view() {
-			if old.ledger.chain != h.chain || (old.ledger.seq == h.seq && old.ledger.head != h.head)
+			if old.v != v.v
+				|| old.ledger.chain != h.chain
+				|| (old.ledger.seq == h.seq && old.ledger.head != h.head)
 			{
 				return Err("Conflicting snapshot".into());
 			}
@@ -280,8 +282,7 @@ impl Session {
 			}
 		}
 		let game = if let Some(new) = &v.game {
-			if new.v != VIEW_SCHEMA
-				|| new.id != self.id
+			if new.id != self.id
 				|| new.record.id != self.id
 				|| new.seq != new.record.seq()
 				|| !matches!(v.phase, GamePhase::Playing | GamePhase::Finished)
@@ -303,6 +304,9 @@ impl Session {
 			} else {
 				new.replay()?
 			};
+			if new.hold != HoldView::from_game(&game) {
+				return Err("Inconsistent pending Hold".into());
+			}
 			if new.to_move != apa_kan_view::seat_of(game.current_player()) {
 				return Err("Inconsistent turn".into());
 			}

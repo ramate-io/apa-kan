@@ -45,20 +45,12 @@ impl Match {
 		for (actor, payload) in [
 			(
 				0,
-				if manual {
-					TxPayload::GameCreateDraft {
-						seat: 1,
-						label: String::new(),
-						seed_commit: seed_commitment(STREAM, &[3; 32]),
-						preview_pk: one,
-					}
-				} else {
-					TxPayload::GameCreate {
-						seat: 1,
-						label: "".into(),
-						seed_commit: seed_commitment(STREAM, &[3; 32]),
-						preview_pk: one,
-					}
+				TxPayload::GameCreateV3 {
+					manual_bench: manual,
+					seat: 1,
+					label: String::new(),
+					seed_commit: seed_commitment(STREAM, &[3; 32]),
+					preview_pk: one,
 				},
 			),
 			(1, TxPayload::GameJoin { label: "".into(), preview_pk: two }),

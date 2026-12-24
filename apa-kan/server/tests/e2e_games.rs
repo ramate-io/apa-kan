@@ -76,7 +76,8 @@ async fn open_game(
 			&game_stream(id),
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreate {
+			TxPayload::GameCreateV3 {
+				manual_bench: false,
 				seat: 1,
 				label: "ana".into(),
 				seed_commit: seed_commitment(&game_stream(id), &SALT),
@@ -207,7 +208,8 @@ async fn e2e_registered_account_key_indirection() {
 			&game_stream(id),
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreate {
+			TxPayload::GameCreateV3 {
+				manual_bench: false,
 				seat: 1,
 				label: "x".into(),
 				seed_commit: seed_commitment(&game_stream(id), &SALT),
@@ -288,7 +290,7 @@ async fn e2e_game_survives_server_restart() {
 #[tokio::test]
 #[allow(clippy::unwrap_used)]
 async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
-	use apa_kan_core::deck::{find_legal_subset, BENCH_SIZE};
+	use apa_kan_core::deck::{find_legal_subset, with_bench_caps, BENCH_SIZE};
 	use apa_kan_tx::{bench_commitment, bench_decks, game::replay, live::CommittedTx, GameState};
 	use apa_kan_view::DraftRound;
 	let (addr, server) =
@@ -304,7 +306,8 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 			stream,
 			0,
 			GENESIS_PREV,
-			TxPayload::GameCreateDraft {
+			TxPayload::GameCreateV3 {
+				manual_bench: true,
 				seat: 1,
 				label: "a".into(),
 				seed_commit: seed_commitment(stream, &SALT),
@@ -322,9 +325,11 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 	v = accept(&client, &root, &next(&a, &v, TxPayload::GameReveal { salt: hex::encode(SALT) }))
 		.await;
 	let seed = v.draft.as_ref().unwrap().seed.unwrap();
-	let decks = bench_decks(seed);
+	let rules = v.rule_set().unwrap();
+	assert!(rules.is_pattern());
+	let decks = bench_decks(&rules, seed);
 	let picks = decks.each_ref().map(|deck| {
-		find_legal_subset(deck, BENCH_SIZE)
+		with_bench_caps(&rules, || find_legal_subset(deck, BENCH_SIZE))
 			.unwrap()
 			.into_iter()
 			.rev()

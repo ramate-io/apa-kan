@@ -18,7 +18,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		let (seat, payload) = match i {
 			0 => (
 				0,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: String::new(),
 					seed_commit: seed_commitment(stream, &[3; 32]),

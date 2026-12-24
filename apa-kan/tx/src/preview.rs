@@ -202,15 +202,20 @@ impl PreviewKey {
 				&& claim.preview_pk.as_deref() == Some(pk))
 			.then_some(id)
 		};
-		let (GameCreate { seat: creator, preview_pk: Some(a), seed_commit, .. }
-		| GameCreateDraft { seat: creator, preview_pk: Some(a), seed_commit, .. }) =
-			&create.tx.body.payload
-		else {
-			return None;
+		let (creator, a, seed_commit, version) = match &create.tx.body.payload {
+			GameCreateV3 { seat, preview_pk: Some(pk), seed_commit, .. } => {
+				(seat, pk, seed_commit, apa_kan_view::GAME_SCHEMA)
+			}
+			GameCreate { seat, preview_pk: Some(pk), seed_commit, .. }
+			| GameCreateDraft { seat, preview_pk: Some(pk), seed_commit, .. } => {
+				(seat, pk, seed_commit, apa_kan_view::LEGACY_GAME_SCHEMA)
+			}
+			_ => return None,
 		};
 		let GameJoin { preview_pk: Some(b), .. } = &join.tx.body.payload else { return None };
 		if !matches!(seat, 1 | 2)
 			|| !matches!(creator, 1 | 2)
+			|| version != view.v
 			|| create.hash != join.tx.body.prev
 			|| seed_commit != &view.seed_commit
 			|| stream != &crate::game_stream(&view.id)

@@ -75,7 +75,8 @@ async fn create(addr: SocketAddr) -> LedgerHead {
 		&sign(
 			1,
 			&genesis(),
-			P::GameCreate {
+			P::GameCreateV3 {
+				manual_bench: false,
 				seat: 1,
 				label: "a".into(),
 				seed_commit: seed_commitment("game/example", &[9; 32]),

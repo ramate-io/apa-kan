@@ -111,9 +111,12 @@ impl Machine for GameMachine {
 		state: Option<&GameState>,
 		tx: &SignedTx,
 		id: &[u8; 32],
-		_now: Option<i64>,
+		now: Option<i64>,
 	) -> Result<(GameState, TxReceipt), TxError> {
-		GameState::apply(state, tx, id)
+		match now {
+			Some(_) => GameState::apply(state, tx, id),
+			None => GameState::apply_committed(state, tx, id),
+		}
 	}
 }
 
@@ -261,7 +264,8 @@ mod tests {
 				&game_stream(id),
 				0,
 				GENESIS_PREV,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: "ana".into(),
 					seed_commit: commit(id),
@@ -366,7 +370,8 @@ mod tests {
 				"game/r",
 				0,
 				GENESIS_PREV,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: "a".into(),
 					seed_commit: commit("r"),
@@ -442,7 +447,8 @@ mod tests {
 				&game_stream(id),
 				0,
 				GENESIS_PREV,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: "a".into(),
 					seed_commit: commit(id),

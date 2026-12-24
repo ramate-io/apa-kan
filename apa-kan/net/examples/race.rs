@@ -60,7 +60,8 @@ mod native {
 		for (n, (i, payload)) in [
 			(
 				0,
-				TxPayload::GameCreate {
+				TxPayload::GameCreateV3 {
+					manual_bench: false,
 					seat: 1,
 					label: String::new(),
 					seed_commit: seed_commitment(STREAM, &[3; 32]),
