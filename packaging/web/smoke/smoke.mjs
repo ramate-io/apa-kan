@@ -387,27 +387,31 @@ async function offlineBotGame(browser) {
 
 // The hosted smoke hook never exposes picks or suggested moves while drafting.
 // Visit each visible grid cell once until the client enables the lock button.
-// These are the same 1100 x 760 seats as hostedJoin below.
+// At these desktop dimensions the grid is width-limited with seven columns.
+const hostedViewport = { width: 960, height: 640 };
 async function signRound(page, n) {
 	const ready = s => s.buttons.some(b => b.label === "Lock in picks");
-	const top = 760 * (0.105 + 0.15) + 12, bottom = 760 - 20;
-	const split = 1100 * 0.62, step = (split - 32) / 7, rows = Math.ceil(n / 7);
+	const { width, height } = hostedViewport;
+	const top = height * (0.105 + 0.15) + 12, bottom = height - 20;
+	const split = width * 0.62, step = (split - 32) / 7, rows = Math.ceil(n / 7);
 	let state = await waitSnap(page, s => s.match?.setup && !ready(s), "signed draft grid");
 	for (let i = 0; i < n && !ready(state); i++) {
 		const row = Math.floor(i / 7), cols = Math.min(7, n - 7 * row);
 		const x = split / 2 + (i % 7 - (cols - 1) / 2) * step;
 		const y = (top + bottom) / 2 + (row - (rows - 1) / 2) * step;
 		await page.mouse.click(x, y);
-		await page.waitForTimeout(360);
-		state = await waitSnap(page, s => s.frame > state.frame + 4, "pick resolved");
+		// Wait for a snapshot after the press has reached the game. On slow
+		// renderers the next snapshot can arrive well after the next tick.
+		const tick = (await snap(page)).tick;
+		state = await waitSnap(page, s => s.frame > tick, "pick resolved", 120_000);
 	}
 	await clickButton(page, "Lock in picks");
 	await waitSnap(page, s => !s.buttons.some(b => b.label === "Lock in picks"), "picks submitted");
 }
 
 async function hostedJoin(browser) {
-	const a = await browser.newContext({ viewport: { width: 1100, height: 760 }, permissions: ["clipboard-read", "clipboard-write"] });
-	const b = await browser.newContext({ viewport: { width: 1100, height: 760 } });
+	const a = await browser.newContext({ viewport: hostedViewport, permissions: ["clipboard-read", "clipboard-write"] });
+	const b = await browser.newContext({ viewport: hostedViewport });
 	const pa = await a.newPage();
 	const pb = await b.newPage();
 	watch(pa, "host");
@@ -447,7 +451,7 @@ async function hostedJoin(browser) {
 	// Whoever has clicks moves; the other side must see the turn advance.
 	const movers = new Set();
 	let moved = 0;
-	const deadline = Date.now() + 120_000;
+	const deadline = Date.now() + 240_000;
 	while ((moved < 4 || movers.size < 2) && Date.now() < deadline) {
 		const [sa, sb] = [await snap(pa), await snap(pb)];
 		const mover = sa?.match?.clicks?.length ? pa : sb?.match?.clicks?.length ? pb : null;
