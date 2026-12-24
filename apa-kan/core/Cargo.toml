@@ -14,6 +14,10 @@ description = "Apa Kan rules, bots, JSONL replay, and clocks. No Bevy."
 name = "apa_kan_core"
 path = "src/lib.rs"
 
+[[bin]]
+name = "apa-kan-pattern-search"
+path = "src/bin/pattern_search.rs"
+
 [features]
 default = []
 # Fixture constructors used by the Bevy client's `#[cfg(test)]` HUD tests.

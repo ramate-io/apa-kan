@@ -1,0 +1,6 @@
+catalog_version=pattern-book-134-v1
+select_block=300-374
+holdout_block=10300-10374
+frozen=bridge,constellation,wheel
+cli=--ruleset pattern-book --turn-mode single --pattern-book bridge,constellation,wheel
+games_log=apa-kan/game/benchmark_results/h2h_simplified/stage1/simple/games.jsonl.gz

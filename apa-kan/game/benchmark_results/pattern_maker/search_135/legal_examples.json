@@ -1,0 +1,205 @@
+{
+  "examples": [
+    {
+      "action_i": 21,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.....2...o..........\n.....................\n...2...1..2..........\n.....................\n...1...1.....1.......\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,crescent,crown",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 21
+    },
+    {
+      "action_i": 21,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.....2...o..........\n.....................\n...2...1..2..........\n.....................\n...1...1.....1.......\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,constellation,crown",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 21
+    },
+    {
+      "action_i": 21,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.....2...o..........\n.....................\n...2...1..2..........\n.....................\n...1...1.....1.......\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,crown,twins",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 21
+    },
+    {
+      "action_i": 21,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.....2...o..........\n.....................\n...2...1..2..........\n.....................\n...1...1.....1.......\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,crown,wheel",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 21
+    },
+    {
+      "action_i": 21,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.....2...o..........\n.....................\n...2...1..2..........\n.....................\n...1...1.....1.......\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,bridge,crown",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 21
+    },
+    {
+      "action_i": 23,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.........2..........\n.....................\n...2...1..2..........\n.....................\n...1.........1...1...\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,crescent,crown",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 23
+    },
+    {
+      "action_i": 23,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.........2..........\n.....................\n...2...1..2..........\n.....................\n...1.........1...1...\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,constellation,crown",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 23
+    },
+    {
+      "action_i": 23,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.........2..........\n.....................\n...2...1..2..........\n.....................\n...1.........1...1...\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,crown,twins",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 23
+    },
+    {
+      "action_i": 23,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.........2..........\n.....................\n...2...1..2..........\n.....................\n...1.........1...1...\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,crown,wheel",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 23
+    },
+    {
+      "action_i": 23,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............2.......\n.....................\n1.........2..........\n.....................\n...2...1..2..........\n.....................\n...1.........1...1...\n.....................\n.....................\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on braid,bridge,crown",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 23
+    },
+    {
+      "action_i": 25,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.....................\n.....................\n1.....2...2..........\n.....................\n...2...1..2..........\n.....................\n...1.........1...1...\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on constellation,crescent,twins",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 25
+    },
+    {
+      "action_i": 25,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.....................\n.....................\n1.....2...2..........\n.....................\n...2...1..2..........\n.....................\n...1.........1...1...\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal",
+      "kind": "legal_double_immediate",
+      "note": "side-to-move has 2 distinct legal pattern completions on crescent,twins,wheel",
+      "seed": 300,
+      "to_move": 1,
+      "turn": 25
+    },
+    {
+      "action_i": 44,
+      "ascii": ".....................\n.....................\n...2.........2.......\n.....................\n..........2..........\n.....................\n1.....2...1...1.....1\n.....................\n...2.........1.......\n.....................\n.......1.............\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal-2ply",
+      "kind": "false_fork",
+      "note": "geometric double 1-away on bridge,constellation,wheel but 2 saving replies / 0 defensive completions of 6",
+      "seed": 300,
+      "to_move": 2,
+      "turn": 44
+    },
+    {
+      "action_i": 46,
+      "ascii": ".....................\n.....................\n...2...2.....2.......\n.....................\n.....................\n.....................\n1.........1...1.....1\n.....................\n...2.........1.......\n.....................\n.......1.............\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal-2ply",
+      "kind": "forced_fork",
+      "note": "attacker P1 has 2 distinct 1-away sites; all 2 replies leave an immediate win on bridge,constellation,wheel",
+      "seed": 300,
+      "to_move": 2,
+      "turn": 46
+    },
+    {
+      "action_i": 47,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n...2.........1.......\n.....................\n..........o...2......\n.....................\n..........2..2.......\n.....................\n.......1.....1...1...\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal-2ply",
+      "kind": "false_fork",
+      "note": "geometric double 1-away on bridge,constellation,wheel but 9 saving replies / 0 defensive completions of 9",
+      "seed": 302,
+      "to_move": 1,
+      "turn": 47
+    },
+    {
+      "action_i": 49,
+      "ascii": "..........2..........\n.....................\n.....................\n.....................\n.............1.......\n.....................\n2.........o...2......\n.....................\n...1......2..2.......\n.....................\n.............1...1...\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal-2ply",
+      "kind": "false_fork",
+      "note": "geometric double 1-away on bridge,constellation,wheel but 10 saving replies / 0 defensive completions of 10",
+      "seed": 302,
+      "to_move": 1,
+      "turn": 49
+    },
+    {
+      "action_i": 86,
+      "ascii": ".....................\n.....................\n...2...2.....2.......\n.....................\n..........2..........\n.....................\n1.....1...1..........\n.....................\n.......1..1......1...\n.....................\n...1.................\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal-2ply",
+      "kind": "forced_fork",
+      "note": "attacker P1 has 2 distinct 1-away sites; all 6 replies leave an immediate win on bridge,constellation,wheel",
+      "seed": 303,
+      "to_move": 2,
+      "turn": 86
+    },
+    {
+      "action_i": 88,
+      "ascii": "..........2..........\n.....................\n...2.........2.......\n.....................\n..........2..........\n.....................\n......1...1..........\n.....................\n.......1..1......1...\n.....................\n...1.............1...\n.....................\n..........1..........\nlegend: o=center *=pattern 1=P1 2=P2  ids 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 \n",
+      "evidence": "legal-2ply",
+      "kind": "forced_fork",
+      "note": "attacker P1 has 2 distinct 1-away sites; all 7 replies leave an immediate win on bridge,constellation,wheel",
+      "seed": 303,
+      "to_move": 2,
+      "turn": 88
+    }
+  ],
+  "games_sampled": 16,
+  "note": "Immediate completions and 2-ply forks used Game::legal_actions. Geometric 2-gap / 1-away counts on the full block remain geometric-only unless listed here.",
+  "positions_sampled": 1381,
+  "seeds": [
+    300,
+    301,
+    302,
+    303,
+    304,
+    305,
+    306,
+    307,
+    308,
+    309,
+    310,
+    311,
+    312,
+    313,
+    314,
+    315
+  ]
+}

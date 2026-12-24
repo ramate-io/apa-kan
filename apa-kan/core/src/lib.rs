@@ -32,6 +32,8 @@ pub mod core_pass;
 pub mod deck;
 pub mod game;
 pub mod h2h;
+pub mod pattern_catalog;
+pub mod pattern_search;
 pub mod scenario;
 pub mod vocabulary;
 
