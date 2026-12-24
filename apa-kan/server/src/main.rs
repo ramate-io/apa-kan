@@ -5,8 +5,8 @@ use apa_kan_server::accounts::operator_from_env;
 use apa_kan_server::admin;
 use apa_kan_server::api;
 use apa_kan_server::games::{chain_id_from_env, ledger_url_from_env, DEFAULT_MAX_GAMES};
-use apa_kan_server::mailer::NoopMailer;
 use apa_kan_server::state::AppState;
+use apa_kan_server::{email, mailer};
 use apa_kan_store::sqlite::SqliteStore;
 use apa_kan_store::{Store, SystemClock};
 use tokio::net::TcpListener;
@@ -41,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let state = AppState::with_ledger(
 		store,
 		Arc::new(SystemClock),
-		Arc::new(NoopMailer),
+		mailer::configured().await?,
 		ledger,
 		&chain,
 		Some(operator),
@@ -49,12 +49,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	);
 	admin::seed_if_needed(&state).await?;
 
+	email::start_notifications(state.clone());
 	let app = api::router(state);
 
 	let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
 	let addr = SocketAddr::from(([0, 0, 0, 0], port));
 	let listener = TcpListener::bind(addr).await?;
 	tracing::info!(%addr, "apa-kan-server listening");
-	axum::serve(listener, app).await?;
+	axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
 	Ok(())
 }

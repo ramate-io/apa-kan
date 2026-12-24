@@ -33,6 +33,7 @@ pub struct TileView {
 /// (inventory and rating, granted at registration).
 #[derive(Serialize, Deserialize)]
 pub struct AccountProfileView {
+	pub server_unix: i64,
 	#[serde(flatten)]
 	pub account: AccountView,
 	pub tiles: Vec<TileView>,
@@ -66,6 +67,7 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/accounts/{account_id}/passkeys/{credential_id}", post(get_passkey_backup))
 		.route("/v1/admin/roles", get(get_roles))
 		.merge(crate::admin::router())
+		.merge(crate::email::router())
 		.layer(cors_layer())
 		.with_state(state)
 }
@@ -186,6 +188,7 @@ async fn get_account(
 		Err(_) => (Vec::new(), None),
 	};
 	Ok(Json(AccountProfileView {
+		server_unix: state.clock.now_unix(),
 		account,
 		tiles: tiles
 			.into_iter()
