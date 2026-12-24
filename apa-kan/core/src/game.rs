@@ -14648,29 +14648,33 @@ mod tests {
 	}
 
 	#[test]
-	fn recover_can_exceed_draft_color_and_ring_caps() {
+	fn recover_can_exceed_draft_color_and_cost_caps() {
 		let mut game = Game::empty(RuleSet::pattern_maker());
 		game.adds_made = [3, 3];
 		let far = game.board().spawns()[4];
 		let opp = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
 		game.place_tile(far, opp);
-		let mut greens = Vec::new();
+		let mut bench = Vec::new();
 		for _ in 0..5 {
-			greens.push(game.alloc_tile(Player::One, TileColor::Green, 1, 1));
+			bench.push(game.alloc_tile(Player::One, TileColor::Green, 1, 1));
 		}
-		let extra = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
-		game.set_bench(Player::One, greens);
+		for color in [TileColor::Orange, TileColor::Blue, TileColor::Teal] {
+			for _ in 0..2 {
+				bench.push(game.alloc_rings(Player::One, &[color, color], 2, 1));
+			}
+		}
+		let extra = game.alloc_tile(Player::Two, TileColor::Green, 1, 1);
+		game.set_bench(Player::One, bench);
 		game.graveyard.push(extra);
 		game.set_current(Player::One);
-		let before = crate::deck::ring_sum(game.bench(Player::One));
 		let before_color = crate::deck::max_color_rings(game.bench(Player::One));
-		assert_eq!(before, 5);
+		assert_eq!(crate::deck::bench_cost(game.bench(Player::One)), 17);
 		assert_eq!(before_color, 5);
 		assert!(!game.team_opening_forces_add());
 		assert_eq!(game.legal_recovers(), vec![Action::Recover]);
 		game.apply(Action::Recover).unwrap();
-		assert_eq!(game.bench(Player::One).len(), 6);
-		assert!(crate::deck::ring_sum(game.bench(Player::One)) > 5);
+		assert_eq!(game.bench(Player::One).len(), 12);
+		assert_eq!(crate::deck::bench_cost(game.bench(Player::One)), 18);
 		assert!(crate::deck::max_color_rings(game.bench(Player::One)) > 5);
 		assert_eq!(game.status(), GameStatus::InProgress);
 	}
@@ -14911,6 +14915,47 @@ mod pattern_turns {
 	}
 
 	#[test]
+	fn remote_pressure_waits_for_a_local_destination() {
+		let mut g = position();
+		singles(&mut g, One, &[17]);
+		for node in [5, 6] {
+			let zag = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+			g.place_tile(node, zag);
+		}
+		let mover = g.alloc_tile(Two, Blue, 1, 1);
+		g.place_tile(10, mover);
+		let remote = g.apply(Action::Move { from: 17, to: 18 }).unwrap();
+		assert!(remote.removals.is_empty());
+		assert_eq!(g.overwhelmed_nodes(), vec![5, 6]);
+		// Only 5 touches destination 7. Both were overwhelmed before 5 left.
+		let local = g.apply(Action::Move { from: 10, to: 7 }).unwrap();
+		assert_eq!(local.removals.iter().map(|r| r.node).collect::<Vec<_>>(), vec![5]);
+		assert!(g.tile_at(6).is_some());
+		assert!(!g.is_overwhelmed(6));
+	}
+
+	#[test]
+	fn swap_collects_both_neighborhoods_once_and_routes_in_site_order() {
+		let mut g = position();
+		for (node, owner) in [(5, One), (6, Two)] {
+			let t = g.alloc_tile(owner, Blue, 1, 1);
+			g.place_tile(node, t);
+		}
+		// 7 touches 5 but not 6. 8 touches 6 but not 5. Remove both even
+		// though taking either one first would relieve the other's pressure.
+		for node in [8, 7] {
+			let t = g.alloc_typed_rings(One, &[(Green, RingType::Zag)], 1, 1);
+			g.place_tile(node, t);
+		}
+		let expected = [g.tile_at(7).unwrap(), g.tile_at(8).unwrap()];
+		let outcome = g.apply(Action::Swap { from: 5, to: 6 }).unwrap();
+		assert_eq!(outcome.removals.iter().map(|r| r.tile).collect::<Vec<_>>(), expected);
+		assert_eq!(g.graveyard(Two), &expected);
+		g.apply(Action::Recover).unwrap();
+		assert_eq!(g.bench(Two), &[Tile { owner: Two, ..expected[0] }]);
+	}
+
+	#[test]
 	fn opening_without_any_legal_add_can_recover_the_oldest_shared_tile() {
 		let mut g = Game::empty(RuleSet::default());
 		pile(&mut g, 2);
@@ -14962,6 +15007,114 @@ mod pattern_turns {
 		assert!(g.left_node_records().next().is_none());
 		assert!(g.legal_swaps().contains(&swap));
 		g.apply(swap).unwrap();
+	}
+
+	#[test]
+	fn two_displacements_keep_both_origins_but_do_not_freeze_the_tile() {
+		let mut g = position();
+		singles(&mut g, One, &[4]);
+		singles(&mut g, Two, &[7]);
+		let a = g.tile_at(4).unwrap().id;
+		g.apply(Action::Move { from: 4, to: 5 }).unwrap();
+		g.apply(Action::Swap { from: 7, to: 5 }).unwrap();
+		assert_eq!(g.tile_at(7).unwrap().id, a);
+		assert!(g.no_return_blocks(a, 4));
+		assert!(g.no_return_blocks(a, 5));
+		let key = g.repetition_hash();
+		for action in [Action::Move { from: 7, to: 4 }, Action::Swap { from: 7, to: 5 }] {
+			assert!(!g.legal_actions().contains(&action));
+			assert!(g.half_position(action).is_none());
+			assert!(g.apply(action).is_err());
+			assert_eq!(g.repetition_hash(), key);
+		}
+		g.apply(Action::Move { from: 7, to: 8 }).unwrap();
+		assert!(!g.no_return_blocks(a, 4));
+		assert!(g.no_return_blocks(a, 5));
+		assert!(g.no_return_blocks(a, 7));
+	}
+
+	#[test]
+	fn a_different_partner_cannot_send_a_tile_back_in_either_direction() {
+		let mut g = position();
+		singles(&mut g, One, &[4, 7]);
+		singles(&mut g, Two, &[5]);
+		g.apply(Action::Swap { from: 4, to: 5 }).unwrap();
+		g.apply(Action::Swap { from: 4, to: 7 }).unwrap();
+		// Now both 4 and 5 belong to One. Either choice of initiator
+		// would return the tile at 5 to the site it left two actions ago.
+		for (from, to) in [(4, 5), (5, 4)] {
+			assert!(!g.legal_swap_partners(from).contains(&to));
+			assert!(g.apply(Action::Swap { from, to }).is_err());
+		}
+	}
+
+	#[test]
+	fn friendly_swap_direction_has_one_canonical_position() {
+		let mut g = position();
+		singles(&mut g, One, &[4, 5]);
+		singles(&mut g, Two, &[18]);
+		let mut opposite = g.clone();
+		g.apply(Action::Swap { from: 4, to: 5 }).unwrap();
+		opposite.apply_search(Action::Swap { from: 5, to: 4 }).unwrap();
+		assert_eq!(g.left_nodes, opposite.left_nodes);
+		assert_eq!(g.repetition_hash(), opposite.repetition_hash());
+		assert_eq!(g.position_history(), opposite.position_history());
+	}
+
+	#[test]
+	fn a_recent_origin_can_still_be_crossed() {
+		let mut g = position();
+		let t = g.alloc_tile(One, Green, 1, 2);
+		g.place_tile(17, t);
+		pile(&mut g, 1);
+		g.apply(Action::Move { from: 17, to: 15 }).unwrap();
+		g.apply(Action::Recover).unwrap();
+		assert!(!g.legal_destinations(15).contains(&17));
+		assert!(g.legal_destinations(15).contains(&18));
+		g.apply(Action::Move { from: 15, to: 18 }).unwrap();
+	}
+
+	#[test]
+	fn flip_preserves_return_history_and_creates_no_displacement() {
+		let mut g = position();
+		singles(&mut g, One, &[17, 6]);
+		singles(&mut g, Two, &[0, 18, 20]);
+		let a = g.tile_at(17).unwrap().id;
+		let outcome = g.apply(Action::Swap { from: 17, to: 18 }).unwrap();
+		assert_eq!(
+			outcome.flips,
+			vec![FlipEvent { node: 18, tile_id: a, from_owner: One, to_owner: Two }]
+		);
+		assert!(g.no_return_blocks(a, 17));
+		assert!(!g.no_return_blocks(a, 18));
+		assert!(!g.legal_swap_partners(18).contains(&17));
+		assert!(g.legal_swap_partners(18).contains(&20));
+	}
+
+	#[test]
+	fn removals_clear_old_and_new_origins_before_recovery() {
+		let mut g = position();
+		singles(&mut g, One, &[17]);
+		let zag = g.alloc_typed_rings(Two, &[(Green, RingType::Zag)], 1, 1);
+		g.place_tile(19, zag);
+		g.apply(Action::Move { from: 17, to: 18 }).unwrap();
+		assert_eq!(g.left_nodes.len(), 1);
+		let outcome = g.apply(Action::Move { from: 19, to: 20 }).unwrap();
+		assert_eq!(outcome.removals.len(), 2);
+		assert!(g.left_nodes.is_empty());
+		g.apply(Action::Recover).unwrap();
+		assert_eq!(g.bench(One)[0].id, zag.id);
+	}
+
+	#[test]
+	fn adjacent_surrounded_opponents_flip_from_one_snapshot() {
+		let mut g = position();
+		singles(&mut g, One, &[15, 16, 18, 19]);
+		singles(&mut g, Two, &[0, 17, 20]);
+		let outcome = g.apply(Action::Swap { from: 15, to: 19 }).unwrap();
+		assert_eq!(outcome.flips.iter().map(|f| f.node).collect::<Vec<_>>(), vec![17, 18]);
+		assert_eq!(g.tile_at(17).unwrap().owner, One);
+		assert_eq!(g.tile_at(18).unwrap().owner, Two);
 	}
 
 	#[test]
@@ -15113,6 +15266,26 @@ mod pattern_turns {
 		assert!(g.legal_moves().contains(&step));
 		g.apply(step).unwrap();
 		assert_eq!(g.tile_at(0).unwrap().id, mover.id);
+	}
+
+	#[test]
+	fn breaking_the_exact_wheel_arms_the_opponents_wheel_even_if_a_fan_replaces_it() {
+		let mut g = position();
+		singles(&mut g, One, &[1, 3, 6, 9]);
+		singles(&mut g, Two, &[0, 12, 16, 18]);
+		pile(&mut g, 2);
+		g.apply(Action::Recover).unwrap();
+		let first = g.pattern_hold().unwrap().clone();
+		assert_eq!(first.player, One);
+		let reply = Action::Swap { from: 0, to: 9 };
+		assert!(g.pattern_hold_break_actions().contains(&reply));
+		g.apply(reply).unwrap();
+		assert!(first.surviving(g.pattern_occupancy(One)).is_empty());
+		assert!(!g.pattern_complete_masks(One).is_empty());
+		assert_eq!(g.pattern_hold().unwrap().player, Two);
+		assert_eq!(g.status(), GameStatus::InProgress);
+		g.apply(Action::Recover).unwrap();
+		assert_eq!(g.status(), GameStatus::Won { winner: Two, reason: EndReason::PatternHold });
 	}
 
 	#[test]
