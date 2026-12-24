@@ -22,6 +22,8 @@ pub struct Probe {
 impl Probe {
 	#[cfg_attr(target_arch = "wasm32", wasm_bindgen(constructor))]
 	pub fn new(base: &str, id: &str, seat: u8) -> Self {
+		#[cfg(target_arch = "wasm32")]
+		std::panic::set_hook(Box::new(|info| wasm_bindgen::throw_str(&info.to_string())));
 		let key = TxSigner::from_seed(&Seed::from_bytes([seat; 32]));
 		let session = Session::new(id.into(), key.account().to_hex());
 		let host = HttpWebSocketHost::new(base, id);
@@ -35,7 +37,12 @@ impl Probe {
 	pub fn step(&mut self, now: u32, act: bool) -> String {
 		let c = &mut self.client;
 		let update = c.tick(now.into(), Some(&self.key));
-		assert!(!update.corrected && update.warning.is_none());
+		assert!(
+			!update.corrected && update.warning.is_none(),
+			"correction={} warning={:?}",
+			update.corrected,
+			update.warning
+		);
 		let Some(view) = c.session.view() else { return "null".into() };
 		let h = &view.ledger;
 		let state = json!({

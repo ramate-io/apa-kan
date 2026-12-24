@@ -28,13 +28,12 @@ from playwright.sync_api import sync_playwright
 
 def play(native, page, base, game, web):
     assert native.stdout.readline().strip() == "created"
-    # Let all HTTP and WebSocket traffic through to the real host. Only serve
-    # the test page and built WASM module from the local filesystem.
-    page.route(base + "/", lambda route: route.fulfill(content_type="text/html", body="<html></html>"))
+    # Start at a real local document so Chromium can classify its address space.
+    # Serve only the compiled test module and WASM locally via Playwright.
     for name in ["host_probe.js", "host_probe_bg.wasm"]:
         page.route(base + "/" + name,
                    lambda route, req: route.fulfill(path=web / req.url.split("/")[-1]))
-    page.goto(base + "/")
+    page.goto(base + "/v1/ledger")
     page.evaluate("""async game => {
         const module = await import('/host_probe.js');
         await module.default();
