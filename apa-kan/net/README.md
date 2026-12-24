@@ -67,7 +67,7 @@ same-origin workers. A missing worker fails the move. Mobile builds can set
 The release manifest declares rules 3, projection 4 and bench draft reader 2.
 Personal challenges start with `game.create_starter_v1` and require a v4-aware
 reader. Upgrade every reader before enabling these challenges. Existing
-`game.create_v3` streams keep their match-seeded collections. Existing v1 environments need an explicit coordinated transition. The rollout gate rejects cross-version selection. Keep a reader that understands both versions after the first v3 creation. An earlier server cannot replay the new signed ledger.
+`game.create_v3` streams keep their match-seeded collections. Existing v1 and v2 environments need an explicit coordinated transition. Follow the [account cutover](../../packaging/web/ACCOUNTS.md) and protect existing identities throughout. The rollout gate rejects cross-version selection. Keep a reader that understands both versions after the first personal challenge. An earlier server cannot replay the new signed ledger.
 
 * Match-seeded games require a v3-aware host and client. Older servers cannot read
   streams beginning with `game.create_v3`. Every reader of a shared ledger

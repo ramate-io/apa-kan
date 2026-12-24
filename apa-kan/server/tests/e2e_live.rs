@@ -287,3 +287,41 @@ async fn rejects_expired_foreign_reused_and_oversized_proofs() {
 	disconnected(&mut huge).await;
 	host.abort();
 }
+
+#[tokio::test]
+async fn revocation_disconnects_an_authenticated_signaling_session() {
+	let (addr, host) =
+		start(Arc::new(MemoryLedger::default()), Arc::new(FakeClock::default())).await;
+	let original = signer(1);
+	let account = original.account();
+	let second = TxSigner::for_account(&seed(3), account);
+	let mut head = LedgerHead { stream: account_stream(&account), ..genesis() };
+	for payload in [
+		P::AccountRegister { label: "a".into() },
+		P::AccountLinkKey {
+			vk: second.verifying_key().clone(),
+			label: "second".into(),
+			proof: second.link_proof("live", &account),
+		},
+	] {
+		let response = post(addr, &sign(1, &head, payload)).await;
+		assert_eq!(response.status(), 200);
+		head = response
+			.json::<TxResponse<apa_kan_view::AccountView>>()
+			.await
+			.unwrap()
+			.view
+			.ledger;
+	}
+	let game = commit(addr, &join(&create(addr).await)).await;
+	let mut a = live(addr, &game).await;
+	let mut b = live(addr, &game).await;
+	auth(&mut a, 1).await;
+	auth(&mut b, 2).await;
+	paired(&mut a, &mut b).await;
+	let revoke = P::AccountRevokeKey { vk: original.verifying_key().clone() };
+	assert_eq!(post(addr, &sign(1, &head, revoke)).await.status(), 200);
+	disconnected(&mut a).await;
+	assert!(matches!(next(&mut b).await, S::Unpaired));
+	host.abort();
+}

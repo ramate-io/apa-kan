@@ -111,6 +111,12 @@ else
 	echo "wasm-opt not found; skipping (install binaryen >= $WASM_OPT_MIN for smaller bundles)"
 fi
 
+echo "Building player account entry"
+cargo build -p apa-kan-web-account --release --locked --target wasm32-unknown-unknown
+cp -R apa-kan/game/web/account "$OUT/account"
+"$WASM_BINDGEN" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/apa_kan_web_account.wasm" \
+	--target web --no-typescript --out-dir "$OUT/account" --out-name bindings
+
 packaging/scripts/configure-web-host.sh apa-kan/game/web/index.html "$OUT/index.html"
 if [ -d apa-kan/game/assets ]; then
 	mkdir -p "$OUT/assets"

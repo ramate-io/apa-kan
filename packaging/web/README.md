@@ -1,6 +1,6 @@
 # Ododo web client (wasm32-unknown-unknown)
 
-Bevy owns the entire game UI (menus and match). This directory is a thin static host: a canvas, resize/focus, and `window.open` for external and payment links. There is no Dioxus chrome and no in-app browser.
+The browser handles account entry, recovery and key management through native form controls. Bevy owns the game canvas, including home, the lobby and matches. The static host also handles focus, resize and external links.
 
 ## Build and serve
 
@@ -10,7 +10,7 @@ packaging/scripts/build-web.sh
 packaging/scripts/serve-web.sh   # http://127.0.0.1:8080/
 ```
 
-`build-web.sh` compiles the `apa-kan` binary for `wasm32-unknown-unknown` with WebGL2, runs `wasm-bindgen --target web`, optionally `wasm-opt -Oz`, copies `apa-kan/game/web/index.html`, and writes `dist/web/size.txt`.
+`build-web.sh` compiles the `apa-kan` binary for `wasm32-unknown-unknown` with WebGL2, runs `wasm-bindgen --target web`, optionally `wasm-opt -Oz`, builds the smaller account WASM module, copies the account controls and `apa-kan/game/web/index.html`, and writes `dist/web/size.txt`.
 
 `wasm-bindgen-cli` must equal the `wasm-bindgen` version in `Cargo.lock` (the bindgen schema changes between releases). `build-web.sh` reads that version, uses a matching `wasm-bindgen` from `PATH` if there is one, and otherwise installs exactly that version into `.tools/wasm-bindgen-<version>/` (git-ignored). It stops with a fix-it command instead of writing a half bundle.
 
@@ -27,7 +27,7 @@ Needs `node` (18+) and `python3`. Set `CHROMIUM_PATH` to use an existing Chromiu
 
 1. runs `build-web.sh` (`--build`; omit it to reuse `dist/web`), builds `apa-kan-server`, and installs the Playwright driver in `packaging/web/smoke` on first use;
 2. spawns `apa-kan-server` and a static server for the bundle as Kestrel processes on free ports, each gated on its ready line;
-3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, puzzle tabs, collection persistence, Head-to-Head → Bot → View deck → Lock in deck, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and both sides make a move the other sees;
+3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, puzzle tabs, collection persistence, Head-to-Head → Bot → View deck → Lock in deck, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and verifies moves from both seats, server push and guest reconnection;
 4. kills both processes.
 
 It fails on any page error, console error, wasm panic, failed request, or missing canvas. Screenshots and `console.log` go to `smoke-out/`. CI (`Web WASM`) runs the same command and uploads them.
@@ -91,7 +91,7 @@ Hash routes work on any static file server. Path routes need a SPA fallback (see
 
 Set an API URL to open invitations. The host serves a game at `/game/<id>` or `#/game/<id>`. See [multiplayer setup and tests](../../apa-kan/net/README.md).
 
-The server is a small ledger: **views for reads, transactions for writes.** Every change (game create, join, reveal, move, resign, cancel; account register, key link/revoke, recovery email and email recovery; admin role grants) is one signed `apa-kan-tx` `SignedTx` posted to `POST /v1/tx`; every read is a view. Design, envelope schema, and live delivery: [`apa-kan/ledger/DESIGN.md`](../../apa-kan/ledger/DESIGN.md).
+The server commits signed transactions and exposes derived views. Most writes use `POST /v1/tx`. Device rendezvous and verified mail have dedicated routes that enforce consent before committing signed account transactions. See the [ledger design](../../apa-kan/ledger/DESIGN.md).
 
 - **`apa-kan-tx`**: the envelope `{ body: { domain, chain, stream, seq, prev, signer, signer_vk, payload }, sig }`, signed with the account crate's ML-DSA-65 scheme, and the deterministic state machines for `game/<id>`, `account/<id>`, and `admin/<topic>` (today `admin/roles`).
 - **`apa-kan-ledger`**: append-only, hash-linked log per stream (`game/<id>`, `account/<id>`, `admin/roles`), CAS on `(seq, prev)`; memory, SQLite, or Postgres (`APAKAN_LEDGER_URL`).
@@ -109,9 +109,15 @@ The server is a small ledger: **views for reads, transactions for writes.** Ever
 | `POST /v1/accounts/<id>/passkeys/<credential>` | Read the passkey-wrapped seed; body `{ access_key }` (PRF-derived), 403 on a wrong key |
 | `GET /v1/admin/roles` | `RolesView` |
 
-Set `APAKAN_CHAIN_ID` per deployment so transactions can't be replayed across hosts, and `APAKAN_OPERATOR_SEED` (64 hex) to a stable secret: the operator signs email-recovery challenges and must not change for a chain. `APAKAN_RECOVERY_COOLDOWN_SECS` (default 86400) and `APAKAN_RECOVERY_CHALLENGE_TIMEOUT_SECS` (default 900) set the recovery retry cooldown and how long an unchallenged request lives; like the operator, keep them fixed for a chain. CORS allows any origin (auth is in the signed body, never cookies); set `APAKAN_CORS_ORIGINS=https://play.example` to restrict it.
+Set `APAKAN_CHAIN_ID` per deployment so transactions can't be replayed across hosts, and `APAKAN_OPERATOR_SEED` (64 hex) to a stable secret: the operator signs verified recovery attestations and must not change for a chain. `APAKAN_RECOVERY_COOLDOWN_SECS` (default 86400) and `APAKAN_RECOVERY_CHALLENGE_TIMEOUT_SECS` (default 900) set the legacy recovery retry cooldown and how long an unchallenged request lives; like the operator, keep them fixed for a chain. CORS allows any origin (auth is in the signed body, never cookies); set `APAKAN_CORS_ORIGINS=https://play.example` to restrict it.
 
-Client flow: the client keeps an ML-DSA account key (seed in `localStorage` `apakan.key.v1` on web, `APAKAN_KEY_FILE` on desktop); unregistered, it is a self-certifying guest account. Settings can protect it with a passkey (WebAuthn PRF wraps the seed into IndexedDB and, with a server, `account.set_passkey_backup`), restore it on another device from the synced passkey, or show/restore a 24-word recovery phrase (desktop: `APAKAN_RECOVERY_PHRASE`); see `apa-kan/ledger/DESIGN.md`, "Protecting the account key".
+### Player accounts
+
+Create saves an encrypted signing key locally and registers it. Returning players normally go straight to the game. Passkey backup and the optional passkey lock are separate choices. Claim restores an existing signer with a compatible passkey, 24 words or an account-aware export. Device linking adds a separate key. Verified email allows an existing key to approve a new signer now, or the claimant to replace all keys after 72 hours.
+
+See [account acceptance and release notes](ACCOUNTS.md), [browser identity](IDENTITY.md) and [mail configuration](../../apa-kan/server/MAIL.md). Native clients retain `APAKAN_KEY_FILE` and `APAKAN_RECOVERY_PHRASE`.
+
+### Game invitations
 
 **Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Both players get their own starter deck and select their benches through signed commitments and reveals. Other visitors can spectate once both seats are taken.
 

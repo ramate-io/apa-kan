@@ -87,16 +87,30 @@ Revoking a key stops it from acting on any stream.
 
 ## Accounts and admin as transactions
 
-There are no mutating account routes. Everything below is a `SignedTx` on
-`POST /v1/tx`; reads are `GET /v1/accounts/{id}` (`AccountView` plus the
-store's tiles and rating), `GET /v1/accounts/{id}/keys`, and
-`GET /v1/admin/roles`.
+Every durable account change is a signed transaction. Ordinary clients submit
+to `POST /v1/tx`. The private [mail service](../server/MAIL.md) verifies
+inbox challenges outside the chain and commits operator attestations with
+the player's signed intent. The [recovery contract](RECOVERY.md) specifies
+the events, authority, 72-hour delay, expiry and migration. The host rejects
+direct submissions of private intents and attestations. The short-lived
+`/v1/link` rendezvous submits the approved `account.link_key` after checking
+both parties. Account reads use `GET /v1/accounts/{id}` and its `/keys` view.
 
 | Payload (`account/<id>`) | Signed by | Rule |
 |---|---|---|
 | `account.register { label }` | genesis key | seq 0; `id == from_genesis_vk(signer_vk)`. Projects starter tiles and rating into the store after commit. |
 | `account.link_key { vk, label, proof }` | active key | `proof` = the **new** key's ML-DSA signature over `SHA3(canonical {domain: "apa-kan/link-key/v1", chain, account} ‖ vk)`; nobody links a key they don't hold. |
 | `account.revoke_key { vk }` | active key | never the last active key |
+| `account.set_passkey_backup`, `account.remove_passkey_backup` | active key | manage credential-bound encrypted backups |
+| `account.verified_email_v2`, `account.verified_recovery_v2` | operator with signed intent | commit a verified address reference or start delayed recovery |
+| `account.recovery_approve_v2`, `account.recovery_cancel_v2`, `account.recovery_finish_v2` | see [RECOVERY.md](RECOVERY.md) | exactly one terminal decision for a pending key |
+
+### Historical email events
+
+The following events explain **legacy replay**. Only cancellation of an open legacy claim is still admitted. Neither the old email-link path nor an unverified address can authorize a new key.
+
+| Legacy payload | Signed by | Historical rule |
+| --- | --- | --- |
 | `account.set_email { email?, recovery_opt_in, approve_via_email }` | active key | email trimmed, lowercased, checked for shape; switches need an email |
 | `account.recovery_request { kind, email_proof, requested_at_unix }` | the key to recover (not on the account) | account opted in for `kind`; `email_proof = SHA3("apa-kan/recovery-email/v1" ‖ account ‖ pending_vk ‖ email)` matches the email on file; `requested_at_unix` within 10 min of the host clock; **one open recovery per account**; refused (`too_early`) before the retry cooldown ends (see below) |
 | `account.recovery_challenge { token_hash, usable_at_unix }` | **operator** | emitted by the host right after a request commits; records `SHA3("apa-kan/recovery-token/v1" ‖ token)` and the cooldown end (72 h full recovery, 24 h email link approval); the token is mailed |
@@ -122,6 +136,8 @@ admission.
   (`APAKAN_RECOVERY_COOLDOWN_SECS`, `APAKAN_RECOVERY_CHALLENGE_TIMEOUT_SECS`
   on the server) and must be the same for every host replaying the chain.
 
+### Operator and administration
+
 The **operator** is a self-certifying account whose key the host holds
 (`APAKAN_OPERATOR_SEED`, else a seed file at `APAKAN_OPERATOR_SEED_FILE`,
 default `$TMP/apa-kan-operator.seed`). Its id is chain configuration
@@ -130,7 +146,7 @@ challenges only from it, so it must not change for a chain. Email recovery
 needs it; without one, requests are refused.
 
 Wall-clock rules (the cooldown) are checked by the host at admission; replay
-passes no clock and trusts what was committed. The token itself never touches
+passes no clock and trusts what was committed. In legacy streams the token never touches
 the ledger until the pending key reveals it in `recovery_confirm`, after which
 it is spent.
 
@@ -145,68 +161,33 @@ role }`, `admin.revoke_role`); further admin actions (catalog, character-pass
 publishing from #97) add payloads mapped to their topic plus a fold, without
 new routes.
 
-**Privacy:** `account.set_email` carries the address, so raw account
-transactions are not served (no `/txs` view for accounts); views show only
-`email_set`. This is fine while the server is the only host. **Before any
-decentralization** (peers replicating account streams) the address must be
-encrypted or replaced by a commitment.
+Historical account streams can contain private addresses. Do not serve
+raw account transactions or replicate them publicly. New events use opaque
+references. Only a signed owner request returns a masked address.
 
-## Protecting the account key: passkey and recovery phrase
+## Protecting the account key
 
-A browser key in plaintext `localStorage` is lost when the browser is
-cleared. Two complementary protections (`apa-kan-account::passkey`,
-`::phrase`; client glue in `apa-kan/game/src/keyguard.rs`):
+[Browser storage](../../packaging/web/IDENTITY.md) uses a verified,
+account-aware IndexedDB record. Ordinary access uses a non-extractable
+WebCrypto wrapping key. Existing passkey locks stay locked. Enabling
+**Require passkey to unlock** replaces automatic access only after a
+successful assertion, gated fetch and matching decryption.
 
-- **Passkey (WebAuthn PRF).** Settings → *Protect with passkey* creates a
-  discoverable passkey (`user.id` = account bytes, user verification
-  required) and evaluates its PRF extension on the constant input
-  `SHA-256("apa-kan/passkey-prf/v1")` (constant so a new device can evaluate
-  it before it knows the account). The 32-byte output keys
-  HKDF-SHA256 (random 32-byte salt, info = `"apa-kan/passkey-wrap/v1" ‖
-  account ‖ credential_id`) → AES-256-GCM (random 12-byte nonce, same bytes as
-  AAD), encrypting the 32-byte ML-DSA seed. The wrapped record
-  (`PasskeyWrappedSeed {v, credential_id, salt, nonce, ciphertext}`, hex) goes
-  to IndexedDB (`apakan`/`keys`, keyed by account hex); the plaintext key is
-  removed and `apakan.passkey.v1` records `{account, credential_id}`. With a
-  server configured the client registers the account if needed and commits
-  `account.set_passkey_backup {wrapped}` (max 8 per account;
-  `account.remove_passkey_backup {credential_id}` drops one). The host only
-  checks the record's shape; it never sees the PRF output. A finished full
-  recovery drops all backups (they wrap the old, now revoked seeds).
-- **Fetching the backup is gated.** The record carries `access_hash =
-  SHA-256("apa-kan/passkey-access/v1" ‖ access_key)` with `access_key =
-  HKDF-SHA256(PRF output, info = "apa-kan/passkey-access/v1" ‖ account ‖
-  credential_id)`. `POST /v1/accounts/{id}/passkeys/{credential_id}
-  {access_key}` serves the record only when the hash matches (403 otherwise,
-  404 if there is none); it is still a view (no ledger change). A signed
-  request isn't possible here: a restoring device has no account key yet,
-  only the passkey, so proving the passkey is the credential.
-- **Locked / unlock.** After a reload a passkey-protected key is locked:
-  online play asks for *Unlock with passkey* (PRF via `get()` with the stored
-  credential, then unwrap). Local bot games still work.
-- **New device / cleared browser.** The passkey syncs through the platform
-  password manager. *Restore with passkey* calls `get()` with no
-  `allowCredentials`; the chosen passkey returns `userHandle` (the account)
-  and its credential id, the client loads the wrapped seed from IndexedDB or
-  the gated fetch above, and unwraps it.
-- **No PRF.** If the authenticator reports `prf.enabled == false` (or the
-  browser has no WebAuthn), nothing changes: the key stays in plaintext
-  storage and the recovery phrase is shown instead.
-- **Recovery phrase.** 24 BIP39 English words that are exactly the seed's
-  256 bits (*Show recovery phrase*, *Restore from recovery phrase*; on
-  desktop the phrase prints to the terminal and `APAKAN_RECOVERY_PHRASE`
-  restores it). Works offline and with no server. After a phrase restore the
-  web client offers passkey protection right away.
-- **Prompt.** After a guest's first finished game on the web the lobby
-  suggests protecting the key, once (`apakan.passkey.prompted`).
-- **Linking.** A restored key is the same account key, so nothing new is
-  linked. Adding a different device key still goes through
-  `account.link_key`; the passkey backup itself is an account transaction.
+**Save with passkey** creates a discoverable credential on the canonical
+player hostname, with the account bytes as user ID and required user
+verification. The existing `apa-kan-account::passkey` PRF construction,
+HKDF-SHA256, account and credential binding, AES-256-GCM ciphertext and
+domain-separated access verifier are unchanged. A provider must return
+actual PRF bytes on creation or assertion. The independent backup is
+confirmed by fetching it with the derived access key at
+`POST /v1/accounts/{id}/passkeys/{credential_id}` and checking the signer.
+Restore uses a discoverable assertion and the account from its user handle.
+Sync and PRF support depend on the provider.
 
-Defaults and caveats: Safari may require the WebAuthn call to
-come straight from a user gesture, and Bevy handles clicks a frame later, so
-Safari may refuse the prompt; some authenticators only return PRF output on
-`get()`, so `create()` is followed by one `get()` when needed.
+The 24 BIP39 words restore the same key. A linked key also needs its
+original account ID. The versioned manual export includes both and is
+secret. Every copy shares revocation. **Link** creates a distinct signer
+with independent revocation and its own backup options.
 
 ## Ordering, replay and fork protection
 

@@ -565,12 +565,18 @@ pub struct RecoveryView {
 	/// When `account.recovery_finish` becomes acceptable (set by the operator).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub usable_at_unix: Option<i64>,
+	/// Exclusive end of a v2 recovery. Absent on legacy requests.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub expires_at_unix: Option<i64>,
 }
 
 /// A passkey that can restore the account seed (the wrapped seed itself is
-/// served by `GET /v1/accounts/{id}/passkeys/{credential_id}`).
+/// served by `POST /v1/accounts/{id}/passkeys/{credential_id}`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PasskeyBackupView {
+	/// Key authorizing the upload. Revoking it disables retrieval.
+	#[serde(default)]
+	pub signer_vk: String,
 	/// Hex WebAuthn credential id.
 	pub credential_id: String,
 	pub added_seq: u64,

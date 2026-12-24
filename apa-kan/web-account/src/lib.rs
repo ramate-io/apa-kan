@@ -1,0 +1,130 @@
+//! Small, Bevy-independent bindings for the player account entry screen.
+//! Keep canonicalization, signing, and backup formats in the shared Rust crates.
+use apa_kan_account::{AccountId, PasskeyWrappedSeed, Seed};
+use apa_kan_tx::{account_stream, TxSigner};
+use wasm_bindgen::prelude::*;
+
+type Result<T> = std::result::Result<T, JsError>;
+
+fn bytes(s: &str) -> Result<[u8; 32]> {
+	let mut b = [0; 32];
+	hex::decode_to_slice(s, &mut b).map_err(|_| JsError::new("Invalid key length or encoding."))?;
+	Ok(b)
+}
+
+fn key(seed: &str, account: &str) -> Result<TxSigner> {
+	Ok(TxSigner::for_account(&Seed::from_bytes(bytes(seed)?), AccountId::from_hex(account)?))
+}
+
+#[wasm_bindgen]
+pub fn public_key(seed: &str) -> Result<String> {
+	let key = TxSigner::from_seed(&Seed::from_bytes(bytes(seed)?));
+	Ok(serde_json::json!({"account":key.account().to_hex(),"vk":key.verifying_key()}).to_string())
+}
+
+#[wasm_bindgen]
+pub fn sign(
+	seed: &str,
+	account: &str,
+	chain: &str,
+	seq: u64,
+	prev: &str,
+	payload: &str,
+) -> Result<String> {
+	let signer = key(seed, account)?;
+	let tx = signer.sign(
+		chain,
+		&account_stream(&signer.account()),
+		seq,
+		prev,
+		serde_json::from_str(payload)?,
+	)?;
+	Ok(serde_json::to_string(&tx)?)
+}
+
+#[wasm_bindgen]
+pub fn proof(seed: &str, account: &str, chain: &str) -> Result<String> {
+	let signer = key(seed, account)?;
+	Ok(hex::encode(signer.link_proof(chain, &signer.account()).0))
+}
+
+#[wasm_bindgen]
+pub fn phrase(seed: &str) -> Result<String> {
+	Ok(apa_kan_account::seed_to_phrase(&Seed::from_bytes(bytes(seed)?)))
+}
+
+#[wasm_bindgen]
+pub fn from_phrase(words: &str) -> Result<String> {
+	apa_kan_account::phrase_to_seed(words)
+		.map(|s| hex::encode(s.0))
+		.map_err(|_| JsError::new("Check all 24 words and their order."))
+}
+
+#[wasm_bindgen]
+pub fn prf_input() -> Vec<u8> {
+	apa_kan_account::prf_input().to_vec()
+}
+
+#[wasm_bindgen]
+pub fn wrap(seed: &str, account: &str, credential: &str, prf: &str) -> Result<String> {
+	let wrapped = apa_kan_account::wrap_seed(
+		&Seed::from_bytes(bytes(seed)?),
+		&bytes(prf)?,
+		&AccountId::from_hex(account)?,
+		&hex::decode(credential)?,
+		rand::random(),
+		rand::random(),
+	);
+	wrapped.validate()?;
+	Ok(serde_json::to_string(&wrapped)?)
+}
+
+#[wasm_bindgen]
+pub fn unwrap(wrapped: &str, account: &str, prf: &str) -> Result<String> {
+	let wrapped: PasskeyWrappedSeed = serde_json::from_str(wrapped)?;
+	Ok(hex::encode(wrapped.unwrap_seed(&bytes(prf)?, &AccountId::from_hex(account)?)?.0))
+}
+
+#[wasm_bindgen]
+pub fn access(account: &str, credential: &str, prf: &str) -> Result<String> {
+	Ok(hex::encode(apa_kan_account::access_key(
+		&bytes(prf)?,
+		&AccountId::from_hex(account)?,
+		&hex::decode(credential)?,
+	)))
+}
+
+#[wasm_bindgen]
+pub fn qr(url: &str) -> Result<String> {
+	Ok(qrcode::QrCode::new(url)?.render::<qrcode::render::svg::Color>().build())
+}
+
+/// Exercise the actual hosted move envelope from the browser without UI
+/// automation tied to canvas coordinates. Absent from shipping builds.
+#[cfg(feature = "acceptance")]
+#[wasm_bindgen]
+pub fn game_tx(
+	seed: &str,
+	account: &str,
+	chain: &str,
+	stream: &str,
+	seq: u64,
+	prev: &str,
+	action: &str,
+) -> Result<String> {
+	use apa_kan_tx::{deal_salt, seed_commitment, TxPayload};
+	let salt = deal_salt(&bytes(seed)?, stream);
+	let payload = match action {
+		"create" => TxPayload::GameCreateV3 {
+			manual_bench: false,
+			seat: 1,
+			label: "Test".into(),
+			seed_commit: seed_commitment(stream, &salt),
+			preview_pk: None,
+		},
+		"join" => TxPayload::GameJoin { label: "Opponent".into(), preview_pk: None },
+		"reveal" => TxPayload::GameReveal { salt: hex::encode(salt) },
+		_ => TxPayload::GameMove { action: serde_json::from_str(action)? },
+	};
+	Ok(serde_json::to_string(&key(seed, account)?.sign(chain, stream, seq, prev, payload)?)?)
+}

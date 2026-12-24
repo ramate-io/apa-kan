@@ -14,6 +14,7 @@ members = [
   "apa-kan/store",
   "apa-kan/tx",
   "apa-kan/view",
+  "apa-kan/web-account",
 ]
 
 [workspace.package]
