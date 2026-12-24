@@ -1,0 +1,28 @@
+# pattern-diagnostics cell=challenger_perm n=150 pattern_games=150
+# pattern present=true logged_fields=true wins=81 simultaneous=0 books={"bridge,constellation,wheel"} catalogs={"pattern-book-134-v1"} finish={} must_add={}
+# pattern_families {"bridge": 6, "constellation": 16, "wheel": 60}
+# pattern_circles {0: 14, 1: 10, 2: 8, 3: 12, 4: 21, 5: 12, 6: 2, 7: 3}
+# pattern_phases {"start": 82}
+# fortress home_ADD_wins=24 two_home_site_wins=3 center_in_win=0 full_diamond_end_p1=3 p2=8  (denom: games; reconstructed end-state, replay adds departure time)
+# hold present=false converted=0 broken=0  (absent on instant / Stage 1 / pairs)
+# double single_circle=0 multi_circle=1 logged=0  (denom: pattern wins with ≥2 masks, or logged double_circles)
+# must_add logged=true binds=0 would_bind=4703 unique_replies=851 full_diamond=303 holes=256 ADD_forced_wins=0
+# defense logged_threat_plies=0 saving_replies=0 forced_loss=0 threats_broken=0 counters=0  (replay in `apa-kan-h2h pattern` when absent)
+# quiet idle=1713 threat_building=5270 total_turns=7729  (quiet = 0 enemy removals; threat_building = quiet with 1-away or 2-gap)
+# fortress first_depart_p1 mean=20.38 n=61 first_depart_p2 mean=17.28 n=71 full_diamond_turn_snaps=634
+# defense first_threats=141 distinct_legal_mean=1.40 saving_replies=1880 forced_losses=6 threats_broken=0 counters=0
+# must_add reconstructed full_diamond_entries=303 holes_opened=27 (binds from logs only unless #138 fields present)
+# forks inspected=10 found=7 two_geometric_gaps=3 legal_double=0 unavoidable=0 single=4 none=3 unknown=0 coverage=1.000
+# forks: two geometric gaps = ≥2 distinct 1-away missing sites (#133 two-way); legal double = some complete reply leaves ≥2 legal finishes; unavoidable = 0 saving complete replies.
+# seed	block	turn	attacker	class	threats	gaps	two_gap_masks	replies	saving	legal_double	two_geo	unknown
+300	0	17	1	two_geometric_gaps	2	2	4	5	5	false	true	
+10300	1	18	2	single_threat	1	1	1	20	20	false	false	
+301	0	17	0	no_threat	0	0	0	0	0	false	false	
+10301	1	11	1	two_geometric_gaps	2	2	3	6	6	false	true	
+302	0	13	1	single_threat	1	1	0	20	2	false	false	
+10302	1	39	1	single_threat	1	1	1	7	7	false	false	
+303	0	17	1	single_threat	1	1	5	13	1	false	false	
+10303	1	28	0	no_threat	0	0	0	0	0	false	false	
+304	0	55	0	no_threat	0	0	0	0	0	false	false	
+10304	1	23	1	two_geometric_gaps	2	2	4	3	3	false	true	
+
