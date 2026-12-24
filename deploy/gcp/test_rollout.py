@@ -14,7 +14,9 @@ class Releases(unittest.TestCase):
         self.target, _ = select(self.live, self.next, "all", 0)
 
     def test_select(self):
-        result, keys = select(self.live, self.next, "web", 0)
+        client = dict(self.next)
+        client.pop("compatibility")
+        result, keys = select(self.live, client, "web", 0)
         self.assertEqual(keys, ("web",))
         self.assertEqual(result["images"]["server"], self.live["images"]["server"])
         self.assertEqual(result["admin_account"], self.live["admin_account"])
@@ -124,3 +126,20 @@ class Releases(unittest.TestCase):
             cloud.return_value = json.dumps(revision)
             self.assertEqual(run.prepare("server", digest), "new")
             self.assertIn("--tag=ododo-candidate", cloud.call_args_list[0].args)
+
+    @patch("rollout.rollout")
+    def test_upgrade_reader_before_new_draft_writes(self, rollout):
+        from rollout import deploy_selection
+        archive = Mock()
+        archive.floor.return_value = 0
+        self.target["delivery"] = dict(operation="stage")
+        deploy_selection(Mock(), archive, self.live, self.target, ORDER)
+        reader = rollout.call_args_list[0].args[3]
+        self.assertEqual(reader["images"]["server"], self.target["images"]["server"])
+        self.assertEqual(reader["images"]["web"], self.live["images"]["web"])
+        self.assertEqual(rollout.call_args_list[1].args[2], reader)
+        self.assertEqual(rollout.call_args_list[1].args[4], ("admin", "web"))
+        with self.assertRaisesRegex(ValueError, "bench format"):
+            select(self.target, self.live, "all", 0)
+        with self.assertRaisesRegex(ValueError, "Upgrade the server"):
+            select(self.live, self.target, "web", 0)

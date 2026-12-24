@@ -49,6 +49,14 @@ def select(current, source, selection, floor):
     keys = ORDER if selection == "all" else (selection,)
     old = current.get("compatibility", LEGACY)
     new = source.get("compatibility", LEGACY)
+    # Once the server accepts signed manual bench events, older readers cannot
+    # replay all existing games. Keep a draft-aware server even on rollback.
+    if "server" in keys:
+        require(new.get("bench_draft", 0) >= old.get("bench_draft", 0),
+                "Server cannot read the active bench format")
+    elif "web" in keys:
+        require(new.get("bench_draft", 0) <= old.get("bench_draft", 0),
+                "Upgrade the server before enabling manual benches")
     require(new["epoch"] >= floor, "Cannot roll back across a contract migration")
     for key in ("transaction", "rules", "api"):
         require(old[key] == new[key], f"Explicit {key} transition required")
@@ -228,6 +236,20 @@ def rollout(run, archive, current, target, keys, rollback=False):
         raise
 
 
+def deploy_selection(run, archive, current, target, keys, rollback=False):
+    previous = current.get("compatibility", LEGACY).get("bench_draft", 0)
+    incoming = target.get("compatibility", LEGACY).get("bench_draft", 0)
+    if incoming > previous and "web" in keys and "server" in keys:
+        # Test and checkpoint the new reader with the old client first. If the
+        # client fails later, restore web/admin without losing the new reader.
+        reader, subset = select(current, target, "server", archive.floor())
+        reader["delivery"] = dict(target["delivery"], service="server")
+        rollout(run, archive, current, reader, subset, rollback)
+        current = reader
+        keys = tuple(key for key in keys if key != "server")
+    rollout(run, archive, current, target, keys, rollback)
+
+
 def main():
     env, mode, ref, selection = sys.argv[1:]
     require(env in ("staging", "production") and env == os.environ["ODODO_ENV"], "Wrong environment")
@@ -267,7 +289,7 @@ def main():
     target["delivery"] = dict(operation=mode, service=selection, run=os.environ.get("GITHUB_RUN_ID"))
     if mode == "promote":
         copy_images(source, keys)
-    rollout(run, archive, current, target, keys, rollback=mode == "rollback")
+    deploy_selection(run, archive, current, target, keys, rollback=mode == "rollback")
     if mode == "stage" and selection == "all" and "verified/" + ref + ".json" not in archive.names:
         archive.create("verified/" + ref + ".json", target)
 

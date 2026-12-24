@@ -19,6 +19,7 @@ use crate::state::AppState;
 #[derive(Serialize)]
 pub struct HealthResponse {
 	pub status: &'static str,
+	pub version: &'static str,
 	pub compatibility: serde_json::Value,
 }
 
@@ -251,9 +252,10 @@ async fn health() -> Json<HealthResponse> {
 	let epoch = 0;
 	Json(HealthResponse {
 		status: "ok",
+		version: env!("CARGO_PKG_VERSION"),
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
-			"rules": 1, "projection": 1, "epoch": epoch
+			"rules": 1, "projection": 1, "epoch": epoch, "bench_draft": 1
 		}),
 	})
 }
