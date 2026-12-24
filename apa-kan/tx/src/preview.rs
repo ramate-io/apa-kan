@@ -202,7 +202,8 @@ impl PreviewKey {
 				&& claim.preview_pk.as_deref() == Some(pk))
 			.then_some(id)
 		};
-		let GameCreate { seat: creator, preview_pk: Some(a), seed_commit, .. } =
+		let (GameCreate { seat: creator, preview_pk: Some(a), seed_commit, .. }
+		| GameCreateDraft { seat: creator, preview_pk: Some(a), seed_commit, .. }) =
 			&create.tx.body.payload
 		else {
 			return None;

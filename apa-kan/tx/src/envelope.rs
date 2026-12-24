@@ -35,6 +35,15 @@ pub enum TxPayload {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		preview_pk: Option<String>,
 	},
+	/// Opt in to human bench selection without changing legacy game.create.
+	#[serde(rename = "game.create_draft")]
+	GameCreateDraft {
+		seat: Seat,
+		label: String,
+		seed_commit: String,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		preview_pk: Option<String>,
+	},
 	/// Take the open seat. The game then waits for the creator's reveal.
 	/// `preview_pk` as in `game.create`.
 	#[serde(rename = "game.join")]
@@ -47,6 +56,12 @@ pub enum TxPayload {
 	/// the join transaction's id.
 	#[serde(rename = "game.reveal")]
 	GameReveal { salt: String },
+	/// Salted commitment to this seat's selection for the current round.
+	#[serde(rename = "game.bench_commit")]
+	GameBenchCommit { commitment: String },
+	/// Open the commitment after both players have committed.
+	#[serde(rename = "game.bench_reveal")]
+	GameBenchReveal { indices: Vec<u8>, salt: String },
 	/// One engine action by the seat to move.
 	#[serde(rename = "game.move")]
 	GameMove { action: ActionWire },
@@ -141,6 +156,9 @@ impl TxPayload {
 	pub fn kind(&self) -> &'static str {
 		match self {
 			TxPayload::GameCreate { .. } => "game.create",
+			TxPayload::GameCreateDraft { .. } => "game.create_draft",
+			TxPayload::GameBenchCommit { .. } => "game.bench_commit",
+			TxPayload::GameBenchReveal { .. } => "game.bench_reveal",
 			TxPayload::GameJoin { .. } => "game.join",
 			TxPayload::GameReveal { .. } => "game.reveal",
 			TxPayload::GameMove { .. } => "game.move",

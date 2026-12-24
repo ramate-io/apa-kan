@@ -165,11 +165,13 @@ impl<'a> Signaling<'a> {
 				.ok()?
 				.ok()?;
 				let view = self.state.games.view(self.id).await.ok()?;
-				if !matches!(view.phase, GamePhase::Playing | GamePhase::Revealing)
-					|| !view
-						.seats
-						.iter()
-						.all(|s| s.as_ref().is_some_and(|c| c.preview_pk.is_some()))
+				if !matches!(
+					view.phase,
+					GamePhase::Playing | GamePhase::Revealing | GamePhase::Drafting
+				) || !view
+					.seats
+					.iter()
+					.all(|s| s.as_ref().is_some_and(|c| c.preview_pk.is_some()))
 				{
 					self.out.try_send(ServerFrame::Unpaired).ok()?;
 					return Some(());

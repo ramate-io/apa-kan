@@ -29,6 +29,7 @@
 
 pub mod account;
 pub mod admin;
+mod draft;
 pub mod envelope;
 pub mod game;
 pub mod live;
@@ -38,6 +39,7 @@ pub use account::{account_id_of, account_stream, AccountRules, AccountState};
 pub use admin::{
 	admin_stream, admin_topic_of, require_admin, RolesState, ROLES_STREAM, ROLES_TOPIC,
 };
+pub use draft::{bench_commitment, bench_decks, validate_bench_pick};
 pub use envelope::{
 	admit, link_proof_id, verify_self_contained, KeyStatus, PreparedTx, SignedTx, TxBody,
 	TxPayload, TxSigner, GENESIS_PREV, LINK_PROOF_DOMAIN, TX_DOMAIN,
