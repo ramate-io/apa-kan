@@ -4,12 +4,10 @@
 //! - Every account change is a signed transaction (`account.*`); reads are
 //!   views folded from the stream. The fold is the key directory for game
 //!   admission ([`AccountKeys`]).
-//! - Email recovery: after committing a client's `account.recovery_request`,
-//!   the host mints a token, commits an operator-signed
-//!   `account.recovery_challenge` carrying only the token's hash and the
-//!   cooldown end, and mails the token. The pending key then submits
-//!   `account.recovery_confirm { token }` and, after the cooldown,
-//!   `account.recovery_finish`.
+//! - Verified email: the private mail service checks an inbox code and
+//!   passes the player's signed intent to the operator for countersigning.
+//!   Only opaque references, key proofs and host time enter the ledger.
+//!   Approval, rejection and completion then use ordinary signed writes.
 //! - Registration projects into the account store (starter tiles, default
 //!   rating) after commit; the store is a projection, not an authority.
 //! - Raw account transactions are not served: `account.set_email` carries the
@@ -18,13 +16,10 @@
 use std::sync::Arc;
 
 use apa_kan_account::crypto::VerifyingKeyBytes;
-use apa_kan_account::{
-	AccountId, AuthorizedKeyStatus, RecoveryKind, Seed, COOLDOWN_EMAIL_LINK_SECS,
-	COOLDOWN_RECOVERY_SECS,
-};
+use apa_kan_account::{AccountId, AuthorizedKeyStatus, Seed};
 use apa_kan_ledger::LedgerStore;
 use apa_kan_store::Clock;
-use apa_kan_tx::account::recovery_token_hash;
+use apa_kan_tx::envelope::EmailIntentProof;
 use apa_kan_tx::{
 	account_id_of, account_stream, admin_topic_of, admit, AccountRules, AccountState, KeyStatus,
 	RolesState, SignedTx, TxError, TxPayload, TxReceipt, TxResponse, TxSigner, ROLES_STREAM,
@@ -54,6 +49,19 @@ impl Machine for AccountMachine {
 		id: &[u8; 32],
 		now: Option<i64>,
 	) -> Result<(AccountState, TxReceipt), TxError> {
+		// Admission only. Historical streams still verify and replay exactly.
+		// Old claims can be cancelled by an active key but never completed.
+		if now.is_some()
+			&& matches!(
+				tx.body.payload,
+				TxPayload::AccountSetEmail { .. }
+					| TxPayload::AccountRecoveryRequest { .. }
+					| TxPayload::AccountRecoveryChallenge { .. }
+					| TxPayload::AccountRecoveryConfirm { .. }
+					| TxPayload::AccountRecoveryFinish
+			) {
+			return Err(TxError::Rejected { reason: "legacy email recovery is disabled".into() });
+		}
 		AccountState::apply(&self.0, state, tx, id, now)
 	}
 }
@@ -126,13 +134,6 @@ pub fn operator_from_env() -> Result<TxSigner, String> {
 		let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
 	}
 	Ok(TxSigner::from_seed(&seed))
-}
-
-fn cooldown(kind: RecoveryKind) -> i64 {
-	match kind {
-		RecoveryKind::FullRecovery => COOLDOWN_RECOVERY_SECS,
-		RecoveryKind::EmailLinkApproval => COOLDOWN_EMAIL_LINK_SECS,
-	}
 }
 
 pub struct AccountHost {
@@ -220,9 +221,18 @@ impl AccountHost {
 	pub async fn submit(&self, tx: SignedTx) -> Result<TxResponse<AccountView>, TxError> {
 		let account = account_id_of(&tx.body.stream)
 			.ok_or_else(|| TxError::UnsupportedStream { stream: tx.body.stream.clone() })?;
+		if matches!(
+			tx.body.payload,
+			TxPayload::AccountVerifiedEmailV2 { .. }
+				| TxPayload::AccountVerifiedRecoveryV2 { .. }
+				| TxPayload::AccountEmailIntent { .. }
+		) {
+			// Do not accept operator attestations through the public endpoint.
+			return Err(TxError::Unauthorized);
+		}
 		let (tx, id) = verify(tx, self.chain()).await?;
 		let now = self.clock.now_unix();
-		let (mut state, receipt) = self.accounts.commit(&tx, &id, Some(now)).await?;
+		let (state, receipt) = self.accounts.commit(&tx, &id, Some(now)).await?;
 		match &tx.body.payload {
 			TxPayload::AccountRegister { .. } => {
 				if let Err(e) = self.projection.registered(account, tx.body.signer_vk.clone()).await
@@ -230,12 +240,16 @@ impl AccountHost {
 					tracing::warn!(account = %account.to_hex(), error = %e, "register projection failed");
 				}
 			}
-			TxPayload::AccountRecoveryRequest { kind, .. } => {
-				match self.challenge(&state, *kind, now).await {
-					Ok(next) => state = next,
-					Err(e) => {
-						tracing::warn!(account = %account.to_hex(), error = %e, "recovery challenge failed");
-					}
+			TxPayload::AccountRecoveryApproveV2 { .. }
+			| TxPayload::AccountRecoveryCancelV2 { .. }
+			| TxPayload::AccountRecoveryFinishV2 { .. } => {
+				let event = match tx.body.payload {
+					TxPayload::AccountRecoveryApproveV2 { .. } => "approved",
+					TxPayload::AccountRecoveryCancelV2 { .. } => "cancelled",
+					_ => "completed",
+				};
+				if let Some(reference) = &state.verified_email {
+					self.mailer.notify(reference, event).await;
 				}
 			}
 			_ => {}
@@ -243,30 +257,56 @@ impl AccountHost {
 		Ok(TxResponse { receipt, view: state.view() })
 	}
 
-	/// Mint and mail a recovery token; commit its hash as the operator.
-	async fn challenge(
+	/// Only for the private mail service after verification (or active-key
+	/// removal). A changed stream head, even between inbox proof and commit,
+	/// invalidates the signed intent.
+	pub(crate) async fn verified_email(
 		&self,
-		state: &AccountState,
-		kind: RecoveryKind,
-		now: i64,
-	) -> Result<AccountState, TxError> {
+		intent: SignedTx,
+		email_ref: Option<String>,
+	) -> Result<AccountView, TxError> {
+		let operation = if email_ref.is_some() { "enroll" } else { "remove" };
+		self.attest(intent, operation, |intent, at_unix| TxPayload::AccountVerifiedEmailV2 {
+			email_ref,
+			at_unix,
+			intent,
+		})
+		.await
+	}
+
+	pub(crate) async fn verified_recovery(
+		&self,
+		intent: SignedTx,
+		email_ref: String,
+	) -> Result<AccountView, TxError> {
+		self.attest(intent, "recover", |intent, at_unix| TxPayload::AccountVerifiedRecoveryV2 {
+			email_ref,
+			at_unix,
+			intent,
+		})
+		.await
+	}
+
+	async fn attest(
+		&self,
+		intent: SignedTx,
+		expected: &str,
+		payload: impl FnOnce(EmailIntentProof, i64) -> TxPayload,
+	) -> Result<AccountView, TxError> {
 		let op = self.operator.as_ref().ok_or_else(|| host_err("no operator key"))?;
-		let email = state.email.clone().ok_or_else(|| host_err("no email on file"))?;
-		let token = format!("tok_{}", hex::encode(rand::random::<[u8; 16]>()));
-		let tx = op.sign(
-			self.chain(),
-			&account_stream(&state.id),
-			state.next_seq,
-			&state.head,
-			TxPayload::AccountRecoveryChallenge {
-				token_hash: recovery_token_hash(&token),
-				usable_at_unix: now + cooldown(kind),
-			},
-		)?;
-		let id = tx.id()?;
-		let (next, _) = self.accounts.commit(&tx, &id, Some(now)).await?;
-		self.mailer.send_recovery_token(&email, &state.id.to_hex(), &token);
-		Ok(next)
+		let (intent, _) = verify(intent, self.chain()).await?;
+		let b = intent.body;
+		let TxPayload::AccountEmailIntent { operation, challenge } = b.payload else {
+			return Err(TxError::Unauthorized);
+		};
+		if operation != expected || account_id_of(&b.stream) != Some(b.signer) {
+			return Err(TxError::Unauthorized);
+		}
+		let proof = EmailIntentProof { vk: b.signer_vk, sig: intent.sig, challenge };
+		let now = self.clock.now_unix();
+		let tx = op.sign(self.chain(), &b.stream, b.seq, &b.prev, payload(proof, now))?;
+		let (next, _) = self.accounts.commit(&tx, &tx.id()?, Some(now)).await?;
+		Ok(next.view())
 	}
 
 	/// Commit one `admin/<topic>` transaction (operator or `admin` signer),

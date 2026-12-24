@@ -18,6 +18,16 @@ pub const TX_DOMAIN: &str = "apa-kan/tx/v1";
 /// `prev` of a stream's first transaction (all-zero hash, hex).
 pub const GENESIS_PREV: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
+/// The player's signature on an email intent. The operator's transaction
+/// supplies the same domain, chain, stream, seq and prev. The challenge
+/// identifies a single request; it is never an inbox code or address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailIntentProof {
+	pub vk: VerifyingKeyBytes,
+	pub challenge: String,
+	pub sig: SignatureBytes,
+}
+
 /// What a transaction does. Tagged by `type`, namespaced by stream kind so
 /// `account.*` and `admin.*` payloads can join without touching the envelope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +105,25 @@ pub enum TxPayload {
 	#[serde(rename = "account.recovery_cancel")]
 	AccountRecoveryCancel { at_unix: i64 },
 
+	/// Signed for the private mail API only. Never a standalone ledger event.
+	#[serde(rename = "account.email_intent")]
+	AccountEmailIntent { operation: String, challenge: String },
+	/// Operator attests to inbox verification, co-signed by an active key.
+	#[serde(rename = "account.verified_email_v2")]
+	AccountVerifiedEmailV2 { email_ref: Option<String>, at_unix: i64, intent: EmailIntentProof },
+	/// Operator attests to a verified claim, co-signed by the new key.
+	#[serde(rename = "account.verified_recovery_v2")]
+	AccountVerifiedRecoveryV2 { email_ref: String, at_unix: i64, intent: EmailIntentProof },
+	/// Active key links the claimant immediately and consumes the recovery.
+	#[serde(rename = "account.recovery_approve_v2")]
+	AccountRecoveryApproveV2 { pending_vk: VerifyingKeyBytes },
+	/// Active key rejects, or the claimant abandons, this claim.
+	#[serde(rename = "account.recovery_cancel_v2")]
+	AccountRecoveryCancelV2 { pending_vk: VerifyingKeyBytes },
+	/// Claimant explicitly completes the full recovery after 72 hours.
+	#[serde(rename = "account.recovery_finish_v2")]
+	AccountRecoveryFinishV2 { pending_vk: VerifyingKeyBytes },
+
 	/// Store (or replace, by credential id) a passkey-wrapped copy of an
 	/// account seed, so the passkey can restore it on another device.
 	#[serde(rename = "account.set_passkey_backup")]
@@ -155,6 +184,12 @@ impl TxPayload {
 			TxPayload::AccountRecoveryConfirm { .. } => "account.recovery_confirm",
 			TxPayload::AccountRecoveryFinish => "account.recovery_finish",
 			TxPayload::AccountRecoveryCancel { .. } => "account.recovery_cancel",
+			TxPayload::AccountEmailIntent { .. } => "account.email_intent",
+			TxPayload::AccountVerifiedEmailV2 { .. } => "account.verified_email_v2",
+			TxPayload::AccountVerifiedRecoveryV2 { .. } => "account.verified_recovery_v2",
+			TxPayload::AccountRecoveryApproveV2 { .. } => "account.recovery_approve_v2",
+			TxPayload::AccountRecoveryCancelV2 { .. } => "account.recovery_cancel_v2",
+			TxPayload::AccountRecoveryFinishV2 { .. } => "account.recovery_finish_v2",
 			TxPayload::AccountSetPasskeyBackup { .. } => "account.set_passkey_backup",
 			TxPayload::AccountRemovePasskeyBackup { .. } => "account.remove_passkey_backup",
 			TxPayload::AdminGrantRole { .. } => "admin.grant_role",
@@ -211,7 +246,7 @@ impl SignedTx {
 	}
 }
 
-fn is_hash(s: &str) -> bool {
+pub(crate) fn is_hash(s: &str) -> bool {
 	s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
