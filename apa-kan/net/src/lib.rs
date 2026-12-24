@@ -48,3 +48,8 @@ mod session;
 pub use session::{Change, Session};
 pub mod simulation;
 pub use simulation::NoPeer;
+
+#[cfg(feature = "webrtc")]
+mod peer;
+#[cfg(feature = "webrtc")]
+pub use peer::WebRtcPeer;

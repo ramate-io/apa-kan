@@ -24,3 +24,25 @@ workspace = true
 
 [features]
 host = ["dep:ewebsock","dep:ehttp","dep:send_wrapper"]
+webrtc = ["dep:webrtc", "dep:tokio", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+webrtc = { version = "0.14", optional = true }
+tokio = { workspace = true, features = ["sync"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1", features = ["sync"], optional = true }
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", optional = true, features = [
+  "Event", "MessageEvent", "RtcConfiguration", "RtcDataChannel",
+  "RtcDataChannelInit", "RtcDataChannelType", "RtcIceCandidate",
+  "RtcIceCandidateInit", "RtcIceConnectionState", "RtcIceServer", "RtcPeerConnection",
+  "RtcPeerConnectionIceEvent", "RtcSdpType", "RtcSessionDescriptionInit",
+] }
+
+[[example]]
+name = "peer_probe"
+required-features = ["webrtc"]
