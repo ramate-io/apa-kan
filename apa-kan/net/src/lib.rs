@@ -38,3 +38,8 @@ pub trait PeerTransport {
 	fn poll(&mut self) -> Option<(u64, PeerEvent)>;
 	fn close(&mut self);
 }
+
+#[cfg(feature = "host")]
+mod host;
+#[cfg(feature = "host")]
+pub use host::HttpWebSocketHost;

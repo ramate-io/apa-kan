@@ -15,6 +15,12 @@ serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true
 rand.workspace = true
+ehttp = { version="0.7", optional=true }
+ewebsock = { version="0.8", features=["tls"], optional=true }
+send_wrapper = { version="0.6", optional=true }
 
 [lints]
 workspace = true
+
+[features]
+host = ["dep:ewebsock","dep:ehttp","dep:send_wrapper"]
