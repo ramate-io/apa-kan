@@ -228,11 +228,15 @@ async function localHold(browser) {
 	await pair("developed-guide");
 	await clickButton(page, "Close");
 	await waitSnap(page, s => !s.buttons.some(b => b.label === "Close"), "guide closed");
-	for (let step = 0; step < 27; ++step) {
-		if (!(await snap(page)).match?.setup) throw new Error("draft ended early at " + step);
+	// Two 7+4 drafts with four confirmations. Reveal also advances on a
+	// timer, so it may already be complete when the next snapshot arrives.
+	let step = 0;
+	while ((await snap(page)).match?.setup) {
+		if (step >= 27) throw new Error("local draft did not complete");
 		if (step === 21) await pair("developed-draft");
-		await humanAction(page, "hot seat draft " + step);
+		await humanAction(page, "hot seat draft " + step++);
 	}
+	if (step < 26) throw new Error("draft ended early at " + step);
 	const route = JSON.parse(fs.readFileSync(new URL("./crown.json", import.meta.url), "utf8"));
 	for (const [i, [kind, source, dest]] of route.entries()) {
 		log("local action " + (i + 1) + " " + kind);
