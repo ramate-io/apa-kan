@@ -419,6 +419,14 @@ impl SetupRecord {
 		out
 	}
 
+	/// Record actual cost and physical counts for a completed draft,
+	/// including manual or signed picks that bypass the automatic picker.
+	/// Picker counters are unchanged.
+	pub fn refresh_bench_stats(&mut self, rules: &RuleSet) {
+		self.diagnostics.p1 = bench_stats(&self.bench(Player::One), rules);
+		self.diagnostics.p2 = bench_stats(&self.bench(Player::Two), rules);
+	}
+
 	pub fn reserves(&self, player: Player) -> Vec<Tile> {
 		let used = self.bench(player);
 		self.decks[player.index()]
@@ -726,7 +734,7 @@ fn bench_stats(tiles: &[Tile], rules: &RuleSet) -> BenchDraftStats {
 	}
 }
 
-fn collect_diagnostics(rec: &SetupRecord, rules: &RuleSet) -> DraftDiagnostics {
+fn collect_diagnostics() -> DraftDiagnostics {
 	let (
 		pick_failures,
 		collection_resamples,
@@ -744,8 +752,7 @@ fn collect_diagnostics(rec: &SetupRecord, rules: &RuleSet) -> DraftDiagnostics {
 		color_cap_skips,
 		ring_cap_skips,
 		type_cap_skips,
-		p1: bench_stats(&rec.bench(Player::One), rules),
-		p2: bench_stats(&rec.bench(Player::Two), rules),
+		..DraftDiagnostics::default()
 	}
 }
 
@@ -1267,7 +1274,12 @@ fn find_legal_extension(prefix: &[Tile], rest: &[Tile], k: usize) -> Option<Vec<
 		return Some(Vec::new());
 	}
 	let mut order: Vec<_> = (0..rest.len()).filter(|&i| budget.take(rest[i]).is_some()).collect();
-	order.sort_unstable_by_key(|&i| (rest[i].cost(), i));
+	// Group interchangeable copies for the sibling pruning below. Tile IDs,
+	// dots and capture marks cannot affect completion.
+	order.sort_unstable_by_key(|&i| {
+		let t = &rest[i];
+		(t.cost(), t.n_rings, t.rings, t.ring_type, i)
+	});
 	let mut chosen = Vec::with_capacity(k);
 	if !dfs_extension(budget, rest, &order, k, &mut chosen) {
 		return None;
@@ -1485,6 +1497,9 @@ fn pick_indices(
 	if k == 0 || pool.is_empty() {
 		return Vec::new();
 	}
+	if !LEGACY_PICKER.with(|c| c.get()) && k.saturating_add(need_extend) > pool.len() {
+		return Vec::new();
+	}
 	let k = k.min(pool.len());
 	let nodes = work_nodes(limit);
 	if let Some(idx) =
@@ -1680,7 +1695,8 @@ fn pick_with_diagnostics(
 			EXTEND_REPAIRS.with(|c| c.set(c.get().saturating_add(n)));
 		}
 	}
-	rec.diagnostics = collect_diagnostics(&rec, rules);
+	rec.diagnostics = collect_diagnostics();
+	rec.refresh_bench_stats(rules);
 	rec
 }
 
@@ -2365,6 +2381,22 @@ mod tests {
 	}
 
 	#[test]
+	fn all_four_extension_tiles_can_cost_zero() {
+		let rules = RuleSet::default();
+		let mut tiles = rosette_bench();
+		for tile in &mut tiles[..3] {
+			tile.emblem = Emblem::TwoZagZs;
+		}
+		for tile in &mut tiles[7..] {
+			tile.emblem = Emblem::Rosette;
+		}
+		assert_eq!((bench_cost(&tiles[..7]), bench_cost(&tiles[7..])), (17, 0));
+		validate_draft(&rules, &tiles[..7], &tiles[7..]).unwrap();
+		tiles[10].emblem = Emblem::None;
+		assert!(validate_draft(&rules, &tiles[..7], &tiles[7..]).is_err());
+	}
+
+	#[test]
 	fn auto_and_bot_picks_find_the_only_legal_eleven() {
 		let rules = RuleSet::default();
 		let mut deck = rosette_bench();
@@ -2384,6 +2416,37 @@ mod tests {
 				assert_eq!((ring_sum(&bench), bench_cost(&bench)), (18, 17));
 				validate_draft(&rules, &bench, &[]).unwrap();
 				assert!(decks[player.index()][..11].iter().all(|t| bench.contains(t)));
+			}
+		}
+	}
+
+	#[test]
+	fn joint_feasibility_agrees_with_exhaustive_physical_subsets() {
+		// Exercise both affordable duplicates and identical-looking rings
+		// whose different emblems change which subsets are feasible.
+		let rules = RuleSet::default();
+		let mut pool = rosette_bench();
+		pool.push(green(12).with_emblem(Emblem::Rosette));
+		pool.push(green(13).with_emblem(Emblem::Rosette));
+		pool.push(green_n(14, 3).with_emblem(Emblem::Blocker));
+		for rotation in 0..pool.len() {
+			pool.rotate_left(1);
+			for n in [0, 4, 7, 10, 11] {
+				let (chosen, rest) = pool.split_at(n);
+				let mut found = false;
+				for_each_combination(rest.len(), BENCH_SIZE - n, |idx| {
+					let mut bench = chosen.to_vec();
+					bench.extend(combo_tiles(rest, idx));
+					found = bench_cost(&bench) <= 17
+						&& max_color_rings(&bench) <= 5
+						&& capped_overflow(&bench).is_none();
+					!found
+				});
+				assert_eq!(
+					validate_draft(&rules, chosen, rest).is_ok(),
+					found,
+					"rotation {rotation}, prefix {n}"
+				);
 			}
 		}
 	}
