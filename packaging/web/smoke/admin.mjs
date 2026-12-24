@@ -1,4 +1,4 @@
-// Exercise real signed admin workflows against a fresh, disposable SQLite database.
+// Exercise signed admin workflows with SQLite or a private PostgreSQL upgrade fixture.
 // Run after building apa-kan-admin and apa-kan-server. No external URL or credentials.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -8,6 +8,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { once } from "node:events";
+import { scratch } from "./admin-postgres.mjs";
 import { chromium } from "playwright";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -16,13 +18,22 @@ const out = path.resolve(process.env.SMOKE_OUT || "smoke-out");
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ododo-admin-"));
 const services = [];
 
-async function launch(name, vars, health) {
+async function stop() {
+  for (const child of services.splice(0).reverse()) {
+    if (child.exitCode !== null || child.signalCode !== null || !child.pid) continue;
+    const exited = once(child, "exit");
+    child.kill();
+    await exited;
+  }
+}
+
+async function launch(name, vars, health, binaries = bin) {
   const socket = net.createServer();
   await new Promise(resolve => socket.listen(0, "127.0.0.1", resolve));
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const url = "http://127.0.0.1:" + port;
-  const child = spawn(path.join(bin, "apa-kan-" + name), [], {
+  const child = spawn(path.join(binaries, "apa-kan-" + name), [], {
     cwd: tmp, stdio: "inherit", env: { ...vars, PORT: port, ADMIN_PORT: port },
   });
   services.push(child);
@@ -37,16 +48,56 @@ async function launch(name, vars, health) {
   throw Error(name + " failed to start");
 }
 
-let browser;
+const previous = process.env.ODODO_PREVIOUS_BIN;
+let browser, pg;
 try {
-  const api = await launch("server", {
+  await fs.mkdir(out, { recursive: true });
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  const adminKey = randomBytes(32).toString("hex");
+  let api;
+  async function start(vars, binaries = bin) {
+    api = await launch("server", vars, "/health", binaries);
+    return launch("admin", { APA_KAN_SERVER_URL: api, ODODO_ENVIRONMENT: "Local" }, "/", binaries);
+  }
+  let operator;
+  if (previous) {
+    pg = scratch();
+    pg.migrate(previous, "pre");
+    // Only the disposable legacy host may grant its first verified login.
+    const old = await start({ ...pg.server, APA_KAN_ALLOW_FIRST_ADMIN: "1" }, previous);
+    const owner = await browser.newPage();
+    await owner.goto(old);
+    await owner.locator("#seed_hex").fill(adminKey);
+    await owner.locator(".login .primary").click();
+    await owner.locator("#character-search").waitFor();
+    const ledger = await fetch(api + "/v1/ledger");
+    operator = (await ledger.json()).operator;
+    assert.match(operator, /^[0-9a-f]{64}$/);
+    await owner.close();
+    await stop();
+    pg.pin();
+    pg.migrate(previous, "post");
+    pg.migrate(bin, "pre");
+    pg.migrate(bin, "pre");
+    const check = () => pg.migrate(bin, "access-check", pg.server.APA_KAN_ADMIN_ACCOUNT, operator);
+    check();
+    pg.sql("INSERT INTO account_roles VALUES (decode(repeat('ff',32),'hex'),'admin',0)");
+    assert.throws(check, /unpinned legacy/);
+    pg.sql("DELETE FROM account_roles WHERE granted_at_unix=0");
+    const stream = "account/" + pg.server.APA_KAN_ADMIN_ACCOUNT;
+    const original = pg.sql("SELECT head_hash FROM ledger_streams WHERE stream_id='" + stream + "'");
+    assert.match(original, /^[0-9a-f]{64}$/);
+    pg.sql("UPDATE ledger_streams SET head_hash='broken' WHERE stream_id='" + stream + "'");
+    assert.throws(check, /head mismatch/);
+    pg.sql("UPDATE ledger_streams SET head_hash='" + original + "' WHERE stream_id='" + stream + "'");
+    check();
+    console.log("Legacy owner, repeat migration and refusal of stray grants and bad history ok");
+  }
+  let admin = await start(pg?.server || {
     APA_KAN_ALLOW_FIRST_ADMIN: "1",
     APA_KAN_DATABASE_URL: "sqlite:" + path.join(tmp, "admin.db"),
     APAKAN_OPERATOR_SEED: randomBytes(32).toString("hex"),
-  }, "/health");
-  const admin = await launch("admin", { APA_KAN_SERVER_URL: api, ODODO_ENVIRONMENT: "Local" }, "/");
-  await fs.mkdir(out, { recursive: true });
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  });
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: "light" });
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -73,10 +124,15 @@ try {
   await $("#reveal").click();
   assert.equal(await $("#seed_hex").getAttribute("type"), "text");
   await $("#reveal").click();
-  const adminKey = randomBytes(32).toString("hex");
   await $("#seed_hex").fill(adminKey);
   await $(".login .primary").click();
   await $("#character-search").waitFor();
+  if (pg) {
+    assert.match(pg.head(), /^1\//);
+    pg.migrate(bin, "access-check", pg.server.APA_KAN_ADMIN_ACCOUNT, operator);
+    assert.throws(() => pg.migrate(bin, "access-check", pg.server.APA_KAN_ADMIN_ACCOUNT,
+      "f".repeat(64)), /role replay failed/);
+  }
   await shot("library");
   assert.equal(await $(".collection a:visible").count(), 12);
   await $("button[aria-label='Next page']").click();
@@ -310,15 +366,33 @@ try {
     return range.getClientRects().length === 1;
   }), "History time wraps on a narrow screen");
   await page.setViewportSize({ width: 390, height: 844 });
-  await curator.close();
-  await editor.close();
   await $("#menu").click();
   await $(".mobile-exit").click();
   await $("#seed_hex").waitFor();
   await shot("mobile-sign-in");
+  if (pg) {
+    await stop();
+    const head = pg.head();
+    assert.match(head, /^5\//);
+    for (const phase of ["post", "post", "audit"]) pg.migrate(bin, phase);
+    admin = await start(pg.server);
+    const fresh = await browser.newPage();
+    await loginAs(fresh, adminKey);
+    await fresh.goto(admin + "/access?tab=history");
+    assert.equal(await fresh.locator('details.event[data-kind="revoke"]').count(), 1);
+    await loginAs(curator, curatorKey);
+    await curator.locator(".login .err").waitFor();
+    await loginAs(editor, editorKey);
+    await editor.goto(admin + "/characters/tiblone");
+    assert.equal(await editor.locator(".edit-name, .editor-save").count(), 0);
+    assert.equal(await editor.locator("nav a[href='/tiles']").count(), 1);
+    assert.equal(pg.head(), head, "login or restart duplicated a grant");
+    console.log("PostgreSQL restart preserved owner, revocation, independent audit access and ledger head");
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
-  for (const child of services) child.kill();
+  await stop();
+  pg?.close();
   await fs.rm(tmp, { recursive: true, force: true });
 }

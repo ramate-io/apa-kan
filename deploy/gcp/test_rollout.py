@@ -10,7 +10,7 @@ class Releases(unittest.TestCase):
     def setUp(self):
         self.live = json.loads((ROOT / "releases/production.json").read_text())
         self.next = json.loads((ROOT / "releases/staging.json").read_text())
-        self.next.update(compatibility=COMPAT, images={k: "sha256:"+"f"*64 for k in ORDER})
+        self.next.update(compatibility=dict(COMPAT, admin_access=0), images={k: "sha256:"+"f"*64 for k in ORDER})
         self.target, _ = select(self.live, self.next, "all", 0)
 
     def test_select(self):
@@ -21,7 +21,85 @@ class Releases(unittest.TestCase):
         self.assertEqual(result["images"]["server"], self.live["images"]["server"])
         self.assertEqual(result["admin_account"], self.live["admin_account"])
         self.assertNotIn("compatibility", result)
-        self.assertEqual(self.target["compatibility"], COMPAT)
+        self.assertEqual(self.target["compatibility"], self.next["compatibility"])
+
+    def test_access_requires_paired_upgrade_and_blocks_old_reader(self):
+        target = dict(self.next, compatibility=dict(self.next["compatibility"], admin_access=1))
+        for service in ("admin", "server"):
+            with self.assertRaisesRegex(ValueError, "together"):
+                select(self.target, target, service, 0)
+        upgraded, _ = select(self.target, target, "all", 0)
+        for service in ("admin", "server", "all"):
+            with self.assertRaisesRegex(ValueError, "downgrade"):
+                select(upgraded, self.next, service, 0)
+        self.assertEqual(select(upgraded, self.next, "web", 0)[0]["compatibility"]["admin_access"], 1)
+        with self.assertRaisesRegex(ValueError, "projection"):
+            select(upgraded, dict(target, compatibility=dict(target["compatibility"], projection=4)), "all", 0)
+
+    @patch("rollout.verify")
+    def test_interrupted_access_upgrade_resumes_forward(self, verify):
+        from rollout import deploy_selection, image
+        run, archive = Mock(env="production"), Mock(names=set())
+        run.public_operator.return_value = "1" * 64
+        source = dict(self.next, compatibility=dict(self.next["compatibility"], admin_access=1),
+                      images={k: "sha256:" + "a"*64 for k in ORDER})
+        target, keys = select(self.target, source, "all", 0)
+        live = dict(self.target["images"])
+        run.live_image.side_effect = lambda k: ("old-" + k, image(run.env, k, live[k]))
+        run.serving.side_effect = lambda k, _: "old-" + k
+        run.prepare.side_effect = lambda k, _: "new-" + k
+
+        def route(k, revision):
+            self.assertEqual(revision, "new-" + k)
+            if k == "admin" and run.route.call_count == 2:
+                raise RuntimeError("interruption")
+            live[k] = target["images"][k]
+
+        run.route.side_effect = route
+        run.migrate.side_effect = [None, ValueError("legacy administrator")]
+        with self.assertRaisesRegex(ValueError, "legacy administrator"):
+            deploy_selection(run, archive, self.target, target, keys)
+        run.prepare.assert_not_called()
+        run.route.assert_not_called()
+        archive.create.assert_not_called()
+        run.migrate.side_effect = None
+        with self.assertRaisesRegex(RuntimeError, "interruption"):
+            deploy_selection(run, archive, self.target, target, keys)
+        archive.record.assert_not_called()
+        key, pending = archive.create.call_args.args
+        archive.names.add(key)
+        archive.get.return_value = pending
+        self.assertEqual(live["server"], target["images"]["server"])
+        self.assertEqual(run.migrate.call_args.args[1:], ("access-check", self.target["admin_account"], "1"*64))
+        run.public_operator.return_value = "2"*64
+        with self.assertRaisesRegex(ValueError, "Operator changed"):
+            deploy_selection(run, archive, self.target, target, keys)
+        run.public_operator.return_value = "1"*64
+        verify.side_effect = RuntimeError("hosted probe failed")
+        with self.assertRaisesRegex(RuntimeError, "hosted probe"):
+            deploy_selection(run, archive, self.target, target, keys)
+        self.assertEqual(live, target["images"])
+        archive.record.assert_not_called()
+        verify.side_effect = None
+        deploy_selection(run, archive, self.target, target, keys)
+        self.assertEqual([c.args[0] for c in run.route.call_args_list], ["server","admin","admin","web"])
+        archive.record.assert_called_once_with(target)
+        self.assertEqual(run.migrate.call_args.args[1], "post")
+
+    def test_access_config(self):
+        from rollout import Run
+        run = Run("staging")
+        owner = "a" * 64
+        env = {"APA_KAN_ADMIN_ACCOUNT": owner, "APA_KAN_ALLOW_FIRST_ADMIN": "0",
+               "APAKAN_CHAIN_ID": "ododo-staging-v1"}
+        def describe(*args):
+            values = [dict(name=k, value=v) for k, v in env.items()]
+            return json.dumps(dict(spec=dict(template=dict(spec=dict(containers=[dict(env=values)])))))
+        with patch.object(run, "cloud", side_effect=describe):
+            run.check_access_config(owner)
+            for name in env:
+                with patch.dict(env, {name: "wrong"}), self.assertRaises(ValueError):
+                    run.check_access_config(owner)
 
     def test_invalid(self):
         with self.assertRaises(ValueError):

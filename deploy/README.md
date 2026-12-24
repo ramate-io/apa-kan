@@ -51,6 +51,8 @@ On **Review and sign**, check the full recipient ID and scope or the grants affe
 
 ### Rollout and recovery
 
+For managed deployments use the [PostgreSQL rehearsal and Access transition](gcp/README.md#signed-access-migration). The generic bootstrap options below do not override the managed owner and ledger checks.
+
 1. Back up the account database, ledger, operator secret and chain ID together. Preserve `APAKAN_OPERATOR_SEED` or a durable, private `APAKAN_OPERATOR_SEED_FILE` across restarts. The default temporary file is for development. The ledger defaults to `APA_KAN_DATABASE_URL` unless `APAKAN_LEDGER_URL` is set. A fresh ledger loses revocation history.
 2. Review old admin rows before upgrading. Upgrade server and admin together. Old signed administrator grants remain valid on replay. New changes use `admin.grant_privilege` and `admin.revoke_privilege` on the `admin/roles` stream. Old role write transactions are refused. Avoid rolling back to a server that cannot replay the new messages.
 3. Set `APA_KAN_ADMIN_ACCOUNT` to a trusted public account ID for initial setup. A pinned account or legacy database administrator receives a delegable administrator grant on first verified login only if it has never held an administrator grant. A revoked or expired administrator is never restored by this path. First-login bootstrap defaults off. The local examples opt in for an empty roles stream only.
