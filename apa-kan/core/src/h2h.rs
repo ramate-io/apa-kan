@@ -138,8 +138,29 @@ fn check_rules(game: &Game, rules: RuleSet) -> Result<(), String> {
 			return Err(format!("wrong failure cost or support for {kind:?}: {edge:?}"));
 		}
 	}
+	let a = Tile::with_typed_rings(
+		1,
+		Player::One,
+		&[(TileColor::Orange, RingType::Normal), (TileColor::Blue, RingType::Braid)],
+		2,
+		1,
+	);
+	let b = Tile::with_typed_rings(2, Player::One, &[(TileColor::Green, RingType::Braid)], 1, 1);
+	let combined = match rules.capture_rule {
+		CaptureRule::Additive => (0, 2),
+		CaptureRule::Extremum => (0, 1),
+		CaptureRule::ReducedExtremum => (0, 0),
+	};
+	if game.edge_score(a, b) != combined {
+		return Err("wrong contact aggregation".into());
+	}
 	let set = game.pattern_set().ok_or("missing book")?;
-	let families = rules.pattern_book.ok_or("missing rule book")?.families();
+	let book = rules.pattern_book.ok_or("missing rule book")?;
+	let families = book.families();
+	let counts = match book {
+		PatternBook::Classic => [28, 12, 5, 10, 4, 5],
+		PatternBook::Developed => [24, 12, 5, 5, 4, 5],
+	};
 	for (p, home) in [(Player::One, [17, 18, 19, 20]), (Player::Two, [5, 6, 7, 8])] {
 		if game.team_opening_adds_owed(p) != 3
 			|| home.iter().any(|n| !game.team_spawn_zone(p).contains(n))
@@ -147,7 +168,10 @@ fn check_rules(game: &Game, rules: RuleSet) -> Result<(), String> {
 				.masks(p)
 				.iter()
 				.any(|m| !families.contains(&m.family) || home.iter().any(|&node| m.contains(node)))
-			|| families.iter().any(|&f| !set.masks(p).iter().any(|m| m.family == f))
+			|| families
+				.iter()
+				.zip(counts)
+				.any(|(&f, n)| set.masks(p).iter().filter(|m| m.family == f).count() != n)
 		{
 			return Err(format!("wrong opening, home or eligible masks for {p:?}"));
 		}

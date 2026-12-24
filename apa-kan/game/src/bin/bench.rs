@@ -41,6 +41,9 @@ fn play(rules: RuleSet, seed: u64) -> Result<GameLog, String> {
 		let partner = bench_log::partner_for_action(&game, action);
 		let stats = searcher.stats();
 		let outcome = game.apply(action).map_err(|e| format!("seed {seed}: {action:?}: {e}"))?;
+		for observer in &mut searchers {
+			observer.advance(&game);
+		}
 		log.push_action_with_search_partner(action, piece, partner, &outcome, &game, stats);
 		if let Some(a) = log.actions.last_mut() {
 			a.search_truncated = LIMIT.nodes().is_some_and(|n| stats.nodes >= n);
