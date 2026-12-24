@@ -91,7 +91,7 @@ Hash routes work on any static file server. Path routes need a SPA fallback (see
 
 With an API URL configured, `/game/<id>` loads a real game from `apa-kan-server`; without one it stays a local seeded match.
 
-The server is a small ledger: **views for reads, transactions for writes.** Every change (game create, join, reveal, move, resign, cancel; account register, key link/revoke, recovery email and email recovery; admin role grants) is one signed `apa-kan-tx` `SignedTx` posted to `POST /v1/tx`; every read is a view. Design, envelope schema, and the p2p plan: [`apa-kan/ledger/DESIGN.md`](../../apa-kan/ledger/DESIGN.md).
+The server commits signed transactions and exposes derived views. Most writes use `POST /v1/tx`. Device rendezvous and verified mail have dedicated routes that enforce consent before committing signed account transactions. See the [ledger design](../../apa-kan/ledger/DESIGN.md).
 
 - **`apa-kan-tx`**: the envelope `{ body: { domain, chain, stream, seq, prev, signer, signer_vk, payload }, sig }`, signed with the account crate's ML-DSA-65 scheme, and the deterministic state machines for `game/<id>`, `account/<id>`, and `admin/<topic>` (today `admin/roles`).
 - **`apa-kan-ledger`**: append-only, hash-linked log per stream (`game/<id>`, `account/<id>`, `admin/roles`), CAS on `(seq, prev)`; memory, SQLite, or Postgres (`APAKAN_LEDGER_URL`).
@@ -108,9 +108,17 @@ The server is a small ledger: **views for reads, transactions for writes.** Ever
 | `POST /v1/accounts/<id>/passkeys/<credential>` | Read the passkey-wrapped seed; body `{ access_key }` (PRF-derived), 403 on a wrong key |
 | `GET /v1/admin/roles` | `RolesView` |
 
-Set `APAKAN_CHAIN_ID` per deployment so transactions can't be replayed across hosts, and `APAKAN_OPERATOR_SEED` (64 hex) to a stable secret: the operator signs email-recovery challenges and must not change for a chain. `APAKAN_RECOVERY_COOLDOWN_SECS` (default 86400) and `APAKAN_RECOVERY_CHALLENGE_TIMEOUT_SECS` (default 900) set the recovery retry cooldown and how long an unchallenged request lives; like the operator, keep them fixed for a chain. CORS allows any origin (auth is in the signed body, never cookies); set `APAKAN_CORS_ORIGINS=https://play.example` to restrict it.
+Set `APAKAN_CHAIN_ID` per deployment so transactions can't be replayed across hosts, and `APAKAN_OPERATOR_SEED` (64 hex) to a stable secret: the operator signs verified recovery attestations and must not change for a chain. `APAKAN_RECOVERY_COOLDOWN_SECS` (default 86400) and `APAKAN_RECOVERY_CHALLENGE_TIMEOUT_SECS` (default 900) set the legacy recovery retry cooldown and how long an unchallenged request lives; like the operator, keep them fixed for a chain. CORS allows any origin (auth is in the signed body, never cookies); set `APAKAN_CORS_ORIGINS=https://play.example` to restrict it.
 
-Client flow: the client keeps an ML-DSA account key (seed in `localStorage` `apakan.key.v1` on web, `APAKAN_KEY_FILE` on desktop); unregistered, it is a self-certifying guest account. Settings can protect it with a passkey (WebAuthn PRF wraps the seed into IndexedDB and, with a server, `account.set_passkey_backup`), restore it on another device from the synced passkey, or show/restore a 24-word recovery phrase (desktop: `APAKAN_RECOVERY_PHRASE`); see `apa-kan/ledger/DESIGN.md`, "Protecting the account key". Head-to-Head → Opponent **Online (invite link)** → Play signs `game.create` (seat 1, committing to a per-game deal salt derived from the device seed) and copies `#/game/<id>` to the clipboard (also logged to the console). Opening that link on another device signs `game.join` for the open seat; the creator's client then signs `game.reveal` automatically, which fixes the deal from the salt and the join transaction, and play starts (see `apa-kan/ledger/DESIGN.md`, "Deal seed: commit-reveal"). If both seats are taken you spectate. Each local move is a signed `game.move` against the last stream head; while the other seat moves the client polls the view every 1.5 s and replays new actions. A rejected transaction reloads the authoritative view.
+### Player accounts
+
+Create saves an encrypted signing key locally and registers it. Returning players normally go straight to the game. Passkey backup and the optional passkey lock are separate choices. Claim restores an existing signer with a compatible passkey, 24 words or an account-aware export. Device linking adds a separate key. Verified email allows an existing key to approve a new signer now, or the claimant to replace all keys after 72 hours.
+
+See [account acceptance and release notes](ACCOUNTS.md), [browser identity](IDENTITY.md) and [mail configuration](../../apa-kan/server/MAIL.md). Native clients retain `APAKAN_KEY_FILE` and `APAKAN_RECOVERY_PHRASE`.
+
+### Game invitations
+
+Head-to-Head → Opponent **Online (invite link)** → Play signs `game.create` (seat 1, committing to a per-game deal salt derived from the device seed) and copies `#/game/<id>` to the clipboard (also logged to the console). Opening that link on another device signs `game.join` for the open seat; the creator's client then signs `game.reveal` automatically, which fixes the deal from the salt and the join transaction, and play starts (see `apa-kan/ledger/DESIGN.md`, "Deal seed: commit-reveal"). If both seats are taken you spectate. Each local move is a signed `game.move` against the last stream head; while the other seat moves the client polls the view every 1.5 s and replays new actions. A rejected transaction reloads the authoritative view.
 
 Web and desktop use `ehttp` (browser `fetch` / a background thread). Android and iOS keep the offline stub until their wrappers pick an HTTP client.
 

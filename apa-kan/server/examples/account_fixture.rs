@@ -40,7 +40,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		DEFAULT_MAX_GAMES,
 	);
 	email::start_notifications(host.clone());
-	let listener = tokio::net::TcpListener::bind(("127.0.0.1", 3199)).await?;
+	let port = std::env::var("FIXTURE_PORT").unwrap_or_else(|_| "3199".into()).parse::<u16>()?;
+	let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
 	axum::serve(listener, api::router(host).into_make_service_with_connect_info::<SocketAddr>())
 		.await?;
 	Ok(())

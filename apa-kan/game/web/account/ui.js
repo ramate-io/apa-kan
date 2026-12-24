@@ -169,7 +169,8 @@ export function render(model, act) {
 
 	switch (screen) {
 	case "entry":
-		page("Apa Kan", primary("Create Account", "go", "create"), node("div", "or", "or"), claim());
+		page("Apa Kan", primary("Create Account", "go", "create"), node("div", "or", "or"), claim(),
+			document.querySelector('[name="apakan:api-url"]').content.startsWith("%") && offline());
 		break;
 	case "create":
 		page("Create Account",
@@ -224,7 +225,8 @@ export function render(model, act) {
 	case "review":
 		page("Use this account?", copy(model.candidate.label || "Player"), publicDetails(model.candidate),
 			(identity || model.locked) && warning("This will replace this browser’s saved key. Keep a backup of your current key first."),
-			note("Revoking a signing key disables every copy of it."), primary("Use this account", "accept"));
+			note("Revoking a signing key disables every copy of it."), primary("Use this account", "accept"),
+			model.replacing && danger("Discard new key", "discard"));
 		break;
 	case "words":
 	case "export": {
@@ -244,7 +246,7 @@ export function render(model, act) {
 			setup ? copy("Verify an address to recover access if you lose your keys. A replacement becomes usable 24 hours after verification.")
 				: copy("We’ll save a new key on this browser. Confirm your email, then wait 72 hours to replace old keys or approve this device from an active one."),
 			form("Send code", [field("Email address", "email", {type: "email", maxLength: 254, autocomplete: "email"})],
-				({email}) => run("email", email.trim())));
+				({email}) => run("email", email.trim())), model.unfinished && action("Cancel", "cancel"));
 		break;
 	}
 	case "code": {
@@ -265,7 +267,10 @@ export function render(model, act) {
 		break;
 	}
 	case "select":
-		page("Choose your account", ...model.accounts.map(id => action(id, "select", id, "mono")));
+		page("Choose your account", ...model.accounts.map(id => action(id, "select", id, "mono")), action("Cancel", "cancel"));
+		break;
+	case "interrupted":
+		page("Link interrupted", primary("Retry", "retry"), action("Cancel", "cancel"));
 		break;
 	case "ended":
 		page("Request ended", primary("Start over", "cancel"));
@@ -299,7 +304,7 @@ export function render(model, act) {
 			requesting && link.proposed && !link.accepted && group(note("Only join an account you recognize."), node("code", "", link.proposed), primary("Confirm account", "consentLink")),
 			requesting && link.url && copyable("claim link", link.url),
 			more("New public key", copyable("public key", link.vk)),
-			requesting ? action("Cancel link", "cancel") : group(approve, danger("Reject", "reject")),
+			requesting ? action("Cancel link", "cancel") : group(approve, danger("Reject", "reject"), action("Return to account", "dismiss")),
 			requesting && offline());
 		break;
 	}

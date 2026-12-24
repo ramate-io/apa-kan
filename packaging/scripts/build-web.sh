@@ -106,11 +106,7 @@ else
 fi
 
 echo "Building player account entry"
-features=()
-if [ "${APAKAN_ACCOUNT_TESTS:-0}" = 1 ]; then
-	features=(--features acceptance)
-fi
-cargo build -p apa-kan-web-account --release --locked --target wasm32-unknown-unknown "${features[@]}"
+cargo build -p apa-kan-web-account --release --locked --target wasm32-unknown-unknown
 cp -R apa-kan/game/web/account "$OUT/account"
 "$WASM_BINDGEN" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/apa_kan_web_account.wasm" \
 	--target web --no-typescript --out-dir "$OUT/account" --out-name bindings

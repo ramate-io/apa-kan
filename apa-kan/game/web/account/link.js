@@ -41,7 +41,7 @@ export async function poll(pending) {
 			const profile = await view(selected);
 			if (active(profile, {account: selected, vk}) &&
 				profile.keys.some(key => key.vk === vk && key.label === label)) {
-				return {...link, account: selected, status: "Approved"};
+				return {...link, account: selected, profile, status: "Approved"};
 			}
 		}
 		return {...link, closed: true, status: "Link closed, rejected or expired. Cancel and start a new link."};

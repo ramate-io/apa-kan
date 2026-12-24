@@ -13,25 +13,26 @@ const linkService = () => import("./link.js");
 const publicKey = key => key && ({account: key.account, vk: key.vk});
 
 function show(next, data = {}, push = false) {
-	if (push) historyStack.push(screen);
+	if (push) historyStack.push({screen, fields});
 	else if (next !== screen) historyStack = [];
 	screen = next;
 	fields = data;
 	const retryCredential = identity && keys.retryCredential(identity);
 	render({
 		screen, identity: publicKey(identity), persistent, locked: !!locked,
-		profile, back: historyStack.length > 0, retryCredential,
+		profile, replacing: !!pending, back: historyStack.length > 0, retryCredential,
 		hasBackup: !!profile?.passkeys.some(b => b.signer_vk === identity?.vk && b.credential_id !== retryCredential),
 		...data,
 	}, act);
 }
 
 function back() {
-	candidate = confirmAction = undefined;
+	confirmAction = undefined;
+	if (screen === "review") candidate = undefined;
 	const dest = historyStack.pop();
-	if (dest === "settings") return settings();
-	screen = dest;
-	show(dest);
+	if (dest.screen === "settings") return settings();
+	screen = dest.screen;
+	show(screen, dest.fields);
 }
 
 function confirm(title, message, operation) {
@@ -42,10 +43,11 @@ function confirm(title, message, operation) {
 function play(online = true) {
 	if (token && online) return approval();
 	const signer = online ? identity : undefined;
+	const id = signer ? signer.account + "/" + signer.vk : "offline";
 	if (running) {
-		if (running !== (signer?.vk || "offline")) return location.reload();
+		if (running !== id) return location.reload();
 	} else {
-		running = signer?.vk || "offline";
+		running = id;
 		globalThis.__apakanTakeIdentity = () => {
 			delete globalThis.__apakanTakeIdentity;
 			return signer ? JSON.stringify({...signer, credential_id: locked?.credential_id}) : "";
@@ -55,12 +57,22 @@ function play(online = true) {
 	show("game");
 }
 
-async function settings(message) {
+function revoked() {
+	// A running game owns a copy of its signer until the page unloads.
+	if (running && running !== "offline") return location.reload();
+	show("revoked");
+}
+
+async function settings(message, background = false) {
+	const previous = fields, key = identity;
 	if (!identity || pending) return initialize();
 	const current = await api.view(identity.account);
-	if (!api.active(current, identity)) return show("revoked");
-	profile = current;
+	if (background && (busy || fields !== previous || identity !== key)) return;
+	if (!api.active(current, identity)) return revoked();
+	if (background && (screen === "game" || current.ledger.head === profile?.ledger.head)) return;
 	const status = await email.commit(identity, "status").catch(() => ({enabled:false}));
+	if (background && (busy || fields !== previous || identity !== key)) return;
+	profile = current;
 	show("settings", {message, mailEnabled:status.enabled, masked:status.masked});
 }
 
@@ -101,17 +113,17 @@ async function register(label) {
 	show("backup");
 }
 
-async function review(key) {
-	const destination = await api.authorized(key);
+async function review(key, destination) {
+	destination ??= await api.authorized(key);
 	candidate = key;
-	show("review", {candidate:{...publicKey(key), label:destination.label}}, true);
+	show("review", {candidate:{...publicKey(key), label:destination.label}}, !pending);
 }
 
-async function activate(key) {
-	const destination = await api.authorized(key);
-	if ((identity || locked) && key !== candidate) return review(key);
+async function activate(key, destination) {
+	destination ??= await api.authorized(key);
+	if ((identity || locked) && key !== candidate) return review(key, destination);
 	// Do not turn a locked local copy into automatic access via same-key restore.
-	const retainLock = locked?.account === key.account && (!locked.vk || locked.vk === key.vk);
+	const retainLock = locked?.account === key.account && (locked.vk === key.vk || (!locked.vk && !pending));
 	if (!retainLock) {
 		await store.save(key);
 		locked = undefined;
@@ -130,7 +142,15 @@ async function persistClaim(data) {
 
 async function sendCode(address, enroll) {
 	if (!enroll && !pending) pending = await store.startPending("email", {email:address});
-	challenge = await email.start(enroll ? identity : pending.identity, address, enroll);
+	try {
+		challenge = await email.start(enroll ? identity : pending.identity, address, enroll);
+	} catch (error) {
+		if (!enroll && !pending.data.id) {
+			await store.clearPending();
+			pending = undefined;
+		}
+		throw error;
+	}
 	if (!enroll) await persistClaim(challenge);
 	show("code", {resendAt:challenge.resendAt});
 }
@@ -151,15 +171,22 @@ async function select(account) {
 	if (!pending.data.accounts.includes(account)) throw Error("Choose a verified account.");
 	// Persist the destination before committing, so a lost response can be reconciled.
 	await persistClaim({...pending.data, account});
-	await email.commit({...pending.identity, account}, "recover", pending.data.id);
+	try {
+		await email.commit({...pending.identity, account}, "recover", pending.data.id);
+	} catch {
+		// Reconcile a timeout before offering a new challenge.
+		return refreshRecovery();
+	}
 	await persistClaim({account});
 	return refreshRecovery();
 }
 
-async function refreshRecovery() {
+async function refreshRecovery(background = false) {
+	const previous = fields, claim = pending;
 	const key = {...pending.identity, account:pending.data.account};
 	const current = await api.view(key.account);
-	if (api.active(current, key)) return activate(key);
+	if (background && (busy || fields !== previous || pending !== claim)) return;
+	if (api.active(current, key)) return activate(key, current);
 	const recovery = current?.recovery;
 	if (!recovery || recovery.pending_vk !== key.vk || current.server_unix >= recovery.expires_at_unix) {
 		return show("ended", {message:"The request expired, was rejected, or didn’t finish. Start a new request with this browser."});
@@ -173,7 +200,7 @@ async function resume() {
 	challenge = pending.data;
 	if (challenge.account) return refreshRecovery();
 	if (challenge.accounts) return show("select", {accounts:challenge.accounts});
-	if (!challenge.id) return show("emailClaim");
+	if (!challenge.id) return show("emailClaim", {unfinished:true});
 	show("code", {resendAt:challenge.resendAt});
 }
 
@@ -190,10 +217,12 @@ async function cancel() {
 	show(locked ? "locked" : "entry");
 }
 
-async function refreshLink() {
+async function refreshLink(background = false) {
+	const previous = fields, claim = pending;
 	const service = await linkService();
-	const link = await service.poll(pending);
-	if (link.account) return activate({...pending.identity, account:link.account});
+	const link = await service.poll(claim);
+	if (background && (busy || fields !== previous || pending !== claim)) return;
+	if (link.account) return activate({...claim.identity, account:link.account}, link.profile);
 	if (screen !== "link" || link.status !== fields.link.status || link.proposed !== fields.link.proposed ||
 		link.accepted !== fields.link.accepted || link.closed !== fields.link.closed) show("link", {link});
 }
@@ -204,8 +233,14 @@ function clearLink() {
 }
 
 async function approval() {
-	const link = await (await linkService()).inspect(token, identity);
-	show("approval", {link});
+	try {
+		const link = await (await linkService()).inspect(token, identity);
+		show("approval", {link});
+	} catch (error) {
+		if (error.status !== 410) throw error;
+		clearLink();
+		return settings("Link expired or closed. Request another link from the other device.");
+	}
 }
 
 async function decide(approve) {
@@ -267,6 +302,11 @@ async function dispatch(name, value) {
 	case "import": return review(keys.importKey(value));
 	case "phrase": return review(keys.restoreWords(value));
 	case "accept": return activate(candidate);
+	case "discard": return confirm("Discard the new key?", "You may lose access to the new account. This only deletes the local copy.", async () => {
+		await store.clearPending();
+		location.reload();
+	});
+	case "dismiss": clearLink(); return settings();
 	case "reveal": return show(screen, {secret:screen === "words" ? api.phrase(identity.seed) : keys.exportKey(identity)});
 	case "email": return sendCode(value, screen === "emailSetup");
 	case "resend": return sendCode(challenge.email, !pending);
@@ -285,7 +325,11 @@ async function dispatch(name, value) {
 			: {type:"account.recovery_cancel",at_unix:profile.server_unix}, "Recovery cancelled."));
 	case "link":
 		pending = await store.startPending("link");
-		return show("link", {link:await (await linkService()).start(pending)});
+		try { return await refreshLink(); }
+		catch (error) {
+			show("interrupted");
+			throw error;
+		}
 	case "consentLink":
 		await (await linkService()).consent(pending, fields.link.proposed);
 		return refreshLink();
@@ -310,7 +354,10 @@ async function act(name, value) {
 	if (busy) return;
 	busy = true;
 	try { await dispatch(name, value); }
-	catch (error) { showError(error.message); }
+	catch (error) {
+		if (screen === "game") show("error", {message:error.message});
+		else showError(error.message);
+	}
 	finally { busy = false; }
 }
 
@@ -321,12 +368,18 @@ export async function enter() {
 	await api.ready();
 	try { await initialize(); }
 	catch (error) { show("error", {message:error.message}); }
+	let nextCheck = 0;
+	window.addEventListener("focus", () => { nextCheck = 0; });
 	setInterval(async () => {
 		if (busy || polling || document.hidden) return;
 		polling = true;
 		try {
-			if (screen === "pending") await refreshRecovery();
-			if (screen === "link" && !fields.link.closed) await refreshLink();
+			if (screen === "pending") await refreshRecovery(true);
+			else if (screen === "link" && !fields.link.closed) await refreshLink(true);
+			else if (identity && !pending && (screen === "settings" || (screen === "game" && running !== "offline")) && Date.now() >= nextCheck) {
+				nextCheck = Date.now() + 30000;
+				await settings(undefined, true);
+			}
 		} catch (error) { showError(error.message); }
 		finally { polling = false; }
 	}, 2000);
