@@ -3598,6 +3598,23 @@ mod tests {
 		assert_eq!(deck.rules.channel_mode, apa_kan::game::ChannelMode::Additive);
 		assert_eq!(deck.rules.bench_color_ring_cap, 5);
 		assert_eq!(deck.rules.bench_ring_cap, 17);
+		let clean = parse(vec!["--ruleset".to_string(), "clean-capture".to_string()]).unwrap();
+		assert!(clean.rules.is_clean_capture());
+		assert!(!clean.rules.is_capture_score());
+		assert_eq!(clean.turn_mode, apa_kan::game::TurnMode::Single);
+		assert_eq!(clean.rules, apa_kan::game::RuleSet::clean_capture());
+		let clean_two = parse(vec![
+			"--ruleset".to_string(),
+			"clean-capture".to_string(),
+			"--turn-mode".to_string(),
+			"two-phase".to_string(),
+		])
+		.unwrap();
+		assert_eq!(clean_two.turn_mode, apa_kan::game::TurnMode::TwoPhase);
+		assert!(clean_two.rules.is_clean_capture());
+		let e = parse(vec!["--ruleset".to_string(), "capture-e".to_string()]).unwrap();
+		assert_eq!(e.rules, apa_kan::game::RuleSet::capture_e());
+		assert_eq!(e.turn_mode, apa_kan::game::TurnMode::Single);
 	}
 
 	/// Default rules include beads; `--jobs 1` and `--jobs 4` must still

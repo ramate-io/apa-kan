@@ -173,9 +173,10 @@ cargo run --release --no-default-features -p apa-kan -- --ruleset clean-capture 
 cargo run --release --no-default-features -p apa-kan -- --ruleset clean-breakthrough --turn-mode single
 ```
 
-`--channel-mode extremum`, `--bench-color-ring-cap`, and `capture-simple`
-are wired on this integration stack. `--turn-mode` and the new objectives
-are **not** (they belong to #128–#131).
+`--channel-mode extremum`, `--bench-color-ring-cap`, `capture-simple`,
+`--turn-mode`, and `--ruleset clean-capture` are wired on this stack.
+`--ruleset extinction` and `--ruleset clean-breakthrough` belong to #129
+and #131. Live defaults and `capture-e` replay stay unchanged.
 
 ## CI
 

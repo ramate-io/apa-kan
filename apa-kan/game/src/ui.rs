@@ -1190,6 +1190,14 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 					.collect::<Vec<_>>()
 					.join(visual::HUD_SEP);
 			}
+			if let Some(detail) = play.game.clean_capture_win_detail() {
+				if play.last_removals.is_empty() {
+					play.last_removals = detail;
+				} else {
+					play.last_removals =
+						format!("{detail}{}{}", visual::HUD_SEP, play.last_removals);
+				}
+			}
 			play.selection = Selection::None;
 			play.warning.clear();
 			play.bot_thinking = false;
