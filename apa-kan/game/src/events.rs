@@ -243,6 +243,7 @@ mod tests {
 			draws: 0,
 			log_line: String::new(),
 			emblem: EmblemTrigger::default(),
+			flips: Vec::new(),
 		}
 	}
 

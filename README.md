@@ -41,7 +41,16 @@ Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. Re
 
 To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock Court](apa-kan/core/puzzles/plume.toml). Each optional `[[opponents]]` entry specifies a starting `node`, a `colors` list of one to three rings and a `kind` of `"fixed"` or `"bot"`. Single-ring files can still use `color`. Set `capture` to `"dot"` or `"triangle"` for the mark shape. A fixed tile can have one to three marks (`dots`), and a bot has one. A bot's optional `patrol` lists allowed nodes including its start. Without a patrol it can use any adjacent empty non-goal node. Bots resolve in file order. Set the optional top-level `par` to a verified action count.
 
-## How to play
+## Local Pattern Maker
+
+Choose one public book and one capture rule. See the [player guide](docs/pattern-maker.md) for the six shapes, movement, and how to defend a Hold. The examples below use Developed with Reduced Extremum. They leave the regular launch unchanged.
+
+```bash
+cargo run -p apa-kan --bin apa-kan -- --book developed --capture reduced-extremum --bot1 human --bot2 human --seed 80300
+cargo run -p apa-kan --bin apa-kan -- --book developed --capture reduced-extremum --bot1 human --bot2 minimax --seed 80300
+```
+
+## How to play the default control game
 
 The board is a 25-node rosette: a **center**, then three rings of eight (inner, spawn, outer). The eight **spawns** have a dot in the middle. When you choose a bench tile, legal landing spots turn gold. No two spawns touch.
 
@@ -72,15 +81,9 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **How the game ends.** You win by occupying the current control target, by eliminating the opponent (nothing on the board and nothing left on their bench), or by **lockout**: if the player to move has no legal add, move, swap, claim, or flip, they lose. When both sides are down to at most one piece of material, the lowest remaining pieces decide. Turn 200 is a draw.
 
-**Capture-score experiment** (`--ruleset capture-b`). One switch turns on the capture-score game: you score 1 per opponent piece captured, first to 5 wins, and control, cascade and ratchet wins are off. It also turns on unlimited spawn, the 1-1-1-1 opening, a graveyard with RECOVER, mark routing B, no-immediate-return and repetition-ends. Rules and results are in `apa-kan/game/benchmark_results/capture_score/RULES.md`. The building blocks stay available as separate flags for comparisons: `--objective capture-score`, `--score-target`, `--unlimited-spawn`, `--graveyard`, `--mark-capture-routing off|b`, `--no-immediate-return` and `--repetition-ends`.
-
-**Extremum channels** (`--ruleset capture-e --channel-mode extremum`). Opt-in. Each contact keeps only its strongest ring-type effect (or none on a tie). Live additive scoring is unchanged. Over-the-board reading and screenshots: [`rfc-001-001-009`](rfc/rfc-001-001-009-extremum-channels/README.md).
-
-**Capture-simple** (`--ruleset capture-simple`). Capture E plus extremum plus combined draft caps: at most 17 rings, 5 of any one color, and 6 each of zag, braid, and bead on the 11-tile bench. Emblems take no color slots. RECOVER may exceed a draft cap. Live `capture-e` is unchanged. Over-the-board reading: [`rfc-001-001-010`](rfc/rfc-001-001-010-capture-simple/README.md).
-
 ## Locked defaults
 
-Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
+These apply when launching the regular game without Pattern Maker flags.
 
 - 2-2-1-1 opening; ratchet reward on (cascade drops count; flips anywhere after the second ratchet)
 - Additive channels, braid-only-exact, single braids on, beads separate
@@ -88,7 +91,7 @@ Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off
 - Same 27-tile start; adjacent normal-only swap with no immediate swap-back
 - Local-claim captures; control-cascade endgame; doubles allowed
 
-JSONL missing `cascade_winner_swap` / `opening_double` still replays those logs as off. Engine enums for old scoring, hold-win, and channel variants remain so historical logs reconstruct.
+Replay schema v2 records the active rules and, for Pattern Maker, pending and surviving masks. Use [the historical #154 revision](https://github.com/ramate-io/apa-kan/tree/0764b6396cb25146d3288c5d027a1a3cde34e5e4) for the #156 recordings and their original CLI. Earlier experiments require their own archived branches. The new runner rejects old recordings.
 
 ## Run
 
@@ -119,27 +122,12 @@ Usage: apa-kan [OPTIONS]
   --search-profile <exactplay|enhanced|classic|plain|tactical|positional|explorative|deep_mcts|counterplay>
   --bot-config <path.toml>                   Overlay a SearchConfig TOML
   --games-log <path|off> / --no-games-log    Per-game JSONL (on by default)
-  --seed / --deck-seed <u64>
-  --same-deck <on|off>                       Identical 27-tile start (default: on)
+  --seed <u64>
   --think-ms / --delay-ms <n>
-  --cascade-winner-swap <on|off>             Ratchet reward (default: on)
-  --ratchet-cascade <on|off>                 Cascade drops count as ratchets (default: on)
-  --opening-double <on|off> / --opening <2-2-1-1|1-1-1-1>
-  --objective <control|capture-score>        Win condition (default: control)
-  --ruleset <control|capture-b|capture-e|capture-simple>
-  --score-target <n> / --unlimited-spawn / --graveyard / --mark-capture-routing <off|b>
-  --bench-color-ring-cap <n>                 0 = unlimited per color (default: 0)
-  --no-immediate-return / --repetition-ends
-  --cascade-turn-gain <on|off>               Extra-turn on cascade drop when the ratchet is off (default: on)
-  --endgame-rule <control-cascade|low-value>
-  --capture-mode <local-claim|cascade>
-  --singles-swap <on|off|normal-only>
-  --single-braids <on|off>
-  --channel-mode <additive|independent-max|extremum>
+  --book classic|developed --capture additive|extremum|reduced-extremum
+  --permute-p2                              Diagnostic palette only
   -h, --help
 ```
-
-`apa-kan --help` lists generation knobs (ring weights, zags, beads, emblems, drift, deck size, tokens) and search overlays. Per-bot TOML profiles in [`apa-kan/game/bots/`](apa-kan/game/bots/) still load via `--bot-config` / `--search-profile`. Live default is [`exactplay`](apa-kan/game/bots/exactplay.toml).
 
 Headless screenshot (Bevy window under xvfb, or the PNG renderer without `desktop`):
 
@@ -147,10 +135,12 @@ Headless screenshot (Bevy window under xvfb, or the PNG renderer without `deskto
 cargo run -p apa-kan -- --screenshot apa-kan/game/screenshots/board.png --width 1280 --height 800
 ```
 
-Search head-to-head. Doubles allowed is the locked default. Default search profile is `exactplay`. Default work budget (`--budget nodes:132000,iters:2600`) keeps the same seed replayable.
+For a single full-budget game and independent replay validation, run the following from the repository root.
 
 ```bash
-cargo run -p apa-kan --bin apa-kan-bench --release --no-default-features -- --games 6
+cargo build --locked --release -p apa-kan --no-default-features --bin apa-kan-bench --bin apa-kan-h2h
+target/release/apa-kan-bench --book developed --capture reduced-extremum --palette standard --seed 80300 --games 1 --jobs 1 --games-log sample.jsonl.gz
+target/release/apa-kan-h2h validate --book developed --capture reduced-extremum --palette standard --seed 80300 --games 1 --log sample.jsonl.gz
 ```
 
 The locked-ruleset sanity cell (exactplay minimax mirror, light budget, zags on, zag-mismatch sum) lives in [`apa-kan/game/benchmark_results/opening_2211/`](apa-kan/game/benchmark_results/opening_2211/). Historical experiment logs: [`apa-kan/game/benchmark_results/archive/`](apa-kan/game/benchmark_results/archive/).
@@ -182,11 +172,11 @@ cargo run -p apa-kan --bin apa-kan-analyze --release --no-default-features -- \
 
 # Bench logs work too (.jsonl.gz)
 cargo run -p apa-kan --bin apa-kan-analyze --release --no-default-features -- \
-  --log apa-kan/game/benchmark_results/opening_2211/sanity_defaults.jsonl.gz \
+  --log sample.jsonl.gz \
   --game 1 --action 12
 ```
 
-The tool prints the best move, score, completed ID depth, nodes, and principal variation. `--diagnose` measures branching and search depth from a log (default: the locked-ruleset 300-game JSONL). Measured numbers and ranked depth fixes: [`apa-kan/game/benchmark_results/search_depth/`](apa-kan/game/benchmark_results/search_depth/).
+The tool prints the best move, score, completed depth, nodes and principal variation.
 
 ## Test
 

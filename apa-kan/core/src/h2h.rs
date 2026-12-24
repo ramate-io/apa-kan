@@ -235,6 +235,9 @@ mod tests {
 					bench_log::assert_same_terminal(&game, &replayed)?;
 					assert_eq!(*replayed.rules(), rules);
 					let mut invalid = log;
+					invalid.rules.turn_limit = 199;
+					assert!(bench_log::start_from_log(&invalid).is_err());
+					invalid.rules.turn_limit = 200;
 					invalid.pattern_masks_fp = Some("wrong".into());
 					assert!(bench_log::start_from_log(&invalid).is_err());
 				}

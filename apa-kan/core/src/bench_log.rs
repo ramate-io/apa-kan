@@ -484,6 +484,13 @@ impl RulesLog {
 			capture_rule: CaptureRule::parse(&self.capture_rule)?,
 			solo: self.solo,
 		};
+		if let Some(book) = rules.pattern_book {
+			let mut expected = RuleSet::pattern_maker(book, rules.capture_rule);
+			expected.mirror_palette = rules.mirror_palette;
+			if rules != expected {
+				return Err("Pattern Maker recording overrides the frozen rules".into());
+			}
+		}
 		if Self::from_rules(rules) != *self {
 			return Err("noncanonical rules in game log".into());
 		}
@@ -1400,10 +1407,12 @@ impl GameLog {
 	pub fn finish(&mut self, live: &Game, low_value: Option<LowValueResolution>) {
 		self.turns = live.turn_count();
 		self.end = EndLog::from_status(live.status(), low_value);
-		self.end.control_target = live.cascade_control_target().or(Some(live.control_need()));
+		if live.rules().control_wins_active() {
+			self.end.control_target = live.cascade_control_target().or(Some(live.control_need()));
+			self.end.control_ratchet = Some(live.control_ratchet());
+		}
 		let max_mat = live.max_material().min(u8::MAX as usize) as u8;
 		self.end.max_mat = Some(max_mat);
-		self.end.control_ratchet = Some(live.control_ratchet());
 		if matches!(live.status(), GameStatus::Won { reason: EndReason::Control, .. }) {
 			self.end.control_win_kind =
 				Some(if live.control_win_immediate() { "immediate".into() } else { "hold".into() });
@@ -2293,5 +2302,72 @@ mod tests {
 		);
 		assert!(path_is_gzip(&default_games_log_path(p)));
 		assert!(!path_is_gzip(std::path::Path::new("out.jsonl")));
+	}
+}
+
+#[cfg(test)]
+mod pattern_replay {
+	use super::*;
+	use crate::bench_log;
+	use crate::{CaptureRule, PatternBook, RuleSet};
+	use rand::{rngs::StdRng, Rng, SeedableRng};
+
+	#[test]
+	fn search_and_jsonl_restore_identical_pending_masks_and_history() {
+		let mut rng = StdRng::seed_from_u64(157);
+		for book in [PatternBook::Classic, PatternBook::Developed] {
+			for rule in CaptureRule::ALL {
+				let rules = RuleSet::pattern_maker(book, rule);
+				let mut seen = false;
+				for seed in 0..30 {
+					let mut game = Game::new(rules, seed);
+					let mut log =
+						GameLog::begin(1, "fixture", "random", "random", 0, "default", &game);
+					while !game.status().is_over() {
+						let legal = game.legal_actions();
+						let action = game
+							.pattern_legal_finishes()
+							.first()
+							.map(|(a, _)| *a)
+							.unwrap_or_else(|| legal[rng.gen_range(0..legal.len())]);
+						let mut child = game.clone();
+						child.apply_search(action).unwrap();
+						let piece = bench_log::piece_for_action(&game, action);
+						let partner = bench_log::partner_for_action(&game, action);
+						let outcome = game.apply(action).unwrap();
+						log.push_action_partner(action, piece, partner, &outcome, &game);
+						assert_eq!(child.status(), game.status());
+						assert_eq!(child.pattern_hold(), game.pattern_hold());
+						assert_eq!(child.pattern_report(), game.pattern_report());
+						assert_eq!(child.repetition_hash(), game.repetition_hash());
+						assert_eq!(child.position_history(), game.position_history());
+						if game.pattern_hold().is_some() && !game.status().is_over() {
+							log.finish(&game, None);
+							let json = bench_log::encode_jsonl(&[log]).unwrap();
+							let saved = bench_log::decode_jsonl(&json).unwrap();
+							let mut prefix = saved[0].clone();
+							prefix.actions.pop();
+							let mut restored = replay(&prefix).unwrap();
+							restored.apply(action).unwrap();
+							let reopened = replay(&saved[0]).unwrap();
+							for copy in [restored, reopened] {
+								assert_eq!(copy.pattern_hold(), game.pattern_hold());
+								assert_eq!(copy.position_history(), game.position_history());
+								assert_eq!(
+									copy.pattern_hold_break_actions(),
+									game.pattern_hold_break_actions()
+								);
+							}
+							seen = true;
+							break;
+						}
+					}
+					if seen {
+						break;
+					}
+				}
+				assert!(seen, "{book:?} {rule:?}");
+			}
+		}
 	}
 }

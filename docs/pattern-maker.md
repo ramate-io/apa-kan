@@ -22,3 +22,27 @@ All runs can wrap around. A printed circle is one of the eight petals. To skip t
 | Both | Fan | The center and three consecutive inner sites | 0, 1, 3, 6 |
 
 In Classic, the Long Crescent example still counts as a Crescent because you own 1, 2, 4 and 7. The Double Triangle example gives you two Braids, one with shoulder 2 and one with shoulder 5. Losing either shoulder leaves the other Braid intact. In Developed, losing either shoulder breaks that Double Triangle.
+
+## Draft and play
+
+Start from the same 27 tiles. Pick seven in secret, reveal both benches and add four each. Keep at most 17 rings, five per color across types and six of each special type. Count duplicate rings. These limits end with the draft.
+
+Alternate turns, starting with P1. Each player must add their first three pieces at home while a legal placement exists. After that, choose one action per turn.
+
+- **Add** a tile on an empty home site. A tile that dies on arrival must also remove an enemy.
+- **Move** exactly the distance shown by your marks. Singles move alone. Doubles need one supporting friendly neighbor at the origin, triples need two. A neighbor supports if its strongest match at your tile equals or exceeds its strongest mismatch. Neutral counts. Two links to the same neighbor count once here.
+- **Swap** an ordinary single-ring tile with an adjacent piece. You cannot immediately swap the same pair back. Neither participant can return to a site it left in the last two actions, even after a flip.
+- **Claim** any overwhelmed tile on the board, using triangle routing.
+- **Recover** the oldest tile from the shared graveyard onto your bench, under your ownership.
+
+Check captures locally after landing. Triangles discard opposing casualties and put friendly ones in the graveyard. Circles reverse this. A tile surrounded on every side by opposing tiles flips after removals.
+
+## Reading contacts
+
+Normal matches score one. Exact braids score their length. Matching beads score one total, while each unmatched bead and each hitting zag add one mismatch. Two Zag Zs adds one to a hitting zag channel at its own endpoint. Active failures of normal and braid channels each cost one in A and B, zero in C.
+
+- **A · additive** keeps every match and mismatch.
+- **B · extremum** keeps just the stronger of the largest match and largest mismatch at full strength. Ties are neutral.
+- **C · reduced-extremum** uses B after dropping the two failure costs.
+
+Sum the retained values over all links, counting the two parallel links to the center separately. A tile falls if mismatches reach both its ring count and its match total. With just one occupied neighbor, the Crescent emblem requires strictly more pressure. After checking any older Hold, a player without tiles on the board, bench or in the shared pile loses. Mutual elimination draws. A player with no legal action loses. Three identical playable positions or 200 turns are a draw.
