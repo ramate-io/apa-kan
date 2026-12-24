@@ -16,6 +16,8 @@
 	<meta name="apakan:market-url" content="%APAKAN_MARKET_URL%">
 	<meta name="apakan:payment-url" content="%APAKAN_PAYMENT_URL%">
 	<meta name="apakan:legal-url" content="%APAKAN_LEGAL_URL%">
+	<base href="/">
+	<link rel="stylesheet" href="account/ui.css">
 	<link rel="icon" href="data:,">
 	<style>
 		:root {
@@ -109,7 +111,7 @@
 	<script type="module">
 		const canvas = document.getElementById("bevy-canvas");
 		const status = document.getElementById("status");
-		const focusCanvas = () => canvas.focus({ preventScroll: true });
+		const focusCanvas = () => !canvas.closest("[inert]") && canvas.focus({ preventScroll: true });
 		canvas.addEventListener("pointerdown", focusCanvas);
 		window.addEventListener("resize", focusCanvas);
 		window.addEventListener("focus", focusCanvas);
@@ -141,17 +143,19 @@
 		}
 
 		try {
+			const { enter } = await import("./account/controller.js");
+			await enter();
 			const { default: init } = await import("./apa-kan.js");
 			await init();
 			status.classList.add("hidden");
 			focusCanvas();
 			watchFrameLoop();
 		} catch (err) {
-			console.error(err);
+			console.error("Could not load the game bundle.");
 			status.classList.add("error");
 			status.innerHTML =
 				"<h1>Apa Kan</h1><p>The WebGL2 client failed to start.</p><p class=\"code\"></p>";
-			status.querySelector(".code").textContent = String(err);
+			status.querySelector(".code").textContent = "Check your connection and refresh.";
 		}
 	</script>
 </body>

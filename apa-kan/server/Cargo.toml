@@ -34,6 +34,10 @@ rand.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha3.workspace = true
+sha2.workspace = true
+hmac = "0.12"
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 thiserror.workspace = true
 tokio.workspace = true
 tower-http = { workspace = true, features = ["cors"] }
@@ -46,7 +50,6 @@ apa-kan-account = { workspace = true }
 apa-kan-view = { workspace = true }
 ml-dsa.workspace = true
 rand.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time", "process"] }
 
 [lints]
