@@ -61,6 +61,7 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/ledger", get(ledger_info))
 		.route("/v1/tx", post(submit_tx))
 		.route("/v1/games/{game_id}", get(get_game))
+		.route("/v1/games/{game_id}/live", get(crate::live::upgrade))
 		.route("/v1/games/{game_id}/txs", get(get_game_txs))
 		.route("/v1/accounts/{account_id}", get(get_account))
 		.route("/v1/accounts/{account_id}/keys", get(get_account_keys))

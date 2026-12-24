@@ -4,6 +4,8 @@ A turn-based game of colors and adjacency on an 8-petal rosette, built with Rust
 
 Rules, bots, JSONL replay, and match clocks live in `apa-kan-core` (`apa-kan/core`). The `apa-kan` crate is the Bevy client (display and in-match UI) and depends on core; core does not depend on Bevy. Default games stay unclocked. Optional Fischer 5+0 / 2+1 clocks are a match axis, not a `RuleSet` knob.
 
+See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed bench selection, WebSocket delivery, optional direct previews and measurements.
+
 ## Playing in the app
 
 **Head-to-Head** opens the match options. Choose Control or Capture for a casual local or bot game. Capture uses the capture-e rules. Open **Graveyard** below the benches to view the piles and recover the oldest eligible tile when allowed. Use the arrows to review moves and **Live** to resume. The current move or capture briefly appears below the turn heading.
