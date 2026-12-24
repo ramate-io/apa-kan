@@ -443,7 +443,7 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		*s.by_reason.entry(reason.to_string()).or_insert(0) += 1;
 		match reason {
 			"score" | "clean_capture" | "clean_breakthrough" | "extinction" | "control"
-			| "pattern" => {
+			| "pattern" | "pattern_hold" | "double_pattern" => {
 				s.objective += 1;
 			}
 			"locked_out" => s.lockout += 1,

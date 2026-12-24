@@ -2040,7 +2040,9 @@ fn tally_reason(stats: &mut SeatStats, reason: EndReason) {
 		EndReason::Score => stats.score += 1,
 		EndReason::Repetition => stats.repetition += 1,
 		EndReason::Flag | EndReason::FlagDraw => {}
-		EndReason::Pattern => stats.pattern += 1,
+		EndReason::Pattern | EndReason::PatternHold | EndReason::DoublePattern => {
+			stats.pattern += 1
+		}
 		EndReason::SimultaneousPattern => {}
 	}
 }
@@ -3585,6 +3587,23 @@ mod tests {
 		assert_eq!(pairs.rules, apa_kan::game::RuleSet::pattern_pairs());
 		assert_eq!(pairs.turn_mode, apa_kan::game::TurnMode::Single);
 		assert_eq!(pairs.rules.objective, apa_kan::game::Objective::Pattern);
+		assert_eq!(pairs.rules.pattern_finish, apa_kan::game::PatternFinish::Instant);
+		let hold = parse(vec![
+			"--ruleset".to_string(),
+			"pattern-pairs".to_string(),
+			"--pattern-finish".to_string(),
+			"hold".to_string(),
+		])
+		.unwrap();
+		assert_eq!(hold.rules.pattern_finish, apa_kan::game::PatternFinish::Hold);
+		let dbl = parse(vec![
+			"--ruleset".to_string(),
+			"pattern-pairs".to_string(),
+			"--pattern-finish".to_string(),
+			"double".to_string(),
+		])
+		.unwrap();
+		assert_eq!(dbl.rules.pattern_finish, apa_kan::game::PatternFinish::Double);
 		assert_eq!(simple.rules.bench_color_ring_cap, 5);
 		assert_eq!(simple.rules.bench_ring_cap, 17);
 		let two = parse(vec![

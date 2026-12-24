@@ -552,6 +552,22 @@ fn pattern_progress(game: &Game, me: Player, opp: Player) -> i32 {
 			_ => 0,
 		};
 	}
+	if game.rules().is_pattern_double() {
+		let my_n = set.distinct_matches(mine).len() as i32;
+		let th_n = set.distinct_matches(theirs).len() as i32;
+		s += 400 * my_n.min(1);
+		s -= 480 * th_n.min(1);
+	}
+	if game.rules().is_pattern_hold() {
+		if let Some(hold) = game.pattern_hold() {
+			let n = hold.surviving(if hold.player == me { mine } else { theirs }).len() as i32;
+			if hold.player == me {
+				s += 2_400 + 200 * n;
+			} else {
+				s -= 3_000 + 240 * n;
+			}
+		}
+	}
 	s
 }
 
@@ -1279,5 +1295,9 @@ mod tests {
 		assert!(!game.rules().is_capture_score());
 		game.set_status(GameStatus::Draw { reason: EndReason::SimultaneousPattern });
 		assert_eq!(terminal_score(&game, Player::One), Some(0));
+		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold });
+		assert_eq!(terminal_score(&game, Player::One), Some(s));
+		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::DoublePattern });
+		assert_eq!(terminal_score(&game, Player::One), Some(s));
 	}
 }

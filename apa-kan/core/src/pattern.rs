@@ -23,8 +23,9 @@
 //!   can union public book cards without a second matcher.
 //! - [`PatternHit`] records family, circle provenance, node IDs, player,
 //!   phase, and reason for game, search, overlay, and replay.
-//! - Hold / double finish (#137) and Soft Must Add (#138) are **not**
-//!   implemented here; they should consume this matcher.
+//! - Hold / double finish (#137) consume this matcher via
+//!   [`PatternSet::evaluate`] / [`PatternSet::evaluate_double`] and
+//!   [`PatternHoldState`]. Soft Must Add (#138) is **not** implemented here.
 //!
 //! This module is live for `--ruleset pattern-pairs` (crescent + twins).
 
@@ -173,10 +174,14 @@ impl PatternMask {
 /// Why a pattern check ended the game (or would, for previews).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PatternReason {
-	/// Exactly one side owns at least one complete mask.
+	/// Exactly one side owns at least one complete mask (instant).
 	Pattern,
-	/// Both sides own at least one complete mask on the same action.
+	/// Both sides qualify on the same action (instant or double).
 	SimultaneousPattern,
+	/// Exactly one side owns at least two distinct complete masks (double).
+	DoublePattern,
+	/// A threatened mask still owned after the opponent's complete reply.
+	PatternHold,
 }
 
 impl PatternReason {
@@ -184,6 +189,80 @@ impl PatternReason {
 		match self {
 			Self::Pattern => "pattern",
 			Self::SimultaneousPattern => "simultaneous_pattern",
+			Self::DoublePattern => "double_pattern",
+			Self::PatternHold => "pattern_hold",
+		}
+	}
+}
+
+/// Single-circle vs multi-circle double win (#137 / #139).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DoubleKind {
+	SingleCircle,
+	MultiCircle,
+}
+
+impl DoubleKind {
+	pub fn id(self) -> &'static str {
+		match self {
+			Self::SingleCircle => "single-circle",
+			Self::MultiCircle => "multi-circle",
+		}
+	}
+
+	pub fn parse(s: &str) -> Result<Self, String> {
+		match s.trim().to_ascii_lowercase().as_str() {
+			"single-circle" | "single_circle" | "single" => Ok(Self::SingleCircle),
+			"multi-circle" | "multi_circle" | "multi" => Ok(Self::MultiCircle),
+			other => Err(format!("unknown double kind '{other}'")),
+		}
+	}
+}
+
+/// Pending one-reply hold: the previous mover's completed masks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternHoldState {
+	pub player: Player,
+	pub masks: Vec<PatternMask>,
+}
+
+impl PatternHoldState {
+	/// Threatened masks still fully owned (`occupied` = that player's bits).
+	pub fn surviving(&self, occupied: Bits) -> Vec<PatternMask> {
+		self.masks.iter().copied().filter(|m| m.is_subset_of(occupied)).collect()
+	}
+
+	pub fn nodes(&self) -> BTreeSet<NodeId> {
+		let mut out = BTreeSet::new();
+		for m in &self.masks {
+			out.extend(m.nodes);
+		}
+		out
+	}
+}
+
+/// Logged hold transition (first threat, reply survived/broken).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternHoldEvent {
+	pub kind: PatternHoldEventKind,
+	pub player: Player,
+	pub masks: Vec<PatternMask>,
+	pub reason: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PatternHoldEventKind {
+	Threat,
+	ReplySurvived,
+	ReplyBroken,
+}
+
+impl PatternHoldEventKind {
+	pub fn id(self) -> &'static str {
+		match self {
+			Self::Threat => "threat",
+			Self::ReplySurvived => "reply_survived",
+			Self::ReplyBroken => "reply_broken",
 		}
 	}
 }
@@ -225,6 +304,16 @@ impl PatternReport {
 
 	pub fn winning_circles(&self) -> BTreeSet<u8> {
 		self.hits.iter().map(|h| h.mask.provenance).collect()
+	}
+
+	/// `Some` for a unique double-pattern winner; `None` otherwise.
+	pub fn double_kind(&self) -> Option<DoubleKind> {
+		if self.reason != PatternReason::DoublePattern {
+			return None;
+		}
+		let winner = self.winner?;
+		let circles: BTreeSet<u8> = self.hits_for(winner).map(|h| h.mask.provenance).collect();
+		Some(if circles.len() <= 1 { DoubleKind::SingleCircle } else { DoubleKind::MultiCircle })
 	}
 }
 
@@ -375,6 +464,13 @@ impl PatternSet {
 		self.masks.iter().copied().filter(|m| m.is_subset_of(occupied)).collect()
 	}
 
+	/// [`Self::matches`] with equal four-node sets collapsed across family
+	/// aliases / orientations (#137 double).
+	pub fn distinct_matches(&self, occupied: Bits) -> Vec<PatternMask> {
+		let mut seen = BTreeSet::new();
+		self.matches(occupied).into_iter().filter(|m| seen.insert(m.bits)).collect()
+	}
+
 	/// Masks with exactly three owned sites (geometric one-away).
 	pub fn threats(&self, occupied: Bits) -> Vec<PatternThreat> {
 		let mut out = Vec::new();
@@ -412,6 +508,28 @@ impl PatternSet {
 			}
 		}
 	}
+
+	/// Instant-timing double: own ≥2 distinct complete masks. Hits keep
+	/// every matching mask (including aliases); qualification uses
+	/// [`Self::distinct_matches`].
+	pub fn evaluate_double(&self, p1: Bits, p2: Bits, phase: TurnPhase) -> Option<PatternReport> {
+		let all1 = self.matches(p1);
+		let all2 = self.matches(p2);
+		let q1 = self.distinct_matches(p1).len() >= 2;
+		let q2 = self.distinct_matches(p2).len() >= 2;
+		match (q1, q2) {
+			(false, false) => None,
+			(true, false) => {
+				Some(report(Player::One, PatternReason::DoublePattern, &all1, &[], phase))
+			}
+			(false, true) => {
+				Some(report(Player::Two, PatternReason::DoublePattern, &[], &all2, phase))
+			}
+			(true, true) => {
+				Some(report(Player::One, PatternReason::SimultaneousPattern, &all1, &all2, phase))
+			}
+		}
+	}
 }
 
 fn report(
@@ -429,8 +547,14 @@ fn report(
 		hits.push(PatternHit { player: Player::Two, phase, mask });
 	}
 	let winner = match reason {
-		PatternReason::Pattern if !p1.is_empty() => Some(Player::One),
-		PatternReason::Pattern => Some(Player::Two),
+		PatternReason::Pattern | PatternReason::DoublePattern | PatternReason::PatternHold
+			if !p1.is_empty() =>
+		{
+			Some(Player::One)
+		}
+		PatternReason::Pattern | PatternReason::DoublePattern | PatternReason::PatternHold => {
+			Some(Player::Two)
+		}
 		PatternReason::SimultaneousPattern => None,
 	};
 	PatternReport { reason, winner, hits }
@@ -888,6 +1012,38 @@ mod tests {
 	}
 
 	#[test]
+	fn overlapping_five_is_a_single_circle_double() {
+		let set = pairs();
+		let five = nodes_to_bits(&[1, 2, 4, 7, 8]);
+		let distinct = set.distinct_matches(five);
+		assert!(distinct.len() >= 2, "{distinct:?}");
+		assert!(distinct
+			.iter()
+			.any(|m| m.nodes == [1, 2, 4, 7] || m.contains(4) && m.contains(1)));
+		assert!(distinct.iter().any(|m| m.contains(8) && m.contains(1)));
+		let report = set.evaluate_double(five, 0, TurnPhase::Start).unwrap();
+		assert_eq!(report.reason, PatternReason::DoublePattern);
+		assert_eq!(report.winner, Some(Player::One));
+		assert_eq!(report.double_kind(), Some(DoubleKind::SingleCircle));
+		assert!(set.evaluate_double(nodes_to_bits(&[1, 2, 4, 7]), 0, TurnPhase::Start).is_none());
+		assert!(set.evaluate_double(nodes_to_bits(&[1, 2, 7]), 0, TurnPhase::Start).is_none());
+		assert!(set.matches(nodes_to_bits(&[1, 2, 7])).is_empty());
+	}
+
+	#[test]
+	fn duplicate_alias_masks_count_once_for_double() {
+		let a = PatternMask::from_nodes(Family::Crescent, [1, 2, 4, 7], 0);
+		let alias = PatternMask::from_nodes(Family::Twins, [1, 2, 4, 7], 0);
+		let other = PatternMask::from_nodes(Family::Crescent, [1, 2, 7, 8], 0);
+		let dup = PatternSet::from_masks(vec![a, alias, other]);
+		let occ = nodes_to_bits(&[1, 2, 4, 7, 8]);
+		assert_eq!(dup.matches(occ).len(), 3);
+		assert_eq!(dup.distinct_matches(occ).len(), 2);
+		let only_one_set = PatternSet::from_masks(vec![a, alias]);
+		assert!(only_one_set.evaluate_double(occ, 0, TurnPhase::Start).is_none());
+	}
+
+	#[test]
 	fn unsupported_geometry_is_rejected() {
 		let text = r#"
 			name = "two-circles"
@@ -957,6 +1113,42 @@ pub fn fixture_twins_finish() -> Game {
 	game
 }
 
+/// Crescent `{1,2,4,7}` armed as a pending hold; P2 to reply (#137).
+pub fn fixture_hold_armed() -> Game {
+	let mut rules = RuleSet::pattern_pairs();
+	rules.pattern_finish = crate::game::PatternFinish::Hold;
+	let mut game = Game::empty(rules);
+	game.force_post_opening();
+	place_safe(&mut game, 1, Player::One);
+	place_safe(&mut game, 2, Player::One);
+	place_safe(&mut game, 7, Player::One);
+	place_safe(&mut game, 4, Player::One);
+	place_safe(&mut game, 5, Player::Two);
+	place_safe(&mut game, 6, Player::Two);
+	game.set_current(Player::One);
+	game.refresh_pattern_from_board();
+	game.set_current(Player::Two);
+	game
+}
+
+/// `{1,2,4,7,8}` is crescent + twins on the example circle (#137 double).
+pub fn fixture_double_overlap() -> Game {
+	let mut rules = RuleSet::pattern_pairs();
+	rules.pattern_finish = crate::game::PatternFinish::Double;
+	let mut game = Game::empty(rules);
+	game.force_post_opening();
+	place_safe(&mut game, 1, Player::One);
+	place_safe(&mut game, 2, Player::One);
+	place_safe(&mut game, 7, Player::One);
+	place_safe(&mut game, 4, Player::One);
+	place_safe(&mut game, 8, Player::One);
+	place_safe(&mut game, 5, Player::Two);
+	place_safe(&mut game, 6, Player::Two);
+	game.set_current(Player::One);
+	game.refresh_pattern_from_board();
+	game
+}
+
 fn place_safe(game: &mut Game, node: NodeId, owner: Player) {
 	let color = if owner == Player::One { TileColor::Green } else { TileColor::Orange };
 	let tile = game.alloc_tile(owner, color, 3, 1);
@@ -969,7 +1161,8 @@ mod play {
 
 	use super::*;
 	use crate::game::{
-		Action, BudgetToken, EndReason, GameStatus, Objective, RulesetPreset, TurnMode,
+		Action, BudgetToken, CaptureMode, EndReason, GameStatus, MarkCaptureRouting, Objective,
+		PatternFinish, RulesetPreset, TurnMode,
 	};
 
 	fn put(game: &mut Game, node: NodeId, owner: Player, color: TileColor, weight: u8, dots: u8) {
@@ -1516,5 +1709,670 @@ mod play {
 		let old = Game::new(RuleSet::default(), 3);
 		let olog = GameLog::begin(1, "control", "x", "x", 0, "default", &old);
 		assert_eq!(olog.rules.to_rules().unwrap().objective, Objective::Control);
+	}
+
+	fn hold_rules() -> RuleSet {
+		let mut r = RuleSet::pattern_pairs();
+		r.pattern_finish = PatternFinish::Hold;
+		r
+	}
+
+	fn double_rules() -> RuleSet {
+		let mut r = RuleSet::pattern_pairs();
+		r.pattern_finish = PatternFinish::Double;
+		r
+	}
+
+	fn hold_game() -> Game {
+		let mut game = Game::empty(hold_rules());
+		game.force_post_opening();
+		game
+	}
+
+	fn double_game() -> Game {
+		let mut game = Game::empty(double_rules());
+		game.force_post_opening();
+		game
+	}
+
+	const HOLD_SITES: [NodeId; 6] = [1, 2, 4, 7, 8, 9];
+
+	fn setup_crescent_three(game: &mut Game) {
+		put(game, 1, Player::One, TileColor::Green, 3, 1);
+		put(game, 2, Player::One, TileColor::Green, 3, 1);
+		put(game, 7, Player::One, TileColor::Green, 3, 1);
+		put_far(game, Player::Two, &HOLD_SITES);
+	}
+
+	fn p2_node(game: &Game) -> NodeId {
+		(0..game.board().node_count() as NodeId)
+			.find(|&n| game.tile_at(n).map(|t| t.owner) == Some(Player::Two))
+			.expect("P2 tile")
+	}
+
+	fn pending_hold_sites(game: &Game) -> Vec<NodeId> {
+		game.pattern_hold()
+			.map(|h| h.nodes().into_iter().collect())
+			.unwrap_or_else(|| vec![1, 2, 4, 7])
+	}
+
+	fn hops_from_hold(game: &Game, node: NodeId, hold: &[NodeId]) -> bool {
+		if hold.contains(&node) || node == 0 {
+			return true;
+		}
+		for &n in game.board().neighbors(node) {
+			if hold.contains(&n) {
+				return true;
+			}
+			if game.board().neighbors(n).iter().any(|n2| hold.contains(n2)) {
+				return true;
+			}
+		}
+		false
+	}
+
+	fn assert_hold_intact(game: &Game) {
+		let holder = game.pattern_hold().expect("pending hold").player;
+		for &site in &pending_hold_sites(game) {
+			assert_eq!(
+				game.tile_at(site).map(|t| t.owner),
+				Some(holder),
+				"placement stomped hold site {site}"
+			);
+		}
+	}
+
+	fn harmless_p2_reply(game: &mut Game) {
+		game.set_current(Player::Two);
+		let hold = pending_hold_sites(game);
+		let n = game.board().node_count() as NodeId;
+		let dest = (0..n)
+			.rev()
+			.find(|&id| game.tile_at(id).is_none() && !hops_from_hold(game, id, &hold))
+			.expect("safe dest far from hold sites");
+		let from = place_supported_mover_avoiding(game, dest, Player::Two, &hold);
+		assert_hold_intact(game);
+		game.apply(Action::Move { from, to: dest }).unwrap();
+	}
+
+	fn place_supported_mover_avoiding(
+		game: &mut Game,
+		dest: NodeId,
+		owner: Player,
+		avoid: &[NodeId],
+	) -> NodeId {
+		let nbs = game.board().neighbors(dest).to_vec();
+		for &seat in &nbs {
+			if seat == 0 || game.tile_at(seat).is_some() || avoid.contains(&seat) {
+				continue;
+			}
+			put(game, seat, owner, TileColor::Green, 1, 1);
+			let tile = game.tile_at(seat).unwrap();
+			if game.matched_support(seat, tile) == 0 {
+				if let Some(&sup) = game.board().neighbors(seat).iter().find(|&&n| {
+					n != dest && n != 0 && game.tile_at(n).is_none() && !avoid.contains(&n)
+				}) {
+					put(game, sup, owner, TileColor::Green, 3, 1);
+				}
+			}
+			if game.current_player() != owner {
+				game.set_current(owner);
+			}
+			if game.legal_destinations(seat).contains(&dest) {
+				return seat;
+			}
+		}
+		panic!("no supported MOVE onto {dest} avoiding {avoid:?} from {nbs:?}");
+	}
+
+	fn break_pending_hold(game: &mut Game) {
+		game.set_current(Player::Two);
+		if let Some(action) = game.pattern_hold_break_actions().into_iter().next() {
+			game.apply(action).unwrap();
+			return;
+		}
+		let sites = pending_hold_sites(game);
+		for &site in &sites {
+			let seat = game
+				.board()
+				.neighbors(site)
+				.iter()
+				.copied()
+				.find(|&n| game.tile_at(n).is_none() && n != 0);
+			let Some(seat) = seat else {
+				continue;
+			};
+			put(game, seat, Player::Two, TileColor::Green, 1, 1);
+			game.set_current(Player::Two);
+			let swap = Action::Swap { from: seat, to: site };
+			if game.legal_swaps().contains(&swap) {
+				game.apply(swap).unwrap();
+				return;
+			}
+		}
+		if let Some(action) = game.pattern_hold_break_actions().into_iter().next() {
+			game.apply(action).unwrap();
+			return;
+		}
+		panic!(
+			"no legal reply that breaks {sites:?}, swaps={:?} acts={:?}",
+			game.legal_swaps(),
+			game.legal_actions()
+		);
+	}
+
+	#[test]
+	fn hold_successful_after_harmless_reply() {
+		let mut game = hold_game();
+		setup_crescent_three(&mut game);
+		apply_occupying(&mut game, 4, Player::One);
+		assert_eq!(game.status(), GameStatus::InProgress, "hold is not instant");
+		let hold = game.pattern_hold().expect("armed");
+		assert_eq!(hold.player, Player::One);
+		assert!(hold.masks.iter().any(|m| m.nodes.contains(&4)));
+		assert_eq!(game.pattern_hold_event().map(|e| e.kind), Some(PatternHoldEventKind::Threat));
+		harmless_p2_reply(&mut game);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold }
+		);
+		assert_eq!(
+			game.pattern_hold_event().map(|e| (e.kind, e.reason)),
+			Some((PatternHoldEventKind::ReplySurvived, "survived"))
+		);
+	}
+
+	#[test]
+	fn hold_broken_pair_does_not_win() {
+		let mut game = hold_game();
+		setup_crescent_three(&mut game);
+		apply_occupying(&mut game, 4, Player::One);
+		assert!(game.pattern_hold().is_some());
+		break_pending_hold(&mut game);
+		assert_ne!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold }
+		);
+		assert!(
+			game.pattern_hold().is_none() || game.pattern_hold().unwrap().player == Player::Two,
+			"broken threat is cleared; replyer may arm"
+		);
+	}
+
+	#[test]
+	fn hold_new_mask_cannot_replace_broken_one() {
+		let mut game = hold_game();
+		setup_crescent_three(&mut game);
+		apply_occupying(&mut game, 4, Player::One);
+		let pending: Vec<_> = game.pattern_hold().unwrap().masks.iter().map(|m| m.bits).collect();
+		assert!(pending.iter().any(|&b| b == nodes_to_bits(&[1, 2, 4, 7])));
+		assert!(!pending.iter().any(|&b| b == nodes_to_bits(&[1, 2, 7, 8])));
+		if game.tile_at(8).is_none() {
+			put(&mut game, 8, Player::One, TileColor::Green, 3, 1);
+		}
+		break_pending_hold(&mut game);
+		assert_ne!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold },
+			"twins {{1,2,7,8}} must not replace the threatened crescent"
+		);
+	}
+
+	#[test]
+	fn hold_one_of_several_original_masks_surviving_wins() {
+		let mut game = hold_game();
+		put(&mut game, 1, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 2, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 7, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 8, Player::One, TileColor::Green, 3, 1);
+		put_far(&mut game, Player::Two, &[1, 2, 4, 7, 8, 9]);
+		apply_occupying(&mut game, 4, Player::One);
+		let n = game.pattern_hold().unwrap().masks.len();
+		assert!(n >= 2, "crescent and twins both threatened, got {n}");
+		harmless_p2_reply(&mut game);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold }
+		);
+	}
+
+	#[test]
+	fn hold_surviving_threat_has_priority_over_counterpattern() {
+		let mut game = hold_game();
+		setup_crescent_three(&mut game);
+		apply_occupying(&mut game, 4, Player::One);
+		let p2_mask = game
+			.pattern_set()
+			.unwrap()
+			.family_masks(Family::Crescent)
+			.find(|m| {
+				m.nodes
+					.iter()
+					.all(|&n| n != 0 && game.tile_at(n).map(|t| t.owner) != Some(Player::One))
+			})
+			.expect("P2 crescent that does not steal P1's threatened sites");
+		for n in p2_mask.nodes {
+			if game.tile_at(n).is_none() {
+				put(&mut game, n, Player::Two, TileColor::Orange, 3, 1);
+			}
+		}
+		let live = occupancy_from_board(game.tiles().map(|(n, t)| (n, t.owner)), Player::Two);
+		assert!(
+			!game.pattern_set().unwrap().matches(live).is_empty(),
+			"P2 counterpattern must be on the board before the reply"
+		);
+		harmless_p2_reply(&mut game);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold },
+			"older threat beats a newly made counterpattern"
+		);
+		assert_eq!(game.pattern_hold_event().map(|e| e.reason), Some("priority_over_counter"));
+	}
+
+	#[test]
+	fn hold_gifted_formation_must_wait_until_own_turn_end() {
+		let mut game = hold_game();
+		put(&mut game, 1, Player::Two, TileColor::Green, 3, 1);
+		put(&mut game, 2, Player::Two, TileColor::Green, 3, 1);
+		put(&mut game, 7, Player::Two, TileColor::Green, 3, 1);
+		put(&mut game, 4, Player::One, TileColor::Green, 1, 1);
+		let seat = *game
+			.board()
+			.neighbors(4)
+			.iter()
+			.find(|&&n| game.tile_at(n).is_none() && n != 0)
+			.expect("initiator");
+		put(&mut game, seat, Player::One, TileColor::Green, 1, 1);
+		put_far(&mut game, Player::Two, &[1, 2, 4, 7, seat]);
+		game.set_current(Player::One);
+		let extra = empty_node(&game, &[1, 2, 4, 7, seat]);
+		put(&mut game, extra, Player::One, TileColor::Green, 3, 1);
+		game.set_current(Player::One);
+		let gift = Action::Swap { from: 4, to: seat };
+		if game.legal_swaps().contains(&gift) {
+			game.apply(gift).unwrap();
+			assert_eq!(game.status(), GameStatus::InProgress, "gift is not a hold yet");
+			let pending = game.pattern_hold();
+			assert!(
+				pending.is_none() || pending.unwrap().player == Player::One,
+				"gifted P2 formation is not armed until P2's own turn end"
+			);
+		}
+	}
+
+	#[test]
+	fn hold_two_phase_prep_does_not_arm_mid_turn() {
+		let set = PatternSet::compile_pairs(&Board::rosette_8()).unwrap();
+		let homes = Board::rosette_8().team_spawns(0).to_vec();
+		let mut found = false;
+		for spawn in homes {
+			for mask in set.family_masks(Family::Crescent).chain(set.family_masks(Family::Twins)) {
+				if !mask.contains(spawn) {
+					continue;
+				}
+				let mut game = hold_game();
+				game.set_turn_mode(TurnMode::TwoPhase);
+				for n in mask.nodes {
+					if n != spawn {
+						put(&mut game, n, Player::One, TileColor::Green, 3, 1);
+					}
+				}
+				let p2 = game
+					.board()
+					.team_spawns(1)
+					.iter()
+					.copied()
+					.find(|&n| game.tile_at(n).is_none())
+					.expect("P2 spawn");
+				put(&mut game, p2, Player::Two, TileColor::Orange, 3, 1);
+				let tile = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+				game.set_bench(Player::One, vec![tile]);
+				game.set_budget_tokens(Player::One, vec![BudgetToken::Blank; 3]);
+				game.set_current(Player::One);
+				let add = Action::Add { bench_index: 0, node: spawn };
+				if !game.legal_actions().contains(&add) {
+					continue;
+				}
+				game.apply(add).unwrap();
+				assert_eq!(game.status(), GameStatus::InProgress, "hold prep is not instant");
+				assert!(game.pattern_hold().is_none(), "do not record a hold mid two-phase");
+				assert_eq!(game.turn_phase(), TurnPhase::Main);
+				assert_eq!(game.last_phase_label(), Some("prep"));
+				found = true;
+				break;
+			}
+			if found {
+				break;
+			}
+		}
+		assert!(found, "expected a nonterminal hold prep ADD onto a P1 home node");
+	}
+
+	#[test]
+	fn hold_two_phase_disruption_repaired_within_turn() {
+		let mut game = hold_game();
+		game.set_turn_mode(TurnMode::TwoPhase);
+		setup_crescent_three(&mut game);
+		apply_occupying(&mut game, 4, Player::One);
+		let pending = game.pattern_hold().expect("armed after complete single turn").clone();
+		assert_eq!(pending.player, Player::One);
+		game.set_turn_mode(TurnMode::TwoPhase);
+		game.set_current(Player::Two);
+		let tile = game.alloc_tile(Player::Two, TileColor::Blue, 1, 1);
+		game.set_bench(Player::Two, vec![tile]);
+		game.set_budget_tokens(Player::Two, vec![BudgetToken::Blank; 3]);
+		let spawn = game
+			.board()
+			.team_spawns(1)
+			.iter()
+			.copied()
+			.find(|&n| game.tile_at(n).is_none() && ![1, 2, 4, 7].contains(&n));
+		let Some(spawn) = spawn else {
+			return;
+		};
+		let add = Action::Add { bench_index: 0, node: spawn };
+		if !game.legal_actions().contains(&add) {
+			return;
+		}
+		game.apply(add).unwrap();
+		assert_eq!(game.status(), GameStatus::InProgress);
+		assert_eq!(game.turn_phase(), TurnPhase::Main);
+		assert!(
+			game.pattern_hold().is_some(),
+			"nonterminal prep must not reset or award the outstanding hold"
+		);
+		assert_eq!(game.pattern_hold().unwrap().player, Player::One);
+		let from = p2_node(&game);
+		let dests: Vec<_> = game
+			.legal_destinations(from)
+			.into_iter()
+			.filter(|d| ![1, 2, 4, 7].contains(d))
+			.collect();
+		if dests.is_empty() {
+			return;
+		}
+		game.apply(Action::Move { from, to: dests[0] }).unwrap();
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold },
+			"repaired (non-breaking) complete reply still loses to the surviving hold"
+		);
+	}
+
+	#[test]
+	fn hold_lockout_is_lockout_not_hold() {
+		let mut rules = hold_rules();
+		rules.capture_mode = CaptureMode::Cascade;
+		let mut game = Game::empty(rules);
+		game.force_post_opening();
+		setup_crescent_three(&mut game);
+		let p2 = p2_node(&game);
+		let nbs = game.board().neighbors(p2).to_vec();
+		for &nb in &nbs {
+			if nb == 0 || nb == 4 || game.tile_at(nb).is_some() {
+				continue;
+			}
+			put(&mut game, nb, Player::One, TileColor::Green, 3, 1);
+		}
+		let dummy = game.alloc_tile(Player::Two, TileColor::Orange, 3, 1);
+		game.set_bench(Player::Two, vec![dummy]);
+		game.set_budget_tokens(Player::Two, vec![]);
+		apply_occupying(&mut game, 4, Player::One);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::LockedOut },
+			"no legal reply is #128 lockout, not a hold: hold={:?} status={:?} acts={:?}",
+			game.pattern_hold().map(|h| h.player),
+			game.status(),
+			game.legal_actions()
+		);
+	}
+
+	#[test]
+	fn hold_terminal_prep_checks_hold_before_material() {
+		let mut rules = hold_rules();
+		rules.graveyard = false;
+		rules.unlimited_spawn = false;
+		rules.mark_capture_routing = MarkCaptureRouting::Off;
+		let mut game = Game::empty(rules);
+		game.force_post_opening();
+		game.set_turn_mode(TurnMode::TwoPhase);
+		setup_crescent_three(&mut game);
+		apply_occupying(&mut game, 4, Player::One);
+		assert!(game.pattern_hold().is_some());
+		let p2 = p2_node(&game);
+		let ncount = game.board().node_count() as NodeId;
+		for id in 0..ncount {
+			if id != p2 && game.tile_at(id).map(|t| t.owner) == Some(Player::Two) {
+				game.clear_tile(id);
+			}
+		}
+		let light = game.alloc_tile(Player::Two, TileColor::Orange, 1, 1);
+		game.place_tile(p2, light);
+		let nbs = game.board().neighbors(p2).to_vec();
+		for &nb in &nbs {
+			if game.tile_at(nb).is_none() && nb != 0 && ![1, 2, 4, 7].contains(&nb) {
+				put(&mut game, nb, Player::One, TileColor::Green, 3, 1);
+			}
+		}
+		game.set_bench(Player::Two, vec![]);
+		game.set_budget_tokens(Player::Two, vec![]);
+		game.clear_graveyards_for_test();
+		game.set_current(Player::Two);
+		assert!(game.is_overwhelmed(p2), "P2's last tile must be claimable");
+		let claim = Action::Claim { node: p2 };
+		assert!(
+			game.legal_actions().contains(&claim),
+			"terminal CLAIM must be legal: phase={:?} two_phase={} claims={:?} acts={:?}",
+			game.turn_phase(),
+			game.two_phase_structure(),
+			game.legal_claims(),
+			game.legal_actions()
+		);
+		game.apply(claim).unwrap();
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold },
+			"outstanding hold is checked before a terminal prep's material result"
+		);
+	}
+
+	#[test]
+	fn hold_surviving_on_turn_200_before_cap() {
+		let mut game = hold_game();
+		setup_crescent_three(&mut game);
+		apply_occupying(&mut game, 4, Player::One);
+		game.set_turn_count_for_test(199);
+		harmless_p2_reply(&mut game);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold },
+			"surviving hold on turn 200 beats the cap"
+		);
+	}
+
+	#[test]
+	fn hold_new_pending_gets_no_extension_past_200() {
+		let mut game = hold_game();
+		setup_crescent_three(&mut game);
+		game.set_turn_count_for_test(199);
+		apply_occupying(&mut game, 4, Player::One);
+		assert!(
+			matches!(game.status(), GameStatus::Draw { reason: EndReason::TurnLimit })
+				|| game.pattern_hold().is_none(),
+			"new hold at the cap is not extended: {:?}",
+			game.status()
+		);
+		assert_ne!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold }
+		);
+	}
+
+	#[test]
+	fn hold_state_does_not_leak_into_instant_or_double() {
+		let mut instant = pairs_game();
+		setup_crescent_three(&mut instant);
+		apply_occupying(&mut instant, 4, Player::One);
+		assert_eq!(
+			instant.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Pattern }
+		);
+		assert!(instant.pattern_hold().is_none());
+
+		let mut dbl = double_game();
+		setup_crescent_three(&mut dbl);
+		apply_occupying(&mut dbl, 4, Player::One);
+		assert_eq!(dbl.status(), GameStatus::InProgress, "one mask is not a double");
+		assert!(dbl.pattern_hold().is_none());
+		assert_ne!(
+			dbl.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::Pattern }
+		);
+	}
+
+	#[test]
+	fn double_overlapping_masks_on_example_circle() {
+		let mut game = double_game();
+		put(&mut game, 1, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 2, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 7, Player::One, TileColor::Green, 3, 1);
+		put(&mut game, 4, Player::One, TileColor::Green, 3, 1);
+		put_far(&mut game, Player::Two, &[1, 2, 4, 7, 8, 9]);
+		apply_occupying(&mut game, 8, Player::One);
+		assert_eq!(
+			game.status(),
+			GameStatus::Won { winner: Player::One, reason: EndReason::DoublePattern }
+		);
+		assert_eq!(
+			game.pattern_report().and_then(|r| r.double_kind()),
+			Some(DoubleKind::SingleCircle)
+		);
+		let json = {
+			let mut log = crate::bench_log::GameLog::begin(
+				1, "double", "scripted", "scripted", 0, "default", &game,
+			);
+			log.finish(&game, None);
+			serde_json::to_string(&log).unwrap()
+		};
+		assert!(json.contains("double_pattern") || json.contains("single-circle"), "{json}");
+	}
+
+	#[test]
+	fn double_separate_circles_classified_multi() {
+		let set = PatternSet::compile_pairs(&Board::rosette_8()).unwrap();
+		let cycles = printed_circle_cycles(&Board::rosette_8()).unwrap();
+		let a = &cycles[0];
+		let b = cycles.iter().find(|c| c.as_slice() != a.as_slice()).unwrap();
+		let m1 = set
+			.family_masks(Family::Crescent)
+			.find(|m| m.nodes.iter().all(|n| a.contains(n)))
+			.unwrap();
+		let m2 = set
+			.family_masks(Family::Crescent)
+			.find(|m| m.nodes.iter().all(|n| b.contains(n)) && (m.bits & m1.bits) == 0)
+			.unwrap();
+		let occ = m1.bits | m2.bits;
+		let report = set.evaluate_double(occ, 0, TurnPhase::Start).unwrap();
+		assert_eq!(report.reason, PatternReason::DoublePattern);
+		assert_eq!(report.double_kind(), Some(DoubleKind::MultiCircle));
+	}
+
+	#[test]
+	fn fork_one_two_seven_wins_neither_mode() {
+		for finish in [PatternFinish::Instant, PatternFinish::Hold, PatternFinish::Double] {
+			let mut rules = RuleSet::pattern_pairs();
+			rules.pattern_finish = finish;
+			let mut game = Game::empty(rules);
+			game.force_post_opening();
+			put(&mut game, 1, Player::One, TileColor::Green, 3, 1);
+			put(&mut game, 2, Player::One, TileColor::Green, 3, 1);
+			put(&mut game, 7, Player::One, TileColor::Green, 3, 1);
+			put_far(&mut game, Player::Two, &[1, 2, 7]);
+			game.set_current(Player::One);
+			assert!(game
+				.pattern_set()
+				.unwrap()
+				.matches(game.pattern_occupancy(Player::One))
+				.is_empty());
+			assert_eq!(game.status(), GameStatus::InProgress);
+			assert!(game.pattern_hold().is_none());
+		}
+	}
+
+	#[test]
+	fn hold_and_double_replay_round_trip() {
+		use crate::bench_log::{self, piece_for_action, GameLog};
+
+		let mut live = Game::new(hold_rules(), 17);
+		let mut log = GameLog::begin(1, "hold", "scripted", "scripted", 0, "default", &live);
+		assert_eq!(log.rules.to_rules().unwrap().pattern_finish, PatternFinish::Hold);
+		for _ in 0..10 {
+			if live.status().is_over() {
+				break;
+			}
+			let action = live.legal_actions().into_iter().next().unwrap_or(Action::Pass);
+			let piece = piece_for_action(&live, action);
+			let outcome = live.apply(action).unwrap();
+			log.push_action(action, piece, &outcome, &live);
+		}
+		log.finish(&live, None);
+		let json = serde_json::to_string(&log).unwrap();
+		assert!(json.contains("\"hold\"") || json.contains("pattern_finish"), "{json}");
+		let parsed: GameLog = serde_json::from_str(&json).unwrap();
+		assert_eq!(parsed.rules.to_rules().unwrap().pattern_finish, PatternFinish::Hold);
+		let replayed = bench_log::replay(&parsed).unwrap();
+		assert_eq!(replayed.status(), live.status());
+		assert_eq!(
+			replayed.pattern_hold().map(|h| h.player),
+			live.pattern_hold().map(|h| h.player)
+		);
+
+		let mut dbl = Game::new(double_rules(), 19);
+		let mut dlog = GameLog::begin(2, "double", "scripted", "scripted", 0, "default", &dbl);
+		for _ in 0..8 {
+			if dbl.status().is_over() {
+				break;
+			}
+			let action = dbl.legal_actions().into_iter().next().unwrap_or(Action::Pass);
+			let piece = piece_for_action(&dbl, action);
+			let outcome = dbl.apply(action).unwrap();
+			dlog.push_action(action, piece, &outcome, &dbl);
+		}
+		dlog.finish(&dbl, None);
+		let djson = serde_json::to_string(&dlog).unwrap();
+		assert!(djson.contains("double"), "{djson}");
+		let dparsed: GameLog = serde_json::from_str(&djson).unwrap();
+		let dreplayed = bench_log::replay(&dparsed).unwrap();
+		assert_eq!(dreplayed.status(), dbl.status());
+		assert!(dreplayed.pattern_hold().is_none());
+	}
+
+	#[test]
+	fn hashes_differ_across_finish_modes_and_include_pending_hold() {
+		use crate::ai::visible_hash;
+		let a = Game::empty(RuleSet::pattern_pairs());
+		let mut hold = RuleSet::pattern_pairs();
+		hold.pattern_finish = PatternFinish::Hold;
+		let b = Game::empty(hold);
+		let mut dbl = RuleSet::pattern_pairs();
+		dbl.pattern_finish = PatternFinish::Double;
+		let c = Game::empty(dbl);
+		assert_eq!(visible_hash(&a), visible_hash(&Game::empty(RuleSet::pattern_pairs())));
+		assert_ne!(visible_hash(&a), visible_hash(&b));
+		assert_ne!(visible_hash(&a), visible_hash(&c));
+		assert_ne!(visible_hash(&b), visible_hash(&c));
+		assert!(a.pattern_hold().is_none());
+		assert!(c.pattern_hold().is_none());
+
+		let mut armed = hold_game();
+		setup_crescent_three(&mut armed);
+		apply_occupying(&mut armed, 4, Player::One);
+		assert!(armed.pattern_hold().is_some());
+		let before = visible_hash(&armed);
+		let mut cleared = armed.clone();
+		cleared.clear_pattern_hold_for_test();
+		assert_ne!(visible_hash(&cleared), before, "pending hold masks key search identity");
 	}
 }
