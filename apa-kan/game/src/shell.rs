@@ -169,14 +169,21 @@ enum ShellBtn {
 	Account(AccountAction),
 }
 
-/// Settings → account buttons ([`crate::keyguard`]).
+/// Browser account controls live in the host page to preserve the user
+/// gesture for WebAuthn, keyboard focus and clipboard access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AccountAction {
-	Protect,
-	Unlock,
-	RestorePasskey,
+	#[cfg(target_arch = "wasm32")]
+	Settings,
+	#[cfg(not(target_arch = "wasm32"))]
 	ShowPhrase,
-	RestorePhrase,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+	#[wasm_bindgen(js_name = apakanSettings)]
+	fn open_account_settings();
 }
 
 pub fn plugin(app: &mut App) {
@@ -253,24 +260,11 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 
 /// Account buttons for the current identity state.
 fn account_buttons() -> Vec<(ShellBtn, &'static str)> {
-	use crate::identity::{self, Protection};
-	let passkeys = crate::keyguard::passkey_supported();
-	let mut out = Vec::new();
-	if identity::is_locked() {
-		out.push((ShellBtn::Account(AccountAction::Unlock), "Unlock with passkey"));
-	} else {
-		if passkeys && identity::protection() == Protection::Plain {
-			out.push((ShellBtn::Account(AccountAction::Protect), "Protect with passkey"));
-		}
-		out.push((ShellBtn::Account(AccountAction::ShowPhrase), "Show recovery phrase"));
-	}
-	if passkeys {
-		out.push((ShellBtn::Account(AccountAction::RestorePasskey), "Restore with passkey"));
-	}
-	if cfg!(target_arch = "wasm32") {
-		out.push((ShellBtn::Account(AccountAction::RestorePhrase), "Restore from recovery phrase"));
-	}
-	out
+	#[cfg(target_arch = "wasm32")]
+	let button = (AccountAction::Settings, "Account settings");
+	#[cfg(not(target_arch = "wasm32"))]
+	let button = (AccountAction::ShowPhrase, "Show recovery phrase");
+	vec![(ShellBtn::Account(button.0), button.1)]
 }
 
 fn apply_keyguard_notices(mut shell: ResMut<ShellState>) {
@@ -417,24 +411,18 @@ fn handle_clicks(
 				shell.clock = kind;
 				shell.notice.clear();
 			}
-			ShellBtn::Account(action) => {
-				let msg = match action {
-					AccountAction::Protect => crate::keyguard::protect(&host.0),
-					AccountAction::Unlock => crate::keyguard::unlock(&host.0),
-					AccountAction::RestorePasskey => crate::keyguard::restore_with_passkey(&host.0),
-					AccountAction::ShowPhrase => crate::keyguard::show_phrase(),
-					AccountAction::RestorePhrase => crate::keyguard::restore_from_phrase(&host.0),
-				};
-				if !msg.is_empty() {
-					shell.notice = msg;
-				}
+			#[cfg(target_arch = "wasm32")]
+			ShellBtn::Account(AccountAction::Settings) => open_account_settings(),
+			#[cfg(not(target_arch = "wasm32"))]
+			ShellBtn::Account(AccountAction::ShowPhrase) => {
+				shell.notice = crate::keyguard::show_phrase();
 			}
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online
 					&& shell.reward == RewardKind::Casual
 					&& crate::identity::is_locked() =>
 			{
-				shell.notice = "Unlock your account with a passkey in Settings.".into();
+				shell.notice = "Open Account settings to resume online play.".into();
 			}
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
