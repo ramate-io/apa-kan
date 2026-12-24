@@ -645,3 +645,62 @@ fn complete_benches(mut m: Match) {
 		assert_eq!(clients[i].game().unwrap().bench(p), expected);
 	}
 }
+
+#[test]
+fn exact_hold_survives_or_breaks_after_preview_rollback_and_reconnect() {
+	use apa_kan_core::{EndReason, GameStatus, Player};
+	use apa_kan_view::HoldView;
+	let mut m = Match::new();
+	let add = |bench_index, node| ActionWire::Add { bench_index, node };
+	let step = |from, to| ActionWire::Move { from, to };
+	// Signed deal for game/bench. The last move completes One's Fan.
+	for action in [
+		add(3, 20),
+		add(2, 6),
+		add(0, 19),
+		add(3, 5),
+		add(1, 18),
+		add(5, 8),
+		step(18, 3),
+		add(5, 5),
+		ActionWire::Recover,
+		step(5, 11),
+		step(19, 21),
+		add(5, 7),
+		add(2, 19),
+		step(6, 18),
+		add(4, 17),
+		step(7, 2),
+		step(17, 1),
+		add(3, 5),
+		add(2, 17),
+		add(4, 7),
+		step(17, 0),
+	] {
+		m.append(m.proposed(action));
+	}
+	let pending = Some(HoldView { claimant: 1, masks: vec![vec![0, 1, 3, 21]] });
+	assert_eq!(m.state.view().game.unwrap().hold, pending);
+	for (reply, expected) in [
+		(step(7, 23), GameStatus::InProgress),
+		(add(0, 6), GameStatus::Won { winner: Player::One, reason: EndReason::PatternHold }),
+	] {
+		let mut branch = m.clone();
+		let mut observer = branch.client(0);
+		let mut responder = branch.client(1);
+		let tx = branch.proposed(reply);
+		assert!(observer.preview(&preview(&tx), 100));
+		assert_eq!(observer.game().unwrap().status(), expected);
+		assert!(observer.view().unwrap().result.is_none());
+		assert!(observer.interrupt().corrected);
+		assert_eq!(HoldView::from_game(observer.game().unwrap()), pending);
+
+		let entry = branch.append(tx);
+		observer.commit(&entry).unwrap();
+		responder.snapshot(&branch.state.view()).unwrap();
+		assert_eq!(observer.game().unwrap().status(), expected);
+		assert!(responder.game().unwrap().pattern_hold().is_none());
+		assert_eq!(responder.view().unwrap().result.is_some(), expected.is_over());
+		branch.assert_converged(&[observer, responder]);
+	}
+}
