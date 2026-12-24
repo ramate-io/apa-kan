@@ -11,6 +11,20 @@ pub struct Api {
 	http: reqwest::Client,
 }
 
+async fn response_json(response: reqwest::Response) -> Result<Value, String> {
+	let status = response.status();
+	if status.is_success() {
+		return response.json().await.map_err(|e| e.to_string());
+	}
+	if status.is_client_error() {
+		let message = response.text().await.unwrap_or_default();
+		if !message.is_empty() {
+			return Err(message.chars().take(240).collect());
+		}
+	}
+	Err(format!("The game server returned {status}."))
+}
+
 impl Api {
 	pub fn new(root: String) -> Self {
 		Self { root, http: reqwest::Client::new() }
@@ -105,15 +119,14 @@ impl Api {
 	}
 
 	pub async fn get(&self, token: &str, path: &str) -> Result<Value, String> {
-		self.http
+		let response = self
+			.http
 			.get(format!("{}{path}", self.root))
 			.header("Authorization", format!("Bearer {token}"))
 			.send()
 			.await
-			.map_err(|e| e.to_string())?
-			.json()
-			.await
-			.map_err(|e| e.to_string())
+			.map_err(|e| e.to_string())?;
+		response_json(response).await
 	}
 
 	pub async fn send_json(
@@ -131,12 +144,7 @@ impl Api {
 			.send()
 			.await
 			.map_err(|e| e.to_string())?;
-		let status = resp.status();
-		let val: Value = resp.json().await.unwrap_or(Value::Null);
-		if !status.is_success() {
-			return Err(val.to_string());
-		}
-		Ok(val)
+		response_json(resp).await
 	}
 
 	pub async fn upload_png(&self, token: &str, id: &str, bytes: Vec<u8>) -> Result<Value, String> {
@@ -145,15 +153,14 @@ impl Api {
 			.mime_str("image/png")
 			.map_err(|e| e.to_string())?;
 		let form = multipart::Form::new().part("image", part);
-		self.http
+		let response = self
+			.http
 			.put(format!("{}/v1/admin/characters/{id}/image", self.root))
 			.header("Authorization", format!("Bearer {token}"))
 			.multipart(form)
 			.send()
 			.await
-			.map_err(|e| e.to_string())?
-			.json()
-			.await
-			.map_err(|e| e.to_string())
+			.map_err(|e| e.to_string())?;
+		response_json(response).await
 	}
 }

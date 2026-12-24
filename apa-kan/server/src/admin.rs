@@ -61,6 +61,7 @@ pub struct CharacterView {
 	pub character_id: String,
 	pub display_name: String,
 	pub has_image: bool,
+	pub created_at_unix: i64,
 	pub embedding: Option<serde_json::Value>,
 }
 
@@ -101,12 +102,18 @@ pub struct TileQuery {
 	pub tile_type: Option<String>,
 	pub limit: Option<u32>,
 	pub offset: Option<u32>,
+	#[serde(default)]
+	pub newest_first: bool,
+	#[serde(default)]
+	pub preview: bool,
 }
 
 #[derive(Serialize)]
 pub struct TileView {
 	pub instance_id: u64,
 	pub account_id: String,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub core: Option<apa_kan_store::CoreTileRecord>,
 	pub tile_kind_id: u32,
 	pub origin: String,
 	pub generation_id: u32,
@@ -321,6 +328,7 @@ fn character_view(rec: CharacterRecord, embedding: Option<SparseCharacterRow>) -
 		character_id: rec.character_id,
 		display_name: rec.display_name,
 		has_image: rec.image_png.is_some(),
+		created_at_unix: rec.created_at_unix,
 		embedding: embedding.map(|row| row.to_json_value()),
 	}
 }
@@ -340,11 +348,11 @@ async fn list_characters(
 ) -> Result<Json<Vec<CharacterView>>, (StatusCode, String)> {
 	require_admin(&state, &headers).await?;
 	let pointer = state.store.pass_pointer().await.map_err(store_error)?;
-	let version = pointer.draft_version;
+	let tables = state.store.load_tables(pointer.draft_version).await.map_err(store_error)?;
 	let rows = state.store.list_characters().await.map_err(store_error)?;
 	let mut out = Vec::new();
 	for rec in rows {
-		let emb = live_embedding(&state, &rec.character_id, version).await?;
+		let emb = tables.embedding_rows().iter().find(|row| row.id == rec.character_id).cloned();
 		out.push(character_view(rec, emb));
 	}
 	Ok(Json(out))
@@ -356,6 +364,15 @@ async fn create_character(
 	Json(body): Json<NewCharacterBody>,
 ) -> Result<Json<CharacterView>, (StatusCode, String)> {
 	require_admin(&state, &headers).await?;
+	if state
+		.store
+		.get_character(&body.character_id)
+		.await
+		.map_err(store_error)?
+		.is_some()
+	{
+		return Err((StatusCode::CONFLICT, "That character ID already exists.".into()));
+	}
 	let rec = CharacterRecord {
 		character_id: body.character_id,
 		display_name: body.display_name,
@@ -619,17 +636,35 @@ async fn list_tiles(
 			core_tile_id: q.core_tile,
 			tile_type_id: q.tile_type,
 			account_id: None,
-			limit: q.limit.or(Some(100)),
+			limit: Some(q.limit.unwrap_or(100).min(if q.preview { 32 } else { u32::MAX })),
+			newest_first: q.newest_first,
 			offset: q.offset,
 		})
 		.await
 		.map_err(store_error)?;
-	Ok(Json(rows.into_iter().map(tile_view).collect()))
+	let mut tiles: Vec<_> = rows.into_iter().map(tile_view).collect();
+	// Resolve only the displayed page. Many grants share the same core.
+	if q.preview {
+		let mut cores = std::collections::HashMap::new();
+		for tile in &mut tiles {
+			if tile.core_tile_id.is_empty() {
+				continue;
+			}
+			if !cores.contains_key(&tile.core_tile_id) {
+				let core =
+					state.store.get_core_tile(&tile.core_tile_id).await.map_err(store_error)?;
+				cores.insert(tile.core_tile_id.clone(), core);
+			}
+			tile.core.clone_from(&cores[&tile.core_tile_id]);
+		}
+	}
+	Ok(Json(tiles))
 }
 
 fn tile_view(t: TileInstanceRow) -> TileView {
 	TileView {
 		instance_id: t.instance_id,
+		core: None,
 		account_id: t.account_id.to_hex(),
 		tile_kind_id: t.tile_kind_id,
 		origin: t.origin,

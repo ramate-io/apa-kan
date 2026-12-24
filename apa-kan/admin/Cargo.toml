@@ -33,3 +33,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [lints]
 workspace = true
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

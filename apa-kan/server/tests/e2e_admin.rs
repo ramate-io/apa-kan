@@ -151,6 +151,23 @@ async fn e2e_admin_catalog_publish_and_tile_filters() {
 		.unwrap();
 	let tiles = tiles.as_array().unwrap();
 	assert!(!tiles.is_empty());
+	assert!(tiles[0].get("core").is_none());
+	let page: Vec<serde_json::Value> = auth(
+		client
+			.get(format!("{root}/v1/admin/tiles?preview=true&limit=2&offset=1&newest_first=true")),
+	)
+	.send()
+	.await
+	.unwrap()
+	.json()
+	.await
+	.unwrap();
+	assert_eq!(page.len(), 2);
+	assert_eq!(page[0]["instance_id"], tiles[tiles.len() - 2]["instance_id"]);
+	assert_eq!(page[1]["instance_id"], tiles[tiles.len() - 3]["instance_id"]);
+	assert_eq!(page[0]["core"]["core_tile_id"], page[0]["core_tile_id"]);
+	assert!(!page[0]["core"]["rings"].as_array().unwrap().is_empty());
+
 	let character = tiles[0]["character_id"].as_str().unwrap();
 	let filtered: serde_json::Value =
 		auth(client.get(format!("{root}/v1/admin/tiles?character={character}")))

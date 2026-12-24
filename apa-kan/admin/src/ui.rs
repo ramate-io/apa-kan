@@ -1,7 +1,15 @@
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use crate::style::CSS;
+mod catalog;
+mod editor;
+mod ledger;
+mod pass;
+
+use catalog::Characters;
+use editor::CharacterEdit;
+use ledger::Tiles;
+use pass::PassPanel;
 
 #[derive(Clone, PartialEq)]
 pub struct Page {
@@ -21,43 +29,71 @@ pub enum Body {
 	Pass { pass: Value },
 }
 
-#[component]
-fn App(page: Page) -> Element {
-	let title = page.title.clone();
-	let active = page.active.clone();
-	let flash_error = page.flash.as_deref().is_some_and(|s| s.starts_with('!'));
-	let flash_text = page.flash.clone().map(|s| s.trim_start_matches('!').to_string());
+fn app(page: Page) -> Element {
+	let title = &page.title;
+	let active = &page.active;
+	let environment = std::env::var("ODODO_ENVIRONMENT").ok().filter(|s| !s.trim().is_empty());
+	let assets = match &page.body {
+		Body::Characters { .. } => Some(("catalog", include_str!("ui/catalog.css"))),
+		Body::Character { .. } => Some(("editor", include_str!("ui/editor.css"))),
+		Body::Tiles { .. } => Some(("ledger", include_str!("ui/ledger.css"))),
+		Body::Pass { .. } => Some(("pass", include_str!("ui/pass.css"))),
+		Body::Login { .. } => None,
+	};
 	rsx! {
 		head {
 			meta { charset: "utf-8" }
 			meta { name: "viewport", content: "width=device-width, initial-scale=1" }
-			title { "Apa Kan · {title}" }
-			style { dangerous_inner_html: CSS }
+			meta { name: "robots", content: "noindex, nofollow" }
+			title { "Ododo admin · {title}" }
+			link { rel: "icon", href: "/assets/ododo.svg" }
+			script { src: "/assets/admin.js" }
+			style { dangerous_inner_html: include_str!("ui/admin.css") }
+			if let Some((name, css)) = assets {
+				style { dangerous_inner_html: css }
+				script { defer: true, src: "/assets/{name}.js" }
+			}
 		}
 		body {
-			div { class: "shell",
-				div { class: "top",
-					a { class: "brand", href: "/", "Apa Kan admin" }
-					nav {
-						if page.signed_in {
-							a { href: "/characters", class: if active == "characters" { "active" } else { "" }, "Characters" }
-							a { href: "/tiles", class: if active == "tiles" { "active" } else { "" }, "Tiles" }
-							a { href: "/pass", class: if active == "pass" { "active" } else { "" }, "Version" }
-							a { href: "/logout", "Sign out" }
-						}
+			header {
+				a { class: "brand", href: "/", img { src: "/assets/ododo.svg", width: 45, alt: "" } "Ododo" span { "Admin" } }
+				div { class: "account",
+					if let Some(env) = environment {
+						span { class: "env", i {} "{env}" }
+					}
+					button { id: "theme", "aria-label": "Dark mode", title: "Toggle dark mode",
+						{icon("moon",20)} {icon("sun",20)}
+					}
+					if page.signed_in {
+						a { class: "exit", href: "/logout", {icon("exit",19)} "Sign out" }
+						button { id: "menu", "aria-expanded": "false", "aria-controls": "navigation", "aria-label": "Menu", {icon("menu",24)} }
 					}
 				}
-				if let Some(flash) = flash_text {
-					p { class: if flash_error { "err" } else { "ok" }, "{flash}" }
-				}
-				match page.body.clone() {
-					Body::Login { error } => rsx! { Login { error } },
-					Body::Characters { rows } => rsx! { Characters { rows } },
-					Body::Character { id, detail, vocab, preview } => rsx! { CharacterEdit { id, detail, vocab, preview } },
-					Body::Tiles { rows, character, core, tile_type } => rsx! { Tiles { rows, character, core, tile_type } },
-					Body::Pass { pass } => rsx! { PassPanel { pass } },
+				if page.signed_in {
+					nav { id: "navigation", "aria-label": "Admin",
+						for (section, label) in [("characters","Characters"),("tiles","Issued tiles"),("pass","Pass version")] {
+							a { href: "/{section}", class: if section == active {"active"} else {""},
+								"aria-current": if section == active {"page"} else {"false"}, "{label}" }
+						}
+						a { class: "mobile-exit", href: "/logout", {icon("exit",19)} "Sign out" }
+					}
 				}
 			}
+			if let Some(message) = page.flash.as_deref() {
+				if let Some(error) = message.strip_prefix('!') {
+					p { class: "flash err", role: "alert", "{error}" }
+				} else {
+					p { class: "flash", role: "status", "{message}" }
+				}
+			}
+			match page.body {
+				Body::Login { error } => rsx! { Login { error } },
+				Body::Characters { rows } => rsx! { Characters { rows } },
+				Body::Character { id, detail, vocab, preview } => rsx! { CharacterEdit { id, detail, vocab, preview } },
+				Body::Tiles { rows, character, core, tile_type } => rsx! { Tiles { rows, character, core, tile_type } },
+				Body::Pass { pass } => rsx! { PassPanel { pass } },
+			}
+			div { id: "notice", role: "status" }
 		}
 	}
 }
@@ -65,248 +101,190 @@ fn App(page: Page) -> Element {
 #[component]
 fn Login(error: Option<String>) -> Element {
 	rsx! {
-		div { class: "paper",
-			h1 { "Sign in" }
-			p { class: "muted",
-				"Admin is an ordinary account. Paste the 32-byte ML-DSA genesis seed as hex. No password, no SSO. The seed stays in this admin process and never goes to the game server."
-			}
-			form { method: "post", action: "/login",
-				label { "Seed hex" }
-				textarea { name: "seed_hex", rows: "3", style: "width:100%", }
-				if let Some(err) = error {
-					p { class: "err", "{err}" }
-				}
-				p { class: "row", button { "Sign a challenge" } }
-			}
-		}
-	}
-}
-
-#[component]
-fn Characters(rows: Value) -> Element {
-	let list = rows.as_array().cloned().unwrap_or_default();
-	rsx! {
-		div { class: "paper",
-			h1 { "Characters" }
-			form { class: "row", method: "post", action: "/characters",
-				input { r#type: "text", name: "character_id", placeholder: "kebab-id" }
-				input { r#type: "text", name: "display_name", placeholder: "Display name" }
-				button { "Add character" }
-			}
-		}
-		div { class: "grid",
-			for ch in list {
-				{
-					let id = ch["character_id"].as_str().unwrap_or("").to_string();
-					let name = ch["display_name"].as_str().unwrap_or("").to_string();
-					rsx! {
-						a { class: "card", href: "/characters/{id}",
-							if ch["has_image"] == true {
-								img { src: "/proxy/characters/{id}/image", alt: "{name}" }
-							}
-							strong { "{name}" }
-							div { class: "muted mono", "{id}" }
+		main { class: "login",
+			{garden()}
+			article {
+				div { class: "eyebrow", "Ododo admin" }
+				h1 { "Sign in" }
+				p { "Use your signing key to access the character library and manage tile generation." }
+				form { method: "post", action: "/login",
+					label { class: "keylabel", r#for: "seed_hex", "Admin signing key" }
+					div { class: "field inline",
+						{icon("key",21)}
+						input {
+							id: "seed_hex", name: "seed_hex", r#type: "password",
+							autocomplete: "off", spellcheck: "false", required: true,
+							pattern: "[0-9a-fA-F]{{64}}", placeholder: "64 hexadecimal characters",
+							title: "Enter 64 hexadecimal characters", autocapitalize: "none",
 						}
+						button { r#type: "button", class: "icon-button", id: "reveal", "aria-label": "Show signing key", "aria-pressed": "false", {icon("eye",21)} }
 					}
+					if let Some(err) = error {
+						p { class: "err", role: "alert", "{err}" }
+					}
+					button { class: "btn primary", "Sign in" {icon("arrow",19)} }
+				}
+				div { class: "safety", {icon("lock",19)}
+					span { "The admin panel signs a challenge with your key. It sends the signed response to the game server and keeps your key private." }
 				}
 			}
 		}
 	}
 }
 
-#[component]
-fn CharacterEdit(id: String, detail: Value, vocab: Value, preview: Value) -> Element {
-	let name = detail["display_name"].as_str().unwrap_or(&id).to_string();
-	let embedding = detail["embedding"].clone();
-	let vocab_list = vocab.as_array().cloned().unwrap_or_default();
-	let neighbors = preview.as_array().cloned().unwrap_or_default();
+fn garden() -> Element {
+	let spots = [
+		("captain", 50, 10.6),
+		("tiblone", 78, 22.1),
+		("hartish", 78, 77.9),
+		("westerlit", 22, 77.9),
+		("tissen", 11, 50.0),
+		("tellbrok", 66, 50.0),
+		("magrenedl", 38, 38.5),
+		("nocunist", 50, 66.3),
+	];
 	rsx! {
-		div { class: "paper",
-			h1 { "{name}" }
-			p { class: "muted mono", "character id {id}" }
-			form { method: "post", action: "/characters/{id}",
-				label { "Display name" }
-				input { r#type: "text", name: "display_name", value: "{name}" }
-				button { class: "secondary", "Save name" }
-			}
-			form { method: "post", action: "/characters/{id}/image", enctype: "multipart/form-data", class: "row",
-				input { r#type: "file", name: "image", accept: "image/png" }
-				button { class: "secondary", "Upload PNG" }
-			}
-		}
-		div { class: "paper",
-			h2 { "Attributes" }
-			p { class: "muted",
-				"Omitted is no opinion. Negative values repel. An all-zero row is rejected."
-			}
-			form { method: "post", action: "/characters/{id}/embedding",
-				div { class: "slider-grid",
-					for entry in vocab_list {
-						{
-							let key = entry["key"].as_str().unwrap_or("").to_string();
-							let label = entry["label"].as_str().unwrap_or("").to_string();
-							let current = weight_for(&embedding, &key);
-							rsx! {
-								label { "{label}" }
-								input {
-									r#type: "range",
-									name: "{key}",
-									min: "-2",
-									max: "2",
-									step: "0.1",
-									value: "{current}",
-								}
-								span { class: "mono muted", "{current}" }
+		div { class: "garden", "aria-hidden": "true",
+			svg { width: "100%", view_box: "-340 -340 680 680",
+				for i in 0..8 {
+					circle { cx: 145, r: 145, fill: "none", stroke: "var(--line)", stroke_width: 2.1, transform: "rotate({i*45}) rotate(22.5)" }
+				}
+				for i in 0..8 {
+					g { transform: "rotate({i*45})",
+						for radius in [268,111,205] {
+							circle { cx: radius, r: 8.5, stroke: "var(--line)", fill: "var(--bg)", stroke_width: 2.4,
+								transform: if radius == 205 {"rotate(22.5)"} else {"rotate(0)"}
 							}
 						}
 					}
 				}
-				p { class: "row",
-					button { "Save draft attributes" }
-				}
+				circle { r: 34, fill: "var(--bg)", stroke: "var(--teal)", stroke_width: 2 }
+				circle { r: 29, fill: "var(--deep)" }
+				circle { r: 7, fill: "#fbc468" }
+			}
+			for (id,x,y) in spots {
+				div { class:"orb", style:"left:{x}%;top:{y}%", img { class: "art", src: "/assets/{id}.png", alt: "" } }
 			}
 		}
-		div { class: "paper",
-			h2 { "Nearest (draft)" }
-			if neighbors.is_empty() {
-				p { class: "muted", "No neighborhood yet." }
+	}
+}
+
+fn medal(id: &str, has_image: bool, size: u16) -> Element {
+	let hero = size >= 200;
+	let id = crate::urlencoding_lite(id);
+	rsx! {
+		span { class:"medal", style:"width:{size}px",
+			svg { view_box: "-160 -160 320 320", "aria-hidden":"true", fill:"none",
+				circle { r: 145, stroke: "var(--rule)", stroke_width: 2 }
+				if hero {
+					for i in 0..64 {
+						path { d: if i%4 == 0 {"M0 -140v7"} else {"M0 -140v3"}, stroke:"var(--line)", transform:"rotate({i as f64 * 5.625})" }
+					}
+				}
+				circle { r: 130, stroke: "var(--line)", stroke_width: 2 }
+				for i in 0..4 {
+					path { d:"M0 -154L6 -145 0 -136 -6 -145Z", fill: if hero {"var(--gold)"} else {"var(--line)"},
+						stroke:"var(--bg)", stroke_width:2, transform:"rotate({i*90})" }
+				}
+			}
+			if has_image {
+				img { class:"art", src:"/proxy/characters/{id}/image", alt:"", loading: "lazy" }
 			} else {
-				ul {
-					for hit in neighbors {
-						{
-							let cid = hit["character_id"].as_str().unwrap_or("").to_string();
-							let cosine = hit["cosine"].as_f64().unwrap_or(0.0);
-							let cosine_s = format!("{cosine:.3}");
-							rsx! { li { a { href: "/characters/{cid}", "{cid}" } " · cosine {cosine_s}" } }
-						}
-					}
-				}
+				span { class:"placeholder", {icon("image",24)} span { class:"sr-only", "No image" } }
 			}
 		}
 	}
 }
 
-fn weight_for(embedding: &Value, key: &str) -> f32 {
-	if embedding.is_null() {
-		return 0.0;
-	}
-	let parts: Vec<&str> = key.split('.').collect();
-	match parts.as_slice() {
-		["color", c] => embedding["color"][c].as_f64().unwrap_or(0.0) as f32,
-		["type", t] => embedding["type"][t].as_f64().unwrap_or(0.0) as f32,
-		["emblem", e] => embedding["emblem"][e].as_f64().unwrap_or(0.0) as f32,
-		["marks", "n_rings"] => embedding["marks"]["n_rings"].as_f64().unwrap_or(0.0) as f32,
-		["marks", "dots"] => embedding["marks"]["dots"].as_f64().unwrap_or(0.0) as f32,
-		["marks", "capture", c] => embedding["marks"]["capture"][c].as_f64().unwrap_or(0.0) as f32,
-		_ => 0.0,
-	}
-}
-
-#[component]
-fn Tiles(rows: Value, character: String, core: String, tile_type: String) -> Element {
-	let list = rows.as_array().cloned().unwrap_or_default();
-	rsx! {
-		div { class: "paper",
-			h1 { "Issued tiles" }
-			form { class: "row", method: "get", action: "/tiles",
-				input { r#type: "text", name: "character", value: "{character}", placeholder: "character id" }
-				input { r#type: "text", name: "core_tile", value: "{core}", placeholder: "core tile id" }
-				input { r#type: "text", name: "tile_type", value: "{tile_type}", placeholder: "tile type id" }
-				button { class: "secondary", "Filter" }
-			}
-		}
-		div { class: "paper",
-			table {
-				thead {
-					tr {
-						th { "issued id" }
-						th { "character" }
-						th { "core tile" }
-						th { "tile type" }
-						th { "pass" }
-					}
-				}
-				tbody {
-					for t in list {
-						{
-							let instance = t["instance_id"].as_u64().unwrap_or(0);
-							let ch = t["character_id"].as_str().unwrap_or("").to_string();
-							let core_id = t["core_tile_id"].as_str().unwrap_or("").to_string();
-							let type_id = t["tile_type_id"].as_str().unwrap_or("").to_string();
-							let ver = t["pass_version"].as_u64().unwrap_or(0);
-							let core_short = short_id(&core_id);
-							let type_short = short_id(&type_id);
-							rsx! {
-								tr {
-									td { class: "mono", "{instance}" }
-									td { a { href: "/tiles?character={ch}", "{ch}" } }
-									td { a { href: "/tiles?core_tile={core_id}", class: "mono", "{core_short}" } }
-									td { a { href: "/tiles?tile_type={type_id}", class: "mono", "{type_short}" } }
-									td { "{ver}" }
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
-#[component]
-fn PassPanel(pass: Value) -> Element {
-	let draft = pass["draft_version"].as_u64().unwrap_or(0);
-	let published = pass["published_version"].as_u64().unwrap_or(0);
-	let tau = pass["tau"].as_f64().unwrap_or(0.32);
-	rsx! {
-		div { class: "paper",
-			h1 { "Pass version" }
-			p { "Draft {draft} · published {published}" }
-			p { class: "muted",
-				"Edits write a new draft membership. Publish points generation at the draft and bumps the pass version. Rows are not copied."
-			}
-			form { method: "post", action: "/pass/config", class: "row",
-				label { "τ" }
-				input { r#type: "number", name: "tau", step: "0.01", min: "0", max: "1", value: "{tau}" }
-				button { class: "secondary", "Save τ" }
-			}
-			form { method: "post", action: "/pass/publish",
-				button { class: "green", "Publish draft" }
-			}
-		}
-	}
-}
-
-fn short_id(id: &str) -> String {
-	if id.len() <= 12 {
-		id.to_string()
-	} else {
-		format!("{}…", &id[..12])
-	}
+fn icon(name: &str, size: u16) -> Element {
+	let d = match name {
+        "right" => "M9 5l7 7-7 7",
+        "left" => "M15 5l-7 7 7 7",
+        "arrow" => "M3 12h17M13 5l7 7-7 7",
+        "back" => "M21 12H4m7-7-7 7 7 7",
+        "more" => "M5 9l7 7 7-7",
+        "plus" => "M4 12h16M12 4v16",
+        "minus" => "M4 12h16",
+        "check" => "M4 13l5 5L20 6",
+        "search" => "M17 10.5a6.9 6.9 0 1 1-13.8 0 6.9 6.9 0 0 1 13.8 0Zm-2 5 6 6",
+        "exit" => "M10 4H4v16h6M9 12h12m-5-5 5 5-5 5",
+        "menu" => "M3 7h18M3 12h18M3 17h18",
+        "grid" => "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+        "list" => "M3 5h.2M3 12h.2M3 19h.2 M8 5h13M8 12h13M8 19h13",
+        "copy" => "M9 8h11v13H9z M15 4V3H4v13h1",
+        "sort" => "M4 8l4-4 4 4M8 4v16m4-4 4 4 4-4M16 20V4",
+        "filter" => "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 0-4 0 2 2 0 1 0 4 0m6 10a2 2 0 1 0-4 0 2 2 0 1 0 4 0",
+        "info" => "M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0m-10 4v-5m0-3v-.1",
+        "globe" => "M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M2 12h20M12 2c-6 4-6 16 0 20 6-4 6-16 0-20Z",
+        "eye" => "M1.5 12Q12-4 22.5 12 12 28 1.5 12ZM15.3 12a3.3 3.3 0 1 0-6.6 0 3.3 3.3 0 1 0 6.6 0",
+        "upload" => "M12 15V3M6 9l6-6 6 6M4 15v5h16v-5",
+        "edit" => "M4 16 16 4q1-1 2 0l2 2q1 1 0 2L8 20l-5 1zM14 6l4 4",
+        "lock" => "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
+        "clock" => "M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M12 6v6l4 2",
+        "key" => "M14 14a6 6 0 1 0-4-4L2 18v4h4v-3h3v-2h2zM16 7h.1",
+        "close" => "M5 5l14 14M5 19 19 5",
+        "publish" => "M12 15V3M6 9l6-6 6 6M4 15v5h16v-5",
+        "image" => "M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4 M16 9a1.3 1.3 0 1 0 0-.1",
+        "moon" => "M21 13a9 9 0 1 1-10-10 8 8 0 0 0 10 10Z",
+        "sun" => "M17 12a5 5 0 1 0-10 0 5 5 0 0 0 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
+        _ => "",
+    };
+	rsx! { svg { "aria-hidden":"true", width:size, height:size, fill:"none", stroke:"currentColor", stroke_width:1.75, stroke_linejoin:"round", stroke_linecap:"round", view_box:"0 0 24 24", path { d:"{d}" } } }
 }
 
 pub fn render(page: Page) -> String {
-	let mut vdom = VirtualDom::new_with_props(App, AppProps { page });
+	let mut vdom = VirtualDom::new_with_props(app, page);
 	vdom.rebuild_in_place();
 	format!("<!doctype html>\n<html lang=\"en\">\n{}</html>", dioxus_ssr::render(&vdom))
+}
+
+// Dioxus SSR 0.6 escapes text nodes, but interpolates dynamic attributes verbatim.
+fn escape_attr(raw: &str) -> String {
+	raw.replace('&', "&amp;")
+		.replace('"', "&quot;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use serde_json::json;
 
 	#[test]
-	fn login_page_renders_symbolic_markup() {
+	fn sign_in_uses_local_assets_and_masked_key() {
 		let html = render(Page {
 			title: "Sign in".into(),
 			active: "login".into(),
 			signed_in: false,
 			flash: None,
-			body: Body::Login { error: None },
+			body: Body::Login { error: Some("Invalid key".into()) },
 		});
-		assert!(html.contains("Apa Kan admin"));
-		assert!(html.contains("Sign a challenge"));
-		assert!(html.contains("#f4eee2"));
-		assert!(!html.contains("Berkeley Mono"));
+		assert!(html.contains("Ododo admin · Sign in"));
+		assert!(html.contains("/assets/ododo.svg"));
+		assert!(html.contains(r#"type="password""#));
+		assert!(html.contains(r#"autocomplete="off""#));
+		assert!(html.contains(r#"pattern="[0-9a-fA-F]{64}""#));
+		assert!(html.contains(r#"role="alert""#));
+		assert!(!html.contains("googleapis"));
+		assert!(!html.contains("href=\"/logout\""));
+	}
+
+	#[test]
+	fn pass_only_offers_review_for_a_distinct_draft() {
+		for draft in [1, 2] {
+			let pass = json!({"draft_version":draft,"published_version":1,"fallback":["faceless"],"tau":0.32});
+			let html = render(Page {
+				title: "Pass".into(),
+				active: "pass".into(),
+				signed_in: true,
+				flash: None,
+				body: Body::Pass { pass },
+			});
+			assert_eq!(html.contains("action=\"/pass/publish\""), draft == 2);
+			assert_eq!(html.contains("id=\"review-pass\""), draft == 2);
+			assert_eq!(html.contains("Up to date"), draft == 1);
+			assert!(html.contains("faceless"));
+		}
 	}
 }
