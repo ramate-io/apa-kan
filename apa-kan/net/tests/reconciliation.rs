@@ -38,21 +38,25 @@ impl Match {
 	}
 
 	fn setup(one: Option<String>, two: Option<String>, manual: bool) -> Self {
+		Self::with_creation(
+			TxPayload::GameCreateV3 {
+				manual_bench: manual,
+				seat: 1,
+				label: String::new(),
+				seed_commit: seed_commitment(STREAM, &[3; 32]),
+				preview_pk: one,
+			},
+			two,
+		)
+	}
+
+	fn with_creation(create: TxPayload, two: Option<String>) -> Self {
 		let players =
 			[1, 2].map(|i| std::sync::Arc::new(TxSigner::from_seed(&Seed::from_bytes([i; 32]))));
 		let mut log = vec![];
 		let mut head = GENESIS_PREV.to_owned();
 		for (actor, payload) in [
-			(
-				0,
-				TxPayload::GameCreateV3 {
-					manual_bench: manual,
-					seat: 1,
-					label: String::new(),
-					seed_commit: seed_commitment(STREAM, &[3; 32]),
-					preview_pk: one,
-				},
-			),
+			(0, create),
 			(1, TxPayload::GameJoin { label: "".into(), preview_pk: two }),
 			(0, TxPayload::GameReveal { salt: hex::encode([3; 32]) }),
 		] {
@@ -183,7 +187,7 @@ fn complete_match_loss_duplicates_server_first_and_lost_receipts() {
 	m.assert_converged(&clients);
 }
 
-// The opening rules can give the same player consecutive actions.
+// Check a real handoff before testing a queued response.
 fn before_handoff() -> Match {
 	let mut m = Match::new();
 	loop {
@@ -291,6 +295,8 @@ fn stale_generation_invalid_parent_wrong_turn_illegal_move_and_signing_failure()
 	let [mut mover, mut opponent] = [m.client(0), m.client(1)];
 	for bad in [
 		Preview { generation: 1, ..p.clone() },
+		Preview { action: ActionWire::Claim { node: 0 }, ..p.clone() },
+		Preview { action: ActionWire::Pass, ..p.clone() },
 		Preview { prev: [0; 32], ..p.clone() },
 		Preview { action: ActionWire::Add { bench_index: usize::MAX, node: 255 }, ..p.clone() },
 		Preview { seq: 0, ..p.clone() },
@@ -345,6 +351,30 @@ fn delayed_and_reordered_deltas_resync_without_rewind() {
 }
 
 #[test]
+fn version_or_hold_mismatch_cannot_advance_a_reconnecting_client() {
+	let mut m = Match::new();
+	let start = m.state.view();
+	let mut c = m.client(0);
+	m.append(m.proposed(m.action(0)));
+	for version in [1, 2, 4] {
+		let mut bad = m.state.view();
+		bad.v = version;
+		assert!(c.snapshot(&bad).is_err());
+		assert_eq!(c.view(), Some(&start));
+	}
+	let mut bad = m.state.view();
+	bad.game.as_mut().unwrap().record.v = 1;
+	assert!(c.snapshot(&bad).is_err());
+	let mut bad = m.state.view();
+	bad.game.as_mut().unwrap().hold =
+		Some(apa_kan_view::HoldView { claimant: 1, masks: vec![vec![0, 1, 2, 3]] });
+	assert!(c.snapshot(&bad).is_err());
+	assert_eq!(c.view(), Some(&start));
+	c.snapshot(&m.state.view()).unwrap();
+	m.assert_converged(&[c]);
+}
+
+#[test]
 fn setup_via_push_and_bounded_simulated_transports() {
 	let m = Match::new();
 	let mut spectator = Session::new("bench".to_string(), String::new());
@@ -383,8 +413,8 @@ fn send_and_commit(
 
 #[test]
 fn encrypted_reply_is_private_through_jitter_and_recovery() {
-	// Only the one-shot keys (and thus the deal) vary. Every deal has a 2–2
-	// opening. The fault schedule and choice of legal action are deterministic.
+	// Only the one-shot keys (and thus the deal) vary. The fault schedule
+	// and choice of legal action are deterministic.
 	let keys = [PreviewKey::fresh(), PreviewKey::fresh()];
 	let mut m = Match::with_keys(keys.each_ref().map(|key| Some(key.public())));
 	let pair = |i: usize, key| {
@@ -423,6 +453,16 @@ fn encrypted_reply_is_private_through_jitter_and_recovery() {
 		assert_eq!(update.present, i == 1);
 		assert!(matches!(c.host.take(), Some(Request::Subscribe(_))));
 		assert!(c.direct && !c.pending());
+	}
+	// Opening ADDs alternate. Deliver seat two's first response by host
+	// only, so seat one's second packet tests its original counter.
+	let response = b.play(&m.players[1], m.action(0)).unwrap();
+	assert!(b.peer.take().is_some());
+	let response = send_and_commit(&mut m, &mut b, response);
+	for (i, c) in [&mut a, &mut b].into_iter().enumerate() {
+		c.host.schedule(70, push(response.clone()));
+		assert_eq!(c.tick(71, Some(&m.players[i])).present, i == 0);
+		assert!(matches!(c.host.take(), Some(Request::Subscribe(_))));
 	}
 	let second = a.play(&m.players[0], m.action(0)).unwrap();
 	let (generation, packet) = a.peer.take().unwrap();
@@ -469,11 +509,42 @@ fn encrypted_reply_is_private_through_jitter_and_recovery() {
 
 #[test]
 fn simultaneous_benches_rebase_without_early_disclosure() {
+	let m = Match::setup(None, None, true);
+	assert!(m.state.view().rule_set().unwrap().is_pattern());
+	complete_benches(m);
+}
+
+#[test]
+fn legacy_draft_resumes_through_push_with_its_original_preview_keys() {
+	let key = PreviewKey::fresh();
+	let m = Match::with_creation(
+		TxPayload::GameCreateDraft {
+			seat: 1,
+			label: String::new(),
+			seed_commit: seed_commitment(STREAM, &[3; 32]),
+			preview_pk: Some(key.public()),
+		},
+		Some(PreviewKey::fresh().public()),
+	);
+	let mut client = Session::new("bench".into(), m.players[0].account().to_hex());
+	let entries: Vec<_> = m.log.iter().cloned().map(event).collect();
+	for entry in &entries {
+		client.commit(entry).unwrap();
+	}
+	let view = client.view().unwrap();
+	assert_eq!(view, &m.state.view());
+	assert_eq!(view.v, apa_kan_view::LEGACY_GAME_SCHEMA);
+	assert!(!view.rule_set().unwrap().is_pattern());
+	assert!(key.establish(view, 1, &entries).is_some());
+	complete_benches(m);
+}
+
+fn complete_benches(mut m: Match) {
 	use apa_kan_view::DraftRound;
-	let mut m = Match::setup(None, None, true);
 	let mut clients = [m.client(0), m.client(1)];
 	let (seed, _, _) = clients[0].bench_prompt().unwrap();
-	let game = apa_kan_core::Game::new(Default::default(), seed);
+	let rules = m.state.view().rule_set().unwrap();
+	let game = apa_kan_core::Game::new(rules, seed);
 	let canonical = game.setup_record().unwrap();
 	for round in [DraftRound::Opening, DraftRound::Extend] {
 		for (i, c) in clients.iter_mut().enumerate() {
@@ -516,7 +587,9 @@ fn simultaneous_benches_rebase_without_early_disclosure() {
 	}
 	assert_eq!(m.state.phase, GamePhase::Playing);
 	assert_eq!(m.state.next_seq, 11);
+	assert_eq!(m.state.view().game.unwrap().record.rule_set().unwrap(), rules);
 	m.assert_converged(&clients);
+	m.assert_converged(&[m.client(0), m.client(1)]);
 	for p in [apa_kan_core::Player::One, apa_kan_core::Player::Two] {
 		let i = p.index();
 		let expected: Vec<_> = canonical.pick7[i]

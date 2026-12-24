@@ -111,6 +111,16 @@ async fn e2e_signed_create_join_move_resign() {
 
 	let mut v = open_game(&client, &root, "e2e1", &a, &b).await;
 	assert_eq!(v.phase, GamePhase::Playing);
+	assert_eq!(v.v, apa_kan_view::GAME_SCHEMA);
+	assert!(v.rule_set().expect("rules").is_pattern());
+	for action in [
+		apa_kan_view::ActionWire::Claim { node: 1 },
+		apa_kan_view::ActionWire::Pass,
+		apa_kan_view::ActionWire::Convert { node: 1 },
+	] {
+		let tx = next(&a, &v, TxPayload::GameMove { action });
+		assert_eq!(post(&client, &root, &tx).await.status(), 422);
+	}
 	for _ in 0..4 {
 		v = accept(&client, &root, &play_first(&v, &a, &b)).await;
 	}
@@ -360,6 +370,11 @@ async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
 		assert_eq!(post(&client, &root, &next(&a, &v, reveal(0))).await.status(), 422);
 		v = accept(&client, &root, &next(&b, &v, commitment(1))).await;
 		assert_eq!(v.draft.as_ref().unwrap().picks, [None, None]);
+		let mut forged = reveal(1);
+		if let TxPayload::GameBenchReveal { indices, .. } = &mut forged {
+			indices.swap(0, 1);
+		}
+		assert_eq!(post(&client, &root, &next(&b, &v, forged)).await.status(), 422);
 		v = accept(&client, &root, &next(&b, &v, reveal(1))).await;
 		assert_eq!(v.draft.as_ref().unwrap().picks[0], None);
 		assert_eq!(post(&client, &root, &next(&b, &v, reveal(1))).await.status(), 422);

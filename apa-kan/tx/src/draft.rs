@@ -131,7 +131,7 @@ pub(crate) fn apply(
 	)?;
 	let tiles = |i: usize, ids: &[u8]| ids.iter().map(|&j| decks[i][usize::from(j)]).collect();
 	let setup = SetupConfig::for_seed(seed);
-	let mut record = SetupRecord {
+	let record = SetupRecord {
 		pick7: [0, 1].map(|i| tiles(i, &draft.opening[i])),
 		extend: [0, 1].map(|i| tiles(i, picks[i])),
 		decks,
@@ -142,9 +142,6 @@ pub(crate) fn apply(
 		p2_deck: setup.p2_deck,
 		diagnostics: Default::default(),
 	};
-	if rules.is_pattern() {
-		record.refresh_bench_stats(rules);
-	}
 	Ok(Some(Game::from_setup_record(*rules, seed, record)))
 }
 
@@ -169,6 +166,33 @@ mod tests {
 		] {
 			assert_ne!(hash, other);
 		}
+	}
+
+	#[test]
+	fn signed_pick_validation_counts_cost_and_preserves_v1_limits() {
+		use apa_kan_core::game::Emblem;
+		let rules = RuleSet::default();
+		let tiles = |i: usize, n: u8| {
+			let parts = vec![(TileColor::ALL[i % 6], RingType::Normal); n as usize];
+			Tile::with_typed_rings(i as u32 + 1, Player::One, &parts, n, 1)
+		};
+		let opening = [0, 1, 2, 3, 4, 5, 6];
+		let extension = [7, 8, 9, 10];
+		let mut deck: Vec<_> = (0..11).map(|i| tiles(i, if i < 7 { 2 } else { 1 })).collect();
+		let validate = |r: &RuleSet, d: &[Tile]| {
+			validate_bench_pick(r, d, &opening, DraftRound::Extend, &extension)
+		};
+		// Seven doubles can only complete with the zero-cost Rosette.
+		assert!(validate_bench_pick(&rules, &deck, &[], DraftRound::Opening, &opening).is_err());
+		deck[10].emblem = Emblem::Rosette;
+		assert_eq!((deck::ring_sum(&deck), deck::bench_cost(&deck)), (18, 17));
+		assert!(validate_bench_pick(&rules, &deck, &[], DraftRound::Opening, &opening).is_ok());
+		assert!(validate(&rules, &deck).is_ok());
+		deck[6] = tiles(6, 1);
+		deck[10].emblem = Emblem::Blocker;
+		assert_eq!((deck::ring_sum(&deck), deck::bench_cost(&deck)), (17, 18));
+		assert_eq!(validate(&rules, &deck), Err(invalid("cost 18/17")));
+		assert!(validate(&RuleSet::legacy_control(), &deck).is_ok());
 	}
 
 	#[test]

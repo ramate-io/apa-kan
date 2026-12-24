@@ -745,6 +745,28 @@ mod tests {
 	}
 
 	#[test]
+	fn signed_setup_mode_and_rules_cannot_be_changed() {
+		let mut t = Table::new();
+		t.create(1, 1, "a").unwrap();
+		let mut forged = t.log.clone();
+		let TxPayload::GameCreateV3 { manual_bench, .. } = &mut forged[0].body.payload else {
+			panic!("expected a v3 create");
+		};
+		*manual_bench = true;
+		assert_eq!(replay(CHAIN, &forged).unwrap_err(), TxError::BadSignature);
+		forged[0].body.payload = TxPayload::GameCreate {
+			seat: 1,
+			label: "a".into(),
+			seed_commit: seed_commitment("game/t1", &SALT),
+			preview_pk: None,
+		};
+		assert_eq!(replay(CHAIN, &forged).unwrap_err(), TxError::BadSignature);
+		let mut raw = serde_json::to_value(&t.log[0]).unwrap();
+		raw["body"]["payload"]["type"] = "game.create_v4".into();
+		assert!(serde_json::from_value::<SignedTx>(raw).is_err());
+	}
+
+	#[test]
 	fn replay_and_fork_protection() {
 		let mut t = Table::new();
 		t.create(1, 1, "a").unwrap();

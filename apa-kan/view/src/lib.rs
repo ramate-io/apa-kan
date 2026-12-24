@@ -143,7 +143,11 @@ impl GameRecord {
 		if game.rules() != &hosted_rules(v)? {
 			return Err("unsupported hosted rules".into());
 		}
-		let setup = SetupLog::from_game(game).ok_or("game has no setup record")?;
+		let mut setup = SetupLog::from_game(game).ok_or("game has no setup record")?;
+		if v == LEGACY_GAME_SCHEMA {
+			// Preserve the v1 snapshot prefix across an upgrade during play.
+			setup.draft = None;
+		}
 		Ok(Self {
 			v,
 			id: id.into(),
@@ -172,6 +176,9 @@ impl GameRecord {
 	/// The opening position, before any action.
 	pub fn opening(&self) -> Result<Game, String> {
 		let rules = self.rule_set()?;
+		if self.setup.deck_seed != self.seed {
+			return Err("hosted deal and record seeds differ".into());
+		}
 		let setup = self.setup.to_validated_record(&rules)?;
 		let game = Game::from_setup_record(rules, self.seed, setup);
 		if game.budget_token_count(Player::One) != self.p1_tokens
@@ -641,6 +648,35 @@ mod tests {
 		let mut rec = GameRecord::begin("y", &opening(3)).unwrap();
 		rec.v = 99;
 		assert!(rec.replay().is_err());
+	}
+
+	#[test]
+	fn replay_binds_the_record_version_and_rejects_tampered_deals() {
+		let legacy = GameRecord::begin("old", &Game::new(RuleSet::legacy_control(), 13)).unwrap();
+		assert_eq!(legacy.v, LEGACY_GAME_SCHEMA);
+		assert!(legacy.setup.draft.is_none());
+		assert_eq!(legacy.opening().unwrap().rules(), &RuleSet::legacy_control());
+		let rec = GameRecord::begin("new", &opening(13)).unwrap();
+		assert_eq!(rec.v, GAME_SCHEMA);
+		assert!(rec.setup.draft.is_some());
+		let mut bad = rec.clone();
+		bad.v = LEGACY_GAME_SCHEMA;
+		assert!(bad.opening().is_err());
+		bad.v = GAME_SCHEMA;
+		bad.rules = legacy.rules;
+		assert!(bad.opening().is_err());
+		let mut bad = rec.clone();
+		bad.seed += 1;
+		assert!(bad.opening().is_err());
+		let mut bad = rec.clone();
+		bad.setup.p1_extend[0] = bad.setup.p1_pick7[0].clone();
+		assert!(bad.opening().is_err());
+		let mut bad = rec.clone();
+		bad.setup.p1_extend[0] = bad.setup.p2_extend[0].clone();
+		assert!(bad.opening().is_err());
+		let mut bad = rec;
+		bad.actions.push(ActionWire::Claim { node: 0 });
+		assert!(bad.replay().is_err());
 	}
 
 	#[test]
