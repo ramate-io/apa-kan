@@ -17,11 +17,11 @@
 //! [`crate::admit`] (hosts) or [`crate::verify_self_contained`] (replay) first
 //! and pass the resulting id.
 
-use apa_kan_core::game::{Action, GameStatus};
+use apa_kan_core::game::Action;
 use apa_kan_core::{Game, RuleSet};
 use apa_kan_view::{
 	player_of, seat_of, BenchDraft, GamePhase, GameRecord, GameResultView, GameView,
-	HostedGameView, LedgerHead, Seat, SeatClaim, StatusView, GAME_SCHEMA, LEGACY_GAME_SCHEMA,
+	HostedGameView, LedgerHead, Seat, SeatClaim, GAME_SCHEMA, LEGACY_GAME_SCHEMA,
 };
 use sha3::{Digest, Sha3_256};
 
@@ -470,24 +470,9 @@ impl GameState {
 
 	/// Derived read model.
 	pub fn view(&self) -> HostedGameView {
-		let label = |i: usize| {
-			self.seats[i]
-				.as_ref()
-				.map(|c| c.label.clone())
-				.unwrap_or_else(|| format!("P{}", i + 1))
-		};
-		let game = match (&self.record, &self.game) {
-			(Some(record), Some(game)) => {
-				let (l1, l2) = (label(0), label(1));
-				let mut v = GameView::new(record, game, [&l1, &l2]);
-				if let Some(loser) = self.resigned {
-					v.status = StatusView::Won { winner: 3 - loser, reason: "Resign".into() };
-					v.legal.clear();
-				}
-				Some(v)
-			}
-			_ => None,
-		};
+		let game = self.record.as_ref().zip(self.game.as_ref()).map(|(record, game)| {
+			GameView::hosted(record, game, &self.seats, self.resigned.and_then(player_of))
+		});
 		HostedGameView {
 			v: if self.rules.is_pattern() { GAME_SCHEMA } else { LEGACY_GAME_SCHEMA },
 			id: self.id.clone(),
@@ -513,27 +498,19 @@ impl GameState {
 	/// (`no_reveal_forfeit`). A creator withdrawing an unjoined game has no
 	/// result.
 	pub fn result(&self) -> Option<GameResultView> {
-		let decided = |winner: Seat, reason: &str| GameResultView {
-			winner: Some(winner),
-			loser: Some(3 - winner),
-			reason: reason.into(),
-		};
 		match self.phase {
 			GamePhase::Finished => {
-				if let Some(loser) = self.resigned {
-					return Some(decided(3 - loser, "resign"));
-				}
-				match self.game.as_ref()?.status() {
-					GameStatus::Won { winner, .. } => Some(decided(seat_of(winner), "board")),
-					GameStatus::Draw { .. } => {
-						Some(GameResultView { winner: None, loser: None, reason: "draw".into() })
-					}
-					GameStatus::InProgress => None,
+				let resigned = self.resigned.and_then(player_of);
+				if let Some(game) = &self.game {
+					GameResultView::from_position(game, resigned)
+				} else {
+					// A player can resign before the signed draft finishes.
+					resigned.map(|loser| GameResultView::decided(loser.other(), "resign"))
 				}
 			}
 			GamePhase::Cancelled if self.cancel_reason.as_deref() == Some("no_reveal") => {
 				let creator = self.seats.iter().flatten().find(|c| c.account == self.creator)?.seat;
-				Some(decided(3 - creator, "no_reveal_forfeit"))
+				Some(GameResultView::decided(player_of(creator)?.other(), "no_reveal_forfeit"))
 			}
 			_ => None,
 		}
@@ -559,7 +536,7 @@ mod tests {
 	use super::*;
 	use crate::envelope::{admit, KeyStatus, TxSigner};
 	use apa_kan_account::Seed;
-	use apa_kan_view::ActionWire;
+	use apa_kan_view::{ActionWire, StatusView};
 
 	const CHAIN: &str = "test";
 	const SALT: [u8; 32] = [5; 32];

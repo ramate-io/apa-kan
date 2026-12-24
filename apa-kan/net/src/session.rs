@@ -7,7 +7,9 @@ use apa_kan_tx::{
 	game_stream, live::CommittedTx, preview::Preview, GameState, PreparedTx, TxPayload, TxSigner,
 	TX_DOMAIN,
 };
-use apa_kan_view::{ActionWire, GamePhase, HoldView, HostedGameView, Seat};
+use apa_kan_view::{
+	player_of, ActionWire, GamePhase, GameResultView, GameView, HostedGameView, Seat,
+};
 
 /// A presentation instruction, consumed once. Only changed views can have results.
 /// A promotion changes the confirmed view without replacing the displayed position.
@@ -261,9 +263,7 @@ impl Session {
 			return Err("Invalid game identity".into());
 		}
 		if let Some(old) = self.view() {
-			if old.v != v.v
-				|| old.ledger.chain != h.chain
-				|| (old.ledger.seq == h.seq && old.ledger.head != h.head)
+			if old.v != v.v || old.ledger.chain != h.chain || (old.ledger.seq == h.seq && old != v)
 			{
 				return Err("Conflicting snapshot".into());
 			}
@@ -304,11 +304,18 @@ impl Session {
 			} else {
 				new.replay()?
 			};
-			if new.hold != HoldView::from_game(&game) {
-				return Err("Inconsistent pending Hold".into());
-			}
-			if new.to_move != apa_kan_view::seat_of(game.current_player()) {
-				return Err("Inconsistent turn".into());
+			let resigned = v
+				.result
+				.as_ref()
+				.filter(|result| result.reason == "resign")
+				.and_then(|result| result.loser)
+				.and_then(player_of);
+			let result = GameResultView::from_position(&game, resigned);
+			if (v.phase == GamePhase::Finished) != result.is_some()
+				|| v.result != result
+				|| *new != GameView::hosted(&new.record, &game, &v.seats, resigned)
+			{
+				return Err("Snapshot differs from replay".into());
 			}
 			Some(game)
 		} else if self.confirmed.is_some()

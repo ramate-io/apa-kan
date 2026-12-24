@@ -375,6 +375,50 @@ fn version_or_hold_mismatch_cannot_advance_a_reconnecting_client() {
 }
 
 #[test]
+fn reconnect_checks_the_whole_projection_and_accepts_only_a_consistent_resignation() {
+	for mut m in [
+		Match::new(),
+		Match::with_creation(
+			TxPayload::GameCreate {
+				seat: 1,
+				label: String::new(),
+				seed_commit: seed_commitment(STREAM, &[3; 32]),
+				preview_pk: None,
+			},
+			None,
+		),
+	] {
+		let mut c = m.client(0);
+		let before = m.state.view();
+		m.append(m.proposed(m.action(0)));
+		for change in 0..4 {
+			let mut bad = m.state.view();
+			let g = bad.game.as_mut().unwrap();
+			match change {
+				0 => g.board.clear(),
+				1 => g.legal.push(ActionWire::Pass),
+				2 => g.status = apa_kan_view::StatusView::Draw { reason: "bad".into() },
+				_ => g.turn += 1,
+			}
+			assert!(c.snapshot(&bad).is_err());
+			assert_eq!(c.view(), Some(&before));
+			let mut fresh = Session::new("bench".into(), String::new());
+			assert!(fresh.snapshot(&bad).is_err());
+			assert!(fresh.view().is_none());
+		}
+		let resign = m.players[0]
+			.sign(CHAIN, STREAM, m.state.next_seq, &m.state.head, TxPayload::GameResign)
+			.unwrap();
+		m.append(resign);
+		let mut bad = m.state.view();
+		bad.result.as_mut().unwrap().winner = Some(1);
+		assert!(c.snapshot(&bad).is_err());
+		c.snapshot(&m.state.view()).unwrap();
+		m.assert_converged(&[c, m.client(1)]);
+	}
+}
+
+#[test]
 fn setup_via_push_and_bounded_simulated_transports() {
 	let m = Match::new();
 	let mut spectator = Session::new("bench".to_string(), String::new());

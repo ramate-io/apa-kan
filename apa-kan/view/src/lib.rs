@@ -326,6 +326,27 @@ impl GameView {
 		}
 	}
 
+	/// Project a hosted position on both the server and reconnecting client.
+	/// Resignation ends the stream without adding an engine action.
+	pub fn hosted(
+		record: &GameRecord,
+		game: &Game,
+		seats: &[Option<SeatClaim>; 2],
+		resigned: Option<Player>,
+	) -> Self {
+		let labels = [
+			seats[0].as_ref().map_or("P1", |s| s.label.as_str()),
+			seats[1].as_ref().map_or("P2", |s| s.label.as_str()),
+		];
+		let mut view = Self::new(record, game, labels);
+		if let Some(loser) = resigned {
+			view.status =
+				StatusView::Won { winner: seat_of(loser.other()), reason: "Resign".into() };
+			view.legal.clear();
+		}
+		view
+	}
+
 	/// Replay the embedded record. Clients use this to get a playable `Game`.
 	pub fn replay(&self) -> Result<Game, String> {
 		if self.v != self.record.v {
@@ -376,6 +397,26 @@ pub struct GameResultView {
 	/// `board` (engine win), `draw`, `resign` (includes leaving a started
 	/// game), or `no_reveal_forfeit` (the creator never revealed).
 	pub reason: String,
+}
+
+impl GameResultView {
+	pub fn decided(winner: Player, reason: &str) -> Self {
+		Self {
+			winner: Some(seat_of(winner)),
+			loser: Some(seat_of(winner.other())),
+			reason: reason.into(),
+		}
+	}
+
+	pub fn from_position(game: &Game, resigned: Option<Player>) -> Option<Self> {
+		match game.status() {
+			GameStatus::Won { winner, .. } => Some(Self::decided(winner, "board")),
+			GameStatus::Draw { .. } => {
+				Some(Self { winner: None, loser: None, reason: "draw".into() })
+			}
+			GameStatus::InProgress => resigned.map(|loser| Self::decided(loser.other(), "resign")),
+		}
+	}
 }
 
 /// Each round seals both choices before either seat can open its pick.
