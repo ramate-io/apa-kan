@@ -3579,9 +3579,9 @@ impl Game {
 			return_block: [Vec::new(), Vec::new()],
 			moved_from_this_turn: Vec::new(),
 			clock: None,
-			return_block: [Vec::new(), Vec::new()],
-			moved_from_this_turn: Vec::new(),
-			clock: None,
+			crown_slots: Vec::new(),
+			palette: None,
+			opponents: None,
 			puzzle_goal: Default::default(),
 
 			last_turn_completed: false,

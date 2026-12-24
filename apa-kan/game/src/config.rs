@@ -287,6 +287,7 @@ impl GameConfig {
 				cfg.rules.mirror_palette = permuted;
 				cfg.setup = SetupConfig::same_deck();
 				cfg.setup.pick = PickStrategy::Search;
+				cfg.setup.limit = crate::h2h::LIMIT;
 			}
 			_ => return Err("Pattern Maker requires both --book and --capture".into()),
 		}

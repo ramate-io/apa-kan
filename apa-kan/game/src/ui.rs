@@ -3493,3 +3493,78 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 	}
 	h.finish()
 }
+
+#[cfg(test)]
+mod pattern_local_play {
+	use super::*;
+
+	#[test]
+	fn human_draft_opening_and_bot_reply() {
+		for opponent in ["human", "minimax"] {
+			let cfg = GameConfig::parse([
+				"--book",
+				"developed",
+				"--capture",
+				"reduced-extremum",
+				"--seed",
+				"80300",
+				"--bot1",
+				"human",
+				"--bot2",
+				opponent,
+				"--no-games-log",
+			])
+			.unwrap();
+			let mut play = play_state_from_config(&cfg);
+			let session = play.setup.as_mut().unwrap();
+			assert_eq!(session.decks[0].len(), 27);
+			// Drive the human controls with a legal selection, including the reveal.
+			while !session.is_ready() {
+				let Some(p) = session.actor_player() else {
+					session.confirm_human().unwrap();
+					continue;
+				};
+				if cfg.actor(p).is_human() {
+					let mut pool = session.pool_tiles();
+					pool.sort_by_key(|t| t.n_rings);
+					for tile in pool {
+						let index =
+							session.pool_tiles().iter().position(|t| t.id == tile.id).unwrap();
+						if session.toggle(index).is_ok() && session.can_confirm() {
+							break;
+						}
+					}
+					session.confirm_human().unwrap();
+					if session.stage == SetupStage::Opening(Player::Two) {
+						assert!(session.visible_bench(Player::One).is_empty());
+					}
+				} else {
+					session.auto_pick(p);
+				}
+			}
+			complete_setup_if_ready(&mut play, None);
+			assert_eq!(play.game.bench(Player::Two).len(), 11);
+			assert_eq!(play.game.rules(), &cfg.rules);
+			let mut rng = StdRng::seed_from_u64(cfg.seed);
+			for ply in 0..8 {
+				let player = play.game.current_player();
+				let actor = cfg.actor(player);
+				let actions = play.game.legal_actions();
+				let action = if actor.is_human() {
+					actions[0]
+				} else {
+					play.search2.choose_with(
+						&play.game,
+						actor,
+						&mut rng,
+						SearchLimit::Work { nodes: 200, iters: 20 },
+					)
+				};
+				assert!(actions.contains(&action));
+				apply_action_with_stats(&mut play, action, None);
+				assert_eq!(play.game.turn_count(), ply + 1);
+				assert_eq!(play.game.current_player(), player.other());
+			}
+		}
+	}
+}
