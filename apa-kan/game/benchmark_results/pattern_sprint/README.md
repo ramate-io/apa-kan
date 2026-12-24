@@ -1,9 +1,11 @@
 # Pattern Maker comparison
 
+[Recommendation and fresh results](RESULTS.md) · [Comparison tables](TABLES.md) · [Screening decision](SCREEN.md) · [Trace review](TRACES.md) · [Build and compatibility](ENGINE.md)
+
 Run from the repository root at the frozen engine revision. Schema v2 records variable-size site sets, both the requested book and its geometry fingerprint, and the full draft. Use each archived recording’s original engine for older formats. The pre-consolidation Pattern Maker runner was at `0764b6396cb25146d3288c5d027a1a3cde34e5e4`. The old experiment scripts and recordings stay in their original directories.
 
 ```sh
-cargo build --release --no-default-features -p apa-kan --bin apa-kan-bench --bin apa-kan-h2h
+cargo build --locked --release --no-default-features -p apa-kan --bin apa-kan-bench --bin apa-kan-h2h
 tools=apa-kan/game/benchmark_results/pattern_sprint
 bins=${CARGO_TARGET_DIR:-target}/release
 out=results
@@ -13,9 +15,10 @@ python3 "$tools/run.py" --bin-dir "$bins" --out "$out" --jobs "$jobs" --stage sc
 python3 "$tools/summarize.py" "$out/screen" --json screen.json >screen.md
 ```
 
-Record the screen decision and timestamp before running the next commands. Set `finalists` to the two chosen comma-separated IDs from `I-A,I-B,I-C,II-A,II-B,II-C`.
+Record the screen decision and timestamp before running the next commands. This run used `finalists=I-C,II-C`.
 
 ```sh
+finalists=I-C,II-C
 python3 "$tools/run.py" --bin-dir "$bins" --out "$out" --jobs "$jobs" --stage confirm --cells "$finalists" --games 60
 python3 "$tools/summarize.py" "$out/screen" "$out/confirm" --json comparison.json >comparison.md
 ```
@@ -53,3 +56,10 @@ python3 "$tools/review.py" "$out/screen" >review.jsonl
 Each archive retains the invocation history, manifests and the complete triplet per game under `stage/cell/palette/seed`. The runner validated files in a staging directory before moving them to the published locations, so the commands in the metadata show the original temporary paths. Reusing a prefix validates it again and adds only missing games.
 
 `review.py` emits turn numbers starting at one. It flags shared cores with verified alternatives, replies with exactly one defense, replies facing multiple masks and breaks that arm an immediate counterclaim. For each broken Hold, it checks the claimant’s next four turns for an answered claim in a different family sharing at least two sites. Among candidates it favors survival, then larger overlaps. These are opportunities observed in play, not proof of intent. A quiet run consists of MOVE or SWAP actions without removals, flips, announcements or answers. The trade window counts turns with a removal in the busiest twelve consecutive actions, regardless of owner or destination. A stranded turn has an unsupported piece and no legal MOVE outside a compulsory opening placement. Other actions may still be legal.
+
+To reproduce the published analysis with the final scripts, use the checkout containing this report. The engine commit has the same Rust sources. Extract all three stage archives, then run
+
+```sh
+python3 "$tools/summarize.py" "$out/screen" "$out/confirm" --json comparison.json >comparison.md
+python3 "$tools/review.py" "$out/screen" "$out/confirm" >review.jsonl
+```
