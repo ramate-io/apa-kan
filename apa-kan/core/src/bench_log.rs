@@ -586,6 +586,17 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub no_return_turns: u8,
+	/// Canonical sorted card ids (`constellation,crescent,twins`). Absent on
+	/// older logs and on `--ruleset pattern-pairs`.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub pattern_book: String,
+	/// Frozen catalog id. Absent when [`Self::pattern_book`] is empty.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub pattern_catalog: String,
+	/// Hex identity of the compiled mask set. Replay reconstructs from the
+	/// catalog and checks this when present.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub pattern_set_identity: String,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -744,6 +755,13 @@ impl RulesLog {
 			no_suicide_add: r.no_suicide_add,
 			strict_suicide_add: r.strict_suicide_add,
 			no_return_turns: r.no_return_turns,
+			pattern_book: r.pattern_book.map(|b| b.id()).unwrap_or_default(),
+			pattern_catalog: if r.pattern_book.is_some() {
+				crate::pattern_catalog::CATALOG_VERSION.to_string()
+			} else {
+				String::new()
+			},
+			pattern_set_identity: String::new(),
 		}
 	}
 
@@ -857,6 +875,12 @@ impl RulesLog {
 			no_suicide_add: self.no_suicide_add,
 			strict_suicide_add: self.strict_suicide_add,
 			no_return_turns: self.no_return_turns,
+			pattern_book: if self.pattern_book.is_empty() {
+				None
+			} else {
+				Some(crate::pattern_catalog::PatternBook::parse(&self.pattern_book)?)
+			},
+			pattern_book_random: false,
 		})
 	}
 }
@@ -1910,7 +1934,13 @@ impl GameLog {
 			p2_budget_nodes: None,
 			p2_budget_iters: None,
 			scenario: scenario.into(),
-			rules: RulesLog::from_rules(*live.rules()),
+			rules: {
+				let mut rules = RulesLog::from_rules(*live.rules());
+				if let Some(set) = live.pattern_set() {
+					rules.pattern_set_identity = format!("{:016x}", set.identity());
+				}
+				rules
+			},
 			opening: OpeningLog::from_game(live),
 			setup: SetupLog::from_game(live),
 			turns: 0,
@@ -2290,6 +2320,18 @@ pub fn start_from_log(log: &GameLog) -> Result<Game, String> {
 	}
 	if let Some(mode) = &log.turn_mode {
 		game.set_turn_mode(TurnMode::parse(mode)?);
+	}
+	if !log.rules.pattern_set_identity.is_empty() {
+		let Some(set) = game.pattern_set() else {
+			return Err("log records a pattern set identity but replay compiled none".into());
+		};
+		let got = format!("{:016x}", set.identity());
+		if got != log.rules.pattern_set_identity {
+			return Err(format!(
+				"pattern set identity mismatch: log {} vs catalog {}",
+				log.rules.pattern_set_identity, got
+			));
+		}
 	}
 	Ok(game)
 }

@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+<rect width="1280" height="720" fill="#0e1014"/>
+<text x="24" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700" fill="#f0ead8">Apa Kan pattern book  |  pattern-book-134-v1</text>
+<g transform="translate(16.0,64.0)">
+<rect x="1.5" y="1.5" width="297" height="309" rx="14" fill="#14161c" stroke="rgb(242,184,46)" stroke-width="3"/>
+<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="rgb(242,184,46)">C crescent</text>
+<circle cx="150.0" cy="116.8" r="3.2" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="185.4" cy="116.8" r="7.2" fill="rgb(242,184,46)" stroke="#f4f0e4" stroke-width="1.2"/><text x="185.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">C</text>
+<circle cx="210.4" cy="91.8" r="7.2" fill="rgb(242,184,46)" stroke="#f4f0e4" stroke-width="1.2"/><text x="210.4" y="95.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">C</text>
+<circle cx="175.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="56.5" r="7.2" fill="rgb(242,184,46)" stroke="#f4f0e4" stroke-width="1.2"/><text x="210.4" y="59.7" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">C</text>
+<circle cx="175.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="81.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="31.4" r="7.2" fill="rgb(242,184,46)" stroke="#f4f0e4" stroke-width="1.2"/><text x="150.0" y="34.6" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">C</text>
+<circle cx="125.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="114.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="64.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="152.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="202.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="235.4" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<text x="16" y="296" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">Four in a row on one printed circle (skip 0).</text>
+</g>
+<g transform="translate(332.0,64.0)">
+<rect x="1.5" y="1.5" width="297" height="309" rx="14" fill="#14161c" stroke="rgb(56,184,199)" stroke-width="3"/>
+<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="rgb(56,184,199)">Y twins</text>
+<circle cx="150.0" cy="116.8" r="3.2" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="185.4" cy="116.8" r="7.2" fill="rgb(56,184,199)" stroke="#f4f0e4" stroke-width="1.2"/><text x="185.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Y</text>
+<circle cx="210.4" cy="91.8" r="7.2" fill="rgb(56,184,199)" stroke="#f4f0e4" stroke-width="1.2"/><text x="210.4" y="95.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Y</text>
+<circle cx="175.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="81.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="31.4" r="7.2" fill="rgb(56,184,199)" stroke="#f4f0e4" stroke-width="1.2"/><text x="150.0" y="34.6" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Y</text>
+<circle cx="125.0" cy="56.5" r="7.2" fill="rgb(56,184,199)" stroke="#f4f0e4" stroke-width="1.2"/><text x="125.0" y="59.7" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Y</text>
+<circle cx="125.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="114.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="64.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="152.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="202.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="235.4" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<text x="16" y="296" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">Two split pairs on one printed circle (skip 0).</text>
+</g>
+<g transform="translate(648.0,64.0)">
+<rect x="1.5" y="1.5" width="297" height="309" rx="14" fill="#14161c" stroke="rgb(184,122,245)" stroke-width="3"/>
+<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="rgb(184,122,245)">S constellation</text>
+<circle cx="150.0" cy="116.8" r="3.2" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="185.4" cy="116.8" r="7.2" fill="rgb(184,122,245)" stroke="#f4f0e4" stroke-width="1.2"/><text x="185.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">S</text>
+<circle cx="210.4" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="81.5" r="7.2" fill="rgb(184,122,245)" stroke="#f4f0e4" stroke-width="1.2"/><text x="150.0" y="84.7" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">S</text>
+<circle cx="150.0" cy="31.4" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="114.6" cy="116.8" r="7.2" fill="rgb(184,122,245)" stroke="#f4f0e4" stroke-width="1.2"/><text x="114.6" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">S</text>
+<circle cx="64.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="152.2" r="7.2" fill="rgb(184,122,245)" stroke="#f4f0e4" stroke-width="1.2"/><text x="150.0" y="155.4" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">S</text>
+<circle cx="150.0" cy="202.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="235.4" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<text x="16" y="296" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">Every other node of I, S or O.</text>
+</g>
+<g transform="translate(964.0,64.0)">
+<rect x="1.5" y="1.5" width="297" height="309" rx="14" fill="#14161c" stroke="rgb(235,71,97)" stroke-width="3"/>
+<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="rgb(235,71,97)">K crown</text>
+<circle cx="150.0" cy="116.8" r="3.2" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="185.4" cy="116.8" r="7.2" fill="rgb(235,71,97)" stroke="#f4f0e4" stroke-width="1.2"/><text x="185.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">K</text>
+<circle cx="210.4" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="56.5" r="7.2" fill="rgb(235,71,97)" stroke="#f4f0e4" stroke-width="1.2"/><text x="210.4" y="59.7" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">K</text>
+<circle cx="175.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="81.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="31.4" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="114.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="64.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="152.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="202.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="177.2" r="7.2" fill="rgb(235,71,97)" stroke="#f4f0e4" stroke-width="1.2"/><text x="210.4" y="180.4" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">K</text>
+<circle cx="210.4" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="235.4" cy="116.8" r="7.2" fill="rgb(235,71,97)" stroke="#f4f0e4" stroke-width="1.2"/><text x="235.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">K</text>
+<text x="16" y="296" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">Three outer tips plus the inner under the middle.</text>
+</g>
+<g transform="translate(16.0,392.0)">
+<rect x="1.5" y="1.5" width="297" height="309" rx="14" fill="#14161c" stroke="rgb(245,133,41)" stroke-width="3"/>
+<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="rgb(245,133,41)">O wheel</text>
+<circle cx="150.0" cy="116.8" r="3.2" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="185.4" cy="116.8" r="7.2" fill="rgb(245,133,41)" stroke="#f4f0e4" stroke-width="1.2"/><text x="185.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">O</text>
+<circle cx="210.4" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="91.8" r="7.2" fill="rgb(245,133,41)" stroke="#f4f0e4" stroke-width="1.2"/><text x="175.0" y="95.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">O</text>
+<circle cx="210.4" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="81.5" r="7.2" fill="rgb(245,133,41)" stroke="#f4f0e4" stroke-width="1.2"/><text x="150.0" y="84.7" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">O</text>
+<circle cx="150.0" cy="31.4" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="91.8" r="7.2" fill="rgb(245,133,41)" stroke="#f4f0e4" stroke-width="1.2"/><text x="125.0" y="95.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">O</text>
+<circle cx="89.6" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="114.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="64.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="152.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="202.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="235.4" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<text x="16" y="296" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">Four consecutive inner nodes (wraps).</text>
+</g>
+<g transform="translate(332.0,392.0)">
+<rect x="1.5" y="1.5" width="297" height="309" rx="14" fill="#14161c" stroke="rgb(82,199,107)" stroke-width="3"/>
+<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="rgb(82,199,107)">= bridge</text>
+<circle cx="150.0" cy="116.8" r="3.2" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="185.4" cy="116.8" r="7.2" fill="rgb(82,199,107)" stroke="#f4f0e4" stroke-width="1.2"/><text x="185.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">=</text>
+<circle cx="210.4" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="81.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="31.4" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="114.6" cy="116.8" r="7.2" fill="rgb(82,199,107)" stroke="#f4f0e4" stroke-width="1.2"/><text x="114.6" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">=</text>
+<circle cx="64.6" cy="116.8" r="7.2" fill="rgb(82,199,107)" stroke="#f4f0e4" stroke-width="1.2"/><text x="64.6" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">=</text>
+<circle cx="89.6" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="152.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="202.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="235.4" cy="116.8" r="7.2" fill="rgb(82,199,107)" stroke="#f4f0e4" stroke-width="1.2"/><text x="235.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">=</text>
+<text x="16" y="296" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">Inner+outer of two opposite spokes.</text>
+</g>
+<g transform="translate(648.0,392.0)">
+<rect x="1.5" y="1.5" width="297" height="309" rx="14" fill="#14161c" stroke="rgb(97,133,240)" stroke-width="3"/>
+<text x="18" y="28" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700" fill="rgb(97,133,240)">Z braid</text>
+<circle cx="150.0" cy="116.8" r="3.2" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="185.4" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="91.8" r="7.2" fill="rgb(97,133,240)" stroke="#f4f0e4" stroke-width="1.2"/><text x="210.4" y="95.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Z</text>
+<circle cx="175.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="56.5" r="7.2" fill="rgb(97,133,240)" stroke="#f4f0e4" stroke-width="1.2"/><text x="210.4" y="59.7" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Z</text>
+<circle cx="175.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="81.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="31.4" r="7.2" fill="rgb(97,133,240)" stroke="#f4f0e4" stroke-width="1.2"/><text x="150.0" y="34.6" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Z</text>
+<circle cx="125.0" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="56.5" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="91.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="114.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="64.6" cy="116.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="89.6" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="125.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="152.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="150.0" cy="202.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="175.0" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="177.2" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="210.4" cy="141.8" r="4.4" fill="#3a3f4a" stroke="#6a7180" stroke-width="1.2"/>
+<circle cx="235.4" cy="116.8" r="7.2" fill="rgb(97,133,240)" stroke="#f4f0e4" stroke-width="1.2"/><text x="235.4" y="120.0" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9" font-weight="700" fill="#14161c">Z</text>
+<text x="16" y="296" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#d8dce6">Run of three plus a spur (orbit of 2-4-7-24).</text>
+</g>
+</svg>

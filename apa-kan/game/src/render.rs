@@ -75,6 +75,9 @@ pub fn write_png_view_preview(
 	draw_benches(&mut img, game, &layout, flash);
 	draw_history_bar(&mut img, &layout);
 	draw_hud(&mut img, game, &layout, caption);
+	if game.rules().pattern_book.is_some() {
+		crate::pattern_cards::draw_book_rail(&mut img, game);
+	}
 	img.save(path.as_ref()).map_err(|e| e.to_string())
 }
 
@@ -1788,6 +1791,98 @@ mod tests {
 			"pattern_pairs_twins.png",
 			&twins,
 			"twins finish on 1,2,7,8 (two split pairs, skip center)",
+		);
+	}
+
+	fn write_pattern_book_png(name: &str, game: &crate::game::Game, caption: &str) {
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join(name);
+		write_png_sized(game, &path, caption, 1280, 800).unwrap();
+		let bytes = std::fs::read(&path).unwrap();
+		assert!(bytes.len() > 100, "{name} must be non-empty");
+		assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+		let art_dir = std::path::Path::new("/opt/cursor/artifacts");
+		if art_dir.is_dir() {
+			let _ = std::fs::copy(&path, art_dir.join(name));
+		}
+	}
+
+	#[test]
+	fn writes_pattern_book_cards_sheet_and_live_screenshots() {
+		let svg_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pattern_cards");
+		let svgs = crate::pattern_cards::write_card_svg(&svg_dir).unwrap();
+		assert!(svgs.len() >= 8, "seven cards plus sheet");
+		for p in &svgs {
+			let body = std::fs::read_to_string(p).unwrap();
+			assert!(body.contains("<svg"), "{}", p.display());
+		}
+		let pngs = crate::pattern_cards::write_card_pngs(&svg_dir).unwrap();
+		assert_eq!(pngs.len(), 7);
+		for p in &pngs {
+			let bytes = std::fs::read(p).unwrap();
+			assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10], "{}", p.display());
+		}
+
+		let sheet_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
+		std::fs::create_dir_all(&sheet_dir).unwrap();
+		let sheet = sheet_dir.join("pattern_book_sheet.png");
+		crate::pattern_cards::write_sheet_png(&sheet).unwrap();
+		let bytes = std::fs::read(&sheet).unwrap();
+		assert!(bytes.len() > 100);
+		assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+		let art_dir = std::path::Path::new("/opt/cursor/artifacts");
+		if art_dir.is_dir() {
+			let _ = std::fs::copy(&sheet, art_dir.join("pattern_book_sheet.png"));
+		}
+
+		let draft = crate::visual::demo_pattern_book_draft();
+		assert!(draft.rules().pattern_book.unwrap().is_default());
+		assert_eq!(draft.pattern_set().unwrap().len(), 78);
+		write_pattern_book_png(
+			"pattern_book_draft.png",
+			&draft,
+			"public book before draft: constellation / crescent / twins",
+		);
+
+		let dual = crate::visual::demo_pattern_book_dual_complete();
+		let occ = dual.pattern_occupancy(crate::game::Player::One);
+		let missing: Vec<_> = dual
+			.pattern_set()
+			.unwrap()
+			.threats(occ)
+			.into_iter()
+			.filter(|t| t.missing == 2)
+			.map(|t| t.mask.family.id())
+			.collect();
+		assert!(missing.contains(&"crescent") && missing.contains(&"constellation"), "{missing:?}");
+		write_pattern_book_png(
+			"pattern_book_dual_complete.png",
+			&dual,
+			"one move onto 2 finishes crescent and constellation; P2 can occupy 2 or capture a support",
+		);
+
+		let develop = crate::visual::demo_pattern_book_dual_develop();
+		write_pattern_book_png(
+			"pattern_book_dual_develop.png",
+			&develop,
+			"one move onto 2 develops twins and constellation (2/4 to 3/4); P2 can sit on 8",
+		);
+
+		let win = crate::visual::demo_pattern_book_win();
+		assert!(matches!(
+			win.status(),
+			crate::game::GameStatus::Won {
+				winner: crate::game::Player::One,
+				reason: crate::game::EndReason::Pattern
+			}
+		));
+		let ov = crate::visual::pattern_overlay(&win).expect("win overlay");
+		assert!(ov.winning.contains(&24), "{ov:?}");
+		write_pattern_book_png(
+			"pattern_book_win.png",
+			&win,
+			"challenger book bridge,constellation,wheel: winning bridge 1,12,13,24 highlighted",
 		);
 	}
 

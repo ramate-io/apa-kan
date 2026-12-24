@@ -1139,11 +1139,15 @@ mod tests {
 		game.pad_above_low_value();
 		game.set_current(Player::One);
 		let mut rng = StdRng::seed_from_u64(1);
-		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
-		assert!(game.apply(action).is_ok());
+		// Work, not wall time: cargo-core is debug and shares the runner with
+		// catalog tests, so 80ms often aborts before ID finishes the winning ADD.
+		let action = choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
+		assert!(game.apply(action).is_ok(), "apply {action:?}");
 		assert_eq!(
 			game.status(),
-			GameStatus::Won { winner: Player::One, reason: EndReason::PetalMajority }
+			GameStatus::Won { winner: Player::One, reason: EndReason::PetalMajority },
+			"minimax should ADD the sixth inner petal, got {:?} after {action:?}",
+			game.status()
 		);
 	}
 
