@@ -126,16 +126,16 @@ fn match_snapshot(
 	// solver in the client. Respect the current camera and remaining hand.
 	let mut nodes = Vec::new();
 	let mut hand = Vec::new();
-	if play.game.rules().solo {
+	if play.game.rules().solo || (play.remote.is_none() && play.setup.is_none()) {
 		let l = super::desk::Layout::new(layout.width, layout.height);
 		let screen = |p: Vec2| [layout.width / 2. + p.x, layout.height / 2. - p.y];
 		for &pos in play.game.board().positions() {
 			nodes.push(screen(cam.to_world(world_v(layout, pos))));
 		}
-		let player = crate::game::Player::One;
+		let player = play.game.current_player();
 		let count = play.game.bench(player).len();
 		for i in 0..count {
-			hand.push(screen(l.rack(player, i, count, true).0));
+			hand.push(screen(l.rack(player, i, count, play.game.rules().solo).0));
 		}
 	}
 	serde_json::json!({
@@ -143,6 +143,7 @@ fn match_snapshot(
 		"turn": play.game.turn_count(),
 		"player": play.game.current_player().label(),
 		"over": over,
+		"hold": play.game.pattern_hold().filter(|_|!over).map(|h|h.masks.iter().map(|m|m.nodes()).collect::<Vec<_>>()),
 		"status": format!("{status:?}"),
 		"log": play.log,
 		"warning": if drafting { "" } else { play.warning.as_str() },
@@ -186,8 +187,12 @@ fn next_clicks(
 		if session.can_confirm() {
 			return confirm();
 		}
-		let len = session.pool_tiles().len();
-		for i in 0..len {
+		// Exercise completion under the cap by trying the most expensive tiles first.
+		let pool = session.pool_tiles();
+		let len = pool.len();
+		let mut order: Vec<_> = (0..len).collect();
+		order.sort_by_key(|&i| std::cmp::Reverse(pool[i].cost()));
+		for i in order {
 			if session.selected.contains(&i) {
 				continue;
 			}
@@ -252,4 +257,67 @@ fn write(json: &str) {
 	{
 		let _ = json;
 	}
+}
+
+#[cfg(test)]
+#[test]
+fn native_hot_seat_uses_the_browser_crown_route() -> Result<(), String> {
+	use super::{
+		complete_setup_if_ready, play_state_from_config, try_click, try_click_setup, GameConfig,
+		Selection, ViewLayout,
+	};
+	use crate::game::{EndReason, GameStatus, Player};
+	let cfg = ConfigRes(GameConfig::parse([
+		"--bot1",
+		"human",
+		"--bot2",
+		"human",
+		"--seed",
+		"1",
+		"--no-games-log",
+	])?);
+	let mut play = play_state_from_config(&cfg.0);
+	let layout = UiLayout(ViewLayout::from_window_with_deck(1280., 800., 11));
+	let cam = super::camera::BoardCamera::from_config(&cfg.0);
+	for _ in 0..27 {
+		if play.setup.as_ref().is_some_and(|s| s.can_confirm()) {
+			play.setup.as_mut().ok_or("expected draft")?.confirm_human()?;
+		} else {
+			let point = next_clicks(&play, &cfg, &layout, &cam)
+				.into_iter()
+				.next()
+				.ok_or("missing pick")?;
+			try_click_setup(&mut play, &layout, point);
+		}
+	}
+	complete_setup_if_ready(&mut play, None);
+	assert!(play.setup.is_none());
+	let l = super::desk::Layout::new(layout.width, layout.height);
+	let moves: Vec<(String, usize, u8)> =
+		serde_json::from_str(include_str!("../../../../packaging/web/smoke/crown.json"))
+			.map_err(|e| e.to_string())?;
+	for (i, (kind, source, to)) in moves.into_iter().enumerate() {
+		let p = play.game.current_player();
+		let origin = match kind.as_str() {
+			"ADD" => l.rack(p, source, play.game.bench(p).len(), false).0,
+			"MOVE" => world_v(&layout, play.game.board().position(source as u8)),
+			_ => return Err("unexpected fixture action".into()),
+		};
+		let dest = world_v(&layout, play.game.board().position(to));
+		try_click(&mut play, &layout, origin, origin);
+		assert_ne!(play.selection, Selection::None);
+		try_click(&mut play, &layout, dest, dest);
+		assert_eq!(play.game.turn_count(), i as u32 + 1, "{}", play.warning);
+		if i == 21 {
+			let hold = play.game.pattern_hold().ok_or("expected Crown")?;
+			assert_eq!(hold.player, Player::Two);
+			assert_eq!(hold.masks[0].nodes(), [10, 12, 13, 15]);
+			assert_eq!(play.game.current_player(), Player::One);
+		}
+	}
+	assert_eq!(
+		play.game.status(),
+		GameStatus::Won { winner: Player::Two, reason: EndReason::PatternHold }
+	);
+	Ok(())
 }

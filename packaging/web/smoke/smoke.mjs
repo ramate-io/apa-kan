@@ -5,6 +5,7 @@
 // hosted), waits for readiness, runs this script, then tears everything down.
 //
 // Env:
+//   SMOKE_HOLD    "1" adds a deterministic hot-seat game through a confirmed Hold
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
 //   SMOKE_HOSTED  "1" to also run the hosted create/join/move flow (needs the
@@ -192,6 +193,55 @@ async function humanAction(page, name, timeout = 90_000) {
 	return true;
 }
 
+// No injected positions. These canonical sites use the default seed and
+// the legal high-cost-first choices suggested by the offline smoke hook.
+async function localHold(browser) {
+	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	const page = await ctx.newPage();
+	watch(page, "hold");
+	const pair = async (name) => {
+		for (const [size, width, height] of [["desktop",1280,800],["phone",390,844],["desktop",1280,800]]) {
+			const before = (await snap(page)).frame;
+			await page.setViewportSize({ width, height });
+			await waitSnap(page, s => s.viewport?.[0] === width && s.frame > before+8, name + " resize", 60000);
+			await shot(page, name+"-"+size);
+		}
+	};
+	await load(page, "/", "hold");
+	await clickButton(page, "Head-to-Head");
+	await clickButton(page, "Local");
+	await clickButton(page, "Play");
+	await waitSnap(page, s => s.match?.setup && s.match.clicks.length, "local draft");
+	await clickButton(page, "Patterns");
+	await waitSnap(page, s => s.buttons.some(b=>b.label==="Close"), "guide open");
+	await pair("developed-guide");
+	await clickButton(page,"Close");
+	await waitSnap(page, s => !s.buttons.some(b=>b.label==="Close"), "guide closed");
+	for (let step=0; step<27; ++step) {
+		if (step===21) await pair("developed-draft");
+		await humanAction(page, "hot seat draft " + step);
+	}
+	const route = JSON.parse(fs.readFileSync(new URL("./crown.json", import.meta.url), "utf8"));
+	for (const [i,[kind,source,dest]] of route.entries()) {
+		const {match:m} = await waitSnap(page,s => s.match?.turn === i && !s.match.setup && !s.match.intro && s.match.selection==="None","action "+i,60000);
+		await page.mouse.click(...(kind === "ADD" ? m.hand[source] : m.nodes[source]));
+		const selected = await waitSnap(page, s => s.match?.selection?.startsWith(kind === "ADD"?"Bench":"Piece"), "select source "+i);
+		await page.mouse.click(...selected.match.nodes[dest]);
+		const next = await waitSnap(page,s => s.match?.turn === i+1 || s.match?.over,"apply action "+i);
+		if (i===15) await pair("developed-play");
+		if (i===21) {
+			const sites = next.match.hold?.[0]?.slice().sort((a,b)=>a-b);
+			if (JSON.stringify(sites)!=="[10,12,13,15]" || next.match.player!=="P1") throw new Error("wrong Crown or responder: "+JSON.stringify(next.match));
+			await pair("developed-hold");
+		}
+	}
+	const final = await waitSnap(page, s => s.match?.over, "surviving Hold");
+	if (!final.match.status.includes("PatternHold") || !final.match.status.includes("Two")) throw new Error(final.match.status);
+	await pair("developed-result");
+	log("local P2 Crown survived P1 reply on action 23");
+	await ctx.close();
+}
+
 async function offlineBotGame(browser) {
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const page = await ctx.newPage();
@@ -225,7 +275,7 @@ async function offlineBotGame(browser) {
 	const inPlay = await waitSnap(page, (s) => s.screen === "match" && !s.match.setup, "setup finished", 60_000);
 	log(`setup done after ${setupClicks} clicks; turn ${inPlay.match.turn}`);
 	await shot(page, "03-setup-done");
-	// A long press must never spend a pick, claim, placement or swap.
+	// A long press must never spend a pick, placement or swap.
 	const ready = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first human action");
 	const [x, y] = ready.match.clicks[0];
 	await page.mouse.move(x, y);
@@ -474,6 +524,7 @@ const browser = await chromium.launch({
 });
 let code = 0;
 try {
+	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
 	if (process.env.SMOKE_ONLY_HOSTED !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
