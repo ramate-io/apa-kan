@@ -42,39 +42,6 @@ fn unlocked(seed: Seed, account: Option<AccountId>, protection: Protection) -> I
 	}
 }
 
-#[cfg(target_arch = "wasm32")]
-fn storage() -> Option<web_sys::Storage> {
-	web_sys::window().and_then(|w| w.local_storage().ok().flatten())
-}
-
-/// Read a local-storage item (web) — `None` elsewhere.
-pub fn local_get(key: &str) -> Option<String> {
-	#[cfg(target_arch = "wasm32")]
-	{
-		storage().and_then(|s| s.get_item(key).ok().flatten())
-	}
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		let _ = key;
-		None
-	}
-}
-
-/// Write (`Some`) or remove (`None`) a local-storage item (web only).
-pub fn local_set(key: &str, value: Option<&str>) {
-	#[cfg(target_arch = "wasm32")]
-	if let Some(s) = storage() {
-		let _ = match value {
-			Some(v) => s.set_item(key, v),
-			None => s.remove_item(key),
-		};
-	}
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		let _ = (key, value);
-	}
-}
-
 #[cfg(any(target_arch = "wasm32", test))]
 fn web_identity(json: &str) -> Option<Inner> {
 	#[derive(serde::Deserialize)]

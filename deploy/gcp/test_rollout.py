@@ -1,0 +1,133 @@
+import copy
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+from rollout import Archive, COMPAT, LEGACY, ORDER, ROOT, rollout, select
+
+
+class Releases(unittest.TestCase):
+    def setUp(self):
+        self.live = json.loads((ROOT / "releases/production.json").read_text())
+        self.next = json.loads((ROOT / "releases/staging.json").read_text())
+        self.next.update(compatibility=LEGACY, images={k: "sha256:"+"f"*64 for k in ORDER})
+        self.target, _ = select(self.live, self.next, "all", 0)
+
+    def test_select(self):
+        result, keys = select(self.live, self.next, "web", 0)
+        self.assertEqual(keys, ("web",))
+        self.assertEqual(result["images"]["server"], self.live["images"]["server"])
+        self.assertEqual(result["admin_account"], self.live["admin_account"])
+        self.assertNotIn("compatibility", result)
+        self.assertEqual(self.target["compatibility"], LEGACY)
+
+    def test_account_rules_require_explicit_transition(self):
+        self.next.update(compatibility=COMPAT)
+        with self.assertRaisesRegex(ValueError, "Explicit rules transition required"):
+            select(self.live, self.next, "all", 0)
+        upgraded = dict(self.live, compatibility=COMPAT)
+        self.assertEqual(select(upgraded, self.next, "all", 0)[0]["compatibility"], COMPAT)
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            select(self.live, self.next, "web", 1)
+        for field in ("api", "rules", "transaction"):
+            source = copy.deepcopy(self.next)
+            source["compatibility"][field] = "unsupported"
+            with self.assertRaises(ValueError):
+                select(self.live, source, "server", 0)
+        self.next["images"]["web"] = "latest"
+        with self.assertRaises(ValueError):
+            select(self.live, self.next, "web", 0)
+
+    def test_append_only_history(self):
+        store = Archive("production")
+        store.names = {"history/000-0.json", "history/005-1.json", "floor/2/a", "floor/1/b"}
+        store.get = Mock()
+        store.current()
+        store.get.assert_called_once_with("history/005-1.json")
+        self.assertEqual(store.floor(), 2)
+
+    @patch("rollout.verify")
+    def test_sequence(self, verify):
+        release = Mock()
+        release.attach_mock(verify, "verify")
+        rollout(release.run, release.archive, self.live, self.target, ORDER)
+        self.assertEqual([c[0] for c in release.mock_calls], [
+            "run.serving"] * 3 + ["run.migrate"] + ["run.prepare", "run.serving"] * 3 +
+            ["run.route"] * 3 + ["verify", "run.migrate", "archive.record"])
+        self.assertEqual([c.args[1] for c in release.run.migrate.call_args_list], ["pre", "post"])
+
+    @patch("rollout.verify", side_effect=RuntimeError("failed hosted game"))
+    def test_restore(self, verify):
+        run, store = Mock(), Mock()
+        run.serving.side_effect = lambda k, _: "old-" + k
+        run.prepare.side_effect = lambda k, _: "new-" + k
+        with self.assertRaises(RuntimeError):
+            rollout(run, store, self.live, self.target, ORDER)
+        self.assertEqual([c.args[1] for c in run.route.call_args_list],
+                         ["new-" + k for k in ORDER] + ["old-" + k for k in reversed(ORDER)])
+        run.migrate.assert_called_once_with(self.target, "pre")
+        store.record.assert_not_called()
+
+    @patch("rollout.verify")
+    def test_failed_pre_stops_traffic(self, verify):
+        run, store = Mock(), Mock()
+        run.migrate.side_effect = RuntimeError("lock busy")
+        with self.assertRaises(RuntimeError):
+            rollout(run, store, self.live, self.target, ORDER)
+        run.prepare.assert_not_called()
+        run.route.assert_not_called()
+        store.record.assert_not_called()
+
+    @patch("rollout.verify")
+    def test_rollback_does_not_change_schema(self, verify):
+        run, store = Mock(), Mock()
+        rollout(run, store, self.target, self.live, ORDER, rollback=True)
+        run.migrate.assert_not_called()
+        store.record.assert_called_once_with(self.live)
+
+    @patch("rollout.verify")
+    def test_post_failure_restores_traffic(self, verify):
+        run, store = Mock(), Mock()
+        run.migrate.side_effect = [None, RuntimeError("audit failed")]
+        run.serving.return_value = "old"
+        with self.assertRaises(RuntimeError):
+            rollout(run, store, self.live, self.target, ("server",))
+        verify.assert_called_once_with(self.target)
+        self.assertEqual(run.route.call_args.args, ("server", "old"))
+        store.record.assert_not_called()
+
+    @patch("rollout.verify")
+    def test_changed_traffic_blocks_cutover(self, verify):
+        run, store = Mock(), Mock()
+        run.serving.side_effect = ["web", "api", "admin", "changed"]
+        with self.assertRaisesRegex(ValueError, "Traffic changed"):
+            rollout(run, store, self.live, self.target, ("web",))
+        run.route.assert_not_called()
+        run.migrate.assert_not_called()
+        store.record.assert_not_called()
+
+    @patch("rollout.command")
+    def test_manifest_write_is_create_only(self, command):
+        store = Archive("production")
+        store.create("history/001-1.json", self.live)
+        self.assertIn("--if-generation-match=0", command.call_args.args)
+        self.assertIn("gs://ododo-production-970923-releases/history/001-1.json", command.call_args.args)
+
+    def test_candidate_must_actually_start(self):
+        from rollout import Run, image
+        run = Run("staging")
+        digest = self.next["images"]["server"]
+        status = dict(latestCreatedRevisionName="new", latestReadyRevisionName="old",
+                      traffic=[dict(tag="ododo-candidate", revisionName="new"), dict(percent=100, revisionName="old")])
+        revision = dict(spec=dict(containers=[dict(image=image("staging", "server", digest))]),
+                        status=dict(conditions=[dict(type="Ready", status="True", reason="Retired")]))
+        with patch.object(run, "service", return_value=status), patch.object(run, "cloud") as cloud:
+            cloud.return_value = json.dumps(revision)
+            with self.assertRaisesRegex(ValueError, "startup probe"):
+                run.prepare("server", digest)
+            revision["status"]["conditions"].append(dict(type="ContainerHealthy", status="True"))
+            cloud.return_value = json.dumps(revision)
+            self.assertEqual(run.prepare("server", digest), "new")
+            self.assertIn("--tag=ododo-candidate", cloud.call_args_list[0].args)

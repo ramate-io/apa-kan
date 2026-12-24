@@ -3362,7 +3362,7 @@ pub fn is_hud_safe(s: &str) -> bool {
 }
 
 pub fn format_title(bot1: &str, bot2: &str) -> String {
-	format!("Apa Kan    P1 {bot1} vs P2 {bot2}")
+	format!("Ododo    P1 {bot1} vs P2 {bot2}")
 }
 
 pub fn format_header(bot1: &str, bot2: &str, turn: &str) -> String {

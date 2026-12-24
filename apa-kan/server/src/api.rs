@@ -19,6 +19,7 @@ use crate::state::AppState;
 #[derive(Serialize)]
 pub struct HealthResponse {
 	pub status: &'static str,
+	pub compatibility: serde_json::Value,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,5 +251,24 @@ async fn get_roles(State(state): State<AppState>) -> Result<Json<RolesView>, Gam
 }
 
 async fn health() -> Json<HealthResponse> {
-	Json(HealthResponse { status: "ok" })
+	#[cfg(feature = "postgres")]
+	let epoch = crate::migrations::CONTRACT_EPOCH;
+	#[cfg(not(feature = "postgres"))]
+	let epoch = 0;
+	Json(HealthResponse {
+		status: "ok",
+		compatibility: serde_json::json!({
+			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
+			"rules": 2, "projection": 1, "epoch": epoch
+		}),
+	})
+}
+
+#[cfg(all(test, feature = "postgres"))]
+#[tokio::test]
+async fn declared_compatibility_matches_server() -> Result<(), serde_json::Error> {
+	let expected: serde_json::Value =
+		serde_json::from_str(include_str!("../../../deploy/gcp/compatibility.json"))?;
+	assert_eq!(health().await.0.compatibility, expected);
+	Ok(())
 }

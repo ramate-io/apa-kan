@@ -160,7 +160,7 @@ export function render(model, act) {
 	};
 	const back = model.back && action("← Back", "back", undefined, "quiet");
 	if (screen !== "entry") {
-		panel.append(node("div", "row", node("div", "brand", "Apa Kan"), back));
+		panel.append(node("div", "row", node("div", "brand", "Ododo"), back));
 	}
 	panel.append(title, status, alert, content);
 	if (back) root.onkeydown = event => {
@@ -169,7 +169,7 @@ export function render(model, act) {
 
 	switch (screen) {
 	case "entry":
-		page("Apa Kan", primary("Create Account", "go", "create"), node("div", "or", "or"), claim(),
+		page("Ododo", primary("Create Account", "go", "create"), node("div", "or", "or"), claim(),
 			document.querySelector('[name="apakan:api-url"]').content.startsWith("%") && offline());
 		break;
 	case "create":

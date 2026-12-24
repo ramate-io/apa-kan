@@ -1,0 +1,79 @@
+name: Ododo delivery
+run-name: Ododo ${{ inputs.operation || (github.event_name == 'workflow_run' && 'promote' || 'stage') }} ${{ inputs.target || github.event.workflow_run.head_sha || github.sha }}
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [Ododo published release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        required: true
+      operation:
+        type: choice
+        options: [stage, promote, rollback, audit, contract]
+        required: true
+      target:
+        description: Full tested SHA, history ID for rollback, or live server SHA for audit/contract. Leave blank for stage.
+        type: string
+      service:
+        type: choice
+        options: [all, server, web, admin]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'release' &&
+        github.event.workflow_run.path == '.github/workflows/ododo-release.yml' &&
+        github.event.workflow_run.conclusion == 'success'))
+    uses: ./.github/workflows/ododo-checks.yml
+  deploy:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      id-token: write
+    environment: ododo-${{ inputs.environment || (github.event_name == 'workflow_run' && 'production' || 'staging') }}
+    concurrency:
+      group: ododo-${{ inputs.environment || (github.event_name == 'workflow_run' && 'production' || 'staging') }}
+      cancel-in-progress: false
+    env:
+      ODODO_ENV: ${{ inputs.environment || (github.event_name == 'workflow_run' && 'production' || 'staging') }}
+      OPERATION: ${{ inputs.operation || (github.event_name == 'workflow_run' && 'promote' || 'stage') }}
+      TARGET: ${{ inputs.target || github.event.workflow_run.head_sha || github.sha }}
+      SERVICE: ${{ inputs.service || 'all' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Prepare release tools
+        run: |
+          if [ "$ODODO_ENV" = production ]; then
+            echo "NUMBER=511930371249" >> "$GITHUB_ENV"
+            go install github.com/google/go-containerregistry/cmd/crane@v0.20.6
+            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          else
+            echo "NUMBER=930551897684" >> "$GITHUB_ENV"
+          fi
+          cargo build --locked -p apa-kan-admin --example verify_login
+          cd packaging/web/smoke
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          project_id: ododo-${{ env.ODODO_ENV }}-970923
+          workload_identity_provider: projects/${{ env.NUMBER }}/locations/global/workloadIdentityPools/ododo-github/providers/actions
+          service_account: ododo-deployer@ododo-${{ env.ODODO_ENV }}-970923.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+      - name: Deploy and verify
+        run: python3 deploy/gcp/rollout.py "$ODODO_ENV" "$OPERATION" "$TARGET" "$SERVICE"

@@ -25,7 +25,7 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
 	<key>CFBundleIdentifier</key>
 	<string>io.ramate.apa-kan</string>
 	<key>CFBundleName</key>
-	<string>ApaKan</string>
+	<string>Ododo</string>
 	<key>CFBundleVersion</key>
 	<string>$VERSION</string>
 	<key>CFBundleShortVersionString</key>
@@ -36,6 +36,6 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
 </plist>
 EOF
 
-hdiutil create -volname "ApaKan" -srcfolder "$APP_DIR" -ov -format UDZO "$DIST/ApaKan-$VERSION-macos-arm64.dmg"
+hdiutil create -volname "Ododo" -srcfolder "$APP_DIR" -ov -format UDZO "$DIST/ApaKan-$VERSION-macos-arm64.dmg"
 
 echo "✅ macOS package created: $DIST/ApaKan-$VERSION-macos-arm64.dmg"

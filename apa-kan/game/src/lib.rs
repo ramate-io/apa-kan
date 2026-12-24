@@ -1,4 +1,4 @@
-//! Apa Kan — Bevy client (display and in-match UI).
+//! Ododo — Bevy client (display and in-match UI).
 //!
 //! Rules, bots, JSONL replay, clocks, and generation passes live in
 //! [`apa_kan_core`]. This crate re-exports those modules so in-match UI can

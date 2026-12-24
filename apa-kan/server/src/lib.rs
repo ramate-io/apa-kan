@@ -5,6 +5,8 @@ pub mod email;
 pub mod games;
 pub mod link;
 pub mod mailer;
+#[cfg(feature = "postgres")]
+pub mod migrations;
 pub mod service;
 pub mod session;
 pub mod starter;

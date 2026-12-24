@@ -22,6 +22,9 @@ use crate::game::Action;
 use crate::shell::AppScreen;
 
 pub(super) fn plugin(app: &mut App) {
+	// Capture the opt-in before an incoming game invite normalizes the route.
+	// Waiting until Last can lose the query on the very first update.
+	let _ = enabled();
 	app.add_systems(Last, publish_snapshot.run_if(enabled));
 }
 

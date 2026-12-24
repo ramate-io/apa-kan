@@ -1,0 +1,38 @@
+# From the repository root, supply _REGION and an immutable _TAG (the full Git SHA).
+# The regional Artifact Registry Docker repository "ododo" must already exist.
+timeout: 5400s
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+steps:
+  - id: server
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - deploy/Dockerfile.server
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/server:${_TAG}
+      - .
+  - id: admin
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - deploy/Dockerfile.admin
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/admin:${_TAG}
+      - .
+  - id: web
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - deploy/Dockerfile.web
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/web:${_TAG}
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/server:${_TAG}
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/admin:${_TAG}
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/web:${_TAG}

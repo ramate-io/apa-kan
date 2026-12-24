@@ -1,0 +1,17 @@
+# The source image and the new tag are in the same immutable staging registry.
+timeout: 600s
+options:
+  logging: CLOUD_LOGGING_ONLY
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - deploy/web/Dockerfile.config
+      - --build-arg
+      - BASE=${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/web@${_DIGEST}
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/web:${_TAG}
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/ododo/web:${_TAG}

@@ -201,8 +201,7 @@ pub fn plugin(app: &mut App) {
 			(handle_clicks, apply_deep_links, rebuild_if_needed, page::hover)
 				.chain()
 				.run_if(in_state(AppScreen::Shell)),
-		)
-		.add_systems(Update, apply_keyguard_notices);
+		);
 }
 
 fn despawn_root(mut commands: Commands, roots: Query<Entity, With<ShellRoot>>) {
@@ -254,7 +253,6 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	shell.notice.hash(&mut h);
 	shell.ladder.elo.hash(&mut h);
 	shell.ladder.games().hash(&mut h);
-	crate::keyguard::revision().hash(&mut h);
 	h.finish()
 }
 
@@ -265,12 +263,6 @@ fn account_buttons() -> Vec<(ShellBtn, &'static str)> {
 	#[cfg(not(target_arch = "wasm32"))]
 	let button = (AccountAction::ShowPhrase, "Show recovery phrase");
 	vec![(ShellBtn::Account(button.0), button.1)]
-}
-
-fn apply_keyguard_notices(mut shell: ResMut<ShellState>) {
-	if let Some(msg) = crate::keyguard::drain_notices().pop() {
-		shell.notice = msg;
-	}
 }
 
 /// Keep swipe scrolling over a button from activating it. TouchInput also

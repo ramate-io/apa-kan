@@ -181,10 +181,10 @@ impl PrivateMail {
 			other => other,
 		};
 		let text = match code {
-			Some(value) => format!("Your Apa Kan code to {event} is {value}. It expires in ten minutes. Enter it only in the browser where you requested it. Never share this code. If you did not request it, ignore this email."),
-			None => format!("Apa Kan account security update: {event}. Open account settings to review authorized keys and pending requests. If this was unexpected, use an active device to reject any pending recovery immediately."),
+			Some(value) => format!("Your Ododo code to {event} is {value}. It expires in ten minutes. Enter it only in the browser where you requested it. Never share this code. If you did not request it, ignore this email."),
+			None => format!("Ododo account security update: {event}. Open account settings to review authorized keys and pending requests. If this was unexpected, use an active device to reject any pending recovery immediately."),
 		};
-		let body = json!({"to":[to],"from":from,"subject":"Apa Kan account security","text":text});
+		let body = json!({"to":[to],"from":from,"subject":"Ododo account security","text":text});
 		send_resend(client, "https://api.resend.com/emails", key, id, &body).await
 	}
 }

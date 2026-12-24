@@ -1,0 +1,19 @@
+FROM rust:1.95.0-bookworm@sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1 AS build
+WORKDIR /src
+COPY . .
+# build-web.sh pins wasm-bindgen-cli to Cargo.lock and builds with --locked.
+# Precompress the large bundle once. Cloud Run and nginx can then serve it as-is.
+RUN chmod +x packaging/version.sh packaging/scripts/*.sh \
+    && CARGO_BUILD_JOBS=4 packaging/scripts/build-web.sh \
+    && gzip -9 -k dist/web/apa-kan_bg.wasm dist/web/apa-kan.js
+
+FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+COPY deploy/web/nginx.conf /etc/nginx/nginx.conf
+COPY packaging/scripts/configure-web-host.sh /usr/local/bin/configure-web-host.sh
+COPY --from=build --chown=nginx:nginx /src/dist/web /srv/ododo
+RUN chown nginx:nginx /srv/ododo && chmod 644 /etc/nginx/nginx.conf && chmod 755 /usr/local/bin/configure-web-host.sh
+USER nginx
+EXPOSE 8080
+# Render only public host names at start. Staging and production use the same image.
+ENTRYPOINT ["/bin/sh", "-ec"]
+CMD [": \"${APAKAN_API_URL:?Set APAKAN_API_URL}\"; configure-web-host.sh /srv/ododo/index.html; exec nginx -g 'daemon off;'"]

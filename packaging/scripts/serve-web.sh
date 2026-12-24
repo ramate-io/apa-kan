@@ -11,7 +11,7 @@ if [ ! -f "$OUT/index.html" ]; then
 fi
 
 cd "$OUT"
-echo "Apa Kan web client at http://127.0.0.1:${PORT}/"
+echo "Ododo web client at http://127.0.0.1:${PORT}/"
 echo "Deep links: http://127.0.0.1:${PORT}/#/h2h  http://127.0.0.1:${PORT}/#/game/demo"
 if command -v python3 >/dev/null 2>&1; then
 	exec python3 -m http.server "$PORT" --bind 127.0.0.1

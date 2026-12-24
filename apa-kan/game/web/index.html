@@ -4,7 +4,9 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<meta name="theme-color" content="#faf8ef">
-	<title>Apa Kan</title>
+	<title>Ododo</title>
+	<meta name="application-name" content="Ododo">
+	<meta name="description" content="Play Ododo, a strategy game of color and connection. Challenge a friend, play a bot, or solve a solo puzzle.">
 	<!--
 		Deploy host. The domain is not hardcoded: packaging/scripts/configure-web-host.sh
 		fills these from APAKAN_* env vars (build-web.sh, or the Docker entrypoint at start).
@@ -16,9 +18,8 @@
 	<meta name="apakan:market-url" content="%APAKAN_MARKET_URL%">
 	<meta name="apakan:payment-url" content="%APAKAN_PAYMENT_URL%">
 	<meta name="apakan:legal-url" content="%APAKAN_LEGAL_URL%">
-	<base href="/">
-	<link rel="stylesheet" href="account/ui.css">
-	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="/account/ui.css">
+	<link rel="icon" type="image/svg+xml" href="/assets/ododo.svg">
 	<style>
 		:root {
 			--bg: #faf8ef;
@@ -101,12 +102,12 @@
 </head>
 <body>
 	<div id="stage">
-		<canvas id="bevy-canvas" tabindex="0" oncontextmenu="return false;"></canvas>
-		<div id="status">
-			<h1>Apa Kan</h1>
+		<canvas id="bevy-canvas" aria-label="Ododo game" tabindex="0" oncontextmenu="return false;"></canvas>
+		<div id="status" role="status">
+			<h1>Ododo</h1>
 			<p>Loading the board…</p>
 		</div>
-		<noscript>Apa Kan needs JavaScript to run the Bevy client.</noscript>
+		<noscript>Enable JavaScript to play Ododo.</noscript>
 	</div>
 	<script type="module">
 		const canvas = document.getElementById("bevy-canvas");
@@ -143,9 +144,9 @@
 		}
 
 		try {
-			const { enter } = await import("./account/controller.js");
+			const { enter } = await import("/account/controller.js");
 			await enter();
-			const { default: init } = await import("./apa-kan.js");
+			const { default: init } = await import("/apa-kan.js");
 			await init();
 			status.classList.add("hidden");
 			focusCanvas();
@@ -154,7 +155,7 @@
 			console.error("Could not load the game bundle.");
 			status.classList.add("error");
 			status.innerHTML =
-				"<h1>Apa Kan</h1><p>The WebGL2 client failed to start.</p><p class=\"code\"></p>";
+				"<h1>Ododo</h1><p>The game could not start. Check that your browser supports WebGL 2.</p><p class=\"code\"></p>";
 			status.querySelector(".code").textContent = "Check your connection and refresh.";
 		}
 	</script>

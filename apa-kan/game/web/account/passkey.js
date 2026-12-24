@@ -37,7 +37,7 @@ async function credential(method, publicKey) {
 		};
 	} catch (error) {
 		switch (error.name) {
-		case "SecurityError": throw Error("Open the original Apa Kan site to use your passkey.");
+		case "SecurityError": throw Error("Open the original Ododo site to use your passkey.");
 		case "InvalidStateError": throw Error("A passkey is already saved here. Choose another provider.");
 		case "NotSupportedError": throw Error("This provider can’t use a compatible passkey. Try another provider.");
 		default: throw Error("Passkey cancelled or unavailable. Choose a compatible passkey and try again.");
@@ -49,8 +49,8 @@ function create(account, existing) {
 	const short = account.slice(0, 8);
 	return credential("create", {
 		...options(),
-		rp: {name: "Apa Kan", id: location.hostname},
-		user: {id: bytes(account), name: "apa-kan-" + short, displayName: "Apa Kan " + short},
+		rp: {name: "Ododo", id: location.hostname},
+		user: {id: bytes(account), name: "apa-kan-" + short, displayName: "Ododo " + short},
 		pubKeyCredParams: [-7, -257, -8].map(alg => ({type: "public-key", alg})),
 		authenticatorSelection: {residentKey: "required", requireResidentKey: true, userVerification: "required"},
 		excludeCredentials: existing.map(b => descriptor(b.credential_id)),
@@ -64,7 +64,7 @@ async function assertion(id, account) {
 	});
 	if ((id && id !== result.id) || (account && result.account && result.account !== account)
 		|| (!account && result.account?.length !== 64)) {
-		throw Error("Choose the passkey for the intended Apa Kan account.");
+		throw Error("Choose the passkey for the intended Ododo account.");
 	}
 	if (!result.prf) {
 		throw Object.assign(Error("This passkey does not provide PRF encryption. Try another provider or use a recovery phrase."), {unsupportedPrf: true});

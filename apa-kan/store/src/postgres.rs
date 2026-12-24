@@ -33,6 +33,15 @@ pub struct PostgresStore {
 
 impl PostgresStore {
 	pub async fn connect(url: &str) -> Result<Self, StoreError> {
+		Self::open(url, true).await
+	}
+
+	/// Connect to an externally migrated database without running DDL.
+	pub async fn connect_existing(url: &str) -> Result<Self, StoreError> {
+		Self::open(url, false).await
+	}
+
+	async fn open(url: &str, initialize: bool) -> Result<Self, StoreError> {
 		let options =
 			PgConnectOptions::from_str(url).map_err(|e| StoreError::Storage(e.to_string()))?;
 		let pool = PgPoolOptions::new()
@@ -40,10 +49,12 @@ impl PostgresStore {
 			.connect_with(options)
 			.await
 			.map_err(|e| StoreError::Storage(e.to_string()))?;
-		sqlx::raw_sql(MIGRATION)
-			.execute(&pool)
-			.await
-			.map_err(|e| StoreError::Storage(e.to_string()))?;
+		if initialize {
+			sqlx::raw_sql(MIGRATION)
+				.execute(&pool)
+				.await
+				.map_err(|e| StoreError::Storage(e.to_string()))?;
+		}
 		Ok(Self { pool })
 	}
 
@@ -448,16 +459,21 @@ impl RatingRepo for PostgresStore {
 	}
 
 	async fn get_rating(&self, account_id: &AccountId) -> Result<Option<RatingRow>, StoreError> {
-		let row = sqlx::query("SELECT elo_milli, games FROM ratings WHERE account_id = $1")
-			.bind(account_id.as_bytes().as_slice())
-			.fetch_optional(&self.pool)
-			.await
-			.map_err(|e| StoreError::Storage(e.to_string()))?;
-		Ok(row.map(|row| RatingRow {
-			account_id: *account_id,
-			elo_milli: row.get(0),
-			games: row.get::<i64, _>(1) as u32,
-		}))
+		let row = sqlx::query_as::<_, (i32, i32)>(
+			"SELECT elo_milli, games FROM ratings WHERE account_id = $1",
+		)
+		.bind(account_id.as_bytes().as_slice())
+		.fetch_optional(&self.pool)
+		.await
+		.map_err(|e| StoreError::Storage(e.to_string()))?;
+		row.map(|(elo_milli, games)| {
+			Ok(RatingRow {
+				account_id: *account_id,
+				elo_milli,
+				games: u32::try_from(games).map_err(|e| StoreError::Storage(e.to_string()))?,
+			})
+		})
+		.transpose()
 	}
 }
 
@@ -1090,6 +1106,22 @@ mod tests {
 	async fn maybe_store() -> Option<PostgresStore> {
 		let url = std::env::var("APA_KAN_POSTGRES_URL").ok()?;
 		Some(PostgresStore::connect(&url).await.expect("postgres"))
+	}
+
+	#[tokio::test]
+	async fn postgres_rating_round_trip_when_available() {
+		let Ok(url) = std::env::var("APA_KAN_POSTGRES_URL") else { return };
+		// One session shadows the real ratings table with its exact column types.
+		let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+		sqlx::query("CREATE TEMP TABLE ratings (LIKE public.ratings INCLUDING ALL)")
+			.execute(&pool)
+			.await
+			.unwrap();
+		let store = PostgresStore { pool };
+		let id = AccountId::from_bytes(apa_kan_account::Seed::random().0);
+		store.upsert_default_rating(&id, 1_500_000).await.unwrap();
+		let rating = store.get_rating(&id).await.unwrap().unwrap();
+		assert_eq!((rating.elo_milli, rating.games), (1_500_000, 0));
 	}
 
 	#[tokio::test]

@@ -1,0 +1,54 @@
+name: Ododo checks
+on:
+  pull_request:
+  push:
+    branches: [ododo-cloud]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: migration_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f
+        with:
+          tofu_version: 1.11.8
+          tofu_wrapper: false
+      - name: Validate isolated stacks without backend credentials
+        working-directory: deploy/gcp
+        run: |
+          python3 -m venv .venv
+          source .venv/bin/activate
+          pip install -r requirements.txt
+          python -m unittest
+          for env in staging production; do
+            ODODO_ENV="$env" python synth.py
+            dir=".out/$env/stacks/$env"
+            tofu -chdir="$dir" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="$dir" validate
+            cp module/release.tftest.hcl "$dir/"
+            tofu -chdir="$dir" test
+          done
+      - name: Test upgrade and signed history
+        env:
+          ODODO_TEST_URL: postgres://postgres:postgres@localhost:5432/migration_test
+        run: |
+          cargo test --locked -p apa-kan-tx -p apa-kan-server --lib
+          cargo build --locked -p apa-kan-server --bins
+          cargo check --locked -p apa-kan-admin --example verify_login

@@ -474,7 +474,7 @@ impl Paint<'_, '_, '_> {
 		let logo = shell::rosette(self.c, size);
 		self.c.spawn((Chrome, area(m, mid - size / 2., size, size))).add_child(logo);
 		let fs = if l.phone { 23. } else { 33. };
-		self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Apa Kan", INK, true, Justify::Left);
+		self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Ododo", INK, true, Justify::Left);
 		if !l.phone && l.w > 850. {
 			self.line(m + 192., mid - 13., 1., 26., RULE);
 			self.text(m + 211., mid - 10., 150., 16., "Head-to-Head", MUTED, false, Justify::Left);

@@ -1,4 +1,4 @@
-// Headless-browser smoke test for the Apa Kan web bundle.
+// Headless-browser smoke test for the Ododo web bundle.
 //
 // Normally run by the Kestrel orchestration (`cargo run -p apa-kan-smoke`),
 // which builds nothing itself: it serves dist/web (and the API server when
@@ -90,7 +90,7 @@ async function waitSnap(page, pred, what, timeout = 60_000) {
 		if (last && last.tick !== seenFrame) {
 			seenFrame = last.tick;
 			seenAt = Date.now();
-		} else if (seenFrame !== -1 && Date.now() - seenAt > 15_000) {
+		} else if (Date.now() - seenAt > 15_000) {
 			// The game must keep ticking without input (bot turns, clock, hosted polling).
 			// A frozen frame counter is a hang a player would see: fail, don't nudge.
 			const env = await page.evaluate(() => `visibility=${document.visibilityState} focus=${document.hasFocus()} active=${document.activeElement?.id || document.activeElement?.tagName}`).catch(() => "?");
@@ -130,18 +130,21 @@ async function shot(page, name) {
 
 async function load(page, url, name) {
 	await page.goto(smokeUrl(url), { waitUntil: "load" });
-	await page.locator("#accounts.entry").waitFor();
-	if (!await page.locator('[data-action="offline"]').count()) {
-		await page.locator('[data-target="create"]').click();
-		await page.locator("#accounts form button").click();
-		await page.locator('[data-action="play"]').click();
-	} else {
-		await page.locator('[data-action="offline"]').click();
+	if (name !== "reconnect") {
+		await page.locator("#accounts.entry").waitFor();
+		if (!await page.locator('[data-action="offline"]').count()) {
+			await page.locator('[data-target="create"]').click();
+			await page.locator("#accounts form button").click();
+			await page.locator('[data-action="play"]').click();
+		} else {
+			await page.locator('[data-action="offline"]').click();
+		}
 	}
 	// A 40+ MB wasm compiles on the page's main thread; next to a running game on a
 	// small CI runner that can take well over 30s, so wait on the loader, then the canvas.
 	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
 	await page.waitForSelector("#bevy-canvas", { state: "visible", timeout: 30_000 });
+	if (await page.title() !== "Ododo") throw new Error(`${name}: expected Ododo page title`);
 	const box = await page.locator("#bevy-canvas").boundingBox();
 	if (!box || box.width < 100 || box.height < 100) throw new Error(`${name}: canvas missing or tiny: ${JSON.stringify(box)}`);
 	const gl = await page.evaluate(() => {
@@ -302,7 +305,7 @@ async function hostedJoin(browser) {
 	watch(pb, "guest");
 	let invite = null;
 	pa.on("console", (m) => {
-		// e.g. "Apa Kan invite (seat 2): http://host/#/game/<id>?seat=2&token=…"
+		// e.g. "Ododo invite (seat 2): http://host/#/game/<id>?seat=2&token=…"
 		const hit = /invite/i.test(m.text()) && m.text().match(/https?:\/\/\S*\/game\/\S+/);
 		if (hit && !invite) invite = hit[0];
 	});
@@ -316,7 +319,7 @@ async function hostedJoin(browser) {
 		await pa.waitForTimeout(200);
 	}
 	if (!invite) throw new Error("host never produced a /game/<id> invite link");
-	log("invite created");
+	log("received game invite");
 	await waitSnap(pa, (s) => s.screen === "match", "host match screen");
 	await shot(pa, "11-host-waiting");
 	await load(pb, invite, "guest");
@@ -342,6 +345,28 @@ async function hostedJoin(browser) {
 	if (moved < 2) throw new Error(`hosted: only ${moved} moves crossed between contexts`);
 	await shot(pa, "13-host-after-moves");
 	await shot(pb, "14-guest-after-moves");
+	// Reopen the invite in the same guest context to recover the hosted position.
+	const before = (await snap(pb)).match;
+	const gameId = new URL(invite).hash.match(/game\/([a-zA-Z0-9_-]+)/)?.[1];
+	if (!gameId) throw new Error("missing hosted game ID");
+	const api = await pb.locator('meta[name="apakan:api-url"]').getAttribute("content");
+	const view = async () => {
+		const response = await b.request.get(api + "/v1/games/" + gameId);
+		if (!response.ok()) throw new Error("hosted view unavailable");
+		return response.json();
+	};
+	const saved = await view();
+	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
+	await pb.close();
+	const rejoined = await b.newPage();
+	watch(rejoined, "reconnect");
+	await load(rejoined, invite, "reconnect");
+	await waitSnap(rejoined, (s) => s.screen === "match" && s.match.turn === before.turn &&
+		s.match.player === before.player && s.match.log === before.log, "reconnected position");
+	const restored = await view();
+	if (JSON.stringify(saved.ledger) !== JSON.stringify(restored.ledger)) throw new Error("unexpected ledger change");
+	fs.writeFileSync(path.join(OUT, "hosted.json"), JSON.stringify({ gameId, ledger: restored.ledger }));
+	log("guest reconnected and ledger head matched");
 	await a.close();
 	await b.close();
 }
@@ -457,7 +482,7 @@ const browser = await chromium.launch({
 });
 let code = 0;
 try {
-	if (process.env.SMOKE_HOSTED_ONLY !== "1" || !HOSTED) {
+	if (process.env.SMOKE_ONLY_HOSTED !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
 	}
@@ -472,7 +497,7 @@ try {
 		code = 1;
 	} else {
 		if (wakeups.length) log(`note: the host page's frame-loop watchdog woke Bevy ${wakeups.length}x:\n  ${wakeups.join("\n  ")}`);
-		log(`SMOKE PASSED (${HOSTED ? (process.env.SMOKE_HOSTED_ONLY === "1" ? "hosted" : "offline + hosted") : "offline"}); artifacts in ${OUT}`);
+		log(`SMOKE PASSED (${process.env.SMOKE_ONLY_HOSTED === "1" ? "hosted" : HOSTED ? "offline + hosted" : "offline"}); artifacts in ${OUT}`);
 	}
 }
 process.exit(code);
