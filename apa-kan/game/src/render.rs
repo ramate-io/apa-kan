@@ -100,6 +100,7 @@ pub fn write_png_view_preview(
 	draw_grove_art(&mut img, sockets, &layout);
 	draw_nodes(&mut img, game, &layout);
 	draw_tiles_preview(&mut img, game, &layout, characters);
+	draw_pattern_overlay(&mut img, game, &layout);
 	draw_marks(&mut img, game, &layout, selected);
 	if !game.rules().solo {
 		draw_graveyard_panel(&mut img, game, &layout);
@@ -109,6 +110,9 @@ pub fn write_png_view_preview(
 		draw_history_bar(&mut img, &layout);
 	}
 	draw_hud(&mut img, game, &layout, caption);
+	if game.rules().pattern_book.is_some() {
+		crate::pattern_cards::draw_book_rail(&mut img, game);
+	}
 	img.save(path.as_ref()).map_err(|e| e.to_string())
 }
 
@@ -674,6 +678,43 @@ fn draw_tiles_preview(
 	}
 }
 
+fn draw_pattern_overlay(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
+	let Some(overlay) = visual::pattern_overlay(game) else {
+		return;
+	};
+	let board = game.board();
+	if overlay.circle.len() >= 2 {
+		let mut pts: Vec<[f64; 2]> =
+			overlay.circle.iter().map(|&id| image_pt(layout, board.position(id))).collect();
+		pts.push(pts[0]);
+		stroke_polyline(img, &pts, rgb_of(visual::PATTERN_CIRCLE_RGB), 2.4);
+	}
+	let r = f64::from(layout.tile_radius);
+	for &id in &overlay.winning {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 7.0, rgb_of(visual::PATTERN_WIN_RGB), 3.4);
+	}
+	for &id in &overlay.hold_sites {
+		if overlay.winning.contains(&id) {
+			continue;
+		}
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 7.0, rgb_of(visual::PATTERN_HOLD_RGB), 3.4);
+	}
+	for &id in &overlay.hold_breaks {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 8.0, rgb_of(visual::PATTERN_BREAK_RGB), 3.6);
+	}
+	for &id in &overlay.geometric_gaps {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 6.5, rgb_of(visual::PATTERN_GAP_RGB), 2.0);
+	}
+	for &id in &overlay.legal_finishes {
+		let p = image_pt(layout, board.position(id));
+		stroke_circle(img, tup(p), r + 8.0, rgb_of(visual::PATTERN_LEGAL_RGB), 3.6);
+	}
+}
+
 fn draw_marks(
 	img: &mut RgbaImage,
 	game: &Game,
@@ -746,10 +787,7 @@ fn draw_benches(
 				DeckSlot::Empty => draw_solid_token(img, c, r, player),
 				DeckSlot::Live(tile) => {
 					draw_tile(img, c, r, *tile);
-					if flash.is_some_and(|f| {
-						f.highlights_tile(tile.id, CaptureDest::Bench)
-							|| f.highlights_tile(tile.id, CaptureDest::Owner)
-					}) {
+					if flash.is_some_and(|f| f.highlights_tile(tile.id, CaptureDest::Bench)) {
 						draw_capture_glow(img, c, r);
 					}
 				}
@@ -1422,7 +1460,7 @@ mod tests {
 
 	#[test]
 	fn png_shows_team_spawn_zones_and_the_graveyard_panel() {
-		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut game = Game::new(RuleSet::pattern_maker(), 300);
 		let gy = crate::game::Tile::mono(900, Player::Two, TileColor::Orange, 1, 0);
 		game.push_graveyard_for_test(Player::One, gy);
 		let dir = std::env::temp_dir().join("apa-kan-spawn-png");
@@ -1580,6 +1618,55 @@ mod tests {
 				let _ = std::fs::copy(dir.join(name), art_dir.join(name));
 			}
 		}
+	}
+
+	#[test]
+	fn write_extremum_otb_renders() {
+		use crate::visual::{demo_extremum_tie_and_extreme, demo_typed_pair_with};
+
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
+		std::fs::create_dir_all(&dir).unwrap();
+		let art_dir = std::path::Path::new("/opt/cursor/artifacts");
+		let _ = std::fs::create_dir_all(art_dir);
+		let rules = RuleSet::pattern_maker();
+		let save = |game: &Game, name: &str, caption: &str| {
+			let path = dir.join(name);
+			write_png_sized(game, &path, caption, 1280, 800).unwrap();
+			if art_dir.is_dir() {
+				let _ = std::fs::copy(&path, art_dir.join(name));
+			}
+		};
+		save(
+			&demo_typed_pair_with(
+				rules,
+				&[(TileColor::Orange, RingType::Bead), (TileColor::Green, RingType::Bead)],
+				1,
+				&[(TileColor::Orange, RingType::Normal)],
+				1,
+			),
+			"extremum_positive_tie.png",
+			"extremum: mixed beads vs orange is a positive tie (quiet contact)",
+		);
+		save(
+			&demo_typed_pair_with(
+				rules,
+				&[
+					(TileColor::Orange, RingType::Bead),
+					(TileColor::Orange, RingType::Bead),
+					(TileColor::Orange, RingType::Bead),
+				],
+				1,
+				&[(TileColor::Blue, RingType::Braid), (TileColor::Teal, RingType::Braid)],
+				1,
+			),
+			"extremum_winning_extreme.png",
+			"extremum: unmatched beads 3 beat failed-braid 1 → mismatch 3",
+		);
+		save(
+			&demo_extremum_tie_and_extreme(),
+			"extremum_tie_and_extreme.png",
+			"extremum OTB: left pair is a positive tie; right pair is mismatch 3",
+		);
 	}
 
 	#[test]

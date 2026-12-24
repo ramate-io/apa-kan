@@ -476,7 +476,21 @@ impl Paint<'_, '_, '_> {
 		self.c.spawn((Chrome, area(m, mid - size / 2., size, size))).add_child(logo);
 		let fs = if l.phone { 23. } else { 33. };
 		self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Ododo", INK, true, Justify::Left);
-		if !l.phone && l.w > 850. {
+		if let Some(book) = visual::format_book_line(shown(play).rules()) {
+			let x = if l.phone { m } else { m + 186. };
+			let available = if l.phone { l.w - 2. * m } else { l.w - m - x - 340. };
+			let y = if l.phone { l.header - 12. } else { mid - 9. };
+			self.text(
+				x,
+				y,
+				available,
+				(available * 1.75 / book.len() as f32).min(15.),
+				book,
+				TEAL,
+				false,
+				Justify::Left,
+			);
+		} else if !l.phone && l.w > 850. {
 			self.line(m + 192., mid - 13., 1., 26., RULE);
 			self.text(m + 211., mid - 10., 150., 16., "Head-to-Head", MUTED, false, Justify::Left);
 		}
@@ -575,7 +589,11 @@ impl Paint<'_, '_, '_> {
 			} else if l.phone {
 				"Tap to select. Hold to inspect."
 			} else {
-				"Tap to select. Up to six rings of each special type."
+				if s.rules.is_pattern() {
+					"17 rings, 5 per color, 6 per special type."
+				} else {
+					"Tap to select. Up to six rings of each special type."
+				}
 			};
 			self.text(
 				x,
@@ -667,10 +685,8 @@ impl Paint<'_, '_, '_> {
 			)
 		}
 		let st = visual::status_line(g);
-		let count =
-			if g.rules().is_capture_score() { g.capture_score(p) } else { g.control_count(p) };
-		let target =
-			if g.rules().is_capture_score() { g.rules().score_target } else { g.control_need() };
+		let (count, target) =
+			if g.rules().is_pattern() { (0, 0) } else { (g.control_count(p), g.control_need()) };
 		let second = if l.phone { mid } else { y + 73. * u };
 		let mut sx = if l.phone { x + (w * 0.35).max(116.) } else { x };
 		if !l.phone && target <= 7 && w > 288. {
@@ -699,8 +715,8 @@ impl Paint<'_, '_, '_> {
 		let fs = if l.phone { 12. } else { 14. };
 		let mode = if l.phone && w < 397. {
 			""
-		} else if g.rules().is_capture_score() {
-			" captures"
+		} else if g.rules().is_pattern() {
+			" one away"
 		} else {
 			" control"
 		};
@@ -714,7 +730,7 @@ impl Paint<'_, '_, '_> {
 			false,
 			Justify::Left,
 		);
-		if !g.rules().unlimited_spawn {
+		if !g.rules().is_pattern() {
 			let right = if l.phone { l.right - 58. } else { l.right };
 			self.text(
 				right - 90.,
@@ -804,6 +820,16 @@ impl Paint<'_, '_, '_> {
 		.to_owned();
 		if !cfg.actor(p).is_human() {
 			msg = "Thinking…".into();
+		}
+		if let Some(hold) = g.pattern_hold() {
+			let masks = hold
+				.masks
+				.iter()
+				.map(|m| format!("{} {:?}", m.family.id(), m.nodes()))
+				.collect::<Vec<_>>();
+			msg = format!("Break {} hold: {}", hold.player.label(), masks.join(" / "));
+		} else if g.rules().is_pattern() && g.team_opening_forces_add() {
+			msg = "Opening: add a tile to your home.".into();
 		}
 		if let Some(r) = &play.remote {
 			if drafting {
@@ -1176,11 +1202,8 @@ impl Paint<'_, '_, '_> {
 				}
 			}
 			Panel::Help => {
-				let goal = if g.rules().is_capture_score() {
-					format!(
-						"Capture {} opposing tiles to win. Open the graveyard to recover a tile.",
-						g.rules().score_target
-					)
+				let goal = if g.rules().is_pattern() {
+					visual::help_text(g.rules())
 				} else {
 					format!("Hold {} of the nine central spots for a turn. The control target can drop.",g.control_need())
 				};

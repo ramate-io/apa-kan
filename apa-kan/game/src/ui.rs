@@ -31,7 +31,8 @@ use crate::bench_log::{self, GameLog};
 use crate::board::NodeId;
 use crate::config::GameConfig;
 use crate::deck::{
-	self, pick_from_pool, pick_plan, respects_type_cap, would_respect_cap, SetupConfig, SetupRecord,
+	self, has_legal_prefixed, pick_from_pool, pick_plan, respects_type_cap, with_bench_caps,
+	would_respect_cap, SetupConfig, SetupRecord,
 };
 use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, Game, Player, Tile};
 use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
@@ -233,7 +234,7 @@ fn puzzle_clear_color(cfg: &GameConfig) -> Color {
 
 fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	let screenshot = cfg.screenshot.clone();
-	let from_start = cfg.screenshot_from_start;
+	let from_start = cfg.screenshot_from_start || cfg.rules.is_pattern();
 	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
 	let (mut game, setup_session) = if cfg.match_id.is_some() {
 		// Never draft, deal or log a placeholder match while waiting for the host.
@@ -571,10 +572,30 @@ impl SetupSession {
 	fn can_confirm(&self) -> bool {
 		match self.stage {
 			SetupStage::Reveal | SetupStage::Done => true,
-			SetupStage::Opening(p) | SetupStage::Extend(p) => {
-				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
+			SetupStage::Opening(p) => {
+				self.selected.len() == self.need() && self.opening_is_legal_and_completable(p)
 			}
+			SetupStage::Extend(p) => with_bench_caps(&self.rules, || {
+				self.selected.len() == self.need() && respects_type_cap(&self.candidate_tiles(p))
+			}),
 		}
+	}
+
+	fn opening_is_legal_and_completable(&self, p: Player) -> bool {
+		with_bench_caps(&self.rules, || {
+			let prefix = self.candidate_tiles(p);
+			if !respects_type_cap(&prefix) {
+				return false;
+			}
+			let selected_ids: Vec<u32> = prefix.iter().map(|t| t.id).collect();
+			let rest: Vec<_> = self.decks[p.index()]
+				.iter()
+				.copied()
+				.filter(|t| !selected_ids.contains(&t.id))
+				.collect();
+			let need_ext = pick_plan(self.decks[p.index()].len()).1;
+			has_legal_prefixed(&prefix, &rest, need_ext)
+		})
 	}
 
 	fn toggle(&mut self, index: usize) -> Result<(), String> {
@@ -598,11 +619,11 @@ impl SetupSession {
 				cur.push(*t);
 			}
 		}
-		if !would_respect_cap(&cur, tile) {
+		if !with_bench_caps(&self.rules, || would_respect_cap(&cur, tile)) {
 			cur.push(tile);
 			return Err(format!(
-				"illegal: exceeds the 6-ring-per-type cap ({})",
-				visual::format_setup_cap(&cur)
+				"illegal: exceeds a draft cap ({})",
+				with_bench_caps(&self.rules, || visual::format_setup_cap(&cur))
 			));
 		}
 		self.selected.push(index);
@@ -681,7 +702,8 @@ impl SetupSession {
 		};
 		if !self.can_confirm() {
 			return Err(
-				"pick a legal set under the 6-ring-per-type cap (braids count by slots)".into()
+				"pick a legal set under the draft caps (total rings, per-color rings, and 6 per zag/braid/bead); a 7 that cannot extend to 11 is rejected"
+					.into(),
 			);
 		}
 		match self.stage {
@@ -723,26 +745,32 @@ impl SetupSession {
 			deck_noise: self.cfg.deck_noise,
 			p1_deck: self.cfg.p1_deck,
 			p2_deck: self.cfg.p2_deck,
+			diagnostics: crate::deck::DraftDiagnostics::default(),
 		}
 	}
 
 	fn prompt(&self) -> String {
+		let book = visual::format_book_line(&self.rules)
+			.map(|b| format!("{b} | "))
+			.unwrap_or_default();
 		match self.stage {
 			SetupStage::Opening(p) => format!(
-				"{}: pick {} tiles for your bench ({})",
+				"{book}{}: pick {} tiles for your bench ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				with_bench_caps(&self.rules, || visual::format_setup_cap(&self.candidate_tiles(p)))
 			),
 			SetupStage::Reveal => {
-				"Both 7-tile benches are public. Click confirm to pick 4 from reserves.".into()
+				format!(
+					"{book}Both 7-tile benches are public. Click confirm to pick 4 from reserves."
+				)
 			}
 			SetupStage::Done => "Starting...".into(),
 			SetupStage::Extend(p) => format!(
-				"{}: pick {} from reserves ({})",
+				"{book}{}: pick {} from reserves ({})",
 				p.label(),
 				self.need(),
-				visual::format_setup_cap(&self.candidate_tiles(p))
+				with_bench_caps(&self.rules, || visual::format_setup_cap(&self.candidate_tiles(p)))
 			),
 		}
 	}
@@ -1123,7 +1151,7 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 				apply_action(play, Action::Convert { node });
 				return;
 			}
-			if play.game.rules().capture_mode.allows_claim() && play.game.is_overwhelmed(node) {
+			if play.game.legal_claims().contains(&Action::Claim { node }) {
 				apply_action(play, Action::Claim { node });
 				return;
 			}
@@ -1207,7 +1235,6 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	}
 	let piece = bench_log::piece_for_action(&play.game, action);
 	let partner = bench_log::partner_for_action(&play.game, action);
-	let before = [Player::One, Player::Two].map(|p| play.game.capture_score(p));
 	let mover = play.game.current_player();
 	let half = if play.game.rules().solo { None } else { play.game.half_position(action) };
 	let route = match action {
@@ -1217,7 +1244,7 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	match play.game.apply(action) {
 		Ok(outcome) => {
 			if !play.game.rules().solo {
-				let notes = crate::events::for_outcome(&outcome, &play.game, before);
+				let notes = crate::events::for_outcome(&outcome, &play.game);
 				if !notes.is_empty() {
 					let message =
 						notes.iter().map(|n| n.title.as_str()).collect::<Vec<_>>().join("  ");
@@ -2021,10 +2048,8 @@ fn refresh_view(
 	let pieces = desk.pieces(play, l, layout);
 	camera::set_board_parent(None);
 	for (i, item) in pieces.iter().enumerate().filter(|(_, t)| !t.board) {
-		let flash = live
-			&& !desk.covered()
-			&& (play.flash.highlights_tile(item.tile.id, CaptureDest::Bench)
-				|| play.flash.highlights_tile(item.tile.id, CaptureDest::Owner));
+		let flash =
+			live && !desk.covered() && play.flash.highlights_tile(item.tile.id, CaptureDest::Bench);
 		spawn_tile(
 			&mut commands,
 			&mut meshes,
@@ -2072,6 +2097,29 @@ fn refresh_view(
 			_ => None,
 		})
 		.collect();
+	let pattern_ov = visual::pattern_overlay(game);
+	if let Some(overlay) = pattern_ov.as_ref() {
+		if overlay.circle.len() >= 2 {
+			let mut pts: Vec<[f64; 2]> = overlay
+				.circle
+				.iter()
+				.map(|&id| {
+					let w = layout.board_to_world(board.position(id));
+					[f64::from(w[0]), f64::from(w[1])]
+				})
+				.collect();
+			pts.push(pts[0]);
+			spawn_stroke(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				&pts,
+				2.4,
+				rgb(visual::PATTERN_CIRCLE_RGB),
+				visual::Z_TILE + 0.5,
+			);
+		}
+	}
 
 	let palette = game.palette();
 	{
@@ -2231,6 +2279,64 @@ fn refresh_view(
 				rgb(visual::CONVERT_RGB),
 				visual::Z_HIGHLIGHT,
 			);
+		}
+		if let Some(overlay) = pattern_ov.as_ref() {
+			if overlay.winning.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_WIN_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			} else if overlay.hold_sites.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_HOLD_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			} else if overlay.hold_breaks.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_BREAK_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			} else if overlay.legal_finishes.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.0,
+					layout.tile_radius + 10.5,
+					rgb(visual::PATTERN_LEGAL_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			} else if overlay.geometric_gaps.contains(&id) {
+				spawn_ring(
+					&mut commands,
+					&mut meshes,
+					&mut materials,
+					p,
+					layout.tile_radius + 7.5,
+					layout.tile_radius + 9.5,
+					rgb(visual::PATTERN_GAP_RGB),
+					visual::Z_HIGHLIGHT + 0.04,
+				);
+			}
 		}
 		if let Selection::Spawn(s) = play.selection {
 			if s == id {
@@ -3508,5 +3614,76 @@ mod hosted_tests {
 		assert_eq!(play.selection, Selection::Bench(0));
 		assert_eq!(play.light_t, 0.12);
 		assert!(!play.stamp_board);
+	}
+}
+
+#[cfg(test)]
+mod pattern_local_play {
+	use super::*;
+
+	#[test]
+	fn human_draft_opening_and_bot_reply() {
+		for opponent in ["human", "minimax"] {
+			let cfg = GameConfig::parse([
+				"--seed",
+				"80300",
+				"--bot1",
+				"human",
+				"--bot2",
+				opponent,
+				"--no-games-log",
+			])
+			.unwrap();
+			let mut play = play_state_from_config(&cfg);
+			let session = play.setup.as_mut().unwrap();
+			assert_eq!(session.decks[0].len(), 27);
+			// Drive the human controls with a legal selection, including the reveal.
+			while !session.is_ready() {
+				let Some(p) = session.actor_player() else {
+					session.confirm_human().unwrap();
+					continue;
+				};
+				if cfg.actor(p).is_human() {
+					let mut pool = session.pool_tiles();
+					pool.sort_by_key(|t| t.n_rings);
+					for tile in pool {
+						let index =
+							session.pool_tiles().iter().position(|t| t.id == tile.id).unwrap();
+						if session.toggle(index).is_ok() && session.can_confirm() {
+							break;
+						}
+					}
+					session.confirm_human().unwrap();
+					if session.stage == SetupStage::Opening(Player::Two) {
+						assert!(session.visible_bench(Player::One).is_empty());
+					}
+				} else {
+					session.auto_pick(p);
+				}
+			}
+			complete_setup_if_ready(&mut play, None);
+			assert_eq!(play.game.bench(Player::Two).len(), 11);
+			assert_eq!(play.game.rules(), &cfg.rules);
+			let mut rng = StdRng::seed_from_u64(cfg.seed);
+			for ply in 0..8 {
+				let player = play.game.current_player();
+				let actor = cfg.actor(player);
+				let actions = play.game.legal_actions();
+				let action = if actor.is_human() {
+					actions[0]
+				} else {
+					play.search2.choose_with(
+						&play.game,
+						actor,
+						&mut rng,
+						SearchLimit::Work { nodes: 200, iters: 20 },
+					)
+				};
+				assert!(actions.contains(&action));
+				apply_action_with_stats(&mut play, action, None);
+				assert_eq!(play.game.turn_count(), ply + 1);
+				assert_eq!(play.game.current_player(), player.other());
+			}
+		}
 	}
 }
