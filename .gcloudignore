@@ -12,6 +12,7 @@
 /apa-kan/*/*
 !/apa-kan/*/src
 !/apa-kan/*/Cargo.toml
+!/apa-kan/net/examples
 !/apa-kan/*/build.rs
 !/apa-kan/*/migrations
 !/apa-kan/core/boards

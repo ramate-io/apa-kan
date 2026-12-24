@@ -9,6 +9,7 @@
 !apa-kan
 apa-kan/*/*
 !apa-kan/*/Cargo.toml
+!apa-kan/net/examples
 !apa-kan/*/build.rs
 !apa-kan/*/src
 !apa-kan/*/migrations

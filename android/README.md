@@ -63,15 +63,7 @@ keytool -genkey -v -keystore apa-kan-release.keystore \
   -alias apa-kan -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-GitHub Actions secrets (used by `.github/workflows/mobile-android.yml` on
-release / `workflow_dispatch`):
-
-| Secret | Meaning |
-|---|---|
-| `ANDROID_KEYSTORE` | Base64 of the `.keystore` file |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
-| `ANDROID_KEY_ALIAS` | e.g. `apa-kan` |
-| `ANDROID_KEY_PASSWORD` | Key password |
+Automated mobile builds and release uploads are paused.
 
 Local signed bundle:
 
