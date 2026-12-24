@@ -442,6 +442,9 @@ impl IssuedTileRepo for MemoryStore {
 			.cloned()
 			.collect();
 		rows.sort_by_key(|t| t.instance_id);
+		if filter.newest_first {
+			rows.reverse();
+		}
 		let offset = filter.offset.unwrap_or(0) as usize;
 		if offset > rows.len() {
 			return Ok(Vec::new());

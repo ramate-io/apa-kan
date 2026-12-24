@@ -982,34 +982,17 @@ impl RoleRepo for PostgresStore {
 #[async_trait]
 impl IssuedTileRepo for PostgresStore {
 	async fn list_issued(&self, filter: TileFilter) -> Result<Vec<TileInstanceRow>, StoreError> {
-		let rows = sqlx::query(
-			r#"SELECT instance_id, account_id, tile_kind_id, origin, frozen, trade_bind_until_unix,
-                      generation_id, core_tile_id, tile_type_id, character_id, pass_version
-               FROM tile_instances ORDER BY instance_id"#,
-		)
-		.fetch_all(&self.pool)
-		.await
-		.map_err(|e| StoreError::Storage(e.to_string()))?;
-		let mut out = Vec::new();
-		for row in rows {
-			let rec = decode_tile_row(&row)?;
-			if filter.character_id.as_ref().map(|c| rec.character_id == *c).unwrap_or(true)
-				&& filter.core_tile_id.as_ref().map(|c| rec.core_tile_id == *c).unwrap_or(true)
-				&& filter.tile_type_id.as_ref().map(|c| rec.tile_type_id == *c).unwrap_or(true)
-				&& filter.account_id.as_ref().map(|a| rec.account_id == *a).unwrap_or(true)
-			{
-				out.push(rec);
-			}
-		}
-		let offset = filter.offset.unwrap_or(0) as usize;
-		if offset > out.len() {
-			return Ok(Vec::new());
-		}
-		out = out.split_off(offset);
-		if let Some(limit) = filter.limit {
-			out.truncate(limit as usize);
-		}
-		Ok(out)
+		let rows = sqlx::query(&filter.issued_sql())
+			.bind(filter.character_id)
+			.bind(filter.core_tile_id)
+			.bind(filter.tile_type_id)
+			.bind(filter.account_id.as_ref().map(|id| id.as_bytes().as_slice()))
+			.bind(filter.limit.map(i64::from).unwrap_or(i64::MAX))
+			.bind(i64::from(filter.offset.unwrap_or_default()))
+			.fetch_all(&self.pool)
+			.await
+			.map_err(|e| StoreError::Storage(e.to_string()))?;
+		rows.iter().map(decode_tile_row).collect()
 	}
 
 	async fn upsert_core_tile(&self, rec: CoreTileRecord) -> Result<(), StoreError> {

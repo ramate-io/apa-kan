@@ -285,6 +285,7 @@ dependencies = [
  "dioxus",
  "dioxus-ssr",
  "hex",
+ "image",
  "reqwest",
  "serde",
  "serde_json",

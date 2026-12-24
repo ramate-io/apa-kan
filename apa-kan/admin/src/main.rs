@@ -50,6 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.route("/pass/config", post(save_tau))
 		.route("/pass/publish", post(publish))
 		.layer(axum::middleware::map_response(private_response))
+		.route("/assets/{name}", get(style::asset))
 		.with_state(state);
 	let port: u16 = std::env::var("ADMIN_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000);
 	let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -62,6 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn private_response(mut response: Response) -> Response {
 	let headers = response.headers_mut();
 	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+	headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
 	headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
 	headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
 	response
@@ -138,7 +140,9 @@ async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> im
 			active: "login".into(),
 			signed_in: false,
 			flash: None,
-			body: Body::Login { error: Some("Seed must be 32 bytes hex.".into()) },
+			body: Body::Login {
+				error: Some("Enter a signing key with 64 hexadecimal characters.".into()),
+			},
 		})
 		.into_response();
 	}
@@ -187,7 +191,11 @@ fn need_session(state: &AppState, headers: &HeaderMap) -> Result<UserSession, Re
 	session_of(state, headers).ok_or_else(|| Redirect::to("/"))
 }
 
-async fn characters(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+async fn characters(
+	State(state): State<AppState>,
+	headers: HeaderMap,
+	Query(q): Query<FlashQ>,
+) -> impl IntoResponse {
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
@@ -196,7 +204,7 @@ async fn characters(State(state): State<AppState>, headers: HeaderMap) -> impl I
 			title: "Characters".into(),
 			active: "characters".into(),
 			signed_in: true,
-			flash: None,
+			flash: q.flash,
 			body: Body::Characters { rows },
 		})
 		.into_response(),
@@ -218,7 +226,7 @@ async fn add_character(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
-	let _ = state
+	let result = state
 		.api
 		.send_json(
 			&sess.token,
@@ -230,7 +238,31 @@ async fn add_character(
 			}),
 		)
 		.await;
-	Redirect::to("/characters").into_response()
+	match result {
+		Ok(_) => feedback(&format!("/characters/{}", form.character_id), Ok("Character created.")),
+		Err(err) => feedback("/characters", Err(err)),
+	}
+}
+
+fn feedback(path: &str, result: Result<&str, String>) -> Response {
+	let message = match result {
+		Ok(text) => text.to_owned(),
+		Err(error) => format!("!{error}"),
+	};
+	Redirect::to(&format!("{path}?flash={}", urlencoding_lite(&message))).into_response()
+}
+
+// Match API IDs to their actual catalog labels and artwork availability.
+async fn catalog(state: &AppState, token: &str) -> serde_json::Value {
+	let mut lookup = serde_json::json!({});
+	if let Ok(serde_json::Value::Array(rows)) = state.api.get(token, "/v1/admin/characters").await {
+		for row in rows {
+			if let Some(id) = row["character_id"].as_str() {
+				lookup[id] = serde_json::json!({"display_name": row["display_name"], "has_image":row["has_image"]});
+			}
+		}
+	}
+	lookup
 }
 
 #[derive(Deserialize)]
@@ -247,16 +279,23 @@ async fn character(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
-	let detail = match state.api.get(&sess.token, &format!("/v1/admin/characters/{id}")).await {
+	let path = format!("/v1/admin/characters/{id}");
+	let (detail, vocab, pass, catalog) = tokio::join!(
+		state.api.get(&sess.token, &path),
+		state.api.get(&sess.token, "/v1/admin/vocabulary"),
+		state.api.get(&sess.token, "/v1/admin/pass"),
+		catalog(&state, &sess.token)
+	);
+	let mut detail = match detail {
 		Ok(v) => v,
 		Err(err) => return (StatusCode::BAD_GATEWAY, err).into_response(),
 	};
-	let vocab = state
-		.api
-		.get(&sess.token, "/v1/admin/vocabulary")
-		.await
-		.unwrap_or(serde_json::json!([]));
-	let preview = if let Some(row) = detail.get("embedding") {
+	if let Ok(pass) = pass {
+		detail["draft_version"] = pass["draft_version"].clone();
+		detail["published_version"] = pass["published_version"].clone();
+	}
+	let vocab = vocab.unwrap_or(serde_json::json!([]));
+	let mut preview = if let Some(row) = detail.get("embedding").filter(|r| !r.is_null()) {
 		state
 			.api
 			.send_json(
@@ -270,6 +309,13 @@ async fn character(
 	} else {
 		serde_json::json!([])
 	};
+	if let Some(rows) = preview.as_array_mut() {
+		for hit in rows {
+			let info = &catalog[hit["character_id"].as_str().unwrap_or_default()];
+			hit["has_image"] = info["has_image"].clone();
+			hit["display_name"] = info["display_name"].clone();
+		}
+	}
 	html(Page {
 		title: id.clone(),
 		active: "characters".into(),
@@ -294,7 +340,7 @@ async fn save_character(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
-	let _ = state
+	let result = state
 		.api
 		.send_json(
 			&sess.token,
@@ -303,7 +349,7 @@ async fn save_character(
 			&serde_json::json!({ "character_id": id, "display_name": form.display_name }),
 		)
 		.await;
-	Redirect::to(&format!("/characters/{id}")).into_response()
+	feedback(&format!("/characters/{id}"), result.map(|_| "Name saved."))
 }
 
 async fn save_embedding(
@@ -338,7 +384,7 @@ async fn save_embedding(
 			_ => {}
 		}
 	}
-	match state
+	let result = state
 		.api
 		.send_json(
 			&sess.token,
@@ -346,12 +392,8 @@ async fn save_embedding(
 			&format!("/v1/admin/characters/{id}/embedding"),
 			&serde_json::json!({ "row": row }),
 		)
-		.await
-	{
-		Ok(_) => Redirect::to(&format!("/characters/{id}")).into_response(),
-		Err(err) => Redirect::to(&format!("/characters/{id}?flash=!{}", urlencoding_lite(&err)))
-			.into_response(),
-	}
+		.await;
+	feedback(&format!("/characters/{id}"), result.map(|_| "Draft attributes saved."))
 }
 
 fn urlencoding_lite(s: &str) -> String {
@@ -376,14 +418,16 @@ async fn upload_image(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
+	let path = format!("/characters/{id}");
 	while let Ok(Some(field)) = multipart.next_field().await {
 		if field.name() == Some("image") {
 			if let Ok(bytes) = field.bytes().await {
-				let _ = state.api.upload_png(&sess.token, &id, bytes.to_vec()).await;
+				let result = state.api.upload_png(&sess.token, &id, bytes.to_vec()).await;
+				return feedback(&path, result.map(|_| "Image saved."));
 			}
 		}
 	}
-	Redirect::to(&format!("/characters/{id}")).into_response()
+	feedback(&path, Err("Choose a PNG smaller than 2 MB.".into()))
 }
 
 async fn proxy_image(
@@ -408,11 +452,15 @@ async fn proxy_image(
 	}
 }
 
+const TILES_PER_PAGE: u32 = 7;
+
 #[derive(Deserialize)]
 struct TileQ {
 	character: Option<String>,
 	core_tile: Option<String>,
 	tile_type: Option<String>,
+	order: Option<String>,
+	page: Option<u32>,
 }
 
 async fn tiles(
@@ -423,27 +471,38 @@ async fn tiles(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
-	let mut path = "/v1/admin/tiles?".to_string();
-	if let Some(c) = &q.character {
-		path.push_str(&format!("character={c}&"));
+	let page = q.page.unwrap_or(1).max(1);
+	let newest = q.order.as_deref() != Some("oldest");
+	// Fetch one extra row to decide whether there is another page.
+	let mut path = format!(
+		"/v1/admin/tiles?preview=true&limit={}&offset={}&newest_first={newest}",
+		TILES_PER_PAGE + 1,
+		(page - 1).saturating_mul(TILES_PER_PAGE),
+	);
+	for (key, value) in
+		[("character", &q.character), ("core_tile", &q.core_tile), ("tile_type", &q.tile_type)]
+	{
+		if let Some(v) = value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+			path.push_str(&format!("&{key}={}", urlencoding_lite(v)));
+		}
 	}
-	if let Some(c) = &q.core_tile {
-		path.push_str(&format!("core_tile={c}&"));
-	}
-	if let Some(c) = &q.tile_type {
-		path.push_str(&format!("tile_type={c}&"));
-	}
-	match state.api.get(&sess.token, &path).await {
-		Ok(rows) => html(Page {
-			title: "Tiles".into(),
+	let (tiles, characters) = tokio::join!(
+		state.api.get(&sess.token, &path),
+		state.api.get(&sess.token, "/v1/admin/characters")
+	);
+	match tiles {
+		Ok(items) => html(Page {
+			title: "Issued tiles".into(),
 			active: "tiles".into(),
 			signed_in: true,
 			flash: None,
 			body: Body::Tiles {
-				rows,
-				character: q.character.unwrap_or_default(),
-				core: q.core_tile.unwrap_or_default(),
-				tile_type: q.tile_type.unwrap_or_default(),
+				rows: serde_json::json!({
+					"items": items, "characters": characters.ok(), "page": page, "newest": newest,
+				}),
+				character: q.character.unwrap_or_default().trim().into(),
+				core: q.core_tile.unwrap_or_default().trim().into(),
+				tile_type: q.tile_type.unwrap_or_default().trim().into(),
 			},
 		})
 		.into_response(),
@@ -451,19 +510,28 @@ async fn tiles(
 	}
 }
 
-async fn pass(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+async fn pass(
+	State(state): State<AppState>,
+	headers: HeaderMap,
+	Query(q): Query<FlashQ>,
+) -> impl IntoResponse {
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
-	match state.api.get(&sess.token, "/v1/admin/pass").await {
-		Ok(pass) => html(Page {
-			title: "Version".into(),
-			active: "pass".into(),
-			signed_in: true,
-			flash: None,
-			body: Body::Pass { pass },
-		})
-		.into_response(),
+	let (pass, catalog) =
+		tokio::join!(state.api.get(&sess.token, "/v1/admin/pass"), catalog(&state, &sess.token));
+	match pass {
+		Ok(mut pass) => {
+			pass["catalog"] = catalog;
+			html(Page {
+				title: "Pass version".into(),
+				active: "pass".into(),
+				signed_in: true,
+				flash: q.flash,
+				body: Body::Pass { pass },
+			})
+			.into_response()
+		}
 		Err(err) => (StatusCode::BAD_GATEWAY, err).into_response(),
 	}
 }
@@ -481,29 +549,56 @@ async fn save_tau(
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
-	let k = state
-		.api
-		.get(&sess.token, "/v1/admin/pass")
-		.await
-		.ok()
-		.and_then(|p| p.get("k").and_then(|v| v.as_u64()).map(|n| n as usize));
-	let _ = state
+	if !(0.0..=1.0).contains(&form.tau) {
+		return feedback("/pass", Err("Choose a threshold between 0 and 1.".into()));
+	}
+	let pass = match state.api.get(&sess.token, "/v1/admin/pass").await {
+		Ok(value) => value,
+		Err(e) => return feedback("/pass", Err(e)),
+	};
+	if pass["tau"].as_f64().map(|v| v as f32) == Some(form.tau) {
+		return feedback("/pass", Ok("The threshold is unchanged."));
+	}
+	let result = state
 		.api
 		.send_json(
 			&sess.token,
 			reqwest::Method::PUT,
 			"/v1/admin/pass/config",
-			&serde_json::json!({ "tau": form.tau, "k": k }),
+			&serde_json::json!({ "tau": form.tau, "k": pass["k"] }),
 		)
 		.await;
-	Redirect::to("/pass").into_response()
+	feedback("/pass", result.map(|_| "Draft threshold saved."))
 }
 
-async fn publish(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+#[derive(Deserialize)]
+struct Review {
+	version: u64,
+	tau: f32,
+}
+
+async fn publish(
+	State(state): State<AppState>,
+	headers: HeaderMap,
+	Form(review): Form<Review>,
+) -> impl IntoResponse {
 	let Ok(sess) = need_session(&state, &headers) else {
 		return Redirect::to("/").into_response();
 	};
-	let _ = state
+	let pass = match state.api.get(&sess.token, "/v1/admin/pass").await {
+		Ok(value) => value,
+		Err(e) => return feedback("/pass", Err(e)),
+	};
+	if pass["draft_version"] != review.version
+		|| pass["published_version"] == review.version
+		|| pass["tau"].as_f64().map(|v| v as f32) != Some(review.tau)
+	{
+		return feedback(
+			"/pass",
+			Err("The pass changed. Review the current draft before publishing.".into()),
+		);
+	}
+	let result = state
 		.api
 		.send_json(
 			&sess.token,
@@ -512,7 +607,7 @@ async fn publish(State(state): State<AppState>, headers: HeaderMap) -> impl Into
 			&serde_json::json!({}),
 		)
 		.await;
-	Redirect::to("/pass").into_response()
+	feedback("/pass", result.map(|_| "Draft published."))
 }
 
 #[cfg(test)]

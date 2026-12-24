@@ -1,0 +1,75 @@
+.ledger .row{flex-wrap:wrap}
+.ledger-order select{font-weight:600;padding:8px 2px}
+.ledger-order option{background:var(--paper)}
+.ledger-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:14px}
+.ledger-filters input{width:100%;color:var(--ink)}
+.ledger-filters select{width:100%;text-overflow:ellipsis}
+.ledger-filters .btn{padding-inline:26px}
+.ledger-clear{display:inline-block;color:var(--teal);padding:12px 0 0;font-weight:600}
+.ledger-empty{padding-block:42px;text-align:center;border-block:1px solid var(--rule);margin-top:30px}
+.ledger table{width:100%;border-collapse:collapse;margin-top:30px;table-layout:fixed}
+.ledger tr{border-bottom:1px solid var(--rule)}
+.ledger th,.ledger td{padding:8px;text-align:left;overflow-wrap:anywhere}
+.ledger th{height:43px;letter-spacing:2px;font-size:12px;text-transform:uppercase;color:var(--muted)}
+.ledger th:first-child{width:14%}
+.ledger th:nth-child(2){width:27%}
+.ledger th:nth-child(5){width:8%}
+.ledger th:last-child{width:52px}
+.ledger td{height:79px}
+.ledger-id,.ledger-hash{font-family:'Liberation Mono',monospace}
+.ledger-hash,.ledger-pass{font-size:15px}
+.ledger-hash{color:var(--muted)}
+.ledger-hash button,.ledger-detail button:not(.btn){width:38px;min-height:42px;display:grid;place-items:center;color:var(--teal);flex-shrink:0}
+.ledger-hash button:hover,.ledger-detail button:not(.btn):hover{background:var(--light);border-radius:8px}
+.ledger a:not(.btn):hover{text-decoration:underline}
+.tile-character{font-size:18px;font-weight:600;gap:17px}
+.tile-character button{flex-shrink:0;border-radius:50%}
+.tile-preview{display:grid;place-items:center;width:57px;aspect-ratio:1}
+.tile-preview svg,.tile-preview img{grid-area:1/1;width:100%;height:100%;min-width:0;min-height:0}
+.tile-preview{grid-template:100% / 100%}
+.tile-preview img{width:54%;height:54%;border-radius:50%;object-fit:contain}
+.tile-preview .with-emblem{width:45%;height:45%}
+.tile-inspector .tile-preview{margin:0 auto 16px;width:min(56vw,230px)}
+.tile-inspector h3,.tile-inspector p{text-align:center}
+.tile-inspector p{margin-top:8px}
+.tile-inspector dl{border-top:1px solid var(--rule);margin:18px 0 0}
+.tile-inspector dt{margin-top:14px;font-weight:600}
+.tile-inspector dd{display:flex;align-items:center;gap:12px;margin:0;color:var(--muted)}
+.tile-inspector code{flex:1;user-select:all}
+.ledger-pager{display:flex;align-items:center;gap:24px;justify-content:flex-end;min-height:80px;font-size:15px;color:var(--muted)}
+.ledger-pager a{display:flex;align-items:center;gap:6px;min-height:44px;color:var(--teal);font-weight:600}
+@media(max-width:940px){
+  .ledger-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .ledger th:first-child{width:11%}
+  .ledger th:nth-child(2){width:26%}
+  .ledger-hash .inline,.tile-character{gap:5px}
+  .tile-character{font-size:16px}
+  .ledger-hash{font-size:14px}
+}
+@media(max-width:800px){
+  /* Full IDs and copy controls stay available in each tile's inspector. */
+  .ledger-hash,.ledger th:nth-child(3),.ledger th:nth-child(4){display:none}
+  .ledger th:first-child{width:20%}
+  .ledger th:nth-child(2){width:auto}
+  .ledger th:nth-child(5){width:15%}
+  .ledger th:last-child{width:40px}
+  .ledger th,.ledger td{padding-inline:2px}
+  .ledger th{letter-spacing:1px;font-size:11px}
+  .ledger table{margin-top:16px}
+  .ledger .tile-character{gap:9px}
+  .ledger-filters .field{padding-inline:10px;gap:7px}
+  .ledger-filters label svg{display:none}
+  .ledger-order{font-size:14px;gap:4px}
+  .ledger-pager{justify-content:center;gap:16px}
+}
+@media(max-width:540px){
+  .ledger-order svg{display:none}
+  .ledger .row h1{font-size:clamp(29px,8.8vw,38px)}
+  .ledger-id{font-size:14px}
+  .tile-character .tile-preview{width:46px}
+  .ledger .tile-character{gap:6px;font-size:15px}
+  .ledger th:first-child{width:18%}
+  .ledger th:last-child{width:36px}
+  .ledger td{height:72px}
+  .ledger-detail button:not(.btn){width:34px}
+}
