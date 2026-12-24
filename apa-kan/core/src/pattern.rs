@@ -59,7 +59,7 @@ impl Family {
 			Self::LongCrescent => "Five in a row on a circle including 0.",
 			Self::Twins => "Two pairs a site apart on a circle (skip 0).",
 			Self::Crown => "Three outer tips and the inner under the middle.",
-			Self::DoubleTriangle => "Three outer tips and both shoulders between.",
+			Self::DoubleTriangle => "Three outer tips and both shoulders.",
 			Self::Wheel => "Four consecutive inner sites.",
 			Self::Fan => "Center and three consecutive inner sites.",
 		}

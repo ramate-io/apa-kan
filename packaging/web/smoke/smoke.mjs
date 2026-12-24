@@ -196,42 +196,59 @@ async function humanAction(page, name, timeout = 90_000) {
 // No injected positions. These canonical sites use the default seed and
 // the legal high-cost-first choices suggested by the offline smoke hook.
 async function localHold(browser) {
-	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	const desktop = { width: 1280, height: 800 };
+	const phone = { width: 390, height: 844 };
+	const ctx = await browser.newContext({ viewport: desktop });
 	const page = await ctx.newPage();
 	watch(page, "hold");
+	const resize = async (size) => {
+		const before = (await snap(page)).frame;
+		await page.setViewportSize(size);
+		await waitSnap(page, s => s.viewport?.[0] === size.width && s.frame > before + 4, "board resize");
+	};
 	const pair = async (name) => {
-		for (const [size, width, height] of [["desktop",1280,800],["phone",390,844],["desktop",1280,800]]) {
-			const before = (await snap(page)).frame;
-			await page.setViewportSize({ width, height });
-			await waitSnap(page, s => s.viewport?.[0] === width && s.frame > before+8, name + " resize", 60000);
-			await shot(page, name+"-"+size);
-		}
+		await resize(desktop);
+		await shot(page, name + "-desktop");
+		await resize(phone);
+		await shot(page, name + "-phone");
+		await resize(desktop);
 	};
 	await load(page, "/", "hold");
 	await clickButton(page, "Head-to-Head");
 	await clickButton(page, "Local");
+	// At low frame rates, two presses in one frame can start a bot game.
+	const lobby = await waitSnap(page, s => s.buttons.some(b => b.label === "Play") &&
+		!s.buttons.some(b => b.label === "Greedy"), "local seats");
+	await clickButton(page, "Unclocked");
+	await waitSnap(page, s => s.frame > lobby.frame + 4, "clock selection");
 	await clickButton(page, "Play");
 	await waitSnap(page, s => s.match?.setup && s.match.clicks.length, "local draft");
 	await clickButton(page, "Patterns");
-	await waitSnap(page, s => s.buttons.some(b=>b.label==="Close"), "guide open");
+	await waitSnap(page, s => s.buttons.some(b => b.label === "Close"), "guide open");
 	await pair("developed-guide");
-	await clickButton(page,"Close");
-	await waitSnap(page, s => !s.buttons.some(b=>b.label==="Close"), "guide closed");
-	for (let step=0; step<27; ++step) {
-		if (step===21) await pair("developed-draft");
+	await clickButton(page, "Close");
+	await waitSnap(page, s => !s.buttons.some(b => b.label === "Close"), "guide closed");
+	for (let step = 0; step < 27; ++step) {
+		if (!(await snap(page)).match?.setup) throw new Error("draft ended early at " + step);
+		if (step === 21) await pair("developed-draft");
 		await humanAction(page, "hot seat draft " + step);
 	}
 	const route = JSON.parse(fs.readFileSync(new URL("./crown.json", import.meta.url), "utf8"));
-	for (const [i,[kind,source,dest]] of route.entries()) {
-		const {match:m} = await waitSnap(page,s => s.match?.turn === i && !s.match.setup && !s.match.intro && s.match.selection==="None","action "+i,60000);
+	for (const [i, [kind, source, dest]] of route.entries()) {
+		log("local action " + (i + 1) + " " + kind);
+		const { match: m } = await waitSnap(page, s => s.match?.turn === i && !s.match.setup &&
+			!s.match.intro && s.match.selection === "None", "action " + i);
 		await page.mouse.click(...(kind === "ADD" ? m.hand[source] : m.nodes[source]));
-		const selected = await waitSnap(page, s => s.match?.selection?.startsWith(kind === "ADD"?"Bench":"Piece"), "select source "+i);
+		const selected = await waitSnap(page, s => s.match?.selection?.startsWith(
+			kind === "ADD" ? "Bench" : "Piece"), "select source " + i);
 		await page.mouse.click(...selected.match.nodes[dest]);
-		const next = await waitSnap(page,s => s.match?.turn === i+1 || s.match?.over,"apply action "+i);
-		if (i===15) await pair("developed-play");
-		if (i===21) {
-			const sites = next.match.hold?.[0]?.slice().sort((a,b)=>a-b);
-			if (JSON.stringify(sites)!=="[10,12,13,15]" || next.match.player!=="P1") throw new Error("wrong Crown or responder: "+JSON.stringify(next.match));
+		const next = await waitSnap(page, s => s.match?.turn === i + 1 || s.match?.over, "apply action " + i);
+		if (i === 15) await pair("developed-play");
+		if (i === 21) {
+			const sites = next.match.hold?.[0]?.slice().sort((a, b) => a - b);
+			if (JSON.stringify(sites) !== "[10,12,13,15]" || next.match.player !== "P1") {
+				throw new Error("wrong Crown or responder: " + JSON.stringify(next.match));
+			}
 			await pair("developed-hold");
 		}
 	}

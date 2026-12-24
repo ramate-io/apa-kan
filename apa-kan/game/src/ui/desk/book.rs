@@ -102,7 +102,7 @@ impl Paint<'_, '_, '_> {
 		let start = y + fs * 5.65;
 		let row = (h * 0.94 - start) / 3.;
 		let col = w / 2.;
-		let size = (row - 4.8 * fs).min(col).max(32.);
+		let size = (row - 5.65 * fs).min(col).max(32.);
 		let cards = book_cards(book);
 		for (i, card) in cards.iter().enumerate() {
 			let left = x + (i % 2) as f32 * col;
