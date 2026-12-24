@@ -4,20 +4,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::{ClockTick, TimeControl};
 use crate::deck::{DeckArchetype, DraftDiagnostics, PickStrategy};
+#[cfg(test)]
+use crate::game::CaptureMode;
 use crate::game::{
-	color_drift_diagonal, color_drift_diagonal_value, color_drift_zero, Action, ActionOutcome,
-	BeadScoring, BlockerBlocks, BraidFailMismatch, BraidScoring, BudgetToken, CaptureMark,
-	CaptureMode, CaptureRule, ColorDrift, Emblem, EmblemWeights, EndReason, EndgameRule, Game,
-	GameStatus, HopWeightCmp, InsufficientTilesLoss, LowValueResolution, PassThroughRingCmp,
-	PathConstraint, Player, RatchetKind, RatchetTier, RingCountWeights, RingType, RuleSet,
-	SamePieceTwice, SwapMode, Tile, TileColor, TurnGainKind, ZagMismatchCount,
+	Action, ActionOutcome, BudgetToken, CaptureMark, Emblem, EndReason, Game, GameStatus,
+	LowValueResolution, Player, RatchetKind, RatchetTier, RingType, RuleSet, Tile, TileColor,
+	TurnGainKind,
 };
-
 /// XOR mixed into the game seed for the searcher's `StdRng` in `apa-kan-bench`.
 pub const SEARCH_RNG_XOR: u64 = 0x51ed;
 
 /// JSONL schema version written by this module.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 pub fn search_rng_seed(game_seed: u64) -> u64 {
 	game_seed ^ SEARCH_RNG_XOR
@@ -49,19 +47,6 @@ fn skip_zero_f64(v: &f64) -> bool {
 
 fn skip_zero_u64(v: &u64) -> bool {
 	*v == 0
-}
-
-fn color_drift_label(drift: ColorDrift) -> String {
-	color_drift_diagonal_value(drift).unwrap_or(0).to_string()
-}
-
-fn parse_color_drift(s: &str) -> ColorDrift {
-	if s.is_empty() || s == "0" {
-		return color_drift_zero();
-	}
-	s.parse::<i32>()
-		.map(color_drift_diagonal)
-		.unwrap_or_else(|_| color_drift_zero())
 }
 
 fn default_mixed() -> String {
@@ -297,204 +282,42 @@ impl PieceRef {
 	}
 }
 
-use crate::pattern_catalog::PatternBook;
-/// The version applies even to standalone viewer records. No legacy defaults.
+/// The only accepted v1 rule document is the one emitted by Ododo 0.2.0
+/// (329b205). Retain its wire shape in both directions for existing sessions.
+/// A v3 record identifies the entire frozen ruleset, with no rule overrides.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct RulesLog {
-	pub rules_version: u32,
-	pub starting_bench_size: u8,
-	pub bag_size: u8,
-	pub deck_size: u8,
-	pub self_capture_budget: bool,
-	pub identical_bags: bool,
-	pub bag_one_of_each_kind: bool,
-	pub max_rings: u8,
-	pub zag_numer: u8,
-	pub ring_count_weights: String,
-	pub braid_numer: u8,
-	pub bead_numer: u8,
-	pub dot_percent: u8,
-	pub emblem_weights: String,
-	pub blocker_blocks: String,
-	pub capture_draw_on_move: bool,
-	pub mismatch_uses_neighbor_weight: bool,
-	pub actions_per_turn: u8,
-	pub turn_limit: u32,
-	pub add_only_on_spawns: bool,
-	pub move_exact_steps: bool,
-	pub hop_requires_ge_weight: bool,
-	pub no_moves_loses: bool,
-	pub center_hold_win: bool,
-	pub center_hold_n: u8,
-	pub no_same_piece_twice: String,
-	pub color_restricted_hops: bool,
-	pub hop_weight_cmp: String,
-	pub petal_majority_win: bool,
-	pub petal_majority_n: u8,
-	pub control_win: bool,
-	pub control_n: u8,
-	pub control_hold_turns: u8,
-	pub endgame_rule: String,
-	pub cascade_turn_gain: bool,
-	pub insufficient_tiles_loss: String,
-	pub path_constraint: String,
-	pub counted_pass_through: bool,
-	pub pass_through_ring_cmp: String,
-	pub zag_mismatch: String,
-	pub braid_fail_mismatch: String,
-	pub braid_scoring: String,
-	pub allow_single_braids: bool,
-	pub bead_scoring: String,
-	pub score_unique_neighbors: bool,
-	pub color_drift: String,
-	pub capture_mode: String,
-	pub swap_mode: String,
-	pub cascade_winner_swap: bool,
-	pub ratchet_cascade: bool,
-	pub opening_double: bool,
-	pub bench_ring_cap: u8,
-	pub bench_color_ring_cap: u8,
-	pub mirror_palette: bool,
-	pub pattern_book: Option<String>,
-	pub capture_rule: String,
-	pub solo: bool,
-}
+#[serde(transparent)]
+pub struct RulesLog(serde_json::Value);
+
 impl RulesLog {
-	pub fn from_rules(r: RuleSet) -> Self {
-		Self {
-			rules_version: SCHEMA_VERSION,
-			starting_bench_size: r.starting_bench_size,
-			bag_size: r.bag_size,
-			deck_size: r.deck_size,
-			self_capture_budget: r.self_capture_budget,
-			identical_bags: r.identical_bags,
-			bag_one_of_each_kind: r.bag_one_of_each_kind,
-			max_rings: r.max_rings,
-			zag_numer: r.zag_numer,
-			ring_count_weights: r.ring_count_weights.label(),
-			braid_numer: r.braid_numer,
-			bead_numer: r.bead_numer,
-			dot_percent: r.dot_percent,
-			emblem_weights: r.emblem_weights.label(),
-			blocker_blocks: r.blocker_blocks.name().into(),
-			capture_draw_on_move: r.capture_draw_on_move,
-			mismatch_uses_neighbor_weight: r.mismatch_uses_neighbor_weight,
-			actions_per_turn: r.actions_per_turn,
-			turn_limit: r.turn_limit,
-			add_only_on_spawns: r.add_only_on_spawns,
-			move_exact_steps: r.move_exact_steps,
-			hop_requires_ge_weight: r.hop_requires_ge_weight,
-			no_moves_loses: r.no_moves_loses,
-			center_hold_win: r.center_hold_win,
-			center_hold_n: r.center_hold_n,
-			no_same_piece_twice: r.no_same_piece_twice.name().into(),
-			color_restricted_hops: r.color_restricted_hops,
-			hop_weight_cmp: r.hop_weight_cmp.name().into(),
-			petal_majority_win: r.petal_majority_win,
-			petal_majority_n: r.petal_majority_n,
-			control_win: r.control_win,
-			control_n: r.control_n,
-			control_hold_turns: r.control_hold_turns,
-			endgame_rule: r.endgame_rule.name().into(),
-			cascade_turn_gain: r.cascade_turn_gain,
-			insufficient_tiles_loss: r.insufficient_tiles_loss.name().into(),
-			path_constraint: r.path_constraint.name().into(),
-			counted_pass_through: r.counted_pass_through,
-			pass_through_ring_cmp: r.pass_through_ring_cmp.name().into(),
-			zag_mismatch: r.zag_mismatch.name().into(),
-			braid_fail_mismatch: r.braid_fail_mismatch.name().into(),
-			braid_scoring: r.braid_scoring.name().into(),
-			allow_single_braids: r.allow_single_braids,
-			bead_scoring: r.bead_scoring.name().into(),
-			score_unique_neighbors: r.score_unique_neighbors,
-			color_drift: color_drift_label(r.color_drift),
-			capture_mode: r.capture_mode.name().into(),
-			swap_mode: r.swap_mode.name().into(),
-			cascade_winner_swap: r.cascade_winner_swap,
-			ratchet_cascade: r.ratchet_cascade,
-			opening_double: r.opening_double,
-			bench_ring_cap: r.bench_ring_cap,
-			bench_color_ring_cap: r.bench_color_ring_cap,
-			mirror_palette: r.mirror_palette,
-			pattern_book: r.pattern_book.map(|book| book.id().to_string()),
-			capture_rule: r.capture_rule.id().into(),
-			solo: r.solo,
+	pub fn from_rules(rules: RuleSet) -> Self {
+		if rules == RuleSet::legacy_control() {
+			return Self(
+				serde_json::from_str(include_str!("legacy_control.json")).expect("v1 rules"),
+			);
 		}
+		let mut expected = RuleSet::default();
+		expected.mirror_palette = rules.mirror_palette;
+		if rules != expected {
+			return Self(serde_json::Value::Null);
+		}
+		Self(serde_json::json!({
+			"rules_version": SCHEMA_VERSION,
+			"game": "developed-c",
+			"mirror_palette": rules.mirror_palette,
+		}))
 	}
+
 	pub fn to_rules(&self) -> Result<RuleSet, String> {
-		if self.rules_version != SCHEMA_VERSION {
-			return Err(format!("unsupported rules version {}", self.rules_version));
+		let mut rules = RuleSet::default();
+		rules.mirror_palette = self.0["mirror_palette"].as_bool().unwrap_or(false);
+		if *self == Self::from_rules(rules) {
+			Ok(rules)
+		} else if *self == Self::from_rules(RuleSet::legacy_control()) {
+			Ok(RuleSet::legacy_control())
+		} else {
+			Err("incompatible or noncanonical game rules".into())
 		}
-		let rules = RuleSet {
-			starting_bench_size: self.starting_bench_size,
-			bag_size: self.bag_size,
-			deck_size: self.deck_size,
-			self_capture_budget: self.self_capture_budget,
-			identical_bags: self.identical_bags,
-			bag_one_of_each_kind: self.bag_one_of_each_kind,
-			max_rings: self.max_rings,
-			zag_numer: self.zag_numer,
-			ring_count_weights: RingCountWeights::parse(&self.ring_count_weights)?,
-			braid_numer: self.braid_numer,
-			bead_numer: self.bead_numer,
-			dot_percent: self.dot_percent,
-			emblem_weights: EmblemWeights::parse(&self.emblem_weights)?,
-			blocker_blocks: BlockerBlocks::parse(&self.blocker_blocks)?,
-			capture_draw_on_move: self.capture_draw_on_move,
-			mismatch_uses_neighbor_weight: self.mismatch_uses_neighbor_weight,
-			actions_per_turn: self.actions_per_turn,
-			turn_limit: self.turn_limit,
-			add_only_on_spawns: self.add_only_on_spawns,
-			move_exact_steps: self.move_exact_steps,
-			hop_requires_ge_weight: self.hop_requires_ge_weight,
-			no_moves_loses: self.no_moves_loses,
-			center_hold_win: self.center_hold_win,
-			center_hold_n: self.center_hold_n,
-			no_same_piece_twice: SamePieceTwice::parse(&self.no_same_piece_twice)?,
-			color_restricted_hops: self.color_restricted_hops,
-			hop_weight_cmp: HopWeightCmp::parse(&self.hop_weight_cmp)?,
-			petal_majority_win: self.petal_majority_win,
-			petal_majority_n: self.petal_majority_n,
-			control_win: self.control_win,
-			control_n: self.control_n,
-			control_hold_turns: self.control_hold_turns,
-			endgame_rule: EndgameRule::parse(&self.endgame_rule)?,
-			cascade_turn_gain: self.cascade_turn_gain,
-			insufficient_tiles_loss: InsufficientTilesLoss::parse(&self.insufficient_tiles_loss)?,
-			path_constraint: PathConstraint::parse(&self.path_constraint)?,
-			counted_pass_through: self.counted_pass_through,
-			pass_through_ring_cmp: PassThroughRingCmp::parse(&self.pass_through_ring_cmp)?,
-			zag_mismatch: ZagMismatchCount::parse(&self.zag_mismatch)?,
-			braid_fail_mismatch: BraidFailMismatch::parse(&self.braid_fail_mismatch)?,
-			braid_scoring: BraidScoring::parse(&self.braid_scoring)?,
-			allow_single_braids: self.allow_single_braids,
-			bead_scoring: BeadScoring::parse(&self.bead_scoring)?,
-			score_unique_neighbors: self.score_unique_neighbors,
-			color_drift: parse_color_drift(&self.color_drift),
-			capture_mode: CaptureMode::parse(&self.capture_mode)?,
-			swap_mode: SwapMode::parse_log(&self.swap_mode)?,
-			cascade_winner_swap: self.cascade_winner_swap,
-			ratchet_cascade: self.ratchet_cascade,
-			opening_double: self.opening_double,
-			bench_ring_cap: self.bench_ring_cap,
-			bench_color_ring_cap: self.bench_color_ring_cap,
-			mirror_palette: self.mirror_palette,
-			pattern_book: self.pattern_book.as_deref().map(PatternBook::parse).transpose()?,
-			capture_rule: CaptureRule::parse(&self.capture_rule)?,
-			solo: self.solo,
-		};
-		if let Some(book) = rules.pattern_book {
-			let mut expected = RuleSet::pattern_maker(book, rules.capture_rule);
-			expected.mirror_palette = rules.mirror_palette;
-			if rules != expected {
-				return Err("Pattern Maker recording overrides the frozen rules".into());
-			}
-		}
-		if Self::from_rules(rules) != *self {
-			return Err("noncanonical rules in game log".into());
-		}
-		Ok(rules)
 	}
 }
 fn default_control_ratchet() -> u8 {
@@ -563,6 +386,43 @@ impl SetupLog {
 
 	pub fn from_game(game: &Game) -> Option<Self> {
 		game.setup_record().map(Self::from_record)
+	}
+
+	pub fn to_validated_record(&self, rules: &RuleSet) -> Result<crate::deck::SetupRecord, String> {
+		use crate::deck::{generate_both_collections, validate_draft, SetupConfig};
+		let mut record = self.to_record()?;
+		if rules.is_pattern() {
+			let decks = generate_both_collections(
+				rules,
+				&SetupConfig::same_deck(),
+				record.deck_seed,
+				&mut 1,
+			);
+			if record.decks != decks
+				|| record.deck_noise != 0
+				|| record.p1_deck != DeckArchetype::Mixed
+				|| record.p2_deck != DeckArchetype::Mixed
+			{
+				return Err("setup does not match the seeded mixed collections".into());
+			}
+			for (i, deck) in decks.iter().enumerate() {
+				if record.pick7[i].len() != 7 || record.extend[i].len() != 4 {
+					return Err("expected seven picks and four extensions".into());
+				}
+				let mut bench = record.pick7[i].clone();
+				bench.extend_from_slice(&record.extend[i]);
+				let mut ids = std::collections::HashSet::new();
+				if !bench.iter().all(|t| deck.contains(t) && ids.insert(t.id)) {
+					return Err("foreign or duplicate tile in draft".into());
+				}
+				validate_draft(rules, &bench, &[])?;
+			}
+			record.refresh_bench_stats(rules);
+			if Self::from_record(&record) != *self {
+				return Err("draft tile data or totals do not match".into());
+			}
+		}
+		Ok(record)
 	}
 
 	pub fn to_record(&self) -> Result<crate::deck::SetupRecord, String> {
@@ -1597,7 +1457,13 @@ pub fn start_from_log(log: &GameLog) -> Result<Game, String> {
 	}
 	let rules = log.rules.to_rules()?;
 	let mut game = if let Some(setup) = &log.setup {
-		Game::from_setup_record(rules, log.seed, setup.to_record()?)
+		let game = Game::from_setup_record(rules, log.seed, setup.to_validated_record(&rules)?);
+		if rules.is_pattern() && OpeningLog::from_game(&game) != log.opening {
+			return Err("opening does not match validated draft".into());
+		}
+		game
+	} else if rules.is_pattern() {
+		return Err("missing Developed setup".into());
 	} else {
 		let mut game = Game::empty(rules);
 		game.set_bag(Player::One, tiles_from_log(&log.opening.p1_bag)?);
@@ -1905,9 +1771,7 @@ mod tests {
 
 	#[test]
 	fn jsonl_roundtrip_keeps_required_fields() {
-		let mut rules = RuleSet::default();
-		rules.bag_size = 11;
-		rules.turn_limit = 24;
+		let rules = RuleSet::legacy_control();
 		let (_live, log) =
 			play_to_log(rules, 7, Actor::Random, Actor::Greedy, Duration::from_millis(1), 24);
 		let jsonl = encode_jsonl(std::slice::from_ref(&log)).unwrap();
@@ -1919,9 +1783,9 @@ mod tests {
 		assert_eq!(parsed.len(), 1);
 		assert_eq!(parsed[0], log);
 		assert_eq!(parsed[0].v, SCHEMA_VERSION);
-		assert_eq!(parsed[0].rules.bag_size, 11);
-		assert_eq!(parsed[0].rules.deck_size, crate::game::BAG_SIZE as u8);
-		assert!(!parsed[0].rules.capture_draw_on_move);
+		assert_eq!(parsed[0].rules.to_rules().unwrap().bag_size, 11);
+		assert_eq!(parsed[0].rules.to_rules().unwrap().deck_size, crate::game::BAG_SIZE as u8);
+		assert!(!parsed[0].rules.to_rules().unwrap().capture_draw_on_move);
 		assert_eq!(parsed[0].opening.p1_bench.len(), 11);
 		assert_eq!(parsed[0].opening.p1_bench.len(), parsed[0].opening.p2_bench.len());
 		assert_eq!(parsed[0].opening.p1_bag.len(), 16);
@@ -1935,8 +1799,7 @@ mod tests {
 
 	#[test]
 	fn action_kinds_are_add_move_pass_with_capture_flags() {
-		let mut rules = RuleSet::default();
-		rules.turn_limit = 80;
+		let rules = RuleSet::legacy_control();
 		let (_live, log) =
 			play_to_log(rules, 3, Actor::Greedy, Actor::Greedy, Duration::from_millis(1), 80);
 		assert!(!log.actions.is_empty());
@@ -1988,9 +1851,7 @@ mod tests {
 
 	#[test]
 	fn replay_from_log_matches_live_random_game() {
-		let mut rules = RuleSet::default();
-		rules.bag_size = 11;
-		rules.turn_limit = 60;
+		let rules = RuleSet::legacy_control();
 		let (live, log) =
 			play_to_log(rules, 11, Actor::Random, Actor::Random, Duration::from_millis(1), 60);
 		let jsonl = encode_jsonl(std::slice::from_ref(&log)).unwrap();
@@ -2003,10 +1864,7 @@ mod tests {
 
 	#[test]
 	fn replay_from_log_matches_live_greedy_game() {
-		let mut rules = RuleSet::default();
-		rules.bag_size = 11;
-		rules.self_capture_budget = true;
-		rules.turn_limit = 80;
+		let rules = RuleSet::legacy_control();
 		let (live, log) =
 			play_to_log(rules, 1, Actor::Greedy, Actor::Greedy, Duration::from_millis(1), 80);
 		let replayed = replay(&log).expect("replay");
@@ -2021,8 +1879,7 @@ mod tests {
 
 	#[test]
 	fn replay_scripted_first_legal_actions() {
-		let mut rules = RuleSet::default();
-		rules.turn_limit = 16;
+		let rules = RuleSet::legacy_control();
 		let mut live = Game::new(rules, 42);
 		let mut log =
 			GameLog::begin(3, "scripted vs scripted", "scripted", "scripted", 0, "default", &live);
@@ -2071,40 +1928,24 @@ mod tests {
 	}
 
 	#[test]
-	fn rules_log_roundtrips_every_flag() {
-		let mut r = RuleSet::default();
-		r.bag_size = 11;
-		r.self_capture_budget = false;
-		r.center_hold_win = true;
-		r.petal_majority_win = true;
-		r.zag_numer = 0;
-		r.zag_mismatch = ZagMismatchCount::Max;
-		r.pass_through_ring_cmp = PassThroughRingCmp::Gt;
-		r.turn_limit = 50;
-		r.braid_fail_mismatch = BraidFailMismatch::Sum;
-		r.bead_scoring = BeadScoring::SharedChannel;
-		r.braid_scoring = BraidScoring::BraidOnlyMatch;
-		r.score_unique_neighbors = true;
-		let log = RulesLog::from_rules(r);
-		assert_eq!(log.to_rules().unwrap(), r);
-		assert_eq!(log.dot_percent, crate::game::DOT_PERCENT_DEFAULT);
-		assert_eq!(log.bead_scoring, "shared");
-		assert_eq!(log.braid_scoring, "braid-only-match");
-		assert!(log.allow_single_braids);
-		assert!(log.score_unique_neighbors);
+	fn only_recognized_rules_roundtrip() {
+		for r in [RuleSet::legacy_control(), RuleSet::default()] {
+			let mut doc = serde_json::to_value(RulesLog::from_rules(r)).unwrap();
+			assert_eq!(RulesLog(doc.clone()).to_rules().unwrap(), r);
+			doc["turn_limit"] = 100.into();
+			assert!(RulesLog(doc).to_rules().is_err());
+		}
 	}
 
 	#[test]
-	fn live_defaults_write_exact_single_braids_and_normal_only_swap() {
-		let log = RulesLog::from_rules(RuleSet::default());
-		let json = serde_json::to_string(&log).unwrap();
-		assert!(json.contains("braid-only-exact"), "{json}");
-		assert!(json.contains("allow_single_braids"), "{json}");
-		assert!(json.contains("normal-only"), "{json}");
-		assert!(json.contains("4,3,1"), "{json}");
-		assert!(json.contains("\"160\""), "{json}");
-		let parsed: RulesLog = serde_json::from_str(&json).unwrap();
-		assert_eq!(parsed.to_rules().unwrap(), RuleSet::default());
+	fn reject_foreign_and_duplicate_draft_tiles() {
+		let rules = RuleSet::default();
+		let mut setup = SetupLog::from_game(&Game::new(rules, 42)).unwrap();
+		setup.to_validated_record(&rules).unwrap();
+		setup.p1_extend[0] = setup.p1_pick7[0].clone();
+		assert!(setup.to_validated_record(&rules).is_err());
+		setup.p1_extend[0] = setup.p2_extend[0].clone();
+		assert!(setup.to_validated_record(&rules).is_err());
 	}
 
 	#[test]
@@ -2113,7 +1954,7 @@ mod tests {
 
 		let (mut game, dest) = Game::cascade_turn_gain_mover_add_drop();
 		let mut log = GameLog::begin(1, "t", "a", "b", 0, "default", &game);
-		assert!(log.rules.cascade_turn_gain);
+		assert!(log.rules.to_rules().unwrap().cascade_turn_gain);
 		let action = Action::Add { bench_index: 0, node: dest };
 		let outcome = game.apply(action).unwrap();
 		log.push_action(action, None, &outcome, &game);
@@ -2131,7 +1972,7 @@ mod tests {
 	fn finish_records_control_target_and_max_mat() {
 		use crate::game::{Game, Player, TileColor};
 
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let center = game.board().center();
 		let inner = game.board().inner_ring().to_vec();
 		let occupant = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
@@ -2179,7 +2020,7 @@ mod tests {
 	fn jsonl_records_capture_dest_per_removal() {
 		use crate::game::{Action, CaptureDest, CaptureMark, Game, Player, TileColor};
 
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
 		let land = nbs[0];
@@ -2220,7 +2061,7 @@ mod tests {
 	fn jsonl_records_and_replays_a_claim() {
 		use crate::game::{Action, CaptureDest, Game, Player, TileColor};
 
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::legacy_control());
 		assert_eq!(game.rules().capture_mode, CaptureMode::LocalClaim);
 		let spawn = game.board().spawns()[0];
 		let nbs = game.board().neighbors(spawn).to_vec();
@@ -2257,7 +2098,7 @@ mod tests {
 		assert_eq!(act.captures[0].dest, "tokens");
 		assert_eq!(outcome.removals[0].dest, CaptureDest::Tokens);
 		assert_eq!(game.budget_token_count(Player::One), tokens + 1);
-		assert_eq!(log.rules.capture_mode, "local-claim");
+		assert_eq!(log.rules.to_rules().unwrap().capture_mode, CaptureMode::LocalClaim);
 		let json = encode_jsonl(std::slice::from_ref(&log)).unwrap();
 		assert!(json.contains("\"kind\":\"CLAIM\""), "{json}");
 		assert!(json.contains("\"capture_mode\":\"local-claim\""), "{json}");
@@ -2309,84 +2150,79 @@ mod tests {
 mod pattern_replay {
 	use super::*;
 	use crate::bench_log;
-	use crate::{CaptureRule, PatternBook, RuleSet};
+	use crate::RuleSet;
 	use rand::{rngs::StdRng, Rng, SeedableRng};
 
 	#[test]
 	fn search_and_jsonl_restore_identical_pending_masks_and_history() {
 		let mut rng = StdRng::seed_from_u64(157);
-		for book in [PatternBook::Classic, PatternBook::Developed] {
-			for rule in CaptureRule::ALL {
-				let rules = RuleSet::pattern_maker(book, rule);
-				let mut seen = false;
-				for seed in 0..30 {
-					let mut game = Game::new(rules, seed);
-					let mut log =
-						GameLog::begin(1, "fixture", "random", "random", 0, "default", &game);
-					while !game.status().is_over() {
-						let legal = game.legal_actions();
-						// Prefer developing a formation over wandering inside home.
-						let player = game.current_player();
-						let action = legal
-							.into_iter()
-							.max_by_key(|&a| {
-								let mut next = game.clone();
-								next.apply(a).unwrap();
-								let occupied = next.pattern_occupancy(player);
-								let progress = next
-									.pattern_set()
-									.unwrap()
-									.masks(player)
-									.iter()
-									.map(|m| m.owned_count(occupied))
-									.max()
-									.unwrap();
-								(
-									next.pattern_hold().is_some(),
-									progress,
-									occupied.count_ones(),
-									rng.gen_range(0..1000000),
-								)
-							})
+		let rules = RuleSet::default();
+		let mut seen = false;
+		for seed in 0..30 {
+			let mut game = Game::new(rules, seed);
+			let mut log = GameLog::begin(1, "fixture", "random", "random", 0, "default", &game);
+			while !game.status().is_over() {
+				let legal = game.legal_actions();
+				// Prefer developing a formation over wandering inside home.
+				let player = game.current_player();
+				let action = legal
+					.into_iter()
+					.max_by_key(|&a| {
+						let mut next = game.clone();
+						next.apply(a).unwrap();
+						let occupied = next.pattern_occupancy(player);
+						let progress = next
+							.pattern_set()
+							.unwrap()
+							.masks(player)
+							.iter()
+							.map(|m| m.owned_count(occupied))
+							.max()
 							.unwrap();
-						let mut child = game.clone();
-						child.apply_search(action).unwrap();
-						let piece = bench_log::piece_for_action(&game, action);
-						let partner = bench_log::partner_for_action(&game, action);
-						let outcome = game.apply(action).unwrap();
-						log.push_action_partner(action, piece, partner, &outcome, &game);
-						assert_eq!(child.status(), game.status());
-						assert_eq!(child.pattern_hold(), game.pattern_hold());
-						assert_eq!(child.pattern_report(), game.pattern_report());
-						assert_eq!(child.repetition_hash(), game.repetition_hash());
-						assert_eq!(child.position_history(), game.position_history());
-						if game.pattern_hold().is_some() && !game.status().is_over() {
-							log.finish(&game, None);
-							let json = bench_log::encode_jsonl(&[log]).unwrap();
-							let saved = bench_log::decode_jsonl(&json).unwrap();
-							let mut prefix = saved[0].clone();
-							prefix.actions.pop();
-							let mut restored = replay(&prefix).unwrap();
-							restored.apply(action).unwrap();
-							let reopened = replay(&saved[0]).unwrap();
-							for copy in [restored, reopened] {
-								assert_eq!(copy.pattern_hold(), game.pattern_hold());
-								assert_eq!(copy.position_history(), game.position_history());
-								assert_eq!(
-									copy.pattern_hold_break_actions(),
-									game.pattern_hold_break_actions()
-								);
-							}
-							seen = true;
-							break;
-						}
+						(
+							next.pattern_hold().is_some(),
+							progress,
+							occupied.count_ones(),
+							rng.gen_range(0..1000000),
+						)
+					})
+					.unwrap();
+				let mut child = game.clone();
+				child.apply_search(action).unwrap();
+				let piece = bench_log::piece_for_action(&game, action);
+				let partner = bench_log::partner_for_action(&game, action);
+				let outcome = game.apply(action).unwrap();
+				log.push_action_partner(action, piece, partner, &outcome, &game);
+				assert_eq!(child.status(), game.status());
+				assert_eq!(child.pattern_hold(), game.pattern_hold());
+				assert_eq!(child.pattern_report(), game.pattern_report());
+				assert_eq!(child.repetition_hash(), game.repetition_hash());
+				assert_eq!(child.position_history(), game.position_history());
+				if game.pattern_hold().is_some() && !game.status().is_over() {
+					log.finish(&game, None);
+					let json = bench_log::encode_jsonl(&[log]).unwrap();
+					let saved = bench_log::decode_jsonl(&json).unwrap();
+					let mut prefix = saved[0].clone();
+					prefix.actions.pop();
+					let mut restored = replay(&prefix).unwrap();
+					restored.apply(action).unwrap();
+					let reopened = replay(&saved[0]).unwrap();
+					for copy in [restored, reopened] {
+						assert_eq!(copy.pattern_hold(), game.pattern_hold());
+						assert_eq!(copy.position_history(), game.position_history());
+						assert_eq!(
+							copy.pattern_hold_break_actions(),
+							game.pattern_hold_break_actions()
+						);
 					}
-					if seen {
-						break;
-					}
+					seen = true;
+					break;
 				}
-				assert!(seen, "{book:?} {rule:?}");
+			}
+			if seen {
+				break;
 			}
 		}
+		assert!(seen);
 	}
 }
