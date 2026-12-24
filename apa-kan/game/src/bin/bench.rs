@@ -16,7 +16,7 @@ use apa_kan::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT}
 use apa_kan::game::{
 	base_color_weights, color_drift_diagonal_value, sample_tile_from_rules,
 	sample_tile_from_rules_with_colors, Action, EndReason, Game, GameStatus, LowValueResolution,
-	Player, RuleSet, Tile, TileColor,
+	Player, RuleSet, Tile, TileColor, TurnMode,
 };
 use apa_kan::scenario::{self, DeckStrength, Scenario};
 use rand::rngs::StdRng;
@@ -70,6 +70,8 @@ struct BenchConfig {
 	compare_roots: Option<PathBuf>,
 	/// Exact CLI argv (excluding argv0) for reconstructible H2H logs.
 	argv: Vec<String>,
+	/// `--turn-mode single|two-phase`. Default `single`.
+	turn_mode: TurnMode,
 }
 
 fn usage() -> &'static str {
@@ -134,7 +136,7 @@ fn usage() -> &'static str {
 	   --emblem-weights, --emblems, --blocker-blocks,\n\
 	   --path-constraint, --no-repeated-edge, --turn-limit,\n\
 	   --ruleset, --objective, --score-target, --unlimited-spawn, --graveyard, --mark-capture-routing, --no-immediate-return, --repetition-ends,\n\
-	   --bench-ring-cap, --bench-color-ring-cap, --mirror-palette\n\
+	   --bench-ring-cap, --bench-color-ring-cap, --mirror-palette, --turn-mode\n\
 	   --print-board <file|default>   list a board file's node ids and spawn zones, then exit\n\
 	   -h, --help\n"
 }
@@ -183,6 +185,7 @@ where
 		same_deck: false,
 		compare_roots: None,
 		argv: Vec::new(),
+		turn_mode: TurnMode::Single,
 	};
 	let collected: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
 	cfg.argv = collected.clone();
@@ -374,6 +377,9 @@ where
 					return Err("invalid --turn-limit (expected >= 1)".into());
 				}
 				cfg.rules.turn_limit = n as u32;
+			}
+			"--turn-mode" => {
+				cfg.turn_mode = TurnMode::parse(&need("--turn-mode", it.next())?)?;
 			}
 			other => {
 				if apply_rule_flag(&mut cfg.rules, other, &mut it)? {
@@ -1054,6 +1060,7 @@ fn run(cfg: BenchConfig) {
 	let p2_search = seat_search(&cfg, false);
 	let p1_limit = seat_limit(&cfg, true);
 	let p2_limit = seat_limit(&cfg, false);
+	let turn_mode = cfg.turn_mode;
 	let outs = run_parallel(cfg.jobs, jobs, |job| {
 		let mut job_setup = setup;
 		job_setup.p1_deck = job.p1_deck;
@@ -1073,6 +1080,7 @@ fn run(cfg: BenchConfig) {
 			job_setup,
 			p1_search,
 			p2_search,
+			turn_mode,
 		);
 		{
 			let _g = stdout.lock().unwrap_or_else(|e| e.into_inner());
@@ -2424,11 +2432,13 @@ fn play_game(
 	setup: SetupConfig,
 	p1_search: SearchConfig,
 	p2_search: SearchConfig,
+	turn_mode: TurnMode,
 ) -> PlayResult {
 	let mut game = Game::start_with(rules, seed, scenario, setup).unwrap_or_else(|e| {
 		eprintln!("{e}");
 		std::process::exit(1);
 	});
+	game.set_turn_mode(turn_mode);
 	let p1_open = DeckStrength::of(game.bench(Player::One));
 	let p2_open = DeckStrength::of(game.bench(Player::Two));
 	let p1_bench = scenario::format_kind_list(game.bench(Player::One));
@@ -3564,9 +3574,18 @@ mod tests {
 		assert_eq!(ext.rules.channel_mode, apa_kan::game::ChannelMode::Extremum);
 		assert_eq!(ext.rules.bench_color_ring_cap, 0);
 		let simple = parse(vec!["--ruleset".to_string(), "capture-simple".to_string()]).unwrap();
+		assert_eq!(simple.turn_mode, apa_kan::game::TurnMode::Single);
 		assert_eq!(simple.rules.channel_mode, apa_kan::game::ChannelMode::Extremum);
 		assert_eq!(simple.rules.bench_color_ring_cap, 5);
 		assert_eq!(simple.rules.bench_ring_cap, 17);
+		let two = parse(vec![
+			"--ruleset".to_string(),
+			"capture-simple".to_string(),
+			"--turn-mode".to_string(),
+			"two-phase".to_string(),
+		])
+		.unwrap();
+		assert_eq!(two.turn_mode, apa_kan::game::TurnMode::TwoPhase);
 		let deck = parse(vec![
 			"--ruleset".to_string(),
 			"capture-e".to_string(),

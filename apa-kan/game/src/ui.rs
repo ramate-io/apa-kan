@@ -26,7 +26,10 @@ use crate::deck::{
 	self, has_legal_prefixed, pick_from_pool, pick_plan, respects_type_cap, with_bench_caps,
 	would_respect_cap, SetupConfig, SetupRecord,
 };
-use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile};
+use crate::game::{
+	Action, BudgetToken, CaptureDest, CaptureMark, DeckSlot, Game, Player, Tile, TurnMode,
+	TurnPhase,
+};
 use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
 use crate::play_log;
 use crate::remote;
@@ -194,7 +197,12 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 	let from_start = cfg.screenshot_from_start;
 	let interactive_setup = (cfg.bot1.is_human() || cfg.bot2.is_human()) && !cfg.skip_setup;
 	let (mut game, setup_session) = if screenshot.is_some() && !from_start {
-		(visual::demo_midgame(), None)
+		let g = if cfg.turn_mode.is_two_phase() {
+			visual::demo_two_phase_prep()
+		} else {
+			visual::demo_midgame()
+		};
+		(g, None)
 	} else if screenshot.is_some() || !interactive_setup {
 		match Game::start_with(cfg.rules, cfg.seed, cfg.scenario.as_ref(), cfg.setup) {
 			Ok(g) => (g, None),
@@ -211,13 +219,18 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 			game.set_time_control(tc);
 		}
 	}
+	game.set_turn_mode(cfg.turn_mode);
 	let mut play = PlayState {
 		history: visual::History::start(&game),
 		game,
 		setup: setup_session,
 		selection: Selection::None,
 		log: if screenshot.is_some() && !from_start {
-			"P1 ADD orange w2 d2 at center".into()
+			if cfg.turn_mode.is_two_phase() {
+				"two-phase PREP (Space skips to MOVE/SWAP)".into()
+			} else {
+				"P1 ADD orange w2 d2 at center".into()
+			}
 		} else {
 			String::new()
 		},
@@ -235,6 +248,8 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		game_log: None,
 		remote: None,
 		outbox: None,
+		turn_mode: cfg.turn_mode,
+		skip_prep: false,
 	};
 	if play.setup.is_none() {
 		begin_play_log(&mut play);
@@ -308,6 +323,9 @@ struct PlayState {
 	remote: Option<remote::RemoteSession>,
 	/// Transaction for the move just played locally, waiting to be sent.
 	outbox: Option<apa_kan_tx::SignedTx>,
+	turn_mode: TurnMode,
+	/// Human skip-prep: hide ADD/CLAIM/RECOVER and take MOVE/SWAP now.
+	skip_prep: bool,
 }
 
 struct PlayLogMeta {
@@ -824,6 +842,19 @@ fn handle_click(
 		return;
 	}
 	if play.setup.is_none() {
+		if keys.just_pressed(KeyCode::Space)
+			&& play.game.two_phase_structure()
+			&& play.game.turn_phase() == TurnPhase::Start
+		{
+			play.skip_prep = !play.skip_prep;
+			play.selection = Selection::None;
+			play.warning = if play.skip_prep {
+				"Skipping prep: play MOVE or SWAP.".into()
+			} else {
+				String::new()
+			};
+			return;
+		}
 		let step = if keys.just_pressed(KeyCode::ArrowLeft) {
 			Some(false)
 		} else if keys.just_pressed(KeyCode::ArrowRight) {
@@ -987,6 +1018,7 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 	let seed = session.seed;
 	let rec = session.finish();
 	play.game = Game::from_setup_record(rules, seed, rec);
+	play.game.set_turn_mode(play.turn_mode);
 	if let Some(tc) = time_control {
 		play.game.set_time_control(tc);
 	}
@@ -998,8 +1030,13 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 	begin_play_log(play);
 }
 
+fn skipping_prep(play: &PlayState) -> bool {
+	play.skip_prep && play.game.two_phase_structure() && play.game.turn_phase() == TurnPhase::Start
+}
+
 fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 	let current = play.game.current_player();
+	let skip_prep = skipping_prep(play);
 	if layout.in_graveyard_panel([pos.x, pos.y]) {
 		if play.game.legal_recovers().is_empty() {
 			play.warning = if play.game.graveyards_live() {
@@ -1007,10 +1044,19 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 			} else {
 				"No graveyard under these rules.".into()
 			};
+		} else if skip_prep {
+			play.warning = "Skipping prep: play MOVE or SWAP (Space to restore PREP).".into();
 		} else {
 			apply_action(play, Action::Recover);
 		}
 		return;
+	}
+	if skip_prep {
+		if let Some(idx) = hit_bench(&play.game, layout, current, pos) {
+			let _ = idx;
+			play.warning = "Skipping prep: play MOVE or SWAP (Space to restore PREP).".into();
+			return;
+		}
 	}
 	if let Some(idx) = hit_bench(&play.game, layout, current, pos) {
 		match play.selection {
@@ -1056,7 +1102,10 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				apply_action(play, Action::Convert { node });
 				return;
 			}
-			if play.game.rules().capture_mode.allows_claim() && play.game.is_overwhelmed(node) {
+			if play.game.rules().capture_mode.allows_claim()
+				&& play.game.is_overwhelmed(node)
+				&& !skip_prep
+			{
 				apply_action(play, Action::Claim { node });
 				return;
 			}
@@ -1066,6 +1115,10 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 				return;
 			}
 		} else if play.game.add_target_nodes().contains(&node) {
+			if skip_prep {
+				play.warning = "Skipping prep: play MOVE or SWAP (Space to restore PREP).".into();
+				return;
+			}
 			play.selection = Selection::Spawn(node);
 			update_add_warning(play);
 			return;
@@ -1140,7 +1193,10 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 			play.selection = Selection::None;
 			play.warning.clear();
 			play.bot_thinking = false;
-			play.game.credit_increment(outcome.player);
+			play.skip_prep = false;
+			if play.game.last_turn_completed() {
+				play.game.credit_increment(outcome.player);
+			}
 			play.search1.advance(&play.game);
 			play.search2.advance(&play.game);
 			record_play_action(play, action, piece, partner, &outcome, stats);
@@ -3455,7 +3511,7 @@ fn update_hud(
 		*t = Text::new(if play.setup.is_some() {
 			visual::SETUP_HELP_TEXT.to_string()
 		} else {
-			visual::help_text(g.rules())
+			visual::help_text_game(g)
 		});
 	}
 }

@@ -10,7 +10,8 @@ use crate::board::{ArcEdge, Board, NodeId};
 use crate::game::{
 	selected_braid_with, Action, ActionOutcome, BraidScoring, BudgetToken, CaptureDest,
 	CaptureMark, ChannelKind, ChannelMode, EdgeChannels, Emblem, Game, GameStatus, Objective,
-	Player, RingType, RuleSet, Tile, TileColor, ZagMismatchCount, BAG_SIZE_DEFAULT,
+	Player, RingType, RuleSet, Tile, TileColor, TurnMode, TurnPhase, ZagMismatchCount,
+	BAG_SIZE_DEFAULT,
 };
 
 /// Previous desktop tile radius was 22px at a fixed scale of 210 board-px.
@@ -209,6 +210,19 @@ pub fn help_text(rules: &RuleSet) -> String {
 	}
 	if rules.graveyard {
 		s.push_str(&format!("{HUD_SEP}RECOVER: click the graveyard"));
+	}
+	s
+}
+
+/// Footer including the two-phase skip hint when that mode is live.
+/// Two-phase help is a short prefix so the skip control fits a 1280px window.
+pub fn help_text_game(game: &Game) -> String {
+	if !game.turn_mode().is_two_phase() {
+		return help_text(game.rules());
+	}
+	let mut s = format!("PREP ADD/CLAIM/RECOVER (Space skip){HUD_SEP}MAIN MOVE/SWAP");
+	if game.rules().objective == Objective::CaptureScore {
+		s.push_str(&format!("{HUD_SEP}First to {} captures wins.", game.rules().score_target));
 	}
 	s
 }
@@ -3542,7 +3556,7 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				}
 			}
 			let hold = extra;
-			format!(
+			let body = format!(
 				"Turn {}{HUD_SEP}{} ({}) to play{HUD_SEP}P1 light {}/{} bud {}{HUD_SEP}P2 dark {}/{} bud {}{hold}",
 				game.turn_count() + 1,
 				game.current_player().label(),
@@ -3553,13 +3567,40 @@ pub fn format_turn_line(game: &Game, actor_name: &str) -> String {
 				game.bench(Player::Two).len(),
 				game.rules().bag_size,
 				format_budget(game, Player::Two)
-			)
+			);
+			if !game.turn_mode().is_two_phase() {
+				body
+			} else {
+				let phase = if !game.two_phase_structure() {
+					"OPEN ADD"
+				} else if game.turn_phase() == TurnPhase::Main {
+					"MAIN"
+				} else {
+					"PREP [Space]"
+				};
+				format!("{phase}{HUD_SEP}{body}")
+			}
 		}
 		GameStatus::Won { winner, reason } => {
 			format!("Game over: {} wins by {:?}", winner.label(), reason)
 		}
 		GameStatus::Draw { reason } => format!("Draw ({reason:?})"),
 	}
+}
+
+/// Deterministic two-phase HUD fixture: post-opening PREP with a legal skip
+/// to MOVE. Empty benches so the team-spawn opening gate is already off.
+pub fn demo_two_phase_prep() -> Game {
+	let mut game = Game::empty(RuleSet::capture_simple());
+	game.set_turn_mode(TurnMode::TwoPhase);
+	let p1 = game.board().team_spawns(0)[0];
+	let p2 = game.board().team_spawns(1)[0];
+	let t1 = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+	let t2 = game.alloc_tile(Player::Two, TileColor::Orange, 1, 1);
+	game.place_tile(p1, t1);
+	game.place_tile(p2, t2);
+	game.set_current(Player::One);
+	game
 }
 
 pub fn format_log_line(log: &str, last_removals: &str) -> String {
@@ -5561,6 +5602,20 @@ mod tests {
 		assert!(turn.contains("P2 dark 11/11 bud 7"), "{turn}");
 		assert!(!turn.contains("hold P1"), "{turn}");
 		assert!(turn.len() < 140, "turn line should fit a 1024px window: {turn}");
+	}
+
+	#[test]
+	fn two_phase_hud_shows_prep_and_skip() {
+		let game = demo_two_phase_prep();
+		let turn = format_turn_line(&game, "human");
+		assert!(turn.starts_with("PREP [Space]"), "{turn}");
+		assert!(is_hud_safe(&turn), "{turn}");
+		let help = help_text_game(&game);
+		assert!(help.contains("PREP"), "{help}");
+		assert!(help.contains("Space skip"), "{help}");
+		assert!(help.contains("MAIN MOVE/SWAP"), "{help}");
+		assert!(is_hud_safe(&help), "{help}");
+		assert!(help.len() <= 105, "footer must fit 1280px bitmap HUD: {} {help}", help.len());
 	}
 
 	#[test]

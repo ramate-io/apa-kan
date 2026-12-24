@@ -12,7 +12,7 @@ use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, D
 use crate::game::{
 	color_drift_diagonal, BlockerBlocks, CaptureMode, ChannelMode, EmblemWeights, EndgameRule,
 	HopWeightCmp, Objective, PassThroughRingCmp, PathConstraint, RingCountWeights, RuleSet,
-	SamePieceTwice, SwapMode, ZagMismatchCount, BAG_SIZE,
+	SamePieceTwice, SwapMode, TurnMode, ZagMismatchCount, BAG_SIZE,
 };
 use crate::scenario::Scenario;
 
@@ -48,6 +48,9 @@ pub struct GameConfig {
 	pub games_log_off: bool,
 	/// `--public-url` / `--api-url` overrides. See [`crate::host`].
 	pub host: crate::host::HostOverrides,
+	/// `--turn-mode single|two-phase`. Default `single` keeps live play and
+	/// Stage 1 JSONL unchanged.
+	pub turn_mode: TurnMode,
 }
 
 impl Default for GameConfig {
@@ -73,6 +76,7 @@ impl Default for GameConfig {
 			games_log: None,
 			games_log_off: false,
 			host: crate::host::HostOverrides::default(),
+			turn_mode: TurnMode::Single,
 		}
 	}
 }
@@ -254,6 +258,9 @@ impl GameConfig {
 						return Err("invalid --turn-limit (expected >= 1)".into());
 					}
 					cfg.rules.turn_limit = n as u32;
+				}
+				"--turn-mode" => {
+					cfg.turn_mode = TurnMode::parse(&require_value("--turn-mode", it.next())?)?;
 				}
 				other => {
 					if apply_rule_flag(&mut cfg.rules, other, &mut it)? {
@@ -665,6 +672,7 @@ pub fn usage() -> &'static str {
 	   --delay-ms <n>                             Delay between bot moves (default: 350)\n\
 	   --actions <1..8>                           Actions per turn (default: 1)\n\
 	   --turn-limit <n>                           Safety-net draw (default: 200)\n\
+	   --turn-mode <single|two-phase>             Player-turn structure (default: single)\n\
 	   --width <px>                               Window width (default: 1280)\n\
 	   --height <px>                              Window height (default: 900)\n\
 	   --shell / --no-shell                       Bevy home + H2H lobby (web/mobile default: on)\n\
@@ -843,6 +851,18 @@ mod tests {
 		assert_eq!(cfg.search, SearchConfig::exactplay());
 		assert_eq!(cfg.setup.p1_search, SearchConfig::exactplay());
 		assert!(!cfg.games_log_off);
+		assert_eq!(cfg.turn_mode, crate::game::TurnMode::Single);
+	}
+
+	#[test]
+	fn parses_turn_mode_two_phase() {
+		let cfg = GameConfig::parse(["--turn-mode", "two-phase"]).unwrap();
+		assert_eq!(cfg.turn_mode, crate::game::TurnMode::TwoPhase);
+		assert_eq!(
+			GameConfig::parse(["--turn-mode", "single"]).unwrap().turn_mode,
+			crate::game::TurnMode::Single
+		);
+		assert!(GameConfig::parse(["--turn-mode", "triple"]).is_err());
 	}
 
 	#[test]

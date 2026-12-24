@@ -732,7 +732,7 @@ fn draw_hud(img: &mut RgbaImage, game: &Game, layout: &ViewLayout, caption: &str
 	draw_text(img, 16, 30, caption, mid);
 	let turn = visual::format_turn_line(game, "human");
 	draw_text(img, 16, 48, &turn, mid);
-	draw_text(img, 16, (layout.height - 22.0) as u32, &visual::help_text(game.rules()), lo);
+	draw_text(img, 16, (layout.height - 22.0) as u32, &visual::help_text_game(game), lo);
 }
 
 fn draw_solid_token(img: &mut RgbaImage, c: (f64, f64), r: f64, player: Player) {
@@ -1682,6 +1682,25 @@ mod tests {
 		let bytes = std::fs::read(&path).unwrap();
 		assert!(bytes.len() > 100);
 		assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+	}
+
+	#[test]
+	fn writes_two_phase_prep_screenshot() {
+		let game = crate::visual::demo_two_phase_prep();
+		assert!(game.turn_mode().is_two_phase());
+		assert!(crate::visual::format_turn_line(&game, "human").contains("PREP"));
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("two_phase_prep.png");
+		write_png_sized(&game, &path, "two-phase PREP (Space skips to MOVE/SWAP)", 1280, 800)
+			.unwrap();
+		let bytes = std::fs::read(&path).unwrap();
+		assert!(bytes.len() > 100, "screenshot must be non-empty");
+		assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+		let art_dir = std::path::Path::new("/opt/cursor/artifacts");
+		if art_dir.is_dir() {
+			let _ = std::fs::copy(&path, art_dir.join("two_phase_prep.png"));
+		}
 	}
 
 	#[test]

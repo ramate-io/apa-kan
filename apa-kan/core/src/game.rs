@@ -4645,6 +4645,7 @@ impl Game {
 
 	/// Test helper: treat the team-spawn opening as already paid and drop
 	/// leftover 2-2-1-1 stays so two-phase structure is live.
+	#[allow(dead_code)] // used by two-phase unit tests in this crate
 	pub(crate) fn force_post_opening(&mut self) {
 		self.adds_made = [self.rules.team_opening_adds, self.rules.team_opening_adds];
 		self.opening_stays_left = [0, 0];

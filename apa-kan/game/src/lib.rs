@@ -43,7 +43,11 @@ pub fn run() {
 		}
 		#[cfg(not(feature = "desktop"))]
 		{
-			let game = visual::demo_midgame();
+			let game = if cfg.turn_mode.is_two_phase() {
+				visual::demo_two_phase_prep()
+			} else {
+				visual::demo_midgame()
+			};
 			if let Err(err) = render::write_png_sized(
 				&game,
 				path,
