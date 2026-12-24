@@ -1,0 +1,25 @@
+# cell capture-simple_two-phase
+# n=150  (denominator: games in this cell)
+# P1_W-D-L 90-2-58
+# ends objective=30 lockout=116 elimination=0 repetition=0 limit=4  (denom: games)
+# end_reasons {"locked_out": 116, "score": 30, "turn_limit": 4}
+# turns median=36.0 p90=102.0 mean=50.85  (denom: games; completed player turns)
+# actions_per_turn mean=1.394  (denom: completed player turns; quiet turns counted separately)
+# ended_by_turn12=6 ended_by_turn20=21  (denom: games)
+# removals enemy/g=4.72 self/g=6.51 mutual_trades=586  (denom: games; a mutual trade is one action with enemy>=1 and self>=1)
+# clean_vs_mutual clean_actions=106 mutual_actions=586  (denom: actions with a capture)
+# repeated_SWAP_pairs=246  (denom: unordered tile-id pairs that SWAP ≥2 times in a game, summed over games)
+# quiet_run_max mean=30.71 quiet_turns=7331 total_turns=7628  (quiet = completed player turn with 0 enemy removals)
+# recover/g=4.19  (denom: games)
+# occupancy center_end=0.280 diamond_end=0.411  (denom: games × 1 center; games × 8 diamond nodes)
+# draft pick_failures=0 collection_resamples=0 collection_repairs=0 extend_repairs=0 color_cap_skips=926 ring_cap_skips=0 type_cap_skips=224  (denom: games; from SetupLog.draft)
+# cap_saturation=298 color_tight=298 ring_tight=212  (denom: benches=300)
+# bench_shares singles=6.62 doubles=3.23 triples=1.15 colors=4.59  (denom: benches)
+# ties=2  (denom: games; equal capture scores on a non-win)
+# edge_telemetry positive_ties=21503 (tie_freq) neutral_edges=21549 dropped_support=956  (denom: directed scoring contacts / MOVE origins; read-only)
+# search nodes_sum=249086115 truncated=7534 fallback=0 mm_depth_mean=3.66  (denom: completed search plies)
+# fingerprints p1_unique=150 p2_unique=150
+# extinction present=false first_missing=[] restorations={} failed_rescues=0 time_to=[]  (n/a on Stage 1)
+# clean present=false actions=0 trades=0 claim_wins=0 winning={} empty_diamond=0 empty_turns=0 redeploy=0 survive_opp=0 spatial_fail=0 attacker_fail=0 kind_fail=0 refuse_deploy=0  (n/a on Stage 1)
+# two_phase present=true skip=4248 ADD=1844 CLAIM=7 RECOVER=629 prep_wins=4 actions_per_turn=1.394
+# threat inspected=0 avert=0 one_save=0 none=0 zugzwang=0 unknown=0  (unknown = incomplete search, never counted as zugzwang)
