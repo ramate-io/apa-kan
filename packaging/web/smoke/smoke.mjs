@@ -130,7 +130,8 @@ async function shot(page, name) {
 
 async function load(page, url, name) {
 	await page.goto(smokeUrl(url), { waitUntil: "load" });
-	if (name !== "reconnect") {
+	// Recovery operations can serve the v0.2.0 shell before the account cutover.
+	if (name !== "reconnect" && await page.locator('link[href="/account/ui.css"]').count()) {
 		await page.locator("#accounts.entry").waitFor();
 		if (!await page.locator('[data-action="offline"]').count()) {
 			await page.locator('[data-target="create"]').click();
@@ -288,7 +289,8 @@ async function offlineBotGame(browser) {
 	// flag before reload so the next page publishes frame snapshots.
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
 	await page.reload();
-	if (await page.locator('meta[name="apakan:api-url"]').evaluate(m => m.content.startsWith("%"))) {
+	if (await page.locator('link[href="/account/ui.css"]').count() &&
+		await page.locator('meta[name="apakan:api-url"]').evaluate(m => m.content.startsWith("%"))) {
 		await page.locator('[data-action="offline"]').click();
 	}
 	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });

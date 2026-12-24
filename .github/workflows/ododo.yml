@@ -38,6 +38,8 @@ jobs:
     uses: ./.github/workflows/ododo-checks.yml
   deploy:
     needs: checks
+    # Keep manual recovery and promotion of previously verified builds available.
+    if: github.event_name != 'push' || needs.checks.outputs.auto_stage == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
