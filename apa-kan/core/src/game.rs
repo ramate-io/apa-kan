@@ -2447,16 +2447,12 @@ impl EdgeChannels {
 		(self.match_weight_for(scoring), self.mismatch_weight_for(scoring))
 	}
 
-	/// Strongest raw match candidate: `max(normal, bead, braid, 0)`.
-	/// Ignores braid-only-match occupancy filters; [`CaptureRule::Extremum`]
-	/// uses this as `M`.
+	/// Strongest match candidate before resolving the arc (M).
 	pub fn match_candidates(self) -> i32 {
 		self.normal_match.max(self.bead_match).max(self.braid_match).max(0)
 	}
 
-	/// Strongest raw mismatch candidate:
-	/// `max(normal, bead, braid, zag, 0)`. [`CaptureRule::Extremum`] uses
-	/// this as `X`.
+	/// Strongest mismatch candidate before resolving the arc (X).
 	pub fn mismatch_candidates(self) -> i32 {
 		self.normal_mismatch
 			.max(self.bead_mismatch)
@@ -2482,7 +2478,7 @@ impl EdgeChannels {
 
 	pub fn score_for_rules(self, rules: &RuleSet) -> (i32, i32) {
 		if rules.is_pattern() {
-			return self.resolved(rules.capture_rule);
+			return self.extremum_score();
 		}
 		let (m, x) = self.score_for(rules.bead_scoring);
 		(if rules.braid_scoring.only_braid_match() { self.braid_match } else { m }, x)
@@ -2491,43 +2487,64 @@ impl EdgeChannels {
 		let (m, x) = self.score_for_rules(rules);
 		x - m
 	}
-	/// Directed per-type channels received by `tile`.
-
+	/// Per-type candidates as received by `tile`, before winner selection.
 	pub fn between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		let mut ch = Self::between_without_zs(tile, other, rules);
+		// Every endpoint evaluates its own score. In legacy records only the
+		// bearer gets the bonus. Developed checks both emblems once per arc.
+		if ch.zag_mismatch > 0
+			&& (tile.emblem.is_two_zag_zs() || (rules.is_pattern() && other.emblem.is_two_zag_zs()))
+		{
+			ch.zag_mismatch += 1;
+		}
+		ch
+	}
+
+	/// The same candidates without Two Zag Zs, for measuring its effect.
+	pub fn between_without_zs(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		let mut ch = Self::raw_between(tile, other, rules);
+		if rules.is_pattern() {
+			ch.normal_mismatch = 0;
+			ch.braid_mismatch = 0;
+		}
+		ch
+	}
+
+	/// Ring predicates before emblems and reduction. For Developed a 1 in
+	/// normal or braid mismatch indicates an active failed channel. An
+	/// inactive channel has neither a match nor a failure. Use [`Self::between`]
+	/// for scoring and MOVE support.
+	pub fn raw_between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		let developed = rules.is_pattern();
 		let mut ch = Self::default();
 		if tile.normal_ring_count() > 0 || other.normal_ring_count() > 0 {
 			if tile.normal_channel_matches(other) {
 				ch.normal_match = 1;
-			} else if rules.mismatch_uses_neighbor_weight {
+			} else if !developed && rules.mismatch_uses_neighbor_weight {
 				ch.normal_mismatch = i32::from(other.weight);
 			} else {
 				ch.normal_mismatch = 1;
 			}
 		}
 		if tile.zag_ring_count() > 0 || other.zag_ring_count() > 0 {
-			ch.zag_mismatch = rules.zag_mismatch.count(tile, other);
+			let count = if developed { ZagMismatchCount::Sum } else { rules.zag_mismatch };
+			ch.zag_mismatch = count.count(tile, other);
 		}
-		if tile.emblem.is_two_zag_zs() && ch.zag_mismatch > 0 {
-			ch.zag_mismatch += 1;
-		}
-		let braid_min = rules.braid_scoring.min_slots();
-		if tile.braid_ring_count() >= braid_min || other.braid_ring_count() >= braid_min {
-			if let Some((_, n)) = selected_braid_with(tile, other, rules.braid_scoring) {
+		let braid = if developed { BraidScoring::BraidOnlyExact } else { rules.braid_scoring };
+		if tile.braid_ring_count() >= braid.min_slots()
+			|| other.braid_ring_count() >= braid.min_slots()
+		{
+			if let Some((_, n)) = selected_braid_with(tile, other, braid) {
 				ch.braid_match = i32::from(n);
 			} else {
-				ch.braid_mismatch = rules.braid_fail_mismatch.cost(tile, other);
+				ch.braid_mismatch =
+					if developed { 1 } else { rules.braid_fail_mismatch.cost(tile, other) };
 			}
 		}
 		if tile.bead_ring_count() > 0 || other.bead_ring_count() > 0 {
-			let (m, x) = tile.bead_channel(other);
-			ch.bead_match = m;
-			ch.bead_mismatch = x;
+			(ch.bead_match, ch.bead_mismatch) = tile.bead_channel(other);
 		}
-		if rules.is_pattern() {
-			ch.adjusted(rules.capture_rule)
-		} else {
-			ch
-		}
+		ch
 	}
 
 	/// Max of each component from both directions (HUD / undirected edge).
