@@ -1047,6 +1047,19 @@ impl Paint<'_, '_, '_> {
 					tile.n_rings
 				);
 				self.text(x, h * 0.615, w, 14., cost, TEAL, false, Justify::Center);
+			} else if g.rules().is_pattern() {
+				if let Some(summary) = feedback::tile_summary(g, tile) {
+					self.text(
+						x,
+						h * 0.615,
+						w,
+						(w / 25.).min(14.),
+						summary,
+						TEAL,
+						false,
+						Justify::Center,
+					);
+				}
 			}
 			let rows = match role {
 				Some(Kind::Fixed) => {
@@ -1144,7 +1157,7 @@ impl Paint<'_, '_, '_> {
 						h * 0.67,
 						w,
 						13.,
-						"Triangle discards foes and saves allies here. Circle reverses this. Recover takes the oldest tile.",
+						"Triangle discards foes and saves allies here. Circle reverses this. Surrounded survivors flip.",
 						MUTED,
 						false,
 						Justify::Center,
@@ -1211,7 +1224,7 @@ impl Paint<'_, '_, '_> {
 				let keys = if rules.is_pattern() && play.setup.is_some() {
 					"Rosette costs one less. Other emblems cost one extra. Hold a tile to see its rings and cost."
 				} else if rules.is_pattern() {
-					"Orange marks a Hold. Blue can break it. Surrounded tiles flip after captures. Recover the oldest shared tile."
+					"Orange marks a Hold. Blue can break it. Contact scores show +match or -pressure. Gold frames a Two Zag Zs change."
 				} else if play.remote.is_some() {
 					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
 				} else {

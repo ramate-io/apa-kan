@@ -19,6 +19,7 @@ use rand::SeedableRng;
 mod art;
 mod camera;
 mod desk;
+mod feedback;
 mod preferences;
 use desk::{handle_click, update_hud, Desk};
 pub(crate) use preferences::Preferences;
@@ -1095,6 +1096,15 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 					apply_action(play, Action::Swap { from, to: node });
 					return;
 				}
+				if play.game.rules().is_pattern()
+					&& play
+						.game
+						.tile_at(from)
+						.is_some_and(|t| play.game.no_return_blocks(t.id, node))
+				{
+					play.warning = "That tile left this site in the last two actions.".into();
+					return;
+				}
 			}
 			_ => {}
 		}
@@ -1123,9 +1133,9 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 		} else if let visual::NodeMark::TeamSpawn(team) = visual::node_mark(&play.game, node) {
 			play.selection = Selection::None;
 			play.warning = if team == current {
-				format!("Spawn {node}: no legal ADD here right now.")
+				format!("No legal ADD at home site {node}.")
 			} else {
-				format!("Spawn {node} is P{}'s spawn zone; ADD on your own.", team.index() + 1)
+				format!("Site {node} belongs to {}. Add at home.", team.label())
 			};
 			return;
 		}
@@ -1199,7 +1209,9 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	};
 	match play.game.apply(action) {
 		Ok(outcome) => {
-			if !play.game.rules().solo {
+			if let Some(notice) = feedback::effects(&play.game, &outcome) {
+				play.notice = Some(notice);
+			} else if !play.game.rules().solo {
 				let notes = crate::events::for_outcome(&outcome, &play.game);
 				if !notes.is_empty() {
 					let message =
@@ -1348,20 +1360,12 @@ fn update_add_warning(play: &mut PlayState) {
 	let player = play.game.current_player();
 	match play.selection {
 		Selection::Spawn(node) => {
-			let killers: Vec<String> = play
-				.game
-				.bench(player)
-				.iter()
-				.filter(|t| play.game.would_overwhelm_add(**t, node))
-				.map(|t| t.kind_label())
-				.collect();
-			if killers.is_empty() {
+			let risky =
+				play.game.bench(player).iter().any(|t| play.game.would_overwhelm_add(*t, node));
+			if !risky {
 				play.warning = format!("Spawn {node}: pick an unplaced deck tile to ADD.");
 			} else {
-				play.warning = format!(
-					"Warning: spawn {node} would immediately overwhelm: {}",
-					killers.join(", ")
-				);
+				play.warning = "Some tiles would be lost here.".into();
 			}
 		}
 		Selection::Bench(idx) => {
@@ -1374,15 +1378,11 @@ fn update_add_warning(play: &mut PlayState) {
 					.map(|s| s.to_string())
 					.collect();
 				if targets.is_empty() {
-					play.warning = format!("{} has no legal ADD right now.", tile.kind_label());
+					play.warning = "No legal site for this tile.".into();
 				} else if bad.is_empty() {
 					play.warning = format!("Selected {} - click an ADD marker.", tile.kind_label());
 				} else {
-					play.warning = format!(
-						"Warning: {} would be immediately overwhelmed on spawn(s) {}.",
-						tile.kind_label(),
-						bad.join(", ")
-					);
+					play.warning = format!("Trade · Your tile falls at {}.", bad.join(", "));
 				}
 			}
 		}
@@ -1595,7 +1595,7 @@ fn show_hosted_position(
 	play.game = game;
 	play.selection = Selection::None;
 	play.warning.clear();
-	play.notice = None;
+	play.notice = outcome.and_then(|o| feedback::effects(&play.game, o));
 	play.fingerprint = 0;
 	play.stamp_board = true;
 }
@@ -2233,59 +2233,32 @@ fn refresh_view(
 			);
 		}
 		if let Some(overlay) = pattern_ov.as_ref() {
-			if overlay.winning.contains(&id) {
-				spawn_ring(
-					&mut commands,
-					&mut meshes,
-					&mut materials,
-					p,
-					layout.tile_radius + 7.0,
-					layout.tile_radius + 10.5,
-					rgb(visual::PATTERN_WIN_RGB),
-					visual::Z_HIGHLIGHT + 0.04,
-				);
+			let tint = if overlay.winning.contains(&id) {
+				Some(visual::PATTERN_WIN_RGB)
+			} else if game.status().is_over() {
+				None
 			} else if overlay.hold_sites.contains(&id) {
-				spawn_ring(
-					&mut commands,
-					&mut meshes,
-					&mut materials,
-					p,
-					layout.tile_radius + 7.0,
-					layout.tile_radius + 10.5,
-					rgb(visual::PATTERN_HOLD_RGB),
-					visual::Z_HIGHLIGHT + 0.04,
-				);
+				Some(visual::PATTERN_HOLD_RGB)
 			} else if overlay.hold_breaks.contains(&id) {
-				spawn_ring(
-					&mut commands,
-					&mut meshes,
-					&mut materials,
-					p,
-					layout.tile_radius + 7.0,
-					layout.tile_radius + 10.5,
-					rgb(visual::PATTERN_BREAK_RGB),
-					visual::Z_HIGHLIGHT + 0.04,
-				);
+				Some(visual::PATTERN_BREAK_RGB)
 			} else if overlay.legal_finishes.contains(&id) {
-				spawn_ring(
-					&mut commands,
-					&mut meshes,
-					&mut materials,
-					p,
-					layout.tile_radius + 7.0,
-					layout.tile_radius + 10.5,
-					rgb(visual::PATTERN_LEGAL_RGB),
-					visual::Z_HIGHLIGHT + 0.04,
-				);
+				Some(visual::PATTERN_LEGAL_RGB)
 			} else if overlay.geometric_gaps.contains(&id) {
+				Some(visual::PATTERN_GAP_RGB)
+			} else {
+				None
+			};
+			if let Some(tint) = tint {
+				let gap = (layout.tile_radius * 0.18).clamp(2., 7.);
+				let r = layout.tile_radius + if swap_partners.contains(&id) { 7. } else { gap };
 				spawn_ring(
 					&mut commands,
 					&mut meshes,
 					&mut materials,
 					p,
-					layout.tile_radius + 7.5,
-					layout.tile_radius + 9.5,
-					rgb(visual::PATTERN_GAP_RGB),
+					r,
+					r + gap.min(3.5),
+					rgb(tint),
 					visual::Z_HIGHLIGHT + 0.04,
 				);
 			}
@@ -2325,7 +2298,7 @@ fn refresh_view(
 			&& game.opponent_kind(id).is_none()
 			&& game.rules().capture_mode.allows_claim()
 			&& game.is_overwhelmed(id);
-		if claim || swap_partners.contains(&id) {
+		if claim || (swap_partners.contains(&id) && layout.tile_radius >= 22.) {
 			let pos = world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius + 10.);
 			spawn_label(&mut commands, &font, pos, if claim { "CLAIM" } else { "SWAP" });
 		}
@@ -2333,6 +2306,12 @@ fn refresh_view(
 	let pending = viewed.and_then(|e| e.pending.as_ref());
 	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
 	// A half position shows the tiles about to be captured, lit, and the cause.
+	if game.rules().is_pattern() {
+		let active = light.map(|(l, _)| l).or(pending);
+		for arc in board.arcs() {
+			feedback::contact(&mut commands, &font, layout, game, arc, play.selection, active);
+		}
+	}
 	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {
 		draw_capture_light(
 			&mut commands,
