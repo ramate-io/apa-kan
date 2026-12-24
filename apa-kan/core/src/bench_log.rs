@@ -207,8 +207,10 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"repetition" => Ok(EndReason::Repetition),
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
-		"pattern" => Ok(EndReason::Pattern),
-		"simultaneous_pattern" => Ok(EndReason::SimultaneousPattern),
+		"pattern" | "Pattern" => Ok(EndReason::Pattern),
+		"simultaneous_pattern" | "SimultaneousPattern" | "simultaneous-pattern" => {
+			Ok(EndReason::SimultaneousPattern)
+		}
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -586,6 +588,16 @@ pub struct RulesLog {
 	/// 0 (off) is omitted.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub no_return_turns: u8,
+	/// Canonical `#134` book (`crescent,twins,constellation`). Empty/absent
+	/// on Stage 1 and on `--ruleset pattern-pairs` (fixed crescent+twins).
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub pattern_book: String,
+	/// `instant` (default) / `hold` / `double` from `#137`. Empty = instant.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub pattern_finish: String,
+	/// `off` (default) / `soft` from `#138`. Empty = off.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub must_add: String,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -744,6 +756,9 @@ impl RulesLog {
 			no_suicide_add: r.no_suicide_add,
 			strict_suicide_add: r.strict_suicide_add,
 			no_return_turns: r.no_return_turns,
+			pattern_book: String::new(),
+			pattern_finish: String::new(),
+			must_add: String::new(),
 		}
 	}
 
@@ -1116,6 +1131,51 @@ pub struct ActionLog {
 	/// Occupied–occupied scoring contacts where `M == X` and `M > 0`.
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub positive_ties: u8,
+	/// Geometric 1-away (3-of-4) threat count after this action. `#133`/`#139`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_threats: Option<u32>,
+	/// Distinct 2-of-4 masks after this action (two geometric gaps).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_two_gaps: Option<u32>,
+	/// Distinct legal completions for the side that just moved.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_legal_completions: Option<u32>,
+	/// Defender complete-turn replies that leave the attacker with 0 legal finishes.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_saving_replies: Option<u32>,
+	/// Every complete legal reply still loses. `#135` forced-fork.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_forced_loss: Option<bool>,
+	/// This reply cleared the opponent's 1-away set. `#137` hold-break analogue.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_threat_broken: Option<bool>,
+	/// This reply created the mover's own 1-away or finish. `#137` counter.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_counter_created: Option<bool>,
+	/// Soft Must Add (`#138`) bound this turn (compulsory safe ADD).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub must_add_bind: Option<bool>,
+	/// A hole existed that would bind if the rule were on (off-mode counterfactual).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub must_add_would_bind: Option<bool>,
+	/// Distinct legal complete replies under a bind. `1` = unique reply.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub must_add_unique_replies: Option<u32>,
+	/// Mover's own diamond was full at turn entry (evades Soft Must Add).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub must_add_full_diamond: Option<bool>,
+	/// This action opened a hole on the opponent's home diamond.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub must_add_hole_opened: Option<bool>,
+	/// `#137` hold: a pending threatened mask is live after this complete turn.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hold_pending: Option<bool>,
+	/// `#137` hold: this complete reply cleared the pending masks.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hold_broken: Option<bool>,
+	/// `#137` hold: pending mask survived the complete reply (conversion).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hold_converted: Option<bool>,
 }
 
 /// One surround-flip recorded after removals.
@@ -1359,6 +1419,21 @@ impl ActionLog {
 			dropped_support,
 			neutral_edges,
 			positive_ties,
+			pattern_threats: None,
+			pattern_two_gaps: None,
+			pattern_legal_completions: None,
+			pattern_saving_replies: None,
+			pattern_forced_loss: None,
+			pattern_threat_broken: None,
+			pattern_counter_created: None,
+			must_add_bind: None,
+			must_add_would_bind: None,
+			must_add_unique_replies: None,
+			must_add_full_diamond: None,
+			must_add_hole_opened: None,
+			hold_pending: None,
+			hold_broken: None,
+			hold_converted: None,
 		}
 	}
 
@@ -1528,6 +1603,20 @@ pub struct EndLog {
 	/// Winning / simultaneous pattern masks (#133). Absent on older logs.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub pattern_hits: Vec<PatternHitLog>,
+	/// Completing action's two-phase label (`prep` / `move` / `skip-prep`)
+	/// when it differs from `pattern_hits[].phase` (TurnPhase). `#128`/`#139`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_phase: Option<String>,
+	/// `#137` hold: the pending masks survived the complete reply.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hold_converted: Option<bool>,
+	/// `#137` hold: the complete reply cleared the pending masks.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hold_broken: Option<bool>,
+	/// Distinct printed-circle / provenance ids among winning masks. `1` =
+	/// single-circle double; `>=2` = multi-circle (`#137` double mode).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub double_circles: Option<u32>,
 }
 
 /// One matched four-node mask recorded at game end.
@@ -1568,6 +1657,10 @@ impl EndLog {
 				p2_score: 0,
 				score_target: 0,
 				pattern_hits: Vec::new(),
+				pattern_phase: None,
+				hold_converted: None,
+				hold_broken: None,
+				double_circles: None,
 			},
 			GameStatus::Won { winner, reason } => Self {
 				status: "won".into(),
@@ -1592,6 +1685,10 @@ impl EndLog {
 				p2_score: 0,
 				score_target: 0,
 				pattern_hits: Vec::new(),
+				pattern_phase: None,
+				hold_converted: None,
+				hold_broken: None,
+				double_circles: None,
 			},
 			GameStatus::Draw { reason } => Self {
 				status: "draw".into(),
@@ -1616,6 +1713,10 @@ impl EndLog {
 				p2_score: 0,
 				score_target: 0,
 				pattern_hits: Vec::new(),
+				pattern_phase: None,
+				hold_converted: None,
+				hold_broken: None,
+				double_circles: None,
 			},
 		}
 	}
@@ -1707,6 +1808,12 @@ pub struct FinalLog {
 	pub ratchet_tier: Option<String>,
 	#[serde(default, skip_serializing_if = "skip_zero_u32")]
 	pub ratchet_count: u32,
+	/// Graveyard piles at game end (oldest first). Empty/absent on older logs
+	/// and when both piles are empty. `#139` replay compares ids + owners.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub p1_graveyard: Vec<TileLog>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub p2_graveyard: Vec<TileLog>,
 }
 
 impl FinalLog {
@@ -1735,6 +1842,8 @@ impl FinalLog {
 			ratchet_reward_active: game.ratchet_reward_active(),
 			ratchet_tier: game.active_ratchet_tier().map(RatchetTier::name).map(str::to_string),
 			ratchet_count: game.ratchet_count(),
+			p1_graveyard: tiles_to_log(game.graveyard(Player::One)),
+			p2_graveyard: tiles_to_log(game.graveyard(Player::Two)),
 		}
 	}
 }
@@ -1850,6 +1959,22 @@ pub struct GameLog {
 	/// and Stage 1 JSONL stay byte-identical (missing defaults to `single`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub turn_mode: Option<String>,
+	/// Canonical `#134` triple, sorted (`bridge,constellation,wheel`). Absent
+	/// on Stage 1 and on the fixed `--ruleset pattern-pairs` matcher.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_book: Option<String>,
+	/// Catalog pin (`pattern-book-134-v1`). Absent when the book is implicit.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_catalog: Option<String>,
+	/// Hex identity of the compiled mask union (`PatternSet::identity`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_masks_fp: Option<String>,
+	/// `instant` / `hold` / `double`. Absent = instant (`#137`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pattern_finish: Option<String>,
+	/// `off` / `soft`. Absent = off (`#138`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub must_add: Option<String>,
 }
 
 /// Draft / bench composition counters for #126 and Stage 1 reporting.
@@ -1949,6 +2074,11 @@ impl GameLog {
 			search_fallback: 0,
 			search_ms_avg: 0.0,
 			turn_mode: None,
+			pattern_book: None,
+			pattern_catalog: None,
+			pattern_masks_fp: None,
+			pattern_finish: None,
+			must_add: None,
 		}
 	}
 
@@ -2040,6 +2170,17 @@ impl GameLog {
 					phase: h.phase.name().to_string(),
 				})
 				.collect();
+			self.end.pattern_phase = live.last_phase_label().map(str::to_string);
+			let circles: std::collections::BTreeSet<u8> =
+				report.hits.iter().map(|h| h.mask.provenance).collect();
+			if report.hits.len() >= 2 {
+				self.end.double_circles = Some(circles.len() as u32);
+			}
+		}
+		if self.pattern_masks_fp.is_none() {
+			if let Some(set) = live.pattern_set() {
+				self.pattern_masks_fp = Some(format!("{:016x}", set.identity()));
+			}
 		}
 		self.final_state = Some(FinalLog::from_game(live));
 		let mut contrib = 0u32;
@@ -2408,11 +2549,98 @@ pub fn assert_same_terminal_status_and_board(log: &GameLog, replayed: &Game) -> 
 		if logged != got {
 			return Err(format!("board {got:?} vs logged {logged:?}"));
 		}
+		let mut p1_logged: Vec<(u8, u32)> = fin.p1_board.iter().map(|p| (p.node, p.id)).collect();
+		p1_logged.sort_unstable();
+		let mut p1_got: Vec<(u8, u32)> = replayed
+			.tiles()
+			.filter(|(_, t)| t.owner == Player::One)
+			.map(|(n, t)| (n, t.id))
+			.collect();
+		p1_got.sort_unstable();
+		if p1_logged != p1_got {
+			return Err(format!("P1 ownership {p1_got:?} vs logged {p1_logged:?}"));
+		}
+		let mut p2_logged: Vec<(u8, u32)> = fin.p2_board.iter().map(|p| (p.node, p.id)).collect();
+		p2_logged.sort_unstable();
+		let mut p2_got: Vec<(u8, u32)> = replayed
+			.tiles()
+			.filter(|(_, t)| t.owner == Player::Two)
+			.map(|(n, t)| (n, t.id))
+			.collect();
+		p2_got.sort_unstable();
+		if p2_logged != p2_got {
+			return Err(format!("P2 ownership {p2_got:?} vs logged {p2_logged:?}"));
+		}
 		if tiles_to_log(replayed.bench(Player::One)) != fin.p1_bench {
 			return Err("P1 bench mismatch vs final_state".into());
 		}
 		if tiles_to_log(replayed.bench(Player::Two)) != fin.p2_bench {
 			return Err("P2 bench mismatch vs final_state".into());
+		}
+		if !fin.p1_graveyard.is_empty() || !fin.p2_graveyard.is_empty() {
+			if tiles_to_log(replayed.graveyard(Player::One)) != fin.p1_graveyard {
+				return Err("P1 graveyard mismatch vs final_state".into());
+			}
+			if tiles_to_log(replayed.graveyard(Player::Two)) != fin.p2_graveyard {
+				return Err("P2 graveyard mismatch vs final_state".into());
+			}
+		}
+	}
+	if let Some(last) = log.actions.last() {
+		let p1_gy = replayed.graveyard(Player::One).len().min(255) as u8;
+		let p2_gy = replayed.graveyard(Player::Two).len().min(255) as u8;
+		if (last.p1_graveyard != 0 || last.p2_graveyard != 0)
+			&& (last.p1_graveyard != p1_gy || last.p2_graveyard != p2_gy)
+		{
+			return Err(format!(
+				"graveyard lens {p1_gy}/{p2_gy} vs logged {}/{}",
+				last.p1_graveyard, last.p2_graveyard
+			));
+		}
+		if let Some(phase) = last.phase.as_deref() {
+			if let Some(got) = replayed.last_phase_label() {
+				if got != phase {
+					return Err(format!("phase {got} vs logged {phase}"));
+				}
+			}
+		}
+	}
+	if !log.end.pattern_hits.is_empty() {
+		let Some(report) = replayed.pattern_report() else {
+			return Err("logged pattern_hits but replay has no pattern_report".into());
+		};
+		if report.hits.len() != log.end.pattern_hits.len() {
+			return Err(format!(
+				"pattern mask count {} vs logged {}",
+				report.hits.len(),
+				log.end.pattern_hits.len()
+			));
+		}
+		for (i, (hit, logged)) in report.hits.iter().zip(log.end.pattern_hits.iter()).enumerate() {
+			if player_num(hit.player) != logged.player
+				|| hit.mask.family.id() != logged.family
+				|| hit.mask.nodes != logged.nodes
+				|| hit.mask.provenance != logged.provenance
+			{
+				return Err(format!(
+					"pattern_hits[{i}] replay {} {} {:?} p{} vs logged {} {:?} p{}",
+					hit.mask.family.id(),
+					hit.mask.provenance,
+					hit.mask.nodes,
+					player_num(hit.player),
+					logged.family,
+					logged.nodes,
+					logged.player
+				));
+			}
+		}
+		if let Some(fp) = log.pattern_masks_fp.as_deref() {
+			if let Some(set) = replayed.pattern_set() {
+				let got = format!("{:016x}", set.identity());
+				if got != fp {
+					return Err(format!("pattern_masks_fp {got} vs logged {fp}"));
+				}
+			}
 		}
 	}
 	Ok(())
