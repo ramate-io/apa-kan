@@ -360,10 +360,33 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 	// Capture-score ends on the turn limit by comparing scores, so do not
 	// fade a lead toward 0 (that fade exists to discourage turtling into a
 	// 200-turn draw under control).
-	if !game.rules().is_capture_score() && score.abs() < WIN / 2 {
+	if !game.rules().is_capture_score()
+		&& !game.rules().is_replacement_terminal()
+		&& score.abs() < WIN / 2
+	{
 		let rem = game.rules().turn_limit.saturating_sub(turn);
 		if rem <= 90 {
 			score = (i64::from(score) * i64::from(rem) / 90) as i32;
+		}
+	}
+
+	if game.rules().is_extinction() {
+		let (mc, mt) = game.mark_counts(me);
+		let (oc, ot) = game.mark_counts(opp);
+		if mc == 0 {
+			score -= 12_000;
+		}
+		if mt == 0 {
+			score -= 12_000;
+		}
+		if oc == 0 {
+			score += 600;
+		}
+		if ot == 0 {
+			score += 600;
+		}
+		if game.restoration_due() && game.current_player() == me {
+			score -= 3_000;
 		}
 	}
 
@@ -412,7 +435,7 @@ fn race_score(game: &Game, me: Player, opp: Player, config: SearchConfig) -> i32
 
 	let my_petals = i32::from(game.petal_count(me));
 	let opp_petals = i32::from(game.petal_count(opp));
-	if !game.rules().is_capture_score() {
+	if game.rules().objective.is_control() {
 		s += 90 * my_petals - 110 * opp_petals;
 	}
 	if game.rules().petal_majority_win {

@@ -30,6 +30,7 @@ pub mod characters;
 pub mod clock;
 pub mod core_pass;
 pub mod deck;
+pub mod extinction;
 pub mod game;
 pub mod h2h;
 pub mod scenario;
@@ -37,6 +38,7 @@ pub mod vocabulary;
 
 pub use board::{Board, NodeId};
 pub use clock::{Clock, ClockTick, TimeControl};
+pub use extinction::MissingMarks;
 pub use game::{
 	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
 	RuleSet, TurnMode, TurnPhase,

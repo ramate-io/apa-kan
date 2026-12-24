@@ -473,6 +473,7 @@ thread_local! {
 	/// thread (0 = off). Nested guards restore the previous values.
 	static BENCH_RING_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 	static BENCH_COLOR_RING_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+	static EXTINCTION_OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 	static COLOR_CAP_SKIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 	static RING_CAP_SKIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 	static TYPE_CAP_SKIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -484,6 +485,23 @@ thread_local! {
 
 fn color_cap_active() -> bool {
 	BENCH_COLOR_RING_CAP.with(|c| c.get()) > 0
+}
+
+fn extinction_opening_active() -> bool {
+	EXTINCTION_OPENING.with(|c| c.get())
+}
+
+fn extinction_leaf_ok(tiles: &[Tile]) -> bool {
+	if !extinction_opening_active() {
+		return true;
+	}
+	crate::extinction::extinction_set_ok(tiles)
+}
+
+/// Same completeness check as [`has_legal_prefixed`], including Extinction
+/// opening feasibility when the cap guard is installed for that ruleset.
+pub fn extinction_prefix_completes(prefix: &[Tile], rest: &[Tile], k: usize) -> bool {
+	has_legal_prefixed(prefix, rest, k)
 }
 
 /// Total rings stay within the active bench ring cap (always true when off).
@@ -646,6 +664,7 @@ fn note_pick_failure() {
 pub struct BenchCapGuard {
 	prev_ring: u8,
 	prev_color: u8,
+	prev_extinction: bool,
 }
 
 impl BenchCapGuard {
@@ -660,7 +679,12 @@ impl BenchCapGuard {
 			c.set(rules.bench_color_ring_cap);
 			p
 		});
-		Self { prev_ring, prev_color }
+		let prev_extinction = EXTINCTION_OPENING.with(|c| {
+			let p = c.get();
+			c.set(rules.is_extinction());
+			p
+		});
+		Self { prev_ring, prev_color, prev_extinction }
 	}
 }
 
@@ -668,6 +692,7 @@ impl Drop for BenchCapGuard {
 	fn drop(&mut self) {
 		BENCH_RING_CAP.with(|c| c.set(self.prev_ring));
 		BENCH_COLOR_RING_CAP.with(|c| c.set(self.prev_color));
+		EXTINCTION_OPENING.with(|c| c.set(self.prev_extinction));
 	}
 }
 
@@ -1311,6 +1336,9 @@ fn greedy_indices(
 		if need_extend > 0 && !has_legal_prefixed(&trial, &rest, need_extend) {
 			continue;
 		}
+		if need_extend == 0 && !extinction_leaf_ok(&trial) {
+			continue;
+		}
 		chosen.push(i);
 	}
 	(chosen.len() == k).then_some(chosen)
@@ -1324,14 +1352,14 @@ pub fn has_legal_prefixed(prefix: &[Tile], rest: &[Tile], k: usize) -> bool {
 		return false;
 	}
 	if k == 0 {
-		return respects_type_cap(prefix);
+		return respects_type_cap(prefix) && extinction_leaf_ok(prefix);
 	}
 	if k > rest.len() {
 		let mut all = prefix.to_vec();
 		all.extend_from_slice(rest);
-		return respects_type_cap(&all);
+		return respects_type_cap(&all) && extinction_leaf_ok(&all);
 	}
-	if color_cap_active() {
+	if color_cap_active() || extinction_opening_active() {
 		return find_legal_extension(prefix, rest, k).is_some();
 	}
 	has_legal_prefixed_type_dp(prefix, rest, k)
@@ -1387,7 +1415,7 @@ fn has_legal_prefixed_type_dp(prefix: &[Tile], rest: &[Tile], k: usize) -> bool 
 /// necessary check is not sufficient (min-green tiles may be max-blue).
 fn find_legal_extension(prefix: &[Tile], rest: &[Tile], k: usize) -> Option<Vec<usize>> {
 	if k == 0 {
-		return respects_type_cap(prefix).then_some(Vec::new());
+		return (respects_type_cap(prefix) && extinction_leaf_ok(prefix)).then_some(Vec::new());
 	}
 	let mut chosen = Vec::with_capacity(k);
 	if dfs_extension(prefix, rest, k, 0, &mut chosen) {
@@ -1407,7 +1435,7 @@ fn dfs_extension(
 	let mut trial = prefix.to_vec();
 	trial.extend(chosen.iter().map(|&i| rest[i]));
 	if chosen.len() == k {
-		return respects_type_cap(&trial);
+		return respects_type_cap(&trial) && extinction_leaf_ok(&trial);
 	}
 	let need = k - chosen.len();
 	if rest.len().saturating_sub(start) < need {
@@ -1502,6 +1530,9 @@ fn best_enumerated(
 		if !respects_type_cap(&trial) {
 			return true;
 		}
+		if need_extend == 0 && !extinction_leaf_ok(&trial) {
+			return true;
+		}
 		if need_extend > 0 {
 			let chosen: Vec<usize> = idx.to_vec();
 			let rest: Vec<Tile> = pool
@@ -1553,7 +1584,7 @@ fn hill_climb(
 			return false;
 		}
 		if need_extend == 0 {
-			return true;
+			return extinction_leaf_ok(&trial);
 		}
 		let rest: Vec<Tile> = pool
 			.iter()
@@ -1732,6 +1763,9 @@ pub fn pick_from_pool(
 				let mut trial = prefix.to_vec();
 				trial.extend(combo_tiles(pool, &trial_idx));
 				if !respects_type_cap(&trial) {
+					continue;
+				}
+				if need_extend == 0 && !extinction_leaf_ok(&trial) {
 					continue;
 				}
 				if need_extend > 0 {

@@ -471,6 +471,7 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		let mut quiet_max = 0u32;
 		let mut swap_pairs: HashMap<(u32, u32), u32> = HashMap::new();
 		let mut last_turn_enemy = 0u32;
+		let mut first_missing: Option<u32> = None;
 		for act in &log.actions {
 			enemy += u32::from(act.capture);
 			slf += u32::from(act.self_capture);
@@ -526,13 +527,22 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 			}
 			if act.missing_marks.is_some() {
 				s.extinction.present = true;
+				if first_missing.is_none() {
+					first_missing = Some(act.turn_id.unwrap_or(act.turn));
+				}
 			}
 			if let Some(r) = &act.restoration {
 				s.extinction.present = true;
 				*s.extinction.restorations.entry(r.clone()).or_insert(0) += 1;
+				if r != "none" {
+					s.extinction.replace_mark_turns += 1;
+				}
 			}
 		}
 		quiet_max = quiet_max.max(quiet_run);
+		if let Some(t) = first_missing {
+			s.extinction.first_missing_turns.push(t);
+		}
 		s.enemy_removals.push(enemy);
 		s.self_removals.push(slf);
 		s.recovers.push(rec);
