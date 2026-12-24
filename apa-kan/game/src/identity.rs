@@ -1,48 +1,20 @@
-//! This device's account key.
-//!
-//! A 32-byte ML-DSA seed. Unprotected, it lives in `localStorage`
-//! (`apakan.key.v1`) on web or in `APAKAN_KEY_FILE` on desktop (memory only
-//! when unset); the account is the one the key is genesis for, so it works
-//! as a guest and becomes a full account once it signs `account.register`.
-//!
-//! Protected by a passkey (web, see [`crate::keyguard`]), the plaintext is
-//! removed: the seed is kept AES-GCM-wrapped under the passkey's PRF output
-//! in IndexedDB (and as an `account.set_passkey_backup` on the server), and
-//! `localStorage` keeps only a marker (`apakan.passkey.v1`: account +
-//! credential id). Until the passkey unlocks it, the identity is **locked**:
-//! the account is known (so views still show your seat) but nothing can be
-//! signed.
-//!
-//! The 24-word recovery phrase ([`apa_kan_account::seed_to_phrase`]) is the
-//! fallback everywhere; on desktop `APAKAN_RECOVERY_PHRASE` restores a key
-//! at startup.
+//! This game's signer. Native startup uses the configured file or phrase.
+//! On web the account shell resolves storage, unlock and authorization
+//! before launching Bevy. One handoff fixes the signer for the lifetime
+//! of this client. Switching accounts starts a fresh client.
 
 use std::sync::{Arc, OnceLock, RwLock};
 
 use apa_kan_account::{AccountId, Seed};
 use apa_kan_tx::TxSigner;
-use serde::{Deserialize, Serialize};
-
-/// Plaintext seed (hex) when the key is not passkey-protected.
-pub const PLAIN_KEY: &str = "apakan.key.v1";
-/// Marker for a passkey-protected key (JSON [`PasskeyMarker`]).
-pub const PASSKEY_MARKER: &str = "apakan.passkey.v1";
 
 /// How the key is stored on this device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Protection {
-	/// Plaintext seed in local storage / the key file.
+	/// Automatic access (local wrapping key on web, optional file on native).
 	Plain,
 	/// Wrapped under a passkey (hex credential id).
 	Passkey { credential_id: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PasskeyMarker {
-	/// Hex account id.
-	pub account: String,
-	/// Hex credential id.
-	pub credential_id: String,
 }
 
 struct Inner {
@@ -103,26 +75,48 @@ pub fn local_set(key: &str, value: Option<&str>) {
 	}
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_identity(json: &str) -> Option<Inner> {
+	#[derive(serde::Deserialize)]
+	struct Handoff {
+		seed: String,
+		account: String,
+		vk: String,
+		credential_id: Option<String>,
+	}
+	let data: Handoff = serde_json::from_str(json).ok()?;
+	let account = AccountId::from_hex(&data.account).ok()?;
+	let protection = match data.credential_id {
+		Some(credential_id) => Protection::Passkey { credential_id },
+		None => Protection::Plain,
+	};
+	let inner = unlocked(parse_seed(&data.seed)?, Some(account), protection);
+	let vk = inner.signer.as_ref()?.verifying_key();
+	(hex::encode(vk.as_slice()) == data.vk).then_some(inner)
+}
+
 fn load() -> Inner {
 	#[cfg(target_arch = "wasm32")]
 	{
-		if let Some(seed) = local_get(PLAIN_KEY).and_then(|v| parse_seed(&v)) {
-			return unlocked(seed, None, Protection::Plain);
+		use wasm_bindgen::prelude::*;
+
+		#[wasm_bindgen]
+		extern "C" {
+			#[wasm_bindgen(catch, js_namespace = globalThis, js_name = __apakanTakeIdentity)]
+			fn take_identity() -> Result<JsValue, JsValue>;
 		}
-		let marker = local_get(PASSKEY_MARKER)
-			.and_then(|m| serde_json::from_str::<PasskeyMarker>(&m).ok())
-			.and_then(|m| AccountId::from_hex(&m.account).ok().map(|a| (a, m.credential_id)));
-		if let Some((account, credential_id)) = marker {
-			return Inner {
-				account,
+
+		take_identity()
+			.ok()
+			.and_then(|v| v.as_string())
+			.and_then(|s| web_identity(&s))
+			.unwrap_or_else(|| Inner {
+				// Offline play has no identity. Never manufacture a guest for a missing key.
+				account: AccountId::from_bytes([0; 32]),
 				seed: None,
 				signer: None,
-				protection: Protection::Passkey { credential_id },
-			};
-		}
-		let seed = Seed::random();
-		local_set(PLAIN_KEY, Some(&hex::encode(seed.0)));
-		unlocked(seed, None, Protection::Plain)
+				protection: Protection::Plain,
+			})
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -205,57 +199,28 @@ pub fn preview_pk(stream: &str) -> Option<String> {
 	read(|i| i.seed.map(|s| preview_public(&preview_secret(&s, stream))))
 }
 
-/// Replace the identity with `seed` (for `account`, default: the account the
-/// seed is genesis for) and persist how it is protected: `Plain` writes the
-/// seed to local storage / the key file; `Passkey` removes any plaintext and
-/// writes the marker (the caller stores the wrapped seed).
-pub fn install(seed: Seed, account: Option<AccountId>, protection: Protection) {
-	let inner = unlocked(seed, account, protection.clone());
-	match &protection {
-		Protection::Plain => {
-			local_set(PLAIN_KEY, Some(&hex::encode(inner.seed.unwrap_or_default())));
-			local_set(PASSKEY_MARKER, None);
-			#[cfg(not(target_arch = "wasm32"))]
-			if let Some(p) = std::env::var_os("APAKAN_KEY_FILE") {
-				let _ = std::fs::write(p, hex::encode(inner.seed.unwrap_or_default()));
-			}
-		}
-		Protection::Passkey { credential_id } => {
-			let marker = PasskeyMarker {
-				account: inner.account.to_hex(),
-				credential_id: credential_id.clone(),
-			};
-			if let Ok(json) = serde_json::to_string(&marker) {
-				local_set(PASSKEY_MARKER, Some(&json));
-			}
-			local_set(PLAIN_KEY, None);
-		}
-	}
-	match state().write() {
-		Ok(mut g) => *g = inner,
-		Err(p) => *p.into_inner() = inner,
-	}
-}
-
-/// Unlock a passkey-protected identity in memory (nothing is persisted).
-pub fn unlock(seed: Seed) -> Result<(), String> {
-	let (account, protection) = read(|i| (i.account, i.protection.clone()));
-	let inner = unlocked(seed, Some(account), protection);
-	if inner.signer.as_ref().map(|s| s.account()) != Some(account) {
-		return Err("passkey unlocked a key for another account".into());
-	}
-	match state().write() {
-		Ok(mut g) => *g = inner,
-		Err(p) => *p.into_inner() = inner,
-	}
-	Ok(())
-}
-
 #[cfg(test)]
 mod tests {
 	#![allow(clippy::unwrap_used)]
 
 	use super::*;
+
+	#[test]
+	fn web_handoff_checks_the_signer_and_preserves_a_linked_account() {
+		let seed = Seed::from_bytes([17; 32]);
+		let signer = TxSigner::from_seed(&seed);
+		let account = AccountId::from_bytes([21; 32]);
+		let mut json = serde_json::json!({
+			"seed": hex::encode(seed.0), "account": account.to_hex(),
+			"vk": signer.verifying_key(),
+		});
+		let linked = web_identity(&json.to_string()).unwrap().signer.unwrap();
+		assert_eq!(linked.account(), account);
+		assert_eq!(linked.verifying_key(), signer.verifying_key());
+		json["seed"] = hex::encode([19; 32]).into();
+		assert!(web_identity(&json.to_string()).is_none());
+		assert!(web_identity("").is_none());
+	}
 
 	// The global identity is shared by every test in this binary, so these
 	// exercise the pure parts only.
