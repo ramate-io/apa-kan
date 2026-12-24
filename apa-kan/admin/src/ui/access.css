@@ -103,7 +103,7 @@ input[type=radio]{width:19px;height:19px;accent-color:var(--teal);cursor:pointer
 .event summary::-webkit-details-marker{display:none}
 .event[open] summary>svg:last-child{transform:rotate(180deg)}
 .event .pairs{margin:0 0 20px;max-width:680px;border-bottom:0}
-.time{margin-right:19px;font:15px monospace;color:var(--muted)}
+.time{white-space:nowrap;flex-shrink:0;margin-right:19px;font:15px monospace;color:var(--muted)}
 .event .slug{color:var(--teal)}
 .identity{border-top:1px solid var(--rule);margin-top:30px;padding-top:33px;text-align:center}
 .identity h2{font-size:32px;margin:12px 0}

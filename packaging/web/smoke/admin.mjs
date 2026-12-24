@@ -302,6 +302,14 @@ try {
   await page.goto(admin + "/access?tab=history");
   assert.equal(await $('details.event[data-kind="revoke"]').count(), 1);
   await shot("mobile-access-after-revocation");
+  await page.setViewportSize({ width: 320, height: 720 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert(await $(".event .time").first().evaluate(time => {
+    const range = document.createRange();
+    range.selectNode(time.firstChild);
+    return range.getClientRects().length === 1;
+  }), "History time wraps on a narrow screen");
+  await page.setViewportSize({ width: 390, height: 844 });
   await curator.close();
   await editor.close();
   await $("#menu").click();
