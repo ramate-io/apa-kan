@@ -187,6 +187,8 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Repetition => "repetition",
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
+		EndReason::Pattern => "pattern",
+		EndReason::SimultaneousPattern => "simultaneous_pattern",
 	}
 }
 
@@ -205,6 +207,8 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"repetition" => Ok(EndReason::Repetition),
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
+		"pattern" => Ok(EndReason::Pattern),
+		"simultaneous_pattern" => Ok(EndReason::SimultaneousPattern),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -1521,6 +1525,20 @@ pub struct EndLog {
 	pub p2_score: u8,
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub score_target: u8,
+	/// Winning / simultaneous pattern masks (#133). Absent on older logs.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub pattern_hits: Vec<PatternHitLog>,
+}
+
+/// One matched four-node mask recorded at game end.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PatternHitLog {
+	pub player: u8,
+	pub family: String,
+	pub nodes: [u8; 4],
+	pub provenance: u8,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub phase: String,
 }
 
 impl EndLog {
@@ -1549,6 +1567,7 @@ impl EndLog {
 				p1_score: 0,
 				p2_score: 0,
 				score_target: 0,
+				pattern_hits: Vec::new(),
 			},
 			GameStatus::Won { winner, reason } => Self {
 				status: "won".into(),
@@ -1572,6 +1591,7 @@ impl EndLog {
 				p1_score: 0,
 				p2_score: 0,
 				score_target: 0,
+				pattern_hits: Vec::new(),
 			},
 			GameStatus::Draw { reason } => Self {
 				status: "draw".into(),
@@ -1595,6 +1615,7 @@ impl EndLog {
 				p1_score: 0,
 				p2_score: 0,
 				score_target: 0,
+				pattern_hits: Vec::new(),
 			},
 		}
 	}
@@ -2007,6 +2028,19 @@ impl GameLog {
 		self.end.p1_score = live.capture_score(Player::One);
 		self.end.p2_score = live.capture_score(Player::Two);
 		self.end.score_target = live.rules().score_target;
+		if let Some(report) = live.pattern_report() {
+			self.end.pattern_hits = report
+				.hits
+				.iter()
+				.map(|h| PatternHitLog {
+					player: player_num(h.player),
+					family: h.mask.family.id().to_string(),
+					nodes: h.mask.nodes,
+					provenance: h.mask.provenance,
+					phase: h.phase.name().to_string(),
+				})
+				.collect();
+		}
 		self.final_state = Some(FinalLog::from_game(live));
 		let mut contrib = 0u32;
 		let mut needed = 0u32;

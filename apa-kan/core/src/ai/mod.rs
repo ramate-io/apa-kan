@@ -1357,4 +1357,50 @@ mod tests {
 		assert!(action.is_some());
 		assert!(game.legal_actions().contains(&action.unwrap()));
 	}
+
+	#[test]
+	fn minimax_avoids_one_action_pattern_loss_without_scripted_moves() {
+		use crate::game::{EndReason, GameStatus, Player, TileColor};
+
+		let mut game = Game::empty(RuleSet::pattern_pairs());
+		game.force_post_opening();
+		for n in [1, 2, 7] {
+			let t = game.alloc_tile(Player::Two, TileColor::Green, 3, 1);
+			game.place_tile(n, t);
+		}
+		let nbs = game.board().neighbors(4).to_vec();
+		let seat = *nbs
+			.iter()
+			.find(|&&n| game.tile_at(n).is_none() && ![1, 2, 7, 0].contains(&n))
+			.expect("swap seat");
+		let blocker = game.alloc_tile(Player::One, TileColor::Green, 1, 1);
+		game.place_tile(4, blocker);
+		let partner = game.alloc_tile(Player::Two, TileColor::Green, 1, 1);
+		game.place_tile(seat, partner);
+		let safe_node = (1..25u8).find(|&n| game.tile_at(n).is_none() && n != 4).unwrap();
+		let safe = game.alloc_tile(Player::One, TileColor::Green, 3, 1);
+		game.place_tile(safe_node, safe);
+		game.set_current(Player::One);
+		let losing = Action::Swap { from: 4, to: seat };
+		assert!(
+			game.legal_swaps().contains(&losing),
+			"blocker on 4 must be able to SWAP with {seat}, swaps={:?}",
+			game.legal_swaps()
+		);
+		let mut probe = game.clone();
+		probe.apply(losing).unwrap();
+		assert_eq!(
+			probe.status(),
+			GameStatus::Won { winner: Player::Two, reason: EndReason::Pattern },
+			"SWAPping the blocker off 4 gifts the opponent a crescent"
+		);
+		let mut rng = StdRng::seed_from_u64(3);
+		let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(180));
+		assert_ne!(action, losing, "minimax must not play the one-action pattern loss");
+		game.apply(action).unwrap();
+		assert_ne!(
+			game.status(),
+			GameStatus::Won { winner: Player::Two, reason: EndReason::Pattern }
+		);
+	}
 }

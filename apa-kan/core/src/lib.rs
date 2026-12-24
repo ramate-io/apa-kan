@@ -32,6 +32,7 @@ pub mod core_pass;
 pub mod deck;
 pub mod game;
 pub mod h2h;
+pub mod pattern;
 pub mod scenario;
 pub mod vocabulary;
 
@@ -40,4 +41,11 @@ pub use clock::{Clock, ClockTick, TimeControl};
 pub use game::{
 	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
 	RuleSet, TurnMode, TurnPhase,
+};
+pub use pattern::{
+	bits_to_nodes, disjoint_pair_oracle, fixture_crescent_finish, fixture_twins_finish,
+	fixture_two_way, geometric_finishes, nodes_to_bits, occupancy_bits, occupancy_from_board,
+	printed_circle_cycles, skip0_cycle, Bits, Family, PatternGeometryError, PatternHit,
+	PatternMask, PatternReason, PatternReport, PatternSet, PatternThreat, EXAMPLE_CIRCLE, HOME_BOT,
+	HOME_TOP,
 };

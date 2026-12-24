@@ -442,7 +442,8 @@ pub fn summarize(name: &str, logs: &[GameLog]) -> CellSummary {
 		let reason = log.end.reason.as_deref().unwrap_or("unknown");
 		*s.by_reason.entry(reason.to_string()).or_insert(0) += 1;
 		match reason {
-			"score" | "clean_capture" | "clean_breakthrough" | "extinction" | "control" => {
+			"score" | "clean_capture" | "clean_breakthrough" | "extinction" | "control"
+			| "pattern" => {
 				s.objective += 1;
 			}
 			"locked_out" => s.lockout += 1,

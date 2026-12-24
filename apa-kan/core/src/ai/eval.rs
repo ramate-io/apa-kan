@@ -344,6 +344,9 @@ pub fn evaluate_with(game: &Game, me: Player, repeat_count: u16, config: SearchC
 			score += graveyard_score(game, me, opp) * config.eval_graveyard / 100;
 		}
 	}
+	if game.rules().is_pattern() {
+		score += pattern_progress(game, me, opp);
+	}
 
 	if contact_pairs == 0 && my_board > 0 && opp_board > 0 {
 		score -= 70 * (material + presence).signum();
@@ -412,7 +415,7 @@ fn race_score(game: &Game, me: Player, opp: Player, config: SearchConfig) -> i32
 
 	let my_petals = i32::from(game.petal_count(me));
 	let opp_petals = i32::from(game.petal_count(opp));
-	if !game.rules().is_capture_score() {
+	if game.rules().objective.is_control() {
 		s += 90 * my_petals - 110 * opp_petals;
 	}
 	if game.rules().petal_majority_win {
@@ -524,6 +527,32 @@ fn recover_value(game: &Game, player: Player, pile: &[Tile]) -> i32 {
 	28 + 10 * i32::from(tile.weight)
 		+ 8 * i32::from(tile.emblem.cost())
 		+ if budget_up { 90 } else { 0 }
+}
+
+/// Pattern-pairs progress: count 3/4 threats and 2/4 seeds. Not a scripted
+/// tactic or opening book — it is the actual win condition's occupancy.
+fn pattern_progress(game: &Game, me: Player, opp: Player) -> i32 {
+	let Some(set) = game.pattern_set() else {
+		return 0;
+	};
+	let mine = crate::pattern::occupancy_from_board(game.tiles().map(|(n, t)| (n, t.owner)), me);
+	let theirs = crate::pattern::occupancy_from_board(game.tiles().map(|(n, t)| (n, t.owner)), opp);
+	let mut s = 0i32;
+	for mask in set.masks() {
+		let my = mask.owned_count(mine);
+		let th = mask.owned_count(theirs);
+		s += match my {
+			3 => 850,
+			2 => 90,
+			_ => 0,
+		};
+		s -= match th {
+			3 => 1_050,
+			2 => 110,
+			_ => 0,
+		};
+	}
+	s
 }
 
 /// Recoverable material in the graveyard, from `me`'s side (before the
@@ -1236,5 +1265,19 @@ mod tests {
 		ctl.pad_above_low_value();
 		scr.pad_above_low_value();
 		assert!(evaluate(&ctl, Player::One, 0) > evaluate(&scr, Player::One, 0));
+	}
+
+	#[test]
+	fn pattern_terminal_is_near_mate_and_not_capture_score() {
+		use crate::game::{Objective, Player};
+		let mut game = Game::empty(RuleSet::pattern_pairs());
+		game.set_status(GameStatus::Won { winner: Player::One, reason: EndReason::Pattern });
+		let s = terminal_score(&game, Player::One).unwrap();
+		assert!(s > WIN / 2, "pattern win is a near-mate, got {s}");
+		assert_eq!(terminal_score(&game, Player::Two), Some(-s));
+		assert_eq!(game.rules().objective, Objective::Pattern);
+		assert!(!game.rules().is_capture_score());
+		game.set_status(GameStatus::Draw { reason: EndReason::SimultaneousPattern });
+		assert_eq!(terminal_score(&game, Player::One), Some(0));
 	}
 }

@@ -1838,6 +1838,11 @@ pub enum EndReason {
 	/// Flag-fall draw: opponent cannot win by cheap checks (issue #50 rec).
 	/// OPEN-Q #23.
 	FlagDraw,
+	/// Owned two disjoint consecutive pairs on one printed circle
+	/// (`--ruleset pattern-pairs`, [`Objective::Pattern`]).
+	Pattern,
+	/// Both sides completed a pattern on the same resolved action.
+	SimultaneousPattern,
 }
 
 /// Restriction on moving the same tile on two consecutive own turns.
@@ -2802,11 +2807,15 @@ impl InsufficientTilesLoss {
 /// What the game is playing for. Live default is the 9-node control race.
 /// [`Self::CaptureScore`] is the scoring experiment: 1 point per opponent
 /// piece captured, no control / cascade occupancy wins.
+/// [`Self::Pattern`] is `--ruleset pattern-pairs` (#133): two disjoint
+/// consecutive pairs on one printed circle. Replacement terminal: no
+/// capture-score victory, eval target, or tiebreak.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Objective {
 	#[default]
 	Control,
 	CaptureScore,
+	Pattern,
 }
 
 impl Objective {
@@ -2814,7 +2823,10 @@ impl Objective {
 		match s.to_ascii_lowercase().as_str() {
 			"control" | "control-cascade" | "hold" => Ok(Self::Control),
 			"capture-score" | "capture_score" | "score" | "scoring" => Ok(Self::CaptureScore),
-			other => Err(format!("unknown --objective '{other}' (expected control|capture-score)")),
+			"pattern" | "pattern-pairs" | "pattern_pairs" | "pairs" => Ok(Self::Pattern),
+			other => Err(format!(
+				"unknown --objective '{other}' (expected control|capture-score|pattern)"
+			)),
 		}
 	}
 
@@ -2822,6 +2834,7 @@ impl Objective {
 		match self {
 			Self::Control => "control",
 			Self::CaptureScore => "capture-score",
+			Self::Pattern => "pattern",
 		}
 	}
 
@@ -2831,6 +2844,10 @@ impl Objective {
 
 	pub fn is_control(self) -> bool {
 		matches!(self, Self::Control)
+	}
+
+	pub fn is_pattern(self) -> bool {
+		matches!(self, Self::Pattern)
 	}
 }
 
@@ -3506,6 +3523,11 @@ pub enum RulesetPreset {
 	/// zag/braid/bead rings). `--ruleset capture-simple`. Does not change
 	/// live defaults or the [`Self::CaptureE`] comparator.
 	CaptureSimple,
+	/// [`Self::CaptureSimple`] with [`Objective::Pattern`] (two disjoint
+	/// pairs on one printed circle). `--ruleset pattern-pairs`. Replacement
+	/// terminal: no capture-score victory / eval / tiebreak. Does not change
+	/// live defaults or capture-simple.
+	PatternPairs,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3533,8 +3555,9 @@ impl RulesetPreset {
 			"capture-f1" | "capture_f1" => Ok(Self::CaptureF1),
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
 			"capture-simple" | "capture_simple" | "simple" => Ok(Self::CaptureSimple),
+			"pattern-pairs" | "pattern_pairs" | "pattern" | "pairs" => Ok(Self::PatternPairs),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|pattern-pairs)"
 			)),
 		}
 	}
@@ -3549,10 +3572,12 @@ impl RulesetPreset {
 			Self::CaptureF1 => "capture-f1",
 			Self::CaptureF2 => "capture-f2",
 			Self::CaptureSimple => "capture-simple",
+			Self::PatternPairs => "pattern-pairs",
 		}
 	}
 
-	/// Any capture-score preset (not live control).
+	/// Any capture-score preset (not live control). Pattern-pairs inherits
+	/// the capture-simple bundle but replaces the objective.
 	pub fn is_capture(self) -> bool {
 		!matches!(self, Self::Control)
 	}
@@ -3567,6 +3592,7 @@ impl RulesetPreset {
 				| Self::CaptureF1
 				| Self::CaptureF2
 				| Self::CaptureSimple
+				| Self::PatternPairs
 		)
 	}
 
@@ -3579,6 +3605,7 @@ impl RulesetPreset {
 				| Self::CaptureF1
 				| Self::CaptureF2
 				| Self::CaptureSimple
+				| Self::PatternPairs
 		)
 	}
 
@@ -3587,7 +3614,7 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE | Self::CaptureSimple => MarkCaptureRouting::E,
+			Self::CaptureE | Self::CaptureSimple | Self::PatternPairs => MarkCaptureRouting::E,
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3601,7 +3628,13 @@ impl RuleSet {
 		let capture = preset.is_capture();
 		let c = preset.has_capture_c_bundle();
 		let dd = preset.has_capture_d_bundle();
-		self.objective = if capture { Objective::CaptureScore } else { d.objective };
+		self.objective = if matches!(preset, RulesetPreset::PatternPairs) {
+			Objective::Pattern
+		} else if capture {
+			Objective::CaptureScore
+		} else {
+			d.objective
+		};
 		self.score_target = if capture { CAPTURE_B_SCORE_TARGET } else { d.score_target };
 		self.unlimited_spawn = capture;
 		self.opening_double = if capture { false } else { d.opening_double };
@@ -3631,7 +3664,7 @@ impl RuleSet {
 		// Capture-simple owns extremum + the per-color draft cap. Other
 		// presets reset both so `--ruleset capture-simple --ruleset capture-e`
 		// is the legacy additive comparator again. Later flags still override.
-		let simple = matches!(preset, RulesetPreset::CaptureSimple);
+		let simple = matches!(preset, RulesetPreset::CaptureSimple | RulesetPreset::PatternPairs);
 		self.channel_mode = if simple { ChannelMode::Extremum } else { d.channel_mode };
 		self.bench_color_ring_cap =
 			if simple { CAPTURE_SIMPLE_COLOR_RING_CAP } else { d.bench_color_ring_cap };
@@ -3679,6 +3712,14 @@ impl RuleSet {
 	pub fn capture_simple() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CaptureSimple);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::PatternPairs`] applied:
+	/// capture-simple plus the printed-circle two-pairs objective (#133).
+	pub fn pattern_pairs() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::PatternPairs);
 		r
 	}
 
@@ -3812,8 +3853,12 @@ impl RuleSet {
 		self.objective.is_capture_score()
 	}
 
-	/// Control occupancy can still win. False under capture-score so the
-	/// live `control_win` default is ignored rather than mutated.
+	pub fn is_pattern(self) -> bool {
+		self.objective.is_pattern()
+	}
+
+	/// Control occupancy can still win. False under capture-score / pattern
+	/// so the live `control_win` default is ignored rather than mutated.
 	pub fn control_wins_active(self) -> bool {
 		self.objective.is_control() && self.control_win
 	}
@@ -4121,6 +4166,23 @@ pub struct Game {
 	/// Shared resolution snapshot of the last applied action, for objective
 	/// hooks. `None` before the first action.
 	last_resolution: Option<ActionResolution>,
+	/// Compiled printed-circle masks when [`Objective::Pattern`] is live.
+	/// `None` on other objectives, or when the board is not a skip-0
+	/// 6-cycle geometry (play then rejects rather than guessing rosette IDs).
+	pattern_set: Option<Arc<crate::pattern::PatternSet>>,
+	/// Last pattern adjudication (win or simultaneous draw). Cleared on
+	/// each action until a match fires.
+	pattern_report: Option<crate::pattern::PatternReport>,
+}
+
+fn compile_optional_pattern_set(
+	board: &Board,
+	rules: &RuleSet,
+) -> Option<Arc<crate::pattern::PatternSet>> {
+	if !rules.is_pattern() {
+		return None;
+	}
+	crate::pattern::PatternSet::compile_pairs(board).ok().map(Arc::new)
 }
 
 impl Game {
@@ -4146,6 +4208,9 @@ impl Game {
 		scenario: Option<&crate::scenario::Scenario>,
 		setup: crate::deck::SetupConfig,
 	) -> Result<Self, String> {
+		if rules.is_pattern() {
+			crate::pattern::PatternSet::compile_pairs(&Board::rosette_8())?;
+		}
 		match scenario {
 			Some(s) => Self::from_scenario_with(rules, seed, s, setup),
 			None => Ok(Self::new_with_setup(rules, seed, setup)),
@@ -4174,6 +4239,7 @@ impl Game {
 		}
 		let board = Arc::new(Board::rosette_8());
 		let n = board.node_count();
+		let pattern_set = compile_optional_pattern_set(&board, &rules);
 		let (bags, benches) = crate::scenario::materialize(scenario, seed)?;
 		let mut next_tile_id = 1u32;
 		let to_tiles = |owner: Player, kinds: Vec<crate::scenario::TileSpec>, next_id: &mut u32| {
@@ -4267,6 +4333,8 @@ impl Game {
 			last_phase_label: None,
 			last_turn_completed: false,
 			last_resolution: None,
+			pattern_set,
+			pattern_report: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4280,6 +4348,7 @@ impl Game {
 		setup: crate::deck::SetupConfig,
 	) -> Self {
 		let n = board.node_count();
+		let pattern_set = compile_optional_pattern_set(&board, &rules);
 		let mut next_tile_id = 1u32;
 		let record = if rules.bag_one_of_each_kind {
 			crate::deck::deal_and_pick(&rules, &setup, seed, &mut next_tile_id)
@@ -4363,6 +4432,8 @@ impl Game {
 			last_phase_label: None,
 			last_turn_completed: false,
 			last_resolution: None,
+			pattern_set,
+			pattern_report: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4393,6 +4464,7 @@ impl Game {
 
 	pub fn empty_on(board: Arc<Board>, rules: RuleSet) -> Self {
 		let n = board.node_count();
+		let pattern_set = compile_optional_pattern_set(&board, &rules);
 		Self {
 			board,
 			rules,
@@ -4460,7 +4532,15 @@ impl Game {
 			last_phase_label: None,
 			last_turn_completed: false,
 			last_resolution: None,
+			pattern_set,
+			pattern_report: None,
 		}
+	}
+
+	#[allow(dead_code)] // #134 books swap the compiled set without a new Game.
+	fn attach_pattern_set(&mut self) {
+		self.pattern_set = compile_optional_pattern_set(&self.board, &self.rules);
+		self.pattern_report = None;
 	}
 
 	fn sync_public_bench_size(&mut self) {
@@ -4668,6 +4748,58 @@ impl Game {
 
 	pub fn last_resolution(&self) -> Option<&ActionResolution> {
 		self.last_resolution.as_ref()
+	}
+
+	pub fn pattern_set(&self) -> Option<&crate::pattern::PatternSet> {
+		self.pattern_set.as_deref()
+	}
+
+	pub fn pattern_report(&self) -> Option<&crate::pattern::PatternReport> {
+		self.pattern_report.as_ref()
+	}
+
+	/// Occupancy bitmasks after the last resolved action (or the live board).
+	pub fn pattern_occupancy(&self, player: Player) -> crate::pattern::Bits {
+		if let Some(res) = self.last_resolution.as_ref() {
+			return crate::pattern::occupancy_bits(&res.post_flip_owners, player);
+		}
+		crate::pattern::occupancy_from_board(self.tiles().map(|(n, t)| (n, t.owner)), player)
+	}
+
+	/// Geometric one-away masks for `player` on the live board.
+	pub fn pattern_threats(&self, player: Player) -> Vec<crate::pattern::PatternThreat> {
+		let Some(set) = self.pattern_set.as_ref() else {
+			return Vec::new();
+		};
+		set.threats(self.pattern_occupancy(player))
+	}
+
+	/// Legal actions for the side to move that complete a pattern after
+	/// ordinary resolution. Distinct from [`Self::pattern_threats`]: a
+	/// geometric gap may not be a legal winning action (suicide ADD, a MOVE
+	/// that vacates a required tile, a capture that strips a pair).
+	pub fn pattern_legal_finishes(&self) -> Vec<(Action, crate::pattern::PatternMask)> {
+		if !self.rules.is_pattern() || self.status.is_over() {
+			return Vec::new();
+		}
+		let me = self.current;
+		let mut out = Vec::new();
+		for action in self.legal_actions() {
+			let mut child = self.clone();
+			if child.apply(action).is_err() {
+				continue;
+			}
+			let Some(report) = child.pattern_report() else {
+				continue;
+			};
+			if report.winner != Some(me) {
+				continue;
+			}
+			for hit in report.hits_for(me) {
+				out.push((action, hit.mask));
+			}
+		}
+		out
 	}
 
 	/// Two-phase structure is live for this player turn: not a forced opening
@@ -5503,7 +5635,7 @@ impl Game {
 	/// [`EndgameRule::ControlCascade`]: `max_mat <= 1` (both sides have at
 	/// most one total material). Does not require usable budget to be 0.
 	pub fn low_value_applies(&self) -> bool {
-		if self.rules.is_capture_score() {
+		if !self.rules.objective.is_control() {
 			return false;
 		}
 		match self.rules.endgame_rule {
@@ -7023,6 +7155,12 @@ impl Game {
 		if self.status.is_over() {
 			return Err("game is over".into());
 		}
+		if self.rules.is_pattern() && self.pattern_set.is_none() {
+			return Err(
+				"pattern-pairs: unsupported board geometry (need generating-circle skip-0 6-cycles; concentric rings are not printed circles)"
+					.into(),
+			);
+		}
 		self.check_two_phase_action(action)?;
 		self.apply_trusted(action)
 	}
@@ -7336,10 +7474,34 @@ impl Game {
 		}
 	}
 
-	/// Hook for non-score objectives (#129–#131). Capture-simple / capture-e
-	/// keep their existing score check (already run during action effects).
+	/// Hook for non-score objectives (#129–#131, #133). Capture-simple /
+	/// capture-e keep their existing score check (already run during action
+	/// effects). Pattern-pairs runs after local removals, routing, and
+	/// simultaneous flips, before elimination / lockout / repetition / the
+	/// 200-turn cap.
 	fn check_objective(&mut self, resolution: &ActionResolution) {
-		let _ = resolution;
+		self.pattern_report = None;
+		if self.status.is_over() || !self.rules.is_pattern() {
+			return;
+		}
+		let Some(set) = self.pattern_set.as_ref() else {
+			return;
+		};
+		let p1 = crate::pattern::occupancy_bits(&resolution.post_flip_owners, Player::One);
+		let p2 = crate::pattern::occupancy_bits(&resolution.post_flip_owners, Player::Two);
+		let Some(report) = set.evaluate(p1, p2, self.turn_phase) else {
+			return;
+		};
+		self.pattern_report = Some(report.clone());
+		self.status = match (report.reason, report.winner) {
+			(crate::pattern::PatternReason::Pattern, Some(winner)) => {
+				GameStatus::Won { winner, reason: EndReason::Pattern }
+			}
+			(crate::pattern::PatternReason::SimultaneousPattern, _)
+			| (crate::pattern::PatternReason::Pattern, None) => {
+				GameStatus::Draw { reason: EndReason::SimultaneousPattern }
+			}
+		};
 	}
 
 	fn acting_tile_id(&self, action: Action) -> Option<u32> {
@@ -7353,7 +7515,7 @@ impl Game {
 		self.tile_at(node).map(|t| t.id)
 	}
 
-	fn action_destination(action: Action) -> Option<NodeId> {
+	pub fn action_destination(action: Action) -> Option<NodeId> {
 		match action {
 			Action::Add { node, .. }
 			| Action::Move { to: node, .. }
@@ -7621,7 +7783,7 @@ impl Game {
 		if self.status.is_over() {
 			return;
 		}
-		if self.rules.is_capture_score() {
+		if !self.rules.objective.is_control() {
 			return;
 		}
 		if !self.rules.cascade_winner_swap {

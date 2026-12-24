@@ -334,6 +334,12 @@ pub fn hash(game: &Game) -> u64 {
 		ChannelMode::IndependentMax => h ^= mix_id(0xC8A4_4E10),
 		ChannelMode::Extremum => h ^= mix_id(0xC8A4_4E11),
 	}
+	if game.rules().is_pattern() {
+		h ^= mix_id(0x1330_0A13);
+		if let Some(set) = game.pattern_set() {
+			h ^= set.identity();
+		}
+	}
 	if game.turn_phase() == crate::game::TurnPhase::Main {
 		h ^= z.two_phase_main;
 	}
