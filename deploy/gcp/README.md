@@ -38,7 +38,7 @@ The [Ododo delivery workflow](../../.github/workflows/ododo.yml) is the applicat
 | Run `audit` | Supply the live server source SHA and select all. Replay every signed game into the disposable audit projection. |
 | Run `contract` | Supply the live server SHA and select all. Available only after adding a versioned contract. Complete it in staging first. |
 
-The [account cutover](../../packaging/web/ACCOUNTS.md#cutover-decision) changes the rules to v2. While both environments use v1, main pushes with new rules run checks and skip deployment before cloud authentication or image builds. The checks summary records the hold. Manual jobs still enforce the live compatibility check in `rollout.py`. Update automatic eligibility in the checks workflow with the reviewed transition. A workflow edit alone cannot permit a new rules version.
+The [account cutover](../../packaging/web/ACCOUNTS.md#cutover-decision) is part of the transition to rules v3, which includes the v2 account changes and Developed play. While both environments use v1, main pushes with new rules run checks and skip deployment before cloud authentication or image builds. The checks summary records the hold. Manual jobs still enforce the live compatibility check in `rollout.py`. Update automatic eligibility in the checks workflow with the reviewed transition. A workflow edit alone cannot permit a new rules version.
 
 Allow staging to finish before publishing. The production approval applies to manual operations too. The owner can approve their own release. The workflow accepts only main and serializes deployments per environment. Each environment has a dedicated OIDC pool and service account bound to the numeric repository and owner IDs, workflow file, ref, event and environment. Actions has no state access, IAM editing or direct Secret Manager reads. A deployer controls the code running under the runtime identities and must be treated as trusted with the data those identities can reach. The migration identity uses the existing application database role and has no signing keys.
 
@@ -56,7 +56,9 @@ In an interruption, inspect traffic and the last release record before retrying.
 
 ## Hosted play from v0.2.0
 
-The v0.2.0 API accepts both historic games and signed bench drafts. The first rollout checks the upgraded server with the old client and records that combination before switching web and admin. Once upgraded, keep a draft-aware reader even when rolling back the web client. A pre-draft API cannot read the new transactions. Direct previews stay opt-in.
+The current [manifest](compatibility.json) declares rules 3, game projection 4 and bench draft reader 2. Upgrade all readers before accepting personal starter games (`game.create_starter_v1`). The server retains signed replay for historical v1 and match-seeded v3 games. Direct previews stay opt-in.
+
+Within the same rules version, a bench reader upgrade checks the new server with the old client and records that combination before switching web and admin. The hosted smoke checks the older lobby at that checkpoint and both signed draft rounds on the new client. Keep the upgraded reader when rolling back the web client. An earlier server cannot replay the new signed games.
 
 ## Large changes
 

@@ -60,7 +60,21 @@ pub(super) struct Library {
 /// The v1 generator and account ID uniquely identify the initial saved deck.
 /// The other local seat uses a separate, stable guest identity tied to the host.
 pub(super) fn saved_seeds() -> [u64; 2] {
-	let seed = apa_kan_tx::starter_seed(crate::identity::account());
+	// The offline web handoff has no account. A local seed keeps the same
+	// deck across games without generating credentials for an anonymous player.
+	let seed = if crate::identity::is_locked() {
+		const KEY: &str = "ododo.offline-deck.v1";
+		static OFFLINE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+		*OFFLINE.get_or_init(|| {
+			crate::identity::local_get(KEY).and_then(|s| s.parse().ok()).unwrap_or_else(|| {
+				let seed = rand::random::<u64>();
+				crate::identity::local_set(KEY, Some(&seed.to_string()));
+				seed
+			})
+		})
+	} else {
+		apa_kan_tx::starter_seed(crate::identity::account())
+	};
 	[seed, seed ^ 0xa643_1d28_7f32_42ba]
 }
 

@@ -10,7 +10,7 @@ const narrow = { width: 320, height: 640 };
 const key = "ododo.tutorial.v1";
 const match = (s, id) => s.buttons.find(b => b.action === id || b.label.trim() === id);
 
-async function run(browser, { watch, load, waitSnap, shot, log }, name, viewport, url, test) {
+async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, viewport, url, test) {
 	const touch = viewport !== desktop;
 	const ctx = await browser.newContext({ viewport, hasTouch: touch, reducedMotion: "reduce" });
 	const page = await ctx.newPage();
@@ -21,9 +21,16 @@ async function run(browser, { watch, load, waitSnap, shot, log }, name, viewport
 	});
 	page.on("websocket", () => writes.push("websocket"));
 	if (name === "blocked") {
-		await page.addInitScript(() => Object.defineProperty(window, "localStorage", {
-			get() { throw new DOMException("Storage blocked", "SecurityError"); },
-		}));
+		// Deny preference access without blocking the separate account handoff.
+        await page.addInitScript(k => {
+            for (const method of ["getItem", "setItem"]) {
+                const original = Storage.prototype[method];
+                Storage.prototype[method] = function(id, ...args) {
+                    if (id === k) throw new DOMException("Storage blocked", "SecurityError");
+                    return original.call(this, id, ...args);
+                };
+            }
+        }, key);
 	}
 	const wait = (pred, what) => waitSnap(page, s => {
 		if (name !== "play") assert(!s.match, "practice started a match");
@@ -203,7 +210,7 @@ async function run(browser, { watch, load, waitSnap, shot, log }, name, viewport
 		// Keep account and other saved values in the browser, never in the log.
 		const unchanged = await page.evaluateHandle(k => {
 			const data = () => JSON.stringify(Object.keys(localStorage).sort()
-				.filter(id => id !== k).map(id => [id, localStorage.getItem(id)]));
+				.filter(id => id !== k && id !== "ododo.offline-deck.v1").map(id => [id, localStorage.getItem(id)]));
 			const before = data();
 			return () => data() === before;
 		}, key);
@@ -249,8 +256,7 @@ async function run(browser, { watch, load, waitSnap, shot, log }, name, viewport
 		await practice("Duel", 1);
 		await tap("Skip");
 		await menu("View deck");
-		await page.reload();
-		await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
+		await reload(page);
 		await menu("View deck");
 		await tap("Puzzles");
 		await menu("Crown Ascent");
@@ -264,8 +270,7 @@ async function run(browser, { watch, load, waitSnap, shot, log }, name, viewport
 		await select("Hand(1)");
 		await tap("Exit");
 		await button("Help");
-		await page.reload();
-		await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
+		await reload(page);
 		await tap("Help");
 		await tap("Start(Basics)");
 		const resumed = await practice("Basics", 2);
@@ -286,7 +291,7 @@ async function run(browser, { watch, load, waitSnap, shot, log }, name, viewport
 		await tap("Skip");
 		await menu("Crown Ascent");
 		await page.goto(new URL("#/settings", page.url()).href);
-		await menu("Restore from recovery phrase");
+		await menu("Account settings");
 		await page.goto(new URL("#/", page.url()).href);
 		await tap("Choose");
 		await tap("Later");
@@ -311,6 +316,8 @@ async function run(browser, { watch, load, waitSnap, shot, log }, name, viewport
 	}
 	try {
 		await load(page, url, name);
+        // Hosted profiles first register a disposable account in the host page.
+        writes.length = 0;
 		await ({ both, skip, routes, blocked, play })[test]();
 		assert.deepEqual(writes, [], "unexpected practice network activity");
 		log("tutorial " + name + " passed");

@@ -148,7 +148,7 @@ pub(super) fn build(
 		let h = if mobile && p.course == Course::Duel {
 			board_width.min((available - 240.).max(285.))
 		} else if mobile {
-			(board_width * shape).min(available * if small { 0.42 } else { 0.54 }).max(156.)
+			(board_width * shape).min(available * if small { 0.38 } else { 0.54 }).max(156.)
 		} else {
 			(board_width * shape).min((available - if landscape { 16. } else { 52. }).max(222.))
 		};

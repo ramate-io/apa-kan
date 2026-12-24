@@ -273,50 +273,66 @@ async function localHold(browser) {
 	await ctx.close();
 }
 
+async function reload(page) {
+    await page.reload();
+    if (await page.locator('link[href="/account/ui.css"]').count() &&
+        await page.locator('meta[name="apakan:api-url"]').evaluate(m => m.content.startsWith("%"))) {
+        await page.locator('[data-action="offline"]').click();
+    }
+    await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
+}
+
 async function offlineBotGame(browser) {
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const page = await ctx.newPage();
 	watch(page, "offline");
 	await load(page, "/", "offline");
+	if (await legacyWeb(page)) {
+        await shot(page, "01-home");
+        await clickButton(page, "Head-to-Head");
+        await clickButton(page, "Bot");
+        await shot(page, "02-head-to-head");
+        await clickButton(page, "Play");
+    } else {
 	await dismiss(page);
-	await shot(page, "01-home");
-	await clickButton(page, "Playlists");
-	await shot(page, "01-playlists");
-	await clickButton(page, "Completed");
-	await shot(page, "01-completed");
-	await clickButton(page, "Tiles");
-	const pool = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "starter collection");
-	// Only portrait cards are this tall at 1280×800. Compare in display
-	// order, since the ECS query can return entities in a different order.
-	const faces = s => s.buttons.filter(b => b.label && b.h > 100)
-		.sort((a, b) => a.y - b.y || a.x - b.x).map(b => b.label);
-	const initial = faces(pool);
-	if (initial.length !== 27) throw new Error("incomplete collection: "+initial.length);
-	await shot(page, "01-collection");
-	await clickButton(page, initial[1]);
-	await clickButton(page, "Decks");
-	await waitSnap(page, s => s.buttons.some(b => b.label === "Use in Head-to-Head"), "saved deck");
-	await shot(page, "01-decks");
-	await page.reload();
-	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
-	await clickButton(page, "Tiles");
-	const restored = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "collection after reload");
-	if (JSON.stringify(initial) !== JSON.stringify(faces(restored))) throw new Error("starter changed on reload");
-	await clickButton(page, "Head-to-Head");
-	await dismiss(page, "Duel");
-	await waitSnap(page, (s) => s.buttons.some((b) => b.label === "View deck"), "Head-to-Head page");
-	await clickButton(page, "Bot");
-	await shot(page, "02-head-to-head");
-	await clickButton(page, "Explore all");
-	await clickButton(page, "Next");
-	await clickButton(page, "Player 2");
-	await clickButton(page, "Previous");
-	await shot(page, "02-placements");
-	await clickButton(page, "View deck");
-	await waitSnap(page, s => s.buttons.some(b => b.label === "Lock in deck"), "preselected deck");
-	if ((await snap(page)).buttons.some(b => /Classic deal|Auto-deal/.test(b.label))) throw new Error("a random deal is selectable");
-	await shot(page, "02-lock-in");
-	await clickButton(page, "Lock in deck");
+		await shot(page, "01-home");
+		await clickButton(page, "Playlists");
+		await shot(page, "01-playlists");
+		await clickButton(page, "Completed");
+		await shot(page, "01-completed");
+		await clickButton(page, "Tiles");
+		const pool = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "starter collection");
+		// Only portrait cards are this tall at 1280×800. Compare in display
+		// order, since the ECS query can return entities in a different order.
+		const faces = s => s.buttons.filter(b => b.label && b.h > 100)
+			.sort((a, b) => a.y - b.y || a.x - b.x).map(b => b.label);
+		const initial = faces(pool);
+		if (initial.length !== 27) throw new Error("incomplete collection: "+initial.length);
+		await shot(page, "01-collection");
+		await clickButton(page, initial[1]);
+		await clickButton(page, "Decks");
+		await waitSnap(page, s => s.buttons.some(b => b.label === "Use in Head-to-Head"), "saved deck");
+		await shot(page, "01-decks");
+		await reload(page);
+		await clickButton(page, "Tiles");
+		const restored = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "collection after reload");
+		if (JSON.stringify(initial) !== JSON.stringify(faces(restored))) throw new Error("starter changed on reload");
+		await clickButton(page, "Head-to-Head");
+		await dismiss(page, "Duel");
+		await waitSnap(page, (s) => s.buttons.some((b) => b.label === "View deck"), "Head-to-Head page");
+		await clickButton(page, "Bot");
+		await shot(page, "02-head-to-head");
+		await clickButton(page, "Explore all");
+		await clickButton(page, "Next");
+		await clickButton(page, "Player 2");
+		await clickButton(page, "Previous");
+		await shot(page, "02-placements");
+		await clickButton(page, "View deck");
+		await waitSnap(page, s => s.buttons.some(b => b.label === "Lock in deck"), "preselected deck");
+		if ((await snap(page)).buttons.some(b => /Classic deal|Auto-deal/.test(b.label))) throw new Error("a random deal is selectable");
+		await shot(page, "02-lock-in");
+		await clickButton(page, "Lock in deck");
+	}
 	await waitSnap(page, (s) => s.screen === "match", "match screen");
 	await shot(page, "02b-draft");
 	const draft = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first draft tile");
@@ -389,12 +405,7 @@ async function offlineBotGame(browser) {
 	// The shell normalizes the URL when leaving a match. Restore the test
 	// flag before reload so the next page publishes frame snapshots.
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
-	await page.reload();
-	if (await page.locator('link[href="/account/ui.css"]').count() &&
-		await page.locator('meta[name="apakan:api-url"]').evaluate(m => m.content.startsWith("%"))) {
-		await page.locator('[data-action="offline"]').click();
-	}
-	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
+	await reload(page);
 	await waitSnap(page, (s) => !s.characters, "saved tile preference after reload");
 	await ctx.close();
 }
@@ -423,6 +434,24 @@ async function signRound(page, n) {
 	await waitSnap(page, s => !s.buttons.some(b => b.label === "Lock in picks"), "picks submitted");
 }
 
+// During a reader upgrade the manifest describes the new server, while the
+// old web image still serves traffic. Only deployment checks may use that UI.
+const release = process.env.ODODO_MANIFEST
+	? JSON.parse(fs.readFileSync(process.env.ODODO_MANIFEST, "utf8")) : null;
+
+function allowLegacyWeb() {
+	if (!release) return false;
+	const { web, server } = release.sources || {};
+	return (release.compatibility?.bench_draft ?? 0) < 2 ||
+		Boolean(web?.sha && server?.sha && web.sha !== server.sha);
+}
+
+async function legacyWeb(page) {
+	if (!allowLegacyWeb()) return false;
+	const shell = await waitSnap(page, s => s.screen === "shell" && s.buttons.length > 0, "web client version");
+	return shell.buttons.every(b => !("action" in b));
+}
+
 async function hostedJoin(browser) {
 	const a = await browser.newContext({ viewport: hostedViewport, permissions: ["clipboard-read", "clipboard-write"] });
 	const b = await browser.newContext({ viewport: hostedViewport });
@@ -437,12 +466,21 @@ async function hostedJoin(browser) {
 		if (hit && !invite) invite = hit[0];
 	});
 	await load(pa, "/", "host");
-	await dismiss(pa);
+	const legacy = await legacyWeb(pa);
+	if (legacy) {
+		const viewport = { width: 1100, height: 760 };
+		const before = (await snap(pa)).frame;
+		await Promise.all([pa, pb].map(p => p.setViewportSize(viewport)));
+		// Legacy clients only publish viewport changes during a match.
+		await waitSnap(pa, s => s.frame > before + 4, "legacy lobby resize");
+	} else {
+		await dismiss(pa);
+	}
 	await clickButton(pa, "Head-to-Head");
-	await dismiss(pa, "Duel");
-	await clickButton(pa, "Challenge");
+	if (!legacy) await dismiss(pa, "Duel");
+	await clickButton(pa, legacy ? "Online" : "Challenge");
 	await shot(pa, "10-host-online");
-	await clickButton(pa, "Create challenge");
+	await clickButton(pa, legacy ? "Play" : "Create challenge");
 	const end = Date.now() + 30_000;
 	while (!invite && Date.now() < end) {
 		await pa.waitForTimeout(200);
@@ -454,7 +492,7 @@ async function hostedJoin(browser) {
 	await load(pb, invite, "guest");
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
-	{
+	if (!legacy) {
 		for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
 		await Promise.all([pa, pb].map(p => waitSnap(p, s => s.match && !s.match.setup, "signed draft finished")));
 	}
@@ -479,7 +517,7 @@ async function hostedJoin(browser) {
 	}
 	if (moved < 4 || movers.size < 2) throw new Error(`hosted: ${moved} moves from ${movers.size} seats`);
 	// The reader checkpoint may still serve a pre-WebSocket client.
-	if ((await snap(pa)).match.network != null) {
+	if (!legacy || (await snap(pa)).match.network != null) {
 		for (const player of [pa, pb]) {
 			await waitSnap(player, (s) => s.match?.network === "Server only" && !s.match.provisional,
 				"confirmed WebSocket delivery", 30_000);
@@ -499,7 +537,8 @@ async function hostedJoin(browser) {
 		return response.json();
 	};
 	const saved = await view();
-	if (saved.v !== 4) throw new Error("expected personal starter version");
+	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1) : 4;
+	if (saved.v !== version) throw new Error(`expected hosted game version ${version}, got ${saved.v}`);
 	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
 	await pb.close();
 	const rejoined = await b.newPage();
@@ -535,9 +574,10 @@ async function puzzleGrove(browser) {
 	const page = await ctx.newPage();
 	watch(page, "puzzle");
 	await load(page, "/", "puzzle-home");
-	await dismiss(page);
+    const legacy = await legacyWeb(page);
+    if (!legacy) await dismiss(page);
 	await clickButton(page, "Puzzles");
-	await dismiss(page, "Puzzle");
+    if (!legacy) await dismiss(page, "Puzzle");
 	await waitSnap(page, (s) => s.buttons.some((b) => /Crown/i.test(b.label)), "puzzles page");
 	await shot(page, "20-puzzles-menu");
 	await clickButton(page, "Crown Ascent");
@@ -629,7 +669,7 @@ const browser = await chromium.launch({
 let code = 0;
 try {
 	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
-	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, {watch, load, waitSnap, shot, log});
+	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, {watch, load, reload, waitSnap, shot, log});
 	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
