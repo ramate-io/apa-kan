@@ -6,9 +6,17 @@ use std::sync::Arc;
 use rand::seq::SliceRandom;
 use rand::Rng;
 
+use std::cell::Cell;
+
 use crate::board::{Board, NodeId};
 use crate::characters::CharacterId;
 pub use crate::clock::{Clock, ClockTick, TimeControl};
+
+thread_local! {
+	/// Opening-feasibility search applies ADD effects without seating the
+	/// opponent or re-entering [`Game::legal_actions`].
+	static SKIP_TURN_END: Cell<bool> = const { Cell::new(false) };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Player {
@@ -1841,6 +1849,10 @@ pub enum EndReason {
 	/// First action that captured at least one opposing tile and none of
 	/// the mover's own ([`crate::clean::CleanAction`]). `--ruleset clean-capture`.
 	CleanCapture,
+	/// Extinction (#129): the mover started a post-opening turn missing a
+	/// circle and/or triangle and did not own both marks after the complete
+	/// reply. The opponent wins, even if they are also missing a mark.
+	Extinction,
 }
 
 /// Restriction on moving the same tile on two consecutive own turns.
@@ -2806,6 +2818,7 @@ impl InsufficientTilesLoss {
 /// [`Self::CaptureScore`] is the scoring experiment: 1 point per opponent
 /// piece captured, no control / cascade occupancy wins.
 /// [`Self::CleanCapture`] wins on the first clean opposing removal (#130).
+/// [`Self::Extinction`] is the restore-both-marks terminal (#129).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Objective {
 	#[default]
@@ -2813,6 +2826,9 @@ pub enum Objective {
 	CaptureScore,
 	/// First action with ≥1 enemy removal and 0 own removals. No points.
 	CleanCapture,
+	/// Restore both capture marks by the end of a deficient reply (#129).
+	/// `--ruleset extinction`. Not selected by `--objective` alone.
+	Extinction,
 }
 
 impl Objective {
@@ -2821,8 +2837,9 @@ impl Objective {
 			"control" | "control-cascade" | "hold" => Ok(Self::Control),
 			"capture-score" | "capture_score" | "score" | "scoring" => Ok(Self::CaptureScore),
 			"clean-capture" | "clean_capture" | "clean" => Ok(Self::CleanCapture),
+			"extinction" => Ok(Self::Extinction),
 			other => Err(format!(
-				"unknown --objective '{other}' (expected control|capture-score|clean-capture)"
+				"unknown --objective '{other}' (expected control|capture-score|clean-capture|extinction)"
 			)),
 		}
 	}
@@ -2832,6 +2849,7 @@ impl Objective {
 			Self::Control => "control",
 			Self::CaptureScore => "capture-score",
 			Self::CleanCapture => "clean-capture",
+			Self::Extinction => "extinction",
 		}
 	}
 
@@ -2845,6 +2863,16 @@ impl Objective {
 
 	pub fn is_control(self) -> bool {
 		matches!(self, Self::Control)
+	}
+
+	pub fn is_extinction(self) -> bool {
+		matches!(self, Self::Extinction)
+	}
+
+	/// Non-score replacement terminals (#129–#131): no capture-score win,
+	/// no control/cascade/low-value ending.
+	pub fn is_replacement_terminal(self) -> bool {
+		matches!(self, Self::Extinction | Self::CleanCapture)
 	}
 }
 
@@ -3523,6 +3551,10 @@ pub enum RulesetPreset {
 	/// [`Self::CaptureSimple`] movement with [`Objective::CleanCapture`]
 	/// instead of first-to-5. `--ruleset clean-capture`. No capture points.
 	CleanCapture,
+	/// [`Self::CaptureSimple`] with [`Objective::Extinction`] instead of
+	/// capture-score. `--ruleset extinction`. Opening still uses three
+	/// home-diamond ADDs; restoration is the only new terminal.
+	Extinction,
 }
 
 /// Score target of [`RulesetPreset::CaptureB`]. At a tied
@@ -3551,8 +3583,9 @@ impl RulesetPreset {
 			"capture-f2" | "capture_f2" => Ok(Self::CaptureF2),
 			"capture-simple" | "capture_simple" | "simple" => Ok(Self::CaptureSimple),
 			"clean-capture" | "clean_capture" => Ok(Self::CleanCapture),
+			"extinction" => Ok(Self::Extinction),
 			other => Err(format!(
-				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|clean-capture)"
+				"unknown --ruleset '{other}' (expected control|capture-b|capture-c|capture-d|capture-e|capture-f1|capture-f2|capture-simple|clean-capture|extinction)"
 			)),
 		}
 	}
@@ -3568,6 +3601,7 @@ impl RulesetPreset {
 			Self::CaptureF2 => "capture-f2",
 			Self::CaptureSimple => "capture-simple",
 			Self::CleanCapture => "clean-capture",
+			Self::Extinction => "extinction",
 		}
 	}
 
@@ -3587,6 +3621,7 @@ impl RulesetPreset {
 				| Self::CaptureF2
 				| Self::CaptureSimple
 				| Self::CleanCapture
+				| Self::Extinction
 		)
 	}
 
@@ -3600,6 +3635,7 @@ impl RulesetPreset {
 				| Self::CaptureF2
 				| Self::CaptureSimple
 				| Self::CleanCapture
+				| Self::Extinction
 		)
 	}
 
@@ -3608,7 +3644,9 @@ impl RulesetPreset {
 			Self::Control => MarkCaptureRouting::Off,
 			Self::CaptureB | Self::CaptureC => MarkCaptureRouting::B,
 			Self::CaptureD => MarkCaptureRouting::Shared,
-			Self::CaptureE | Self::CaptureSimple | Self::CleanCapture => MarkCaptureRouting::E,
+			Self::CaptureE | Self::CaptureSimple | Self::CleanCapture | Self::Extinction => {
+				MarkCaptureRouting::E
+			}
 			Self::CaptureF1 => MarkCaptureRouting::F1,
 			Self::CaptureF2 => MarkCaptureRouting::F2,
 		}
@@ -3625,6 +3663,7 @@ impl RuleSet {
 		self.objective = match preset {
 			RulesetPreset::Control => d.objective,
 			RulesetPreset::CleanCapture => Objective::CleanCapture,
+			RulesetPreset::Extinction => Objective::Extinction,
 			_ if capture => Objective::CaptureScore,
 			_ => d.objective,
 		};
@@ -3657,7 +3696,10 @@ impl RuleSet {
 		// Capture-simple owns extremum + the per-color draft cap. Other
 		// presets reset both so `--ruleset capture-simple --ruleset capture-e`
 		// is the legacy additive comparator again. Later flags still override.
-		let simple = matches!(preset, RulesetPreset::CaptureSimple | RulesetPreset::CleanCapture);
+		let simple = matches!(
+			preset,
+			RulesetPreset::CaptureSimple | RulesetPreset::CleanCapture | RulesetPreset::Extinction
+		);
 		self.channel_mode = if simple { ChannelMode::Extremum } else { d.channel_mode };
 		self.bench_color_ring_cap =
 			if simple { CAPTURE_SIMPLE_COLOR_RING_CAP } else { d.bench_color_ring_cap };
@@ -3713,6 +3755,14 @@ impl RuleSet {
 	pub fn clean_capture() -> Self {
 		let mut r = Self::default();
 		r.apply_preset(RulesetPreset::CleanCapture);
+		r
+	}
+
+	/// [`RuleSet::default`] with [`RulesetPreset::Extinction`] applied:
+	/// capture-simple mechanics with the #129 restoration terminal.
+	pub fn extinction() -> Self {
+		let mut r = Self::default();
+		r.apply_preset(RulesetPreset::Extinction);
 		r
 	}
 
@@ -3848,6 +3898,14 @@ impl RuleSet {
 
 	pub fn is_clean_capture(self) -> bool {
 		self.objective.is_clean_capture()
+	}
+
+	pub fn is_extinction(self) -> bool {
+		self.objective.is_extinction()
+	}
+
+	pub fn is_replacement_terminal(self) -> bool {
+		self.objective.is_replacement_terminal()
 	}
 
 	/// Control occupancy can still win. False under capture-score so the
@@ -4172,6 +4230,19 @@ pub struct Game {
 	/// Shared resolution snapshot of the last applied action, for objective
 	/// hooks. `None` before the first action.
 	last_resolution: Option<ActionResolution>,
+	/// Extinction obligation snapshotted at turn entry (`None` = both marks).
+	extinction_missing: Option<crate::extinction::MissingMarks>,
+	/// True once [`Self::extinction_missing`] is frozen for this player turn.
+	extinction_snapshotted: bool,
+	/// How the mover restored a missing mark this turn, if at all.
+	extinction_restoration: Option<&'static str>,
+	/// Deficient side had no legal complete reply.
+	extinction_no_reply: bool,
+	/// Turn-entry missing marks of the action that just applied (survives
+	/// [`Self::finish_turn`]'s snapshot of the next player, for JSONL).
+	last_logged_missing: Option<crate::extinction::MissingMarks>,
+	/// Restoration method of the action that just applied.
+	last_logged_restoration: Option<&'static str>,
 }
 
 impl Game {
@@ -4199,7 +4270,11 @@ impl Game {
 	) -> Result<Self, String> {
 		match scenario {
 			Some(s) => Self::from_scenario_with(rules, seed, s, setup),
-			None => Ok(Self::new_with_setup(rules, seed, setup)),
+			None => {
+				let game = Self::new_with_setup(rules, seed, setup);
+				game.check_extinction_setup()?;
+				Ok(game)
+			}
 		}
 	}
 
@@ -4318,9 +4393,16 @@ impl Game {
 			last_phase_label: None,
 			last_turn_completed: false,
 			last_resolution: None,
+			extinction_missing: None,
+			extinction_snapshotted: false,
+			extinction_restoration: None,
+			extinction_no_reply: false,
+			last_logged_missing: None,
+			last_logged_restoration: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
+		game.check_extinction_setup()?;
 		Ok(game)
 	}
 
@@ -4414,6 +4496,12 @@ impl Game {
 			last_phase_label: None,
 			last_turn_completed: false,
 			last_resolution: None,
+			extinction_missing: None,
+			extinction_snapshotted: false,
+			extinction_restoration: None,
+			extinction_no_reply: false,
+			last_logged_missing: None,
+			last_logged_restoration: None,
 		};
 		game.sync_public_bench_size();
 		game.snapshot_opening_decks();
@@ -4511,6 +4599,12 @@ impl Game {
 			last_phase_label: None,
 			last_turn_completed: false,
 			last_resolution: None,
+			extinction_missing: None,
+			extinction_snapshotted: false,
+			extinction_restoration: None,
+			extinction_no_reply: false,
+			last_logged_missing: None,
+			last_logged_restoration: None,
 		}
 	}
 
@@ -4694,10 +4788,9 @@ impl Game {
 		self
 	}
 
-	/// Test helper: treat the team-spawn opening as already paid and drop
-	/// leftover 2-2-1-1 stays so two-phase structure is live.
-	#[allow(dead_code)] // used by two-phase unit tests in this crate
-	pub(crate) fn force_post_opening(&mut self) {
+	/// Treat the team-spawn opening as already paid and drop leftover
+	/// 2-2-1-1 stays so two-phase structure is live. Fixtures and HUD tests.
+	pub fn force_post_opening(&mut self) {
 		self.adds_made = [self.rules.team_opening_adds, self.rules.team_opening_adds];
 		self.opening_stays_left = [0, 0];
 		self.playing_opening_double = false;
@@ -4731,6 +4824,173 @@ impl Game {
 		let counts = crate::clean::clean_action(res);
 		let phase = self.last_phase_label.unwrap_or("action");
 		Some(format!("{} {} {}-{}", res.action.kind_name(), phase, counts.enemy, counts.own))
+	}
+
+	pub fn mark_counts(&self, player: Player) -> (u8, u8) {
+		crate::extinction::owned_mark_counts(self, player)
+	}
+
+	pub fn missing_marks_of(&self, player: Player) -> Option<crate::extinction::MissingMarks> {
+		crate::extinction::missing_marks(self, player)
+	}
+
+	/// Opening ADDs still owed by either player.
+	pub fn extinction_opening_incomplete(&self) -> bool {
+		self.rules.team_spawn
+			&& (self.adds_made[0] < self.rules.team_opening_adds
+				|| self.adds_made[1] < self.rules.team_opening_adds)
+	}
+
+	pub fn restoration_due(&self) -> bool {
+		if !self.rules.is_extinction() || self.extinction_opening_incomplete() {
+			return false;
+		}
+		if self.extinction_snapshotted {
+			self.extinction_missing.is_some()
+		} else {
+			crate::extinction::missing_marks(self, self.current).is_some()
+		}
+	}
+
+	pub fn extinction_entry_missing(&self) -> Option<crate::extinction::MissingMarks> {
+		if !self.rules.is_extinction() || self.extinction_opening_incomplete() {
+			return None;
+		}
+		if self.extinction_snapshotted {
+			self.extinction_missing
+		} else {
+			crate::extinction::missing_marks(self, self.current)
+		}
+	}
+
+	pub fn last_restoration(&self) -> Option<&'static str> {
+		self.last_logged_restoration.or(self.extinction_restoration)
+	}
+
+	pub fn logged_missing_marks(&self) -> Option<crate::extinction::MissingMarks> {
+		self.last_logged_missing
+	}
+
+	pub fn extinction_no_reply(&self) -> bool {
+		self.extinction_no_reply
+	}
+
+	pub fn extinction_obligation_active(&self) -> bool {
+		self.rules.is_extinction() && self.extinction_missing.is_some()
+	}
+
+	pub fn check_extinction_setup(&self) -> Result<(), String> {
+		if !self.rules.is_extinction() {
+			return Ok(());
+		}
+		for player in [Player::One, Player::Two] {
+			if !crate::extinction::bench_has_legal_opening(&self.rules, self.bench(player), player)
+			{
+				return Err(format!(
+					"{} bench cannot complete an Extinction opening leaving both marks",
+					player.label()
+				));
+			}
+		}
+		Ok(())
+	}
+
+	pub(crate) fn raw_legal_adds(&self) -> Vec<Action> {
+		self.collect_legal_adds()
+	}
+
+	pub(crate) fn apply_without_legality(
+		&mut self,
+		action: Action,
+	) -> Result<ActionOutcome, String> {
+		SKIP_TURN_END.with(|c| c.set(true));
+		let result = self.apply_trusted(action);
+		SKIP_TURN_END.with(|c| c.set(false));
+		result
+	}
+
+	pub(crate) fn set_adds_made(&mut self, player: Player, n: u8) {
+		self.adds_made[player.index()] = n;
+	}
+
+	pub(crate) fn clear_over_for_search(&mut self) {
+		self.status = GameStatus::InProgress;
+	}
+
+	pub(crate) fn reset_turn_phase(&mut self) {
+		self.turn_phase = TurnPhase::Start;
+		self.actions_this_turn = 0;
+	}
+
+	pub(crate) fn set_restoration(&mut self, method: &'static str) {
+		self.extinction_restoration = Some(method);
+		self.last_logged_restoration = Some(method);
+	}
+
+	pub(crate) fn set_status_won(&mut self, winner: Player, reason: EndReason) {
+		self.status = GameStatus::Won { winner, reason };
+	}
+
+	pub(crate) fn note_extinction_progress(
+		&mut self,
+		player: Player,
+		action: Action,
+		flips: &[FlipEvent],
+	) {
+		let Some(missing) = self.extinction_missing else {
+			return;
+		};
+		let (circles, triangles) = crate::extinction::owned_mark_counts(self, player);
+		let gained_circle = missing.lacks_circle() && circles > 0;
+		let gained_triangle = missing.lacks_triangle() && triangles > 0;
+		if !gained_circle && !gained_triangle {
+			return;
+		}
+		let gained_via_add = match action {
+			Action::Add { node, .. } => self.tile_at(node).is_some_and(|t| t.owner == player),
+			_ => false,
+		};
+		let method =
+			crate::extinction::restoration_method_for(action, player, flips, gained_via_add);
+		self.extinction_restoration =
+			Some(crate::extinction::combine_restoration(self.extinction_restoration, method));
+		self.last_logged_restoration = self.extinction_restoration;
+	}
+
+	fn freeze_extinction_entry(&mut self) {
+		if !self.rules.is_extinction() || self.status.is_over() {
+			self.extinction_missing = None;
+			self.extinction_snapshotted = true;
+			return;
+		}
+		if self.turn_phase != TurnPhase::Start {
+			return;
+		}
+		if self.extinction_opening_incomplete() {
+			self.extinction_missing = None;
+			self.extinction_restoration = None;
+			self.extinction_no_reply = false;
+			self.extinction_snapshotted = true;
+			self.last_logged_missing = None;
+			self.last_logged_restoration = None;
+			return;
+		}
+		self.extinction_missing = crate::extinction::missing_marks(self, self.current);
+		self.extinction_restoration = None;
+		self.extinction_no_reply = false;
+		self.extinction_snapshotted = true;
+		self.last_logged_missing = self.extinction_missing;
+		self.last_logged_restoration = None;
+	}
+
+	#[cfg(test)]
+	pub(crate) fn finish_turn_for_test(&mut self, who: Player) {
+		self.finish_turn(who);
+	}
+
+	#[cfg(test)]
+	pub(crate) fn force_position_history(&mut self, history: Vec<u64>) {
+		self.position_history = history;
 	}
 
 	/// Two-phase structure is live for this player turn: not a forced opening
@@ -5566,7 +5826,7 @@ impl Game {
 	/// [`EndgameRule::ControlCascade`]: `max_mat <= 1` (both sides have at
 	/// most one total material). Does not require usable budget to be 0.
 	pub fn low_value_applies(&self) -> bool {
-		if !self.rules.objective.is_control() {
+		if self.rules.is_capture_score() || self.rules.is_replacement_terminal() {
 			return false;
 		}
 		match self.rules.endgame_rule {
@@ -5937,7 +6197,7 @@ impl Game {
 	pub fn team_opening_forces_add(&self) -> bool {
 		self.rules.team_spawn
 			&& self.adds_made[self.current.index()] < self.rules.team_opening_adds
-			&& !self.legal_adds().is_empty()
+			&& !self.collect_legal_adds().is_empty()
 	}
 
 	/// Unique graph neighbors of `node` holding a tile that `tile` matches
@@ -6345,7 +6605,7 @@ impl Game {
 	/// A nonterminal prep is legal only when the post-prep board still has a
 	/// MOVE or SWAP. Terminal prep (score / elimination / objective) is a
 	/// complete turn and does not need a main phase.
-	fn prep_leaves_legal_main(&self, action: Action) -> bool {
+	pub(crate) fn prep_leaves_legal_main(&self, action: Action) -> bool {
 		let mut g = self.clone();
 		match g.apply_trusted(action) {
 			Ok(_) if g.status.is_over() => true,
@@ -6373,6 +6633,19 @@ impl Game {
 	}
 
 	pub fn legal_adds(&self) -> Vec<Action> {
+		let raw = self.collect_legal_adds();
+		if !self.rules.is_extinction()
+			|| !self.rules.team_spawn
+			|| self.adds_made[self.current.index()] >= self.rules.team_opening_adds
+		{
+			return raw;
+		}
+		raw.into_iter()
+			.filter(|a| crate::extinction::opening_add_has_completion(self, *a))
+			.collect()
+	}
+
+	fn collect_legal_adds(&self) -> Vec<Action> {
 		if self.status.is_over() {
 			return Vec::new();
 		}
@@ -7087,6 +7360,16 @@ impl Game {
 			return Err("game is over".into());
 		}
 		self.check_two_phase_action(action)?;
+		if matches!(action, Action::Add { .. })
+			&& self.rules.is_extinction()
+			&& self.rules.team_spawn
+			&& self.adds_made[self.current.index()] < self.rules.team_opening_adds
+		{
+			let offered = self.legal_adds();
+			if !offered.is_empty() && !offered.contains(&action) {
+				return Err("opening ADD has no legal completion leaving both marks".into());
+			}
+		}
 		self.apply_trusted(action)
 	}
 
@@ -7140,6 +7423,12 @@ impl Game {
 		let player = self.current;
 		let phase_at_entry = self.turn_phase;
 		let two_phase_turn = self.two_phase_structure();
+		if phase_at_entry == TurnPhase::Start
+			&& self.actions_this_turn == 0
+			&& !self.extinction_snapshotted
+		{
+			self.freeze_extinction_entry();
+		}
 		if !matches!(action, Action::Add { .. }) && self.team_opening_forces_add() {
 			return Err("team-spawn opening: the first ADDs are forced".into());
 		}
@@ -7322,7 +7611,20 @@ impl Game {
 		self.check_objective(&resolution);
 		self.last_resolution = Some(resolution);
 
+		if SKIP_TURN_END.with(|c| c.get()) {
+			self.actions_this_turn = self.actions_this_turn.saturating_add(1);
+			return Ok(ActionOutcome { action, player, removals, draws, log_line, emblem, flips });
+		}
+
 		self.check_elimination();
+		crate::extinction::apply_extinction_result(
+			self,
+			player,
+			action,
+			&flips,
+			two_phase_turn,
+			phase_at_entry,
+		);
 		if !self.status.is_over() {
 			self.check_immediate_control_drop();
 		}
@@ -7506,9 +7808,18 @@ impl Game {
 				self.current = who.other();
 			}
 		}
+		self.extinction_snapshotted = false;
+		self.freeze_extinction_entry();
 		if self.rules.no_moves_loses && self.legal_actions().is_empty() {
-			self.status =
-				GameStatus::Won { winner: self.current.other(), reason: EndReason::LockedOut };
+			if self.extinction_obligation_active() {
+				self.extinction_no_reply = true;
+				self.extinction_restoration = Some("none");
+				self.status =
+					GameStatus::Won { winner: self.current.other(), reason: EndReason::Extinction };
+			} else {
+				self.status =
+					GameStatus::Won { winner: self.current.other(), reason: EndReason::LockedOut };
+			}
 		}
 		if !self.status.is_over() {
 			self.check_low_value();
@@ -7695,7 +8006,7 @@ impl Game {
 		if self.status.is_over() {
 			return;
 		}
-		if self.rules.is_capture_score() {
+		if self.rules.is_capture_score() || self.rules.is_replacement_terminal() {
 			return;
 		}
 		if !self.rules.cascade_winner_swap {
@@ -7738,7 +8049,7 @@ impl Game {
 
 	/// [`RuleSet::repetition_ends`]: record the visible position at each
 	/// turn boundary; the third occurrence ends the game on capture score.
-	fn check_repetition(&mut self) {
+	pub(crate) fn check_repetition(&mut self) {
 		if !self.rules.repetition_ends || self.status.is_over() {
 			return;
 		}

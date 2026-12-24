@@ -41,6 +41,8 @@ The next action always belongs to the ratchet winner. If the opponent triggered 
 
 **Capture-simple** (`--ruleset capture-simple`). Capture E plus extremum plus combined draft caps: at most 17 rings, 5 of any one color, and 6 each of zag, braid, and bead on the 11-tile bench. Emblems take no color slots. RECOVER may exceed a draft cap. Live `capture-e` is unchanged. Over-the-board reading: [`rfc-001-001-010`](rfc/rfc-001-001-010-capture-simple/README.md).
 
+**Extinction** (`--ruleset extinction`). Capture-simple mechanics with a restoration terminal instead of capture-score: after the opening, if you start a turn missing a circle or a triangle on the board, that turn must restore **both** marks. Fail and the opponent wins by Extinction. Opening is still three alternating home-diamond ADDs, including under `--turn-mode two-phase`. Live defaults, `capture-e`, and `capture-simple` are unchanged. Over-the-board reading: [`rfc-001-001-011`](rfc/rfc-001-001-011-extinction/README.md).
+
 ## Locked defaults
 
 Live `RuleSet`, CLI, bots, and UI share this package. `--cascade-winner-swap off` and `--opening 1-1-1-1` are the comparison toggles. `--objective capture-score` is the scoring-mode experiment (control stays the default).
@@ -89,7 +91,8 @@ Usage: apa-kan [OPTIONS]
   --ratchet-cascade <on|off>                 Cascade drops count as ratchets (default: on)
   --opening-double <on|off> / --opening <2-2-1-1|1-1-1-1>
   --objective <control|capture-score>        Win condition (default: control)
-  --ruleset <control|capture-b|capture-e|capture-simple>
+  --ruleset <control|capture-b|capture-e|capture-simple|extinction>
+  --turn-mode <single|two-phase>             Player-turn structure (default: single)
   --score-target <n> / --unlimited-spawn / --graveyard / --mark-capture-routing <off|b>
   --bench-color-ring-cap <n>                 0 = unlimited per color (default: 0)
   --no-immediate-return / --repetition-ends

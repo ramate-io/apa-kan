@@ -57,9 +57,9 @@ come from `SetupLog.draft` (`DraftDiagnostics`), not a second copy on
 | `capture-simple` | Stage 1 simple (score to 5) | `single` (reuse Stage 1 if equivalent) and `two-phase` |
 | `extinction` | restore both marks by the end of the reply (#129) | both |
 | `clean-capture` | first clean opposing removal (#130) | both |
+| `clean-breakthrough` | clean capture of a defender in its home diamond (#131); reuses #130's predicate | both |
 
 **Clean Capture OTB:** Win on the first action that captures at least one opposing tile and none of your own.
-| `clean-breakthrough` | clean capture of a defender in its home diamond (#131); reuses #130's predicate | both |
 
 No extraction, compulsory exit, forced ADD after opening, alternative tie
 rules, or bonus objectives in the main matrix. Capture points are **not**
@@ -73,7 +73,9 @@ player turn (both phases).
   maps through `to_rules()`; a missing field is 0.
 - `--bench-color-ring-cap` and `--ruleset capture-simple` are live on this
   stack (#126). `capture-e` replay and live defaults are unchanged.
-- `--turn-mode` and the new presets arrive with #128–#131.
+- `--turn-mode` (#128), `--ruleset extinction` (#129), and `--ruleset
+  clean-capture` (#130) are live on this stack. `clean-breakthrough`
+  arrives with #131.
 - JSONL optional fields for flips, search nodes/truncation/fallback,
   fingerprints, draft shares, `phase`, `clean`, `missing_marks` are already
   defined so those PRs can fill them without a schema bump.

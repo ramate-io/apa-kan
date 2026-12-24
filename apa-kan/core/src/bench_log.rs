@@ -188,6 +188,7 @@ fn end_reason_name(reason: EndReason) -> &'static str {
 		EndReason::Flag => "flag",
 		EndReason::FlagDraw => "flag_draw",
 		EndReason::CleanCapture => "clean_capture",
+		EndReason::Extinction => "extinction",
 	}
 }
 
@@ -207,6 +208,7 @@ fn end_reason_parse(s: &str) -> Result<EndReason, String> {
 		"flag" => Ok(EndReason::Flag),
 		"flag_draw" => Ok(EndReason::FlagDraw),
 		"clean_capture" | "clean-capture" => Ok(EndReason::CleanCapture),
+		"extinction" => Ok(EndReason::Extinction),
 		other => Err(format!("unknown end reason '{other}'")),
 	}
 }
@@ -1351,8 +1353,8 @@ impl ActionLog {
 			search_fallback: false,
 			phase: game_after.last_phase_label().map(str::to_string),
 			turn_id: two_phase_turn_id(game_after),
-			missing_marks: None,
-			restoration: None,
+			missing_marks: game_after.logged_missing_marks().map(|m| m.label().to_string()),
+			restoration: game_after.last_restoration().map(str::to_string),
 			clean: if game_after.rules().is_clean_capture() {
 				game_after.last_resolution().map(crate::clean::is_clean_action)
 			} else {
@@ -1527,6 +1529,9 @@ pub struct EndLog {
 	pub p2_score: u8,
 	#[serde(default, skip_serializing_if = "skip_zero_u8")]
 	pub score_target: u8,
+	/// Extinction: the deficient side had no legal complete reply.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub no_reply: bool,
 }
 
 impl EndLog {
@@ -1555,6 +1560,7 @@ impl EndLog {
 				p1_score: 0,
 				p2_score: 0,
 				score_target: 0,
+				no_reply: false,
 			},
 			GameStatus::Won { winner, reason } => Self {
 				status: "won".into(),
@@ -1578,6 +1584,7 @@ impl EndLog {
 				p1_score: 0,
 				p2_score: 0,
 				score_target: 0,
+				no_reply: false,
 			},
 			GameStatus::Draw { reason } => Self {
 				status: "draw".into(),
@@ -1601,6 +1608,7 @@ impl EndLog {
 				p1_score: 0,
 				p2_score: 0,
 				score_target: 0,
+				no_reply: false,
 			},
 		}
 	}
@@ -2013,6 +2021,7 @@ impl GameLog {
 		self.end.p1_score = live.capture_score(Player::One);
 		self.end.p2_score = live.capture_score(Player::Two);
 		self.end.score_target = live.rules().score_target;
+		self.end.no_reply = live.extinction_no_reply();
 		self.final_state = Some(FinalLog::from_game(live));
 		let mut contrib = 0u32;
 		let mut needed = 0u32;

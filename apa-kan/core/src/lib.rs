@@ -31,6 +31,7 @@ pub mod clean;
 pub mod clock;
 pub mod core_pass;
 pub mod deck;
+pub mod extinction;
 pub mod game;
 pub mod h2h;
 pub mod scenario;
@@ -41,6 +42,7 @@ pub use clean::{
 	acting_side_wins_clean, clean_action, is_clean_action, unique_action_removals, CleanAction,
 };
 pub use clock::{Clock, ClockTick, TimeControl};
+pub use extinction::MissingMarks;
 pub use game::{
 	Action, ActionOutcome, ActionResolution, EndReason, FlipEvent, Game, GameStatus, Player,
 	Removal, RuleSet, TurnMode, TurnPhase,
