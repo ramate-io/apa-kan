@@ -1,6 +1,6 @@
 # Ododo web client (wasm32-unknown-unknown)
 
-Bevy owns the entire game UI (home, Head-to-Head lobby, match). This directory is a thin static host: a canvas, resize/focus, and `window.open` for external and payment links. There is no Dioxus chrome and no in-app browser.
+The browser handles account entry, recovery and key management through native form controls. Bevy owns the game canvas, including home, the lobby and matches. The static host also handles focus, resize and external links.
 
 ## Build and serve
 
@@ -10,7 +10,7 @@ packaging/scripts/build-web.sh
 packaging/scripts/serve-web.sh   # http://127.0.0.1:8080/
 ```
 
-`build-web.sh` compiles the `apa-kan` binary for `wasm32-unknown-unknown` with WebGL2, runs `wasm-bindgen --target web`, optionally `wasm-opt -Oz`, copies `apa-kan/game/web/index.html`, and writes `dist/web/size.txt`.
+`build-web.sh` compiles the `apa-kan` binary for `wasm32-unknown-unknown` with WebGL2, runs `wasm-bindgen --target web`, optionally `wasm-opt -Oz`, builds the smaller account WASM module, copies the account controls and `apa-kan/game/web/index.html`, and writes `dist/web/size.txt`.
 
 `wasm-bindgen-cli` must equal the `wasm-bindgen` version in `Cargo.lock` (the bindgen schema changes between releases). `build-web.sh` reads that version, uses a matching `wasm-bindgen` from `PATH` if there is one, and otherwise installs exactly that version into `.tools/wasm-bindgen-<version>/` (git-ignored). It stops with a fix-it command instead of writing a half bundle.
 
@@ -27,7 +27,7 @@ Needs `node` (18+) and `python3`. Set `CHROMIUM_PATH` to use an existing Chromiu
 
 1. runs `build-web.sh` (`--build`; omit it to reuse `dist/web`), builds `apa-kan-server`, and installs the Playwright driver in `packaging/web/smoke` on first use;
 2. spawns `apa-kan-server` and a static server for the bundle as Kestrel processes on free ports, each gated on its ready line;
-3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, Head-to-Head → Bot → Play, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and both sides make a move the other sees;
+3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, Head-to-Head → Bot → Play, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and verifies two moves across contexts followed by guest reconnection;
 4. kills both processes.
 
 It fails on any page error, console error, wasm panic, failed request, or missing canvas. Screenshots and `console.log` go to `smoke-out/`. CI (`Web WASM`) runs the same command and uploads them.
