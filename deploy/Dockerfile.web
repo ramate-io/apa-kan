@@ -11,7 +11,7 @@ FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05d
 COPY deploy/web/nginx.conf /etc/nginx/nginx.conf
 COPY packaging/scripts/configure-web-host.sh /usr/local/bin/configure-web-host.sh
 COPY --from=build --chown=nginx:nginx /src/dist/web /srv/ododo
-RUN chmod 644 /etc/nginx/nginx.conf && chmod 755 /usr/local/bin/configure-web-host.sh
+RUN chown nginx:nginx /srv/ododo && chmod 644 /etc/nginx/nginx.conf && chmod 755 /usr/local/bin/configure-web-host.sh
 USER nginx
 EXPOSE 8080
 # Render only public host names at start. Staging and production use the same image.
