@@ -118,6 +118,8 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 
 	pub fn network_changed(&mut self) -> Change {
 		self.host.network_changed();
+		self.history_requested = false;
+		self.refresh = true;
 		self.push = false;
 		self.online = false;
 		self.auth_sent = false;
@@ -128,7 +130,6 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 
 	fn recover(&mut self, out: &mut Update) {
 		out.merge(self.network_changed());
-		self.refresh = true;
 		self.host.snapshot();
 		out.reply = None;
 	}
@@ -169,6 +170,11 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 				}) {
 					self.push = true;
 					self.online = true;
+					// Ready follows catch-up to the current durable head.
+					if self.refresh {
+						self.pending = None;
+						self.refresh = false;
+					}
 				} else {
 					self.recover(out);
 				}
@@ -194,7 +200,7 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 			}
 			ServerFrame::Unpaired => self.detach(out),
 			ServerFrame::Signal { generation, signal } if self.generation == Some(generation) => {
-				self.peer.signal(generation, signal)
+				self.peer.signal(generation, signal);
 			}
 			_ => {}
 		}
@@ -231,6 +237,9 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 				self.history_requested = false;
 				let result = self.session.snapshot(&view);
 				if result.is_ok() {
+					if self.refresh {
+						self.pending = None;
+					}
 					self.online = true;
 					self.refresh = false;
 				}
@@ -254,7 +263,9 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 				self.detach(out);
 				out.reply = None;
 				// A broken WebSocket alone does not imply a broken write path.
-				self.host.snapshot();
+				if self.online {
+					self.host.snapshot();
+				}
 			}
 			HostEvent::Unavailable => {
 				self.history_requested = false;
@@ -294,16 +305,18 @@ impl<H: HostTransport, P: PeerTransport> Client<H, P> {
 	pub fn tick(&mut self, now: u64, signer: Option<&TxSigner>) -> Update {
 		self.now = now;
 		let mut out = Update::default();
+		let was_incoming = self.session.incoming();
 		if self.session.expire(now).corrected {
 			out.present = true;
 			out.corrected = true;
-			self.recover(&mut out);
+			if was_incoming {
+				self.host.snapshot();
+			} else {
+				self.recover(&mut out);
+			}
 		}
 		if signer.is_none() && self.auth_sent {
-			self.auth_sent = false;
-			self.host.network_changed();
-			self.push = false;
-			self.detach(&mut out);
+			out.merge(self.network_changed());
 		}
 		for _ in 0..64 {
 			let Some(event) = self.host.poll(now) else { break };

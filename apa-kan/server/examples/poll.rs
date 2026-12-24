@@ -22,10 +22,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 					seat: 1,
 					label: String::new(),
 					seed_commit: seed_commitment(stream, &[3; 32]),
-					preview_pk: None,
+					preview_pk: std::env::var("PK0").ok(),
 				},
 			),
-			1 => (1, TxPayload::GameJoin { label: String::new(), preview_pk: None }),
+			1 => (
+				1,
+				TxPayload::GameJoin { label: String::new(), preview_pk: std::env::var("PK1").ok() },
+			),
 			2 => (0, TxPayload::GameReveal { salt: hex::encode([3; 32]) }),
 			_ => {
 				let g = view.as_ref().unwrap().game.as_ref().unwrap();
@@ -37,7 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		};
 		let next_poll = Instant::now() + Duration::from_millis(1500);
 		if i >= 3 {
-			tokio::time::sleep(Duration::from_millis((i * 743 + 149) % 1500)).await;
+			tokio::time::sleep(Duration::from_millis((i * 593 + 149) % 1500)).await;
 		}
 		let start = Instant::now();
 		let tx = players[seat].sign("apa-kan-local", stream, seq, &prev, payload)?;

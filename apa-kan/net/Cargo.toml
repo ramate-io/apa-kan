@@ -50,3 +50,7 @@ required-features = ["webrtc"]
 [[example]]
 name = "race"
 required-features = ["host","webrtc"]
+
+[[example]]
+name = "host_probe"
+required-features = ["host","webrtc"]

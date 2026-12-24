@@ -8,7 +8,7 @@ use crate::{
 	game::{Action, Game},
 	host::HostConfig,
 };
-use apa_kan_net::{Client, HostTransport, HttpWebSocketHost, Session, Update, WebRtcPeer};
+use apa_kan_net::{Client, HttpWebSocketHost, Session, Update, WebRtcPeer};
 use apa_kan_tx::{
 	game_stream, preview::PreviewKey, seed_commitment, TxPayload, TxResponse, GENESIS_PREV,
 };
@@ -84,7 +84,7 @@ pub fn created() -> Option<Result<String, String>> {
 
 fn claim_key(id: &str) -> Option<PreviewKey> {
 	let mut lobby = LOBBY.lock().ok()?;
-	if matches!(&*lobby,Creation::Attach(game,_) if game==id) {
+	if matches!(&*lobby, Creation::Attach(game, _) if game == id) {
 		if let Creation::Attach(_, key) = std::mem::replace(&mut *lobby, Creation::Idle) {
 			return Some(key);
 		}
@@ -119,7 +119,6 @@ pub fn request_create(host: &HostConfig) -> bool {
 			*lobby = Creation::Ready(result, key);
 		}
 	};
-	// Keep the public key independent of the secret handed to the callback.
 
 	ehttp::fetch(ehttp::Request::get(info), move |res| {
 		let prepare = || {
@@ -306,6 +305,7 @@ impl RemoteSession {
 	}
 	pub fn resume(&mut self) {
 		self.signing = None;
+		self.setup_attempt = None;
 		self.reset_board |= self.live.network_changed().present;
 	}
 	fn setup(&mut self) {
@@ -340,6 +340,9 @@ impl RemoteSession {
 		let key = self.signer();
 		let incoming = self.session.incoming();
 		let mut out = self.live.tick(now, key.as_deref());
+		if !self.live.online && !self.live.pending() {
+			self.setup_attempt = None;
+		}
 		if out.committed.is_some() {
 			stamp("confirmed");
 		}
@@ -350,9 +353,9 @@ impl RemoteSession {
 			out.present = true;
 			out.corrected = true;
 		}
-		if let Some(view) = self.session.view() {
+		if let Some(view) = self.live.session.view() {
 			self.loaded = true;
-			self.seat = self.session.seat();
+			self.seat = self.live.session.seat();
 			self.phase = view.phase;
 			self.labels = [0, 1].map(|i| {
 				view.seats[i]

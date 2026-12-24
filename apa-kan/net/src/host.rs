@@ -245,18 +245,25 @@ impl HostTransport for HttpWebSocketHost {
 			}
 			return Some(e);
 		}
+		if !self.push_ready() && now_ms >= self.fallback {
+			self.snapshot();
+		}
 		if self.socket.is_none() && self.cursor.is_some() && now_ms >= self.retry {
 			self.socket = self.connect();
 			if self.socket.is_none() {
 				return self.lost();
 			}
 		}
-		if !self.push_ready() && now_ms >= self.fallback {
-			self.snapshot();
-		}
 		self.socket_event()
 	}
 	fn network_changed(&mut self) {
+		// Every callback captures its own generation's sender. Replacing the
+		// receiver invalidates both pre-suspend reads and ambiguous writes.
+		let (http, events) = sync_channel(4);
+		self.http = http;
+		self.events = Mutex::new(events);
+		self.reading = false;
+		self.writing = None;
 		self.socket = None;
 		self.retry = 0;
 		self.fallback = 0;
