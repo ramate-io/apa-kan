@@ -320,6 +320,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "apa-kan-net"
+version = "0.1.0"
+dependencies = [
+ "apa-kan-account",
+ "apa-kan-core",
+ "apa-kan-tx",
+ "apa-kan-view",
+ "hex",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "apa-kan-server"
 version = "0.1.0"
 dependencies = [

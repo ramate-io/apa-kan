@@ -266,6 +266,24 @@ pub fn admit(tx: &SignedTx, chain: &str, key: KeyStatus) -> Result<[u8; 32], TxE
 	}
 }
 
+/// Canonical body and its pre-signature ledger ID. Neither can change after preparation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreparedTx {
+	body: TxBody,
+	id: [u8; 32],
+}
+impl PreparedTx {
+	pub fn from_body(body: TxBody) -> Result<Self, TxError> {
+		Ok(Self { id: body.id()?, body })
+	}
+	pub fn body(&self) -> &TxBody {
+		&self.body
+	}
+	pub fn id(&self) -> [u8; 32] {
+		self.id
+	}
+}
+
 /// Holds one account key and signs bodies with it.
 pub struct TxSigner {
 	sk: SigningKey<Param>,
@@ -309,7 +327,18 @@ impl TxSigner {
 		prev: &str,
 		payload: TxPayload,
 	) -> Result<SignedTx, TxError> {
-		let body = TxBody {
+		self.sign_prepared(self.prepare(chain, stream, seq, prev, payload)?)
+	}
+
+	pub fn prepare(
+		&self,
+		chain: &str,
+		stream: &str,
+		seq: u64,
+		prev: &str,
+		payload: TxPayload,
+	) -> Result<PreparedTx, TxError> {
+		PreparedTx::from_body(TxBody {
 			domain: TX_DOMAIN.into(),
 			chain: chain.into(),
 			stream: stream.into(),
@@ -318,9 +347,34 @@ impl TxSigner {
 			signer: self.account,
 			signer_vk: self.vk.clone(),
 			payload,
-		};
-		let id = body.id()?;
-		Ok(SignedTx { sig: sign_bytes(&self.sk, &id), body })
+		})
+	}
+
+	pub fn sign_prepared(&self, job: PreparedTx) -> Result<SignedTx, TxError> {
+		if job.body.signer != self.account
+			|| job.body.signer_vk != self.vk
+			|| job.body.domain != TX_DOMAIN
+		{
+			return Err(TxError::KeyNotAuthorized);
+		}
+		Ok(SignedTx { sig: sign_bytes(&self.sk, &job.id), body: job.body })
+	}
+
+	pub fn authenticate_live(
+		&self,
+		payload: apa_kan_account::AuthChallengePayload,
+		chain: &str,
+		stream: &str,
+	) -> Result<apa_kan_account::AuthChallengeResponse, TxError> {
+		if payload.account_id != self.account
+			|| payload.vk != self.vk
+			|| payload.domain != apa_kan_account::envelope::DOMAIN_AUTH_CHALLENGE
+			|| !payload.challenge_id.starts_with(&format!("live/{chain}/{stream}/"))
+		{
+			return Err(TxError::KeyNotAuthorized);
+		}
+		let id = payload.message_id().map_err(|_| TxError::BadSignature)?;
+		Ok(apa_kan_account::AuthChallengeResponse { payload, signature: sign_bytes(&self.sk, &id) })
 	}
 }
 
@@ -332,6 +386,24 @@ mod tests {
 
 	fn signer(n: u8) -> TxSigner {
 		TxSigner::from_seed(&Seed::from_bytes([n; 32]))
+	}
+
+	#[test]
+	fn immutable_preparation_binds_key_and_id() {
+		let key = signer(1);
+		let job = key
+			.prepare(
+				"c",
+				"game/one",
+				3,
+				&"12".repeat(32),
+				TxPayload::GameMove { action: ActionWire::Pass },
+			)
+			.unwrap();
+		assert_eq!(signer(2).sign_prepared(job.clone()), Err(TxError::KeyNotAuthorized));
+		let signed = key.sign_prepared(job.clone()).unwrap();
+		assert_eq!(&signed.body, job.body());
+		assert_eq!(verify_self_contained(&signed, "c").unwrap(), job.id());
 	}
 
 	#[test]

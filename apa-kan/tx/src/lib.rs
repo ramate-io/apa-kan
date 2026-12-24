@@ -39,8 +39,8 @@ pub use admin::{
 	admin_stream, admin_topic_of, require_admin, RolesState, ROLES_STREAM, ROLES_TOPIC,
 };
 pub use envelope::{
-	admit, link_proof_id, verify_self_contained, KeyStatus, SignedTx, TxBody, TxPayload, TxSigner,
-	GENESIS_PREV, LINK_PROOF_DOMAIN, TX_DOMAIN,
+	admit, link_proof_id, verify_self_contained, KeyStatus, PreparedTx, SignedTx, TxBody,
+	TxPayload, TxSigner, GENESIS_PREV, LINK_PROOF_DOMAIN, TX_DOMAIN,
 };
 pub use game::{deal_salt, game_id_of, game_stream, seed_commitment, GameState};
 
