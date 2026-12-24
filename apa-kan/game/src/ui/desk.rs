@@ -6,6 +6,7 @@ use crate::puzzle::opponents::Kind;
 
 mod book;
 mod draft;
+mod status;
 
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
 const INK: Color = Color::srgb(0.078, 0.18, 0.169);
@@ -612,8 +613,8 @@ impl Paint<'_, '_, '_> {
 		let (count, target) =
 			if g.rules().is_pattern() { (0, 0) } else { (g.control_count(p), g.control_need()) };
 		let second = if l.phone { mid } else { y + 73. * u };
-		let mut sx = if l.phone { x + (w * 0.35).max(116.) } else { x };
-		if !l.phone && target <= 7 && w > 288. {
+		let mut sx = if l.phone { x + (w * 0.44).max(132.) } else { x };
+		if !l.phone && (1..=7).contains(&target) && w > 288. {
 			for i in 0..target {
 				self.disc(
 					sx + 5.,
@@ -637,10 +638,10 @@ impl Paint<'_, '_, '_> {
 			sx += 6.;
 		}
 		let fs = if l.phone { 12. } else { 14. };
-		let mode = if l.phone && w < 397. {
-			""
-		} else if g.rules().is_pattern() {
+		let mode = if g.rules().is_pattern() {
 			" one away"
+		} else if l.phone && w < 397. {
+			""
 		} else {
 			" control"
 		};
@@ -708,6 +709,7 @@ impl Paint<'_, '_, '_> {
 		let result = remote.and_then(|r| r.session.view()).and_then(|v| v.result.as_ref());
 		let open = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Open);
 		let drafting = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting);
+		let hold = status::hold_summary(g).filter(|_| result.is_none());
 		let title = if remote.is_some_and(|r| !r.loaded) {
 			"Connecting…".into()
 		} else if drafting {
@@ -728,6 +730,8 @@ impl Paint<'_, '_, '_> {
 			"Provisional move".into()
 		} else if pending {
 			"Confirming move".into()
+		} else if hold.is_some() {
+			format!("{} must reply", p.label())
 		} else if local == Some(p) {
 			"Your turn".into()
 		} else if local.is_some() {
@@ -745,15 +749,14 @@ impl Paint<'_, '_, '_> {
 		if !cfg.actor(p).is_human() {
 			msg = "Thinking…".into();
 		}
-		if let Some(hold) = g.pattern_hold() {
-			let masks = hold
-				.masks
-				.iter()
-				.map(|m| format!("{} {:?}", m.family.id(), m.nodes()))
-				.collect::<Vec<_>>();
-			msg = format!("Break {} hold: {}", hold.player.label(), masks.join(" / "));
-		} else if g.rules().is_pattern() && g.team_opening_forces_add() {
-			msg = "Opening: add a tile to your home.".into();
+		if g.rules().is_pattern() && cfg.actor(p).is_human() {
+			if g.team_opening_forces_add()
+				&& !matches!(play.selection, Selection::Bench(_) | Selection::Spawn(_))
+			{
+				msg = format!("Opening · Add at home ({} left)", g.team_opening_adds_owed(p));
+			} else if let Selection::Piece(node) = play.selection {
+				msg = status::movement(g, node);
+			}
 		}
 		if let Some(r) = &play.remote {
 			if drafting {
@@ -790,13 +793,22 @@ impl Paint<'_, '_, '_> {
 			msg = events::friendly_error(&play.warning);
 		}
 		if let Some(e) = end {
-			msg = e.subtitle.unwrap_or_default();
+			msg = status::winning_summary(g).or(e.subtitle).unwrap_or_default();
 		}
 		if let Some(entry) = play.history.viewed() {
 			msg = format!("{}   ·   {}", play.history.bar_label(), entry.label);
 		}
 		if self.desk.inspecting {
 			msg = "Choose any tile to enlarge it.".into();
+		}
+		// Preserve network confirmations and history labels in the heading.
+		// Neither a transient capture nor "waiting" can hide a live Hold.
+		if let Some(summary) = &hold {
+			msg = if incoming || pending || queued || !play.history.is_live() {
+				format!("{} to reply · {summary}", p.label())
+			} else {
+				summary.clone()
+			};
 		}
 		let (y, size, align) = if l.phone {
 			(l.h - 254. * u, 30. * u, Justify::Center)
@@ -810,12 +822,21 @@ impl Paint<'_, '_, '_> {
 				width,
 				13.,
 				remote.map_or_else(
-					|| format!("ROSETTE  8    /    TURN  {}", g.turn_count() + 1),
+					|| {
+						format!(
+							"ROSETTE  8    /    TURN  {}",
+							g.turn_count() + u32::from(!g.status().is_over())
+						)
+					},
 					|r| {
 						if drafting {
 							"ONLINE".into()
 						} else {
-							format!("{}  ·  Turn {}", r.status(), g.turn_count() + 1)
+							format!(
+								"{}  ·  Turn {}",
+								r.status(),
+								g.turn_count() + u32::from(!g.status().is_over())
+							)
 						}
 					},
 				),
@@ -824,10 +845,10 @@ impl Paint<'_, '_, '_> {
 				Justify::Left,
 			);
 		}
-		let title_size = size.min(width * 1.98 / title.chars().count().max(1) as f32);
+		let title_size = size.min(width * 1.82 / title.chars().count().max(1) as f32);
 		self.text(x, y, width, title_size, title, INK, true, align);
-		let msg_y = y + size * 1.28;
-		let dot = !l.phone && play.selection != Selection::None && !warning;
+		let msg_y = y + title_size * 1.26;
+		let dot = !l.phone && play.selection != Selection::None && !warning && hold.is_none();
 		if dot {
 			self.disc(x + 7., msg_y + 10., 7., GOLD);
 		}
@@ -838,21 +859,34 @@ impl Paint<'_, '_, '_> {
 		} else {
 			78
 		};
-		if msg.chars().count() > max {
+		if hold.is_none() && g.pattern_report().is_none() && msg.chars().count() > max {
 			msg = msg.chars().take(max - 1).collect::<String>() + "…";
 		}
 		self.text(
 			x + if dot { 22. } else { 0. },
 			msg_y,
 			width - if dot { 22. } else { 0. },
-			if l.phone || u < 0.8 { 13. } else { 15. },
+			if l.phone || u < 0.8 {
+				if msg.len() > 45 {
+					11.
+				} else {
+					13.
+				}
+			} else {
+				15.
+			},
 			msg,
-			if warning { RUST } else { MUTED },
+			if hold.is_some() || warning { RUST } else { MUTED },
 			false,
 			align,
 		);
 		for side in [Player::One, Player::Two] {
-			self.player(side, g, label(side));
+			let name = if local.is_some() && g.rules().is_pattern() {
+				format!("{} · {}", side.label(), label(side))
+			} else {
+				label(side).into()
+			};
+			self.player(side, g, &name);
 		}
 		if drafting {
 			return;
@@ -882,7 +916,7 @@ impl Paint<'_, '_, '_> {
 				if let Some(r) = remote.filter(|_| l.phone) {
 					r.status().to_owned()
 				} else if l.phone {
-					format!("Turn {}", g.turn_count() + 1)
+					format!("Turn {}", g.turn_count() + u32::from(!g.status().is_over()))
 				} else {
 					"Move history".into()
 				},
@@ -1107,10 +1141,10 @@ impl Paint<'_, '_, '_> {
 				if g.graveyard_is_shared() && n > 0 {
 					self.text(
 						x,
-						h * 0.695,
+						h * 0.67,
 						w,
-						15.,
-						"Recover the oldest tile to add it to your bench.",
+						13.,
+						"Triangle discards foes and saves allies here. Circle reverses this. Recover takes the oldest tile.",
 						MUTED,
 						false,
 						Justify::Center,
@@ -1153,8 +1187,8 @@ impl Paint<'_, '_, '_> {
 				}
 			}
 			Panel::Help => {
-				let goal = if g.rules().is_pattern() {
-					visual::help_text(g.rules())
+				let goal = if rules.is_pattern() {
+					"Own a pattern through one reply. Your four home sites are excluded. Tap Patterns for examples.".into()
 				} else {
 					format!("Hold {} of the nine central spots for a turn. The control target can drop.",g.control_need())
 				};
@@ -1164,11 +1198,21 @@ impl Paint<'_, '_, '_> {
 						.as_ref()
 						.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting)
 				{
-					"Pick seven tiles in secret, then four reserves. Each special type is capped at six rings."
+					if rules.is_pattern() {
+						"Pick 7, reveal, then 4. Cost limit 17. Count up to 5 rings per color and 6 each of zag, braid and bead."
+					} else {
+						"Pick seven tiles in secret, then four reserves. Each special type is capped at six rings."
+					}
+				} else if rules.is_pattern() {
+					"Add at home. Move exactly one step per mark. One plain ring can start an adjacent swap. No return for two actions."
 				} else {
 					"Choose a bench tile and a gold spot to add. Move by the number of marks. Pink shows swaps."
 				};
-				let keys = if play.remote.is_some() {
+				let keys = if rules.is_pattern() && play.setup.is_some() {
+					"Rosette costs one less. Other emblems cost one extra. Hold a tile to see its rings and cost."
+				} else if rules.is_pattern() {
+					"Orange marks a Hold. Blue can break it. Surrounded tiles flip after captures. Recover the oldest shared tile."
+				} else if play.remote.is_some() {
 					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
 				} else {
 					"Hold or double-click a tile for details. Use Tab and Enter to inspect with the keyboard."
@@ -1179,7 +1223,7 @@ impl Paint<'_, '_, '_> {
 						x,
 						h * (0.204 + i as f32 * 0.158),
 						w,
-						if h < 610. { 14. } else { 17. },
+						if h < 610. || w < 340. { 13. } else { 16. },
 						*tip,
 						MUTED,
 						false,
