@@ -8,7 +8,9 @@ use rand::Rng;
 use crate::game::{Action, Game, Player};
 
 use super::eval::{evaluate_legacy, evaluate_with, terminal_score, WIN};
-use super::search_move::{apply_move, cheap_order, is_tactical, legal_search_moves, SearchMove};
+use super::search_move::{
+	apply_move, cheap_order, is_tactical, legal_search_moves, PatternOrder, SearchMove,
+};
 use super::zobrist;
 use super::{count_repeats, HistoryTable, SearchConfig, SearchLimit, SearchStats, SearchTrace};
 
@@ -454,7 +456,7 @@ fn extract_pv(game: &Game, root: SearchMove, tt: &TranspositionTable, max: usize
 fn child_pos(game: &Game, mv: SearchMove) -> Option<(Game, bool)> {
 	let mut child = game.clone();
 	let out = apply_move(&mut child, mv).ok()?;
-	let cap = is_tactical(game, mv, &out);
+	let cap = is_tactical(game, mv, &out) || child.pattern_hold().is_some();
 	Some((child, cap))
 }
 
@@ -722,45 +724,39 @@ fn quiesce(
 		note_terminal(&mut ctx.trace, term, ply);
 		return term;
 	}
-	let stand = eval_now(game, ctx);
-	if qply >= ctx.config.q_depth {
-		return stand;
+	// A pending Hold forces one complete reply. No stand-pat cutoff,
+	// capture cap, or target-square filter is valid for the defender.
+	// Extend once at the horizon so the last searched claim gets a reply.
+	let pending = game.pattern_hold().is_some();
+	if qply > ctx.config.q_depth {
+		return eval_now(game, ctx);
 	}
-	if stand >= beta {
-		return stand;
-	}
-	if stand > alpha {
-		alpha = stand;
+	if !pending {
+		let stand = eval_now(game, ctx);
+		if qply == ctx.config.q_depth || stand >= beta {
+			return stand;
+		}
+		alpha = alpha.max(stand);
 	}
 
-	let moves = legal_search_moves(game);
-	let mut captures: Vec<(i32, SearchMove, Game)> = Vec::new();
-	for mv in moves {
-		let mut child = game.clone();
-		let Ok(out) = apply_move(&mut child, mv) else {
-			continue;
-		};
-		if !is_tactical(game, mv, &out) {
-			continue;
-		}
-		let mut gain = out.removals.iter().filter(|r| r.tile.owner != me).count() as i32;
-		if matches!(mv, SearchMove::Swap { from, to } if from == game.board().center() || to == game.board().center())
-		{
-			gain = gain.saturating_add(2);
-		}
-		if matches!(mv, SearchMove::Convert { node } if node == game.board().center()) {
-			gain = gain.saturating_add(4);
-		} else if matches!(mv, SearchMove::Convert { .. }) {
-			gain = gain.saturating_add(3);
-		}
-		captures.push((gain, mv, child));
+	let cap = if pending { usize::MAX } else { usize::from(ctx.config.q_capture_cap).max(1) };
+	// Lazy for Pattern Maker so a cutoff stops speculative applications.
+	// As in the original search, only accepted q-children count as nodes.
+	let hints = PatternOrder::new(game);
+	let mut moves = Vec::new();
+	let mut live = Vec::new();
+	if let Some(hints) = &hints {
+		moves = legal_search_moves(game);
+		moves.retain(|&mv| hints.may_be_tactical(game, mv));
+		moves.sort_by_cached_key(|&mv| -hints.score(game, mv));
+	} else {
+		live = control_captures(game);
 	}
-	captures.sort_by(|a, b| b.0.cmp(&a.0));
-	let cap = usize::from(ctx.config.q_capture_cap).max(1);
-	if captures.len() > cap {
-		captures.truncate(cap);
-	}
-	for (_, _, mut child) in captures {
+	let children = moves.into_iter().filter_map(|mv| {
+		let (child, tactical) = child_pos(game, mv)?;
+		(tactical || child.status().is_over()).then_some(child)
+	});
+	for mut child in children.chain(live).take(cap) {
 		if ctx.exhausted() {
 			break;
 		}
@@ -785,6 +781,34 @@ fn quiesce(
 		}
 	}
 	alpha
+}
+
+fn control_captures(game: &Game) -> Vec<Game> {
+	let me = game.current_player();
+	let moves = legal_search_moves(game);
+	let mut captures: Vec<(i32, SearchMove, Game)> = Vec::new();
+	for mv in moves {
+		let mut child = game.clone();
+		let Ok(out) = apply_move(&mut child, mv) else {
+			continue;
+		};
+		if !is_tactical(game, mv, &out) {
+			continue;
+		}
+		let mut gain = out.removals.iter().filter(|r| r.tile.owner != me).count() as i32;
+		if matches!(mv, SearchMove::Swap { from, to } if from == game.board().center() || to == game.board().center())
+		{
+			gain = gain.saturating_add(2);
+		}
+		if matches!(mv, SearchMove::Convert { node } if node == game.board().center()) {
+			gain = gain.saturating_add(4);
+		} else if matches!(mv, SearchMove::Convert { .. }) {
+			gain = gain.saturating_add(3);
+		}
+		captures.push((gain, mv, child));
+	}
+	captures.sort_by(|a, b| b.0.cmp(&a.0));
+	captures.into_iter().map(|(_, _, child)| child).collect()
 }
 
 fn eval_now(game: &Game, ctx: &Ctx<'_>) -> i32 {
@@ -937,10 +961,22 @@ fn order_moves(
 		}
 		return;
 	}
+	let hints = PatternOrder::new(game);
 	moves.sort_by_cached_key(|mv| {
-		let mut s = cheap_order(game, *mv, config);
-		let hint = capture_hint(game, *mv);
-		s += hint.saturating_mul(config.order_capture_scale) / 100;
+		let mut s = if let Some(hints) = &hints {
+			hints.score(game, *mv)
+		} else {
+			let mut key = cheap_order(game, *mv, config);
+			let hint = capture_hint(game, *mv);
+			key += hint.saturating_mul(config.order_capture_scale) / 100;
+			if ply == 0 && is_reverse(*mv, last_move) && !center_relevant(game, *mv) {
+				key -= 400_000;
+			}
+			if center_relevant(game, *mv) {
+				key += config.order_center_bonus;
+			}
+			key
+		};
 		if Some(*mv) == tt_move {
 			s += config.order_tt_bonus;
 		}
@@ -950,12 +986,6 @@ fn order_moves(
 			} else if killers[ply][1] == Some(*mv) {
 				s += config.order_killer_bonus.saturating_sub(10_000);
 			}
-		}
-		if ply == 0 && is_reverse(*mv, last_move) && !center_relevant(game, *mv) {
-			s -= 400_000;
-		}
-		if center_relevant(game, *mv) {
-			s += config.order_center_bonus;
 		}
 		s += history.get(*mv);
 		-s
