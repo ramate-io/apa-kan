@@ -1,0 +1,1668 @@
+//! Shared screen geometry for rendering, keyboard traversal, touch and mouse picking.
+//! Positions here are logical pixels from the upper left. Only the meshes use world space.
+use super::*;
+use crate::events;
+use crate::puzzle::opponents::Kind;
+
+pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
+const INK: Color = Color::srgb(0.078, 0.18, 0.169);
+const MUTED: Color = Color::srgb(0.247, 0.35, 0.32);
+const RULE: Color = Color::srgb(0.76, 0.81, 0.76);
+const TEAL: Color = Color::srgb(0.025, 0.43, 0.38);
+pub(super) const GOLD: Color = Color::srgb(0.99, 0.79, 0.39);
+const RUST: Color = Color::srgb(0.62, 0.26, 0.1);
+
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+	pub w: f32,
+	pub h: f32,
+	pub phone: bool,
+	header: f32,
+	split: f32,
+	x: f32,
+	right: f32,
+	top: f32,
+	unit: f32,
+	board: Vec2,
+	scale: f32,
+}
+impl Layout {
+	pub fn new(w: f32, h: f32) -> Self {
+		let phone = w < 790. && h > w * 0.95;
+		let header = if phone || h < 580. { 56. } else { (h * 0.105).clamp(66., 92.) };
+		let split = if phone { w } else { (w * 0.62).min(w - 306.).max(w * 0.46) };
+		let inset =
+			if phone { w * 0.049 } else { (w * 0.045).min((w - split - 264.).max(18.) / 2.) };
+		let x = if phone { inset } else { split + inset };
+		let right = w - inset;
+		let unit = if phone {
+			((h - header - 40.) / 720.).clamp(0.72, 1.)
+		} else {
+			((h - header - 40.) / 660.).clamp(0.48, 1.16)
+		};
+		let top = if phone { header + 8. } else { header + (h - header - 610. * unit) * 0.5 };
+		let (board, diameter) = if phone {
+			let start = top + 136. * unit;
+			let end = h - 256. * unit;
+			(Vec2::new(w / 2., (start + end) * 0.5), (end - start).min(w * 0.95))
+		} else {
+			(Vec2::new(split / 2., (h + header) * 0.5), ((h - header) * 0.89).min(split * 0.91))
+		};
+		Self {
+			w,
+			h,
+			phone,
+			header,
+			split,
+			x,
+			right,
+			top,
+			unit,
+			board,
+			scale: (diameter / 4.46).max(20.),
+		}
+	}
+	pub fn world(&self, v: Vec2) -> Vec2 {
+		Vec2::new(v.x - self.w / 2., self.h / 2. - v.y)
+	}
+	pub fn view(&self, deck: usize, solo: bool) -> ViewLayout {
+		let mut l = ViewLayout::from_window_with_deck(self.w, self.h, deck);
+		let center = self.world(self.board);
+		let s = self.scale;
+		if solo {
+			l.origin_x = 0.;
+			l.origin_y = 0.;
+			crate::tree_art::fit_nodes(&mut l);
+			l.p1_bench_y = -self.h / 2. + 43.;
+			l.bench_tile_radius = (self.w / 18.).clamp(16., 29.);
+			return l;
+		}
+		l.origin_x = center.x;
+		l.origin_y = center.y;
+		l.scale = s;
+		l.tile_radius = visual::TILE_RADIUS_UNITS * s;
+		l.node_radius = (s * 0.066).max(4.);
+		l.spawn_radius = (s * 0.080).max(5.);
+		l.arc_width = (s * 0.018).max(1.55);
+		l.stripe_off = (s * 0.016).max(1.3);
+		l.stripe_off_center = (s * 0.013).max(1.);
+		l.hitch_r = (s * 0.060).max(4.);
+		l.hitch_r_center = (s * 0.052).max(3.);
+		l.zag_amp = (s * 0.011).max(0.9);
+		l.zag_amp_center = (s * 0.008).max(0.65);
+		l.braid_amp = (s * 0.019).max(1.35);
+		l.braid_amp_center = (s * 0.014).max(1.);
+		l.bench_tile_radius = self.rack_radius();
+		l
+	}
+	fn rack_radius(&self) -> f32 {
+		((self.right - self.x) / 13.3)
+			.min((if self.phone { 22. } else { 26. }) * self.unit)
+			.max(10.)
+	}
+	fn player_y(&self, p: Player) -> f32 {
+		if self.phone {
+			if p == Player::One {
+				self.h - 179. * self.unit
+			} else {
+				self.top
+			}
+		} else {
+			self.top + (if p == Player::One { 160. } else { 362. }) * self.unit
+		}
+	}
+	pub fn rack(&self, p: Player, index: usize, count: usize, solo: bool) -> (Vec2, f32) {
+		if solo {
+			let step = ((self.w - 28.) / count.max(1) as f32).min(68.);
+			return (
+				self.world(Vec2::new(
+					self.w / 2. + (index as f32 - (count - 1) as f32 / 2.) * step,
+					self.h - 43.,
+				)),
+				step * 0.41,
+			);
+		}
+		let cols = count.clamp(1, 6);
+		let rows = count.div_ceil(cols).max(1);
+		let step = ((self.right - self.x) / cols as f32).min(66. * self.unit.max(0.8));
+		let span = if self.phone { 39. } else { 45. };
+		let r = self.rack_radius().min(span * self.unit / rows as f32);
+		let y = self.player_y(p)
+			+ (if self.phone {
+				76.
+			} else if rows > 1 {
+				137.
+			} else {
+				127.
+			}) * self.unit;
+		let row = index / cols;
+		let center = y + (row as f32 - (rows - 1) as f32 * 0.5) * (r * 2.18);
+		let px = self.x + step * (0.5 + (index % cols) as f32);
+		(self.world(Vec2::new(px, center)), r)
+	}
+	pub fn grid(&self, i: usize, n: usize) -> (Vec2, f32) {
+		let cols = (if self.phone { 5 } else { 7 }).min(n.max(1));
+		let rows = n.div_ceil(cols).max(1);
+		let (top, end) = if self.phone {
+			(self.header + 91., self.h - 182.)
+		} else {
+			(self.header + 28., self.h - 28.)
+		};
+		let step = ((self.split - 32.) / cols as f32)
+			.min((end - top) / rows as f32)
+			.clamp(18., 104.);
+		let row = i / cols;
+		let len = (n - row * cols).min(cols);
+		let pos = Vec2::new(
+			self.split / 2. + (i as f32 % cols as f32 - (len - 1) as f32 / 2.) * step,
+			(top + end) / 2. + (row as f32 - (rows - 1) as f32 / 2.) * step,
+		);
+		(self.world(pos), step * 0.39)
+	}
+	pub fn confirm(&self) -> Vec2 {
+		self.world(Vec2::new(
+			(self.x + self.right) / 2.,
+			if self.phone { self.h - 36. } else { self.top + 582. * self.unit },
+		))
+	}
+	fn draft_tile(&self, player: Player, i: usize, n: usize) -> (Vec2, f32) {
+		if !self.phone {
+			return self.rack(player, i, n, false);
+		}
+		let step = ((self.w - 58.) / n.max(1) as f32).min(42.);
+		let y = self.h - if player == Player::One { 94. } else { 143. };
+		(
+			self.world(Vec2::new(self.w / 2. + 16. + (i as f32 - (n - 1) as f32 / 2.) * step, y)),
+			step * 0.41,
+		)
+	}
+	fn grave_tile(&self, section: usize, i: usize, count: usize, shared: bool) -> (Vec2, f32) {
+		let row = i / 5;
+		let len = (count - row * 5).min(5);
+		let available = (self.w - 44.).min(454.);
+		let step = if shared {
+			(available / count.min(5) as f32).min(self.h * 0.28).min(204.)
+		} else {
+			(available / 5.).min(self.h / 8.5)
+		};
+		let y = if shared {
+			self.h * 0.465 + if count > 5 { (row as f32 - 0.5) * step } else { 0. }
+		} else {
+			self.h * (0.283 + 0.30 * section as f32) + step * row as f32
+		};
+		let x = self.w / 2. + ((i % 5) as f32 - (len - 1) as f32 * 0.5) * step;
+		(self.world(Vec2::new(x, y)), step * 0.395)
+	}
+	fn enlarged(&self) -> (Vec2, f32) {
+		(self.world(Vec2::new(self.w / 2., self.h * 0.42)), (self.h * 0.195).min(self.w * 0.34))
+	}
+}
+pub(super) fn shown(play: &PlayState) -> &Game {
+	play.history.viewed().map(|e| &e.game).unwrap_or(&play.game)
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Panel {
+	#[default]
+	Board,
+	Graveyard,
+	Help,
+	Leave,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Command {
+	Invite,
+	Back,
+	Forward,
+	Live,
+	Inspect,
+	Toggle,
+	Open(Panel),
+	Close,
+	Leave,
+	Recover,
+	Page(bool),
+	Confirm,
+	Pass,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Piece {
+	pub tile: Tile,
+	pub pos: Vec2,
+	pub r: f32,
+	pub selected: bool,
+	pub board: bool,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct Desk {
+	panel: Panel,
+	page: usize,
+	inspecting: bool,
+	pub enlarged: Option<Tile>,
+	focus: Option<usize>,
+	buttons: Vec<(Rect, Command)>,
+	press: Option<(Vec2, f64)>,
+	pending: Option<Tap>,
+	last_key: u64,
+}
+impl Desk {
+	pub fn cancel_tap(&mut self) {
+		self.pending = None;
+		self.press = None;
+		self.focus = None;
+		self.inspecting = false;
+	}
+	pub fn covered(&self) -> bool {
+		self.panel != Panel::Board || self.enlarged.is_some()
+	}
+	pub fn show_board(&self) -> bool {
+		self.panel == Panel::Board
+	}
+	// The scrim and card are in screen space, above the live meshes. Reuse
+	// the same tile renderer at inspection scale, independent of puzzle zoom.
+	pub fn draw_dialog(
+		&self,
+		commands: &mut Commands,
+		meshes: &mut Assets<Mesh>,
+		materials: &mut Assets<ColorMaterial>,
+		l: Layout,
+		art: &art::TileArt,
+		game: &Game,
+	) {
+		if !self.covered() {
+			return;
+		}
+		let z = if self.enlarged.is_some() { 10. } else { -10. };
+		let size = Vec2::new(l.w.min(548.), l.h * 0.924);
+		for (i, (bounds, color)) in [
+			(Vec2::new(l.w, l.h), Color::srgba(0.055, 0.17, 0.15, 0.48)),
+			(size + Vec2::splat(2.), MUTED),
+			(size, PAPER),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			commands.spawn((
+				DynamicView,
+				Sprite::from_color(color, bounds),
+				Transform::from_xyz(0., 0., z + i as f32),
+			));
+		}
+		if let Some(tile) = self.enlarged {
+			let parent = commands
+				.spawn((DynamicView, Transform::from_xyz(0., 0., z + 3.), Visibility::Visible))
+				.id();
+			camera::set_board_parent(Some(parent));
+			let (center, r) = l.enlarged();
+			let detail = art.detail();
+			spawn_tile(
+				commands,
+				meshes,
+				materials,
+				center,
+				tile,
+				false,
+				false,
+				r,
+				if art.solo { art } else { &detail },
+				puzzle_view::role(game, tile),
+			);
+			camera::set_board_parent(None);
+		}
+	}
+	pub fn pieces(&self, play: &PlayState, l: Layout, view: &ViewLayout) -> Vec<Piece> {
+		let mut out = Vec::new();
+		let game = shown(play);
+		let mut add =
+			|tile, (pos, r), selected, board| out.push(Piece { tile, pos, r, selected, board });
+		if self.panel == Panel::Graveyard {
+			for (section, g) in visual::graveyard_sections(game).iter().enumerate() {
+				for (i, &tile) in g.tiles.iter().skip(self.page * 10).take(10).enumerate() {
+					let count = (g.tiles.len() - self.page * 10).min(10);
+					add(
+						tile,
+						l.grave_tile(section, i, count, game.graveyard_is_shared()),
+						false,
+						false,
+					)
+				}
+			}
+		} else if self.panel == Panel::Board {
+			if let Some(session) = &play.setup {
+				let pool = session.pool_tiles();
+				for (i, &tile) in pool.iter().enumerate() {
+					add(tile, l.grid(i, pool.len()), session.selected.contains(&i), false)
+				}
+				for p in [Player::One, Player::Two] {
+					let bench = session.visible_bench(p);
+					for (i, &tile) in bench.iter().enumerate() {
+						add(tile, l.draft_tile(p, i, bench.len()), false, false)
+					}
+				}
+			} else {
+				for (node, tile) in game.tiles() {
+					add(
+						tile,
+						(world_v(view, game.board().position(node)), view.tile_radius),
+						play.selection == Selection::Piece(node),
+						true,
+					)
+				}
+				for p in [Player::One, Player::Two] {
+					if game.rules().solo && p == Player::Two {
+						continue;
+					}
+					let bench = game.bench(p);
+					for (i, &tile) in bench.iter().enumerate() {
+						add(
+							tile,
+							l.rack(p, i, bench.len(), game.rules().solo),
+							game.current_player() == p && play.selection == Selection::Bench(i),
+							false,
+						)
+					}
+				}
+			}
+		}
+		out
+	}
+	pub fn highlighted(&self, i: usize) -> bool {
+		self.focus == Some(i) && self.enlarged.is_none()
+	}
+	pub fn draw_key(&self) -> u64 {
+		use std::hash::{Hash, Hasher};
+		let mut h = std::collections::hash_map::DefaultHasher::new();
+		self.panel.hash(&mut h);
+		self.page.hash(&mut h);
+		self.focus.hash(&mut h);
+		self.enlarged.map(|t| t.id).hash(&mut h);
+		h.finish()
+	}
+}
+
+#[derive(Component)]
+pub(super) struct Chrome;
+
+struct Paint<'a, 'w, 's> {
+	c: &'a mut Commands<'w, 's>,
+	f: &'a UiFont,
+	desk: &'a mut Desk,
+	l: Layout,
+}
+fn area(x: f32, y: f32, w: f32, h: f32) -> Node {
+	Node {
+		position_type: PositionType::Absolute,
+		left: Val::Px(x),
+		top: Val::Px(y),
+		width: Val::Px(w),
+		height: Val::Px(h),
+		..default()
+	}
+}
+impl Paint<'_, '_, '_> {
+	fn text(
+		&mut self,
+		x: f32,
+		y: f32,
+		w: f32,
+		s: f32,
+		value: impl Into<String>,
+		color: Color,
+		serif: bool,
+		justify: Justify,
+	) {
+		let font = if serif { ui_title_font(self.f, s) } else { ui_text_font(self.f, s) };
+		self.c.spawn((
+			Chrome,
+			Text::new(value),
+			font,
+			TextColor(color),
+			TextLayout::justify(justify),
+			Node { height: Val::Auto, ..area(x, y, w, 0.) },
+		));
+	}
+	fn line(&mut self, x: f32, y: f32, w: f32, h: f32, col: Color) {
+		self.c.spawn((Chrome, area(x, y, w, h), BackgroundColor(col)));
+	}
+	fn disc(&mut self, x: f32, y: f32, r: f32, col: Color) {
+		self.c.spawn((
+			Chrome,
+			Node {
+				border_radius: BorderRadius::all(Val::Px(r)),
+				..area(x - r, y - r, r * 2., r * 2.)
+			},
+			BackgroundColor(col),
+		));
+	}
+	fn button(&mut self, x: f32, y: f32, w: f32, value: &str, cmd: Command, primary: bool) {
+		let h = if self.l.h < 550. { 34. } else { 44. };
+		self.desk.buttons.push((Rect::new(x, y - h / 2., x + w, y + h / 2.), cmd));
+		let size = if matches!(cmd, Command::Forward | Command::Back | Command::Page(_)) {
+			26.
+		} else if self.l.phone {
+			14.
+		} else {
+			16.
+		};
+		let col = if primary { PAPER } else { TEAL };
+		let mut node = area(x, y - h / 2., w, h);
+		node.justify_content = JustifyContent::Center;
+		node.align_items = AlignItems::Center;
+		node.border_radius = BorderRadius::all(Val::Px(8.));
+		self.c
+			.spawn((
+				Chrome,
+				Button,
+				node,
+				BackgroundColor(if primary { TEAL } else { Color::NONE }),
+			))
+			.with_children(|p| {
+				p.spawn((
+					Text::new(value),
+					ui_text_font(self.f, size),
+					TextColor(col),
+					TextLayout::no_wrap(),
+				));
+			});
+	}
+	fn top_bar(&mut self, play: &PlayState, preferences: &Preferences) {
+		let l = self.l;
+		let mid = l.header / 2.;
+		let m = if l.phone { 14. } else { l.w * 0.045 };
+		let size = if l.phone { 28. } else { 40. };
+		let logo = shell::rosette(self.c, size);
+		self.c.spawn((Chrome, area(m, mid - size / 2., size, size))).add_child(logo);
+		let fs = if l.phone { 23. } else { 33. };
+		self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Apa Kan", INK, true, Justify::Left);
+		if let Some(book) = visual::format_book_line(shown(play).rules()) {
+			let x = if l.phone { m } else { m + 186. };
+			let available = if l.phone { l.w - 2. * m } else { l.w - m - x - 340. };
+			let y = if l.phone { l.header - 12. } else { mid - 9. };
+			self.text(
+				x,
+				y,
+				available,
+				(available * 1.75 / book.len() as f32).min(15.),
+				book,
+				TEAL,
+				false,
+				Justify::Left,
+			);
+		} else if !l.phone && l.w > 850. {
+			self.line(m + 192., mid - 13., 1., 26., RULE);
+			self.text(m + 211., mid - 10., 150., 16., "Head-to-Head", MUTED, false, Justify::Left);
+		}
+		let close = l.w - m - 46.;
+		let inspect = if l.phone { 74. } else { 110. };
+		self.button(close, mid, 46., "•••", Command::Open(Panel::Help), false);
+		self.button(
+			close - inspect,
+			mid,
+			inspect,
+			if self.desk.inspecting {
+				"Cancel"
+			} else if l.phone {
+				"Inspect"
+			} else {
+				"Inspect tile"
+			},
+			Command::Inspect,
+			false,
+		);
+		if !l.phone && l.w >= 720. {
+			let start = close - inspect - 175.;
+			self.button(start, mid, 122., "Characters", Command::Toggle, false);
+			let track = start + 122.;
+			self.desk
+				.buttons
+				.push((Rect::new(track, mid - 22., track + 46., mid + 22.), Command::Toggle));
+			self.c.spawn((
+				Chrome,
+				Node {
+					border_radius: BorderRadius::all(Val::Px(12.)),
+					..area(track, mid - 10., 36., 20.)
+				},
+				BackgroundColor(if preferences.characters { TEAL } else { MUTED }),
+			));
+			self.disc(track + if preferences.characters { 26. } else { 10. }, mid, 7.5, PAPER);
+		} else if !l.phone || l.w >= 372. {
+			let w = if l.phone { 90. } else { 128. };
+			self.button(
+				close - inspect - w,
+				mid,
+				w,
+				if preferences.characters { "Minimal" } else { "Characters" },
+				Command::Toggle,
+				false,
+			);
+		}
+		self.line(0., l.header - 1., l.w, 1., RULE);
+		if !l.phone {
+			self.line(l.split, l.top, 1., 610. * l.unit, RULE);
+		}
+		if let Some(s) = &play.setup {
+			let (x, y, width) = if l.phone {
+				(l.x, l.header + 7., l.right - l.x)
+			} else {
+				(l.x, l.top, l.right - l.x)
+			};
+			let title = match s.stage {
+				SetupStage::Reveal => "Bench reveal".into(),
+				SetupStage::Done => "Ready".into(),
+				_ => format!("Choose {} tiles", s.need()),
+			};
+			let player = s.actor_player().unwrap_or(Player::One);
+			let step = if matches!(s.stage, SetupStage::Extend(_)) { "RESERVES" } else { "DRAFT" };
+			let label = if s.need() > 0 {
+				format!("{}   /   {step}     {} of {}", player.label(), s.selected.len(), s.need())
+			} else {
+				"BOTH PLAYERS".into()
+			};
+			self.text(x, y, width, 13., label, TEAL, false, Justify::Left);
+			let scale = if l.phone { 0.68 } else { l.unit.min(1.) };
+			self.text(x, y + 20. * scale, width, 43. * scale, title, INK, true, Justify::Left);
+			let hint = if self.desk.inspecting {
+				"Choose a tile to enlarge."
+			} else if !play.warning.is_empty() {
+				&play.warning
+			} else if matches!(s.stage, SetupStage::Reveal) {
+				"Review both benches before choosing reserves."
+			} else if s.can_confirm() {
+				"Ready to confirm."
+			} else if l.phone {
+				"Tap to select. Hold to inspect."
+			} else {
+				if s.rules.is_pattern() {
+					"17 rings, 5 per color, 6 per special type."
+				} else {
+					"Tap to select. Up to six rings of each special type."
+				}
+			};
+			self.text(
+				x,
+				y + 77. * scale,
+				width,
+				if l.phone { 13. } else { 15. },
+				hint,
+				if play.warning.is_empty() { MUTED } else { RUST },
+				false,
+				Justify::Left,
+			);
+			let confirm_y = if l.phone { l.h - 36. } else { l.top + 582. * l.unit };
+			if s.can_confirm() {
+				self.button(x, confirm_y, width, "Confirm", Command::Confirm, true);
+			} else {
+				self.text(
+					x,
+					confirm_y - 10.,
+					width,
+					15.,
+					format!("{} left to choose", s.need().saturating_sub(s.selected.len())),
+					MUTED,
+					false,
+					Justify::Center,
+				);
+			}
+			if l.phone {
+				for p in [Player::One, Player::Two] {
+					let py = l.h - if p == Player::One { 94. } else { 143. };
+					self.text(12., py - 9., 36., 13., p.label(), MUTED, false, Justify::Left);
+				}
+			} else {
+				for p in [Player::One, Player::Two] {
+					let py = l.player_y(p);
+					self.line(x, py, width, 1., RULE);
+					self.text(
+						x,
+						py + 12. * l.unit,
+						width,
+						24. * scale,
+						format!("{} bench", p.label()),
+						INK,
+						true,
+						Justify::Left,
+					);
+				}
+			}
+		}
+	}
+	fn player(&mut self, p: Player, g: &Game, label: &str) {
+		let l = self.l;
+		let x = l.x;
+		let y = l.player_y(p);
+		let w = l.right - x;
+		let u = l.unit;
+		let dark = p == Player::Two;
+		let name_h = if l.phone { 19. } else { (28. * u).max(17.) };
+		let mid = if l.phone { y + 12. } else { y + 37. * u };
+		let r = if l.phone { 6. } else { 8. * u };
+		if !l.phone {
+			self.line(x, y, w, 1., RULE);
+		}
+		self.disc(x + r, mid, r, INK);
+		if !dark {
+			self.disc(x + r, mid, r - 1.5, Color::WHITE);
+		}
+		self.text(
+			x + r * 2. + 8.,
+			mid - name_h * 0.62,
+			w * 0.60,
+			name_h,
+			label,
+			INK,
+			true,
+			Justify::Left,
+		);
+		if let Some(ms) = g.remaining_ms(p) {
+			let s = if l.phone { 16. } else { (22. * u).max(15.) };
+			self.text(
+				l.right - 78.,
+				mid - s * 0.66,
+				78.,
+				s,
+				fmt_clock(ms),
+				if g.current_player() == p { TEAL } else { INK },
+				false,
+				Justify::Right,
+			)
+		}
+		let st = visual::status_line(g);
+		let (count, target) =
+			if g.rules().is_pattern() { (0, 0) } else { (g.control_count(p), g.control_need()) };
+		let second = if l.phone { mid } else { y + 73. * u };
+		let mut sx = if l.phone { x + (w * 0.35).max(116.) } else { x };
+		if !l.phone && target <= 7 && w > 288. {
+			for i in 0..target {
+				self.disc(
+					sx + 5.,
+					second,
+					4.5,
+					if i < count {
+						if dark {
+							INK
+						} else {
+							TEAL
+						}
+					} else {
+						MUTED
+					},
+				);
+				if i >= count {
+					self.disc(sx + 5., second, 3.6, PAPER)
+				}
+				sx += 13.;
+			}
+			sx += 6.;
+		}
+		let fs = if l.phone { 12. } else { 14. };
+		let mode = if l.phone && w < 397. {
+			""
+		} else if g.rules().is_pattern() {
+			" one away"
+		} else {
+			" control"
+		};
+		self.text(
+			sx,
+			second - fs * 0.68,
+			118.,
+			fs,
+			format!("{}{mode}", st.scores[p.index()]),
+			MUTED,
+			false,
+			Justify::Left,
+		);
+		if !g.rules().is_pattern() {
+			let right = if l.phone { l.right - 58. } else { l.right };
+			self.text(
+				right - 90.,
+				second - fs * 0.68,
+				90.,
+				fs,
+				format!("{} tokens", g.budget(p)),
+				MUTED,
+				false,
+				Justify::Right,
+			);
+		}
+	}
+	fn game(&mut self, play: &PlayState, cfg: &GameConfig, g: &Game) {
+		let l = self.l;
+		let x = l.x;
+		let width = l.right - x;
+		let u = l.unit;
+		let p = g.current_player();
+		let local = if let Some(r) = &play.remote {
+			r.player()
+		} else {
+			match (cfg.bot1.is_human(), cfg.bot2.is_human()) {
+				(true, false) => Some(Player::One),
+				(false, true) => Some(Player::Two),
+				_ => None,
+			}
+		};
+		let label = |side: Player| {
+			if let Some(me) = local {
+				if side == me {
+					"You"
+				} else {
+					"Opponent"
+				}
+			} else if side == Player::One {
+				"Player 1"
+			} else {
+				"Player 2"
+			}
+		};
+		let end = events::end_notice(g);
+		let open = play.remote.as_ref().is_some_and(|r| r.phase == apa_kan_view::GamePhase::Open);
+		let title = if open {
+			"Waiting to play".into()
+		} else if let Some(e) = &end {
+			e.title.clone()
+		} else if !play.history.is_live() {
+			"History".into()
+		} else if local == Some(p) {
+			"Your turn".into()
+		} else if local.is_some() {
+			"Their turn".into()
+		} else {
+			format!("{}’s turn", label(p))
+		};
+		let mut msg = match play.selection {
+			Selection::None => "Choose a tile on the board or bench.",
+			Selection::Bench(_) => "Choose a gold spot to add your tile.",
+			Selection::Spawn(_) => "Choose a tile from your bench.",
+			Selection::Piece(_) => "Move to gold or swap with pink.",
+		}
+		.to_owned();
+		if !cfg.actor(p).is_human() {
+			msg = "Thinking…".into();
+		}
+		if let Some(hold) = g.pattern_hold() {
+			let masks = hold
+				.masks
+				.iter()
+				.map(|m| format!("{} {:?}", m.family.id(), m.nodes()))
+				.collect::<Vec<_>>();
+			msg = format!("Break {} hold: {}", hold.player.label(), masks.join(" / "));
+		} else if g.rules().is_pattern() && g.team_opening_forces_add() {
+			msg = "Opening: add a tile to your home.".into();
+		}
+		if let Some(r) = &play.remote {
+			if let Err(reason) = r.can_act(g) {
+				msg = reason.into();
+			}
+		}
+		if let Some(t) = &play.notice {
+			if play.selection == Selection::None {
+				msg = t.0.clone();
+			}
+		}
+		if open {
+			msg = "Share the invite with your opponent.".into();
+		}
+		let warning = !play.warning.is_empty()
+			&& !play.warning.starts_with("Waiting")
+			&& !play.warning.starts_with("Selected ")
+			&& !play.warning.starts_with("Spawn ")
+			|| play.warning.contains("no legal");
+		if warning {
+			msg = events::friendly_error(&play.warning);
+		}
+		if let Some(e) = end {
+			msg = e.subtitle.unwrap_or_default();
+		}
+		if let Some(entry) = play.history.viewed() {
+			msg = format!("{}   ·   {}", play.history.bar_label(), entry.label);
+		}
+		if self.desk.inspecting {
+			msg = "Choose any tile to enlarge it.".into();
+		}
+		let (y, size, align) = if l.phone {
+			(l.h - 254. * u, 30. * u, Justify::Center)
+		} else {
+			(l.top + 23. * u, (55. * u).min(width / 5.), Justify::Left)
+		};
+		if !l.phone {
+			self.text(
+				x,
+				l.top,
+				width,
+				13.,
+				format!("ROSETTE  8    /    TURN  {}", g.turn_count() + 1),
+				TEAL,
+				false,
+				Justify::Left,
+			);
+		}
+		let title_size = size.min(width * 1.98 / title.chars().count().max(1) as f32);
+		self.text(x, y, width, title_size, title, INK, true, align);
+		let msg_y = y + size * 1.28;
+		let dot = !l.phone && play.selection != Selection::None && !warning;
+		if dot {
+			self.disc(x + 7., msg_y + 10., 7., GOLD);
+		}
+		let max = if l.phone {
+			49
+		} else if u < 0.8 {
+			39
+		} else {
+			78
+		};
+		if msg.chars().count() > max {
+			msg = msg.chars().take(max - 1).collect::<String>() + "…";
+		}
+		self.text(
+			x + if dot { 22. } else { 0. },
+			msg_y,
+			width - if dot { 22. } else { 0. },
+			if l.phone || u < 0.8 { 13. } else { 15. },
+			msg,
+			if warning { RUST } else { MUTED },
+			false,
+			align,
+		);
+		for side in [Player::One, Player::Two] {
+			self.player(side, g, label(side));
+		}
+		let foot = if l.phone { l.h - 26. } else { l.top + 589. * u };
+		self.line(x, foot - 26. * u, width, 1., RULE);
+		if open && local == Some(Player::One) {
+			self.button(x, foot, 128., "Copy invite", Command::Invite, true);
+		} else if g.graveyards_live() {
+			let n = visual::graveyard_sections(g).iter().map(|s| s.tiles.len()).sum::<usize>();
+			self.button(
+				x,
+				foot,
+				128.,
+				&format!("Graveyard  {n}"),
+				Command::Open(Panel::Graveyard),
+				false,
+			);
+		} else {
+			self.text(
+				x,
+				foot - 10.,
+				144.,
+				14.,
+				if l.phone {
+					format!("Turn {}", g.turn_count() + 1)
+				} else {
+					"Move history".into()
+				},
+				MUTED,
+				false,
+				Justify::Left,
+			);
+		}
+		if !play.history.is_live() {
+			self.button(l.right - 148., foot, 60., "Live", Command::Live, false);
+		} else if !g.rules().no_moves_loses
+			&& can_act(play, cfg)
+			&& g.legal_actions().contains(&Action::Pass)
+		{
+			self.button(l.right - 148., foot, 60., "Pass", Command::Pass, false);
+		}
+		self.button(l.right - 88., foot, 44., "‹", Command::Back, false);
+		self.button(l.right - 44., foot, 44., "›", Command::Forward, false);
+	}
+}
+
+fn title(s: &str) -> String {
+	s.split('-')
+		.map(|word| {
+			let mut chars = word.chars();
+			chars
+				.next()
+				.map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+				.unwrap_or_default()
+		})
+		.collect::<Vec<_>>()
+		.join(" ")
+}
+fn can_act(play: &PlayState, cfg: &GameConfig) -> bool {
+	play.history.is_live()
+		&& !play.game.status().is_over()
+		&& cfg.actor(play.game.current_player()).is_human()
+		&& play.remote.as_ref().is_none_or(|r| r.can_act(&play.game).is_ok())
+}
+impl Paint<'_, '_, '_> {
+	fn panel(&mut self, play: &PlayState, cfg: &GameConfig) {
+		let l = self.l;
+		let g = shown(play);
+		let w = (l.w - 40.).min(460.);
+		let x = (l.w - w) / 2.;
+		let h = l.h;
+		let size = (h * 0.06).clamp(23., 42.);
+		let top = (h * 0.08).max(8.);
+		self.button(x + w - 60., top + 16., 60., "Close", Command::Close, false);
+		if let Some(tile) = self.desk.enlarged {
+			let role = puzzle_view::role(g, tile);
+			self.text(
+				x,
+				top,
+				w - 68.,
+				15.,
+				format!(
+					"{}    /    TILE DETAILS",
+					match role {
+						Some(Kind::Fixed) => "CHARCOAL",
+						Some(Kind::Bot) => "RED",
+						None if g.rules().solo => "YOUR TILE",
+						None => tile.owner.label(),
+					}
+				),
+				TEAL,
+				false,
+				Justify::Left,
+			);
+			self.text(
+				x,
+				h * 0.125,
+				w,
+				size,
+				match role {
+					Some(Kind::Fixed) => "Fixed guardian".into(),
+					Some(Kind::Bot) => "Patrolling rival".into(),
+					None if g.rules().solo => {
+						format!("{} step{}", tile.dots, if tile.dots == 1 { "" } else { "s" })
+					}
+					None => title(tile.character.as_str()),
+				},
+				INK,
+				true,
+				Justify::Center,
+			);
+			let rings = tile
+				.ring_colors()
+				.iter()
+				.enumerate()
+				.map(|(i, c)| {
+					let mut name = title(c.name());
+					if tile.ring_type_at(i) != crate::game::RingType::Normal {
+						name.push(' ');
+						name.push_str(tile.ring_type_at(i).name());
+					}
+					name
+				})
+				.collect::<Vec<_>>()
+				.join(" + ");
+			let marks = format!(
+				"{} {}{}",
+				tile.dots,
+				tile.capture.name(),
+				if tile.dots == 1 { "" } else { "s" }
+			);
+			let emblem = match tile.emblem {
+				crate::game::Emblem::CrescentMoon => "Crescent moon".into(),
+				crate::game::Emblem::TwoZagZs => "Two zags".into(),
+				e => title(e.name()),
+			};
+			let rows = match role {
+				Some(Kind::Fixed) => {
+					[("Rings", rings), ("Marks", marks), ("Movement", "Stays in place".into())]
+				}
+				Some(Kind::Bot) => {
+					[("Rings", rings), ("Marks", marks), ("Movement", "One step after you".into())]
+				}
+				None if g.puzzle_goal() != crate::puzzle::Goal::Crown => {
+					let clue = if tile.braid_ring_count() > 0 {
+						"Match both braid colors"
+					} else if tile.bead_ring_count() > 0 {
+						"Match the beaded color"
+					} else if tile.zag_ring_count() > 0 {
+						"Avoid the zigzag color"
+					} else {
+						"Share a plain color"
+					};
+					[("Rings", rings), ("Marks", marks), ("Links", clue.into())]
+				}
+				None if g.rules().solo && tile.emblem.is_none() => [
+					("Rings", rings),
+					("Marks", marks),
+					("Cross", format!("{}+ rings, shared color", tile.n_rings)),
+				],
+				None => [("Rings", rings), ("Marks", marks), ("Emblem", emblem)],
+			};
+			for (i, (label, value)) in rows.into_iter().enumerate() {
+				let y = h * (0.655 + i as f32 * 0.106);
+				self.line(x, y, w, 1., RULE);
+				let fs = (h * 0.032).clamp(13., 20.);
+				self.text(x, y + h * 0.016, 84., fs, label, MUTED, false, Justify::Left);
+				self.text(
+					x + 80.,
+					y + h * 0.016,
+					w - 80.,
+					if value.len() > 25 { fs * 0.8 } else { fs },
+					value,
+					INK,
+					false,
+					Justify::Right,
+				);
+			}
+			return;
+		}
+		let heading = match self.desk.panel {
+			Panel::Graveyard => "Graveyard",
+			Panel::Help => "How to play",
+			Panel::Leave => "Leave game?",
+			_ => return,
+		};
+		self.text(x, top, w - 66., size, heading, INK, true, Justify::Left);
+		match self.desk.panel {
+			Panel::Graveyard => {
+				let sections = visual::graveyard_sections(g);
+				let n = sections.iter().map(|v| v.tiles.len()).max().unwrap_or(0);
+				for (index, s) in sections.iter().enumerate() {
+					let y = h * (0.180 + index as f32 * 0.30);
+					let pile = if g.graveyard_is_shared() { "Shared pile" } else { &s.title };
+					let total = s.tiles.len();
+					let unit = if total == 1 { "tile" } else { "tiles" };
+					self.text(
+						x,
+						y,
+						w,
+						16.,
+						format!("{pile}   /   {total} {unit}"),
+						TEAL,
+						false,
+						Justify::Left,
+					);
+					if total == 0 {
+						self.text(
+							x,
+							if g.graveyard_is_shared() { h * 0.445 } else { y + 34. },
+							w,
+							16.,
+							"No tiles yet",
+							MUTED,
+							false,
+							Justify::Center,
+						);
+					}
+				}
+				if g.graveyard_is_shared() && n > 0 {
+					self.text(
+						x,
+						h * 0.695,
+						w,
+						15.,
+						"Recover the oldest tile to add it to your bench.",
+						MUTED,
+						false,
+						Justify::Center,
+					);
+				}
+				if n > 10 {
+					self.text(
+						x + w - 100.,
+						h * 0.18,
+						100.,
+						14.,
+						format!("{} / {}", self.desk.page + 1, n.div_ceil(10)),
+						MUTED,
+						false,
+						Justify::Right,
+					);
+					self.button(x, h * 0.85, 48., "‹", Command::Page(false), false);
+					self.button(x + w - 48., h * 0.85, 48., "›", Command::Page(true), false);
+				}
+				if can_act(play, cfg) && !g.legal_recovers().is_empty() {
+					self.button(
+						x + w * 0.18,
+						h * 0.85,
+						w * 0.64,
+						"Recover oldest",
+						Command::Recover,
+						true,
+					);
+				} else {
+					self.text(
+						x + 50.,
+						h * 0.85 - 12.,
+						w - 100.,
+						14.,
+						"Recovery unavailable",
+						MUTED,
+						false,
+						Justify::Center,
+					);
+				}
+			}
+			Panel::Help => {
+				let goal = if g.rules().is_pattern() {
+					visual::help_text(g.rules())
+				} else {
+					format!("Hold {} of the nine central spots for a turn. The control target can drop.",g.control_need())
+				};
+				let info = if play.setup.is_some() {
+					"Pick seven tiles in secret, then four reserves. Each special type is capped at six rings."
+				} else {
+					"Choose a bench tile and a gold spot to add. Move by the number of marks. Pink shows swaps."
+				};
+				let keys = "Hold or double-click a tile for details. Use Tab and Enter to inspect with the keyboard.";
+				let tips = [goal.as_str(), info, keys];
+				for (i, tip) in tips.iter().enumerate() {
+					self.text(
+						x,
+						h * (0.204 + i as f32 * 0.158),
+						w,
+						if h < 610. { 14. } else { 17. },
+						*tip,
+						MUTED,
+						false,
+						Justify::Left,
+					);
+				}
+				self.button(x, h * 0.735, w, "Switch character artwork", Command::Toggle, false);
+				self.button(x, h * 0.86, w, "Leave game", Command::Open(Panel::Leave), true);
+			}
+			Panel::Leave => {
+				let note = if play.remote.is_some() {
+					"Leaving a live hosted game resigns your seat."
+				} else {
+					"Your current game will end."
+				};
+				self.text(x, h * 0.32, w, 18., note, MUTED, false, Justify::Left);
+				self.button(x, h * 0.58, w, "Leave game", Command::Leave, true);
+				self.button(x, h * 0.72, w, "Keep playing", Command::Live, false);
+			}
+			_ => {}
+		}
+	}
+	fn puzzle(&mut self, g: &Game, play: &PlayState, cfg: &GameConfig) {
+		let l = self.l;
+		let compact = l.w < 765.;
+		let y = if compact { 54. } else { 14. };
+		use crate::puzzle::Goal;
+		let (filled, total) = g.puzzle_progress();
+		let label = match g.puzzle_goal() {
+			Goal::Crown => "Goals",
+			Goal::Loop | Goal::Bridge { .. } => "Links",
+		};
+		let moves = play.history.entries.len().saturating_sub(1);
+		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
+		let won = crate::puzzle::is_puzzle_win(g.status());
+		let title = if won { "Puzzle complete" } else { g.board().name() };
+		self.text(
+			18.,
+			y,
+			l.w - 30.,
+			if compact { 24. } else { 34. },
+			title,
+			PAPER,
+			true,
+			Justify::Left,
+		);
+		let mut stats = format!(
+			"{label}  {filled}/{total}    ·    {moves} move{}",
+			if moves == 1 { "" } else { "s" }
+		);
+		if let Some(par) = par {
+			stats.push_str(&format!("    ·    Par {par}"));
+		}
+		if let Some(i) = play.deal {
+			stats.push_str(&format!("    ·    Deal {}/{}", i + 1, crate::puzzle::crown::DEALS));
+		}
+		self.text(
+			18.,
+			y + if compact { 31. } else { 45. },
+			l.w - 24.,
+			if compact { 13. } else { 16. },
+			stats,
+			GOLD,
+			false,
+			Justify::Left,
+		);
+		let objective = match g.puzzle_goal() {
+			Goal::Bridge { .. } => Some("Link five tiles from lantern to lantern."),
+			Goal::Loop => Some("Link six tiles around the firefly."),
+			Goal::Crown => None,
+		};
+		if let Some(text) = objective {
+			self.text(
+				18.,
+				y + if compact { 50. } else { 70. },
+				l.w - 24.,
+				if compact { 13. } else { 16. },
+				text,
+				PAPER,
+				false,
+				Justify::Left,
+			);
+		}
+		let note = if won && objective.is_some() {
+			if par.is_some_and(|p| moves <= p as usize) {
+				"Pattern complete within par!".into()
+			} else {
+				"Pattern complete!".into()
+			}
+		} else if won {
+			match par {
+				Some(p) if moves <= p as usize => {
+					"Excellent! You matched every goal within par.".into()
+				}
+				Some(p) => format!("All goals matched. Try again in {p} moves."),
+				_ => "All goals matched.".into(),
+			}
+		} else if g.status().is_over() {
+			"Run ended. Undo or retry the puzzle.".into()
+		} else if !play.warning.is_empty() && !play.warning.starts_with("Selected ") {
+			events::friendly_error(&play.warning)
+		} else if let Selection::Piece(node) = play.selection {
+			let n = g.tile_at(node).map_or(1, |t| t.dots);
+			if g.legal_destinations(node).is_empty() {
+				"No open route. Try another tile.".into()
+			} else {
+				format!("Move exactly {n} step{} to a marked spot.", if n == 1 { "" } else { "s" })
+			}
+		} else if matches!(play.selection, Selection::Bench(_)) {
+			"Choose a gold starting spot.".into()
+		} else if let Some((msg, _)) = &play.notice {
+			msg.clone()
+		} else if moves == 0 || matches!(play.selection, Selection::Spawn(_)) {
+			"Pick a tile below and place it on gold.".into()
+		} else if moves == 1 {
+			"Select your tile. Each mark is one step.".into()
+		} else {
+			match g.board().name() {
+				"Moon Bridge" | "Firefly Ring" if filled >= total => {
+					"Make one connected shape with no branches."
+				}
+				"Moon Bridge" | "Firefly Ring" => "Links glow when matches outweigh conflicts.",
+				"Lily Delta" => "Charcoal guardians stay in place.",
+				"Peacock Court" => "The red rival moves after you.",
+				_ if l.phone => "Match any ring to a leaf. Pinch to zoom.",
+				_ => "Match any ring to a leaf   ·   Scroll to zoom   ·   F to fit",
+			}
+			.into()
+		};
+		self.text(
+			6.,
+			l.h - 98.,
+			l.w - 12.,
+			if compact { 13. } else { 16. },
+			note,
+			if won { GOLD } else { PAPER },
+			false,
+			Justify::Center,
+		);
+	}
+}
+
+pub(super) fn update_hud(
+	mut commands: Commands,
+	mut desk: ResMut<Desk>,
+	existing: Query<Entity, With<Chrome>>,
+	play: Res<PlayState>,
+	cfg: Res<ConfigRes>,
+	layout: Res<UiLayout>,
+	font: Res<UiFont>,
+	preferences: Res<Preferences>,
+) {
+	use std::hash::{Hash, Hasher};
+	let g = shown(&play);
+	let mut key = std::collections::hash_map::DefaultHasher::new();
+	desk.draw_key().hash(&mut key);
+	desk.inspecting.hash(&mut key);
+	play.fingerprint.hash(&mut key);
+	play.warning.hash(&mut key);
+	if let Some(r) = &play.remote {
+		r.loaded.hash(&mut key);
+		r.seat.hash(&mut key);
+		r.invite.is_some().hash(&mut key);
+		(r.phase as u8).hash(&mut key);
+		if r.player() == Some(g.current_player()) {
+			r.inflight.hash(&mut key);
+		}
+	}
+	play.notice.as_ref().map(|n| &n.0).hash(&mut key);
+	preferences.characters.hash(&mut key);
+	g.status().is_over().hash(&mut key);
+	for p in [Player::One, Player::Two] {
+		g.remaining_ms(p).map(|ms| ms / 1000).hash(&mut key);
+	}
+	let k = key.finish();
+	if desk.last_key == k && existing.iter().next().is_some() {
+		return;
+	}
+	desk.last_key = k;
+	for e in &existing {
+		commands.entity(e).despawn();
+	}
+	desk.buttons.clear();
+	let l = Layout::new(layout.width, layout.height);
+	let mut paint = Paint { c: &mut commands, f: &font, desk: &mut desk, l };
+	if paint.desk.covered() {
+		paint.panel(&play, &cfg);
+	} else if g.rules().solo {
+		paint.puzzle(g, &play, &cfg);
+	} else {
+		paint.top_bar(&play, &preferences);
+		if play.setup.is_none() {
+			paint.game(&play, &cfg, g);
+		}
+	}
+}
+
+// Defer occupied-tile taps so inspecting an opponent cannot spend a claim,
+// a swap, a conversion or a draft pick. Abort stale taps after server updates.
+#[derive(Clone, Copy)]
+struct Tap {
+	pos: Vec2,
+	board: Vec2,
+	tile: u32,
+	time: f64,
+	turn: u32,
+	stage: Option<SetupStage>,
+}
+
+fn commit(play: &mut PlayState, l: &ViewLayout, cfg: &GameConfig, tap: Tap) {
+	if tap.turn != play.game.turn_count() || tap.stage != play.setup.as_ref().map(|s| s.stage) {
+		return;
+	}
+	if let Some(s) = &play.setup {
+		if s.actor_player().is_none_or(|p| cfg.actor(p).is_human()) {
+			try_click_setup(play, l, tap.pos);
+			complete_setup_if_ready(play, cfg.time_control);
+		}
+	} else if !play.history.is_live() {
+		play.history.go_live();
+	} else if can_act(play, cfg) {
+		try_click(play, l, tap.pos, tap.board);
+	}
+}
+
+impl Desk {
+	fn close(&mut self) {
+		if self.enlarged.take().is_none() {
+			self.panel = Panel::Board;
+			self.focus = None;
+		}
+		self.inspecting = false;
+		self.pending = None;
+	}
+	fn command(
+		&mut self,
+		c: Command,
+		play: &mut PlayState,
+		cfg: &GameConfig,
+		prefs: &mut Preferences,
+		leave: &mut MessageWriter<LeaveMatch>,
+	) {
+		self.pending = None;
+		self.focus = None;
+		match c {
+			Command::Back | Command::Forward => step_history(play, c == Command::Forward),
+			Command::Close => self.close(),
+			Command::Invite => {
+				if let Some(link) = play.remote.as_ref().and_then(|r| r.invite.as_deref()) {
+					share_invite(link);
+				}
+			}
+			Command::Live => {
+				self.panel = Panel::Board;
+				play.history.go_live();
+			}
+			Command::Inspect => {
+				self.inspecting = !self.inspecting;
+				return;
+			}
+			Command::Toggle => {
+				prefs.characters = !prefs.characters;
+				self.close();
+			}
+			Command::Open(p) => {
+				self.panel = p;
+				self.page = 0;
+			}
+			Command::Leave => {
+				leave.write(LeaveMatch);
+			}
+			Command::Page(fwd) => {
+				let max = visual::graveyard_sections(shown(play))
+					.iter()
+					.map(|g| g.tiles.len().saturating_sub(1) / 10)
+					.max()
+					.unwrap_or(0);
+				self.page =
+					if fwd { (self.page + 1).min(max) } else { self.page.saturating_sub(1) };
+			}
+			Command::Confirm => {
+				if let Some(session) = play.setup.as_mut() {
+					if session.can_confirm()
+						&& session.actor_player().is_none_or(|p| cfg.actor(p).is_human())
+					{
+						match session.confirm_human() {
+							Ok(()) => play.warning.clear(),
+							Err(err) => play.warning = err,
+						}
+						complete_setup_if_ready(play, cfg.time_control);
+					}
+				}
+			}
+			Command::Recover | Command::Pass => {
+				if can_act(play, cfg) {
+					let action = if c == Command::Pass { Action::Pass } else { Action::Recover };
+					if play.game.legal_actions().contains(&action) {
+						apply_action(play, action);
+						self.close();
+					}
+				}
+			}
+		}
+		self.inspecting = false;
+	}
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn handle_click(
+	buttons: Res<ButtonInput<MouseButton>>,
+	mut clicks: MessageReader<bevy::input::mouse::MouseButtonInput>,
+	windows: Query<&Window>,
+	mut play: ResMut<PlayState>,
+	cfg: Res<ConfigRes>,
+	keys: Res<ButtonInput<KeyCode>>,
+	layout: Res<UiLayout>,
+	mut cam: ResMut<camera::BoardCamera>,
+	mut leave: MessageWriter<LeaveMatch>,
+	mut desk: ResMut<Desk>,
+	mut prefs: ResMut<Preferences>,
+	time: Res<Time<Real>>,
+	touches: Res<Touches>,
+	mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+) {
+	let Some(window) = windows.iter().next() else { return };
+	// ButtonInput merges multiple clicks delivered between frames. Count the
+	// raw presses as well so a double-click never becomes a single game action.
+	let double = clicks
+		.read()
+		.filter(|e| e.button == MouseButton::Left && e.state.is_pressed())
+		.count()
+		> 1;
+	let now = time.elapsed_secs_f64();
+	let solo = play.game.rules().solo;
+	let l = Layout::new(layout.width, layout.height);
+	if keys.just_pressed(KeyCode::Escape) {
+		desk.press = None;
+		desk.pending = None;
+		if desk.covered() || desk.inspecting || desk.focus.is_some() {
+			desk.close();
+			return;
+		}
+		if play.selection != Selection::None
+			|| play.setup.as_ref().is_some_and(|s| !s.selected.is_empty())
+		{
+			if let Some(session) = play.setup.as_mut() {
+				session.selected.clear();
+			}
+			play.selection = Selection::None;
+			play.warning.clear();
+		} else if play.from_shell {
+			if play.remote.is_some() && !play.game.status().is_over() {
+				desk.panel = Panel::Leave;
+			} else {
+				leave.write(LeaveMatch);
+			}
+		}
+		return;
+	}
+	if desk.enlarged.is_none() {
+		if keys.just_pressed(KeyCode::Tab)
+			|| keys.just_pressed(KeyCode::KeyI)
+			|| keys.just_pressed(KeyCode::Enter)
+			|| keys.just_pressed(KeyCode::Space)
+		{
+			desk.pending = None;
+			let pieces = desk.pieces(&play, l, &layout);
+			if !pieces.is_empty() {
+				let n = pieces.len();
+				if keys.just_pressed(KeyCode::Tab) {
+					let backwards =
+						keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+					desk.focus = Some(if backwards {
+						(desk.focus.unwrap_or(0) + n - 1) % n
+					} else {
+						desk.focus.map_or(0, |i| (i + 1) % n)
+					});
+				} else if let Some(piece) = desk.focus.and_then(|i| pieces.get(i)) {
+					desk.enlarged = Some(piece.tile);
+				} else if keys.just_pressed(KeyCode::KeyI) {
+					desk.inspecting = !desk.inspecting;
+				}
+			}
+			return;
+		}
+		if desk.panel == Panel::Graveyard {
+			let delta = wheel.read().map(|e| e.x + e.y).sum::<f32>();
+			if delta.abs() > 0.01 {
+				desk.command(Command::Page(delta < 0.), &mut play, &cfg, &mut prefs, &mut leave);
+			}
+		}
+	}
+	if !desk.covered() && play.setup.is_none() && !solo {
+		for (key, fwd) in [(KeyCode::ArrowLeft, false), (KeyCode::ArrowRight, true)] {
+			if keys.just_pressed(key) {
+				desk.pending = None;
+				step_history(&mut play, fwd);
+				return;
+			}
+		}
+	}
+	if let Some(tap) = desk.pending {
+		if now - tap.time >= 0.34
+			&& desk.press.is_none()
+			&& !buttons.just_pressed(MouseButton::Left)
+			&& touches.iter_just_pressed().next().is_none()
+		{
+			desk.pending = None;
+			commit(&mut play, &layout, &cfg, tap);
+		}
+	}
+	if touches.iter().count() > 1 || touches.iter_just_canceled().next().is_some() {
+		desk.press = None;
+		desk.pending = None;
+		return;
+	}
+	let down = touches.iter_just_pressed().next();
+	let up = touches.iter_just_released().next();
+	let pressed = down.is_some() || buttons.just_pressed(MouseButton::Left);
+	let released = up.is_some() || buttons.just_released(MouseButton::Left);
+	let cursor = up
+		.or(down)
+		.or_else(|| touches.iter().next())
+		.map(|t| t.position())
+		.or_else(|| window.cursor_position());
+	let Some(screen) = cursor else {
+		desk.press = None;
+		return;
+	};
+	if pressed {
+		desk.focus = None;
+		if cam.intro_active() {
+			cam.finish_intro(false);
+			desk.press = None;
+			return;
+		}
+		// The puzzle toolbar is handled by Bevy buttons.
+		if solo && !desk.covered() && screen.y < 54. {
+			return;
+		}
+		desk.press = Some((screen, now));
+	}
+	let Some((start, when)) = desk.press else { return };
+	if start.distance(screen) > 10. {
+		if released
+			&& desk.panel == Panel::Graveyard
+			&& desk.enlarged.is_none()
+			&& (start - screen).x.abs() > 45.
+		{
+			desk.command(
+				Command::Page(start.x > screen.x),
+				&mut play,
+				&cfg,
+				&mut prefs,
+				&mut leave,
+			);
+		}
+		if released || desk.panel != Panel::Graveyard {
+			desk.press = None;
+		}
+		return;
+	}
+	let long = now - when >= 0.5;
+	if !released && !long {
+		return;
+	}
+	desk.press = None;
+	if let Some(cmd) = desk.buttons.iter().find(|(rect, _)| rect.contains(screen)).map(|b| b.1) {
+		desk.command(cmd, &mut play, &cfg, &mut prefs, &mut leave);
+		return;
+	}
+	if desk.enlarged.is_some() {
+		if (screen.x - l.w * 0.5).abs() > 274. || (screen.y - l.h * 0.5).abs() > l.h * 0.462 {
+			desk.close();
+		}
+		return;
+	}
+	let pos = l.world(screen);
+	let board = cam.to_board(pos);
+	let hit = desk.pieces(&play, l, &layout).into_iter().find(|item| {
+		let point = if item.board { board } else { pos };
+		item.pos.distance(point) <= item.r + 4.
+	});
+	if let Some(item) = hit {
+		if (solo && puzzle_view::role(&play.game, item.tile).is_some())
+			|| long || double
+			|| desk.inspecting
+			|| desk.panel == Panel::Graveyard
+			|| desk.pending.is_some_and(|tap| tap.tile == item.tile.id)
+		{
+			desk.enlarged = Some(item.tile);
+			desk.inspecting = false;
+			desk.pending = None;
+			return;
+		}
+	}
+	if desk.covered() || desk.inspecting || long {
+		return;
+	}
+	if let Some(previous) = desk.pending.take() {
+		commit(&mut play, &layout, &cfg, previous);
+	}
+	let tap = Tap {
+		pos,
+		board,
+		tile: hit.map_or(0, |p| p.tile.id),
+		time: now,
+		turn: play.game.turn_count(),
+		stage: play.setup.as_ref().map(|s| s.stage),
+	};
+	if hit.is_some() {
+		desk.pending = Some(tap)
+	} else {
+		commit(&mut play, &layout, &cfg, tap)
+	}
+}

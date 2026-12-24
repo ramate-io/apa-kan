@@ -23,11 +23,11 @@ cargo run --release -p apa-kan-smoke -- --build            # offline bot game + 
 cargo run --release -p apa-kan-smoke -- --build --hosted   # + hosted create/join/move (stacks with server routes)
 ```
 
-Needs `node` (18+) and `python3`. The orchestration (`apa-kan/smoke`):
+Needs `node` (18+) and `python3`. Set `CHROMIUM_PATH` to use an existing Chromium binary. The orchestration (`apa-kan/smoke`):
 
 1. runs `build-web.sh` (`--build`; omit it to reuse `dist/web`), builds `apa-kan-server`, and installs the Playwright driver in `packaging/web/smoke` on first use;
 2. spawns `apa-kan-server` and a static server for the bundle as Kestrel processes on free ports, each gated on its ready line;
-3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, Head-to-Head → Bot → Play, the setup picks and three moves by clicking the canvas, Esc back to the shell, Settings; with `--hosted`, a second browser context opens the invite link and both sides make a move the other sees;
+3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, Head-to-Head → Bot → Play, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and both sides make a move the other sees;
 4. kills both processes.
 
 It fails on any page error, console error, wasm panic, failed request, or missing canvas. Screenshots and `console.log` go to `smoke-out/`. CI (`Web WASM`) runs the same command and uploads them.

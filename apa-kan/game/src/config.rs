@@ -7,10 +7,12 @@ use std::process;
 use std::time::Duration;
 
 use crate::ai::{Actor, SearchConfig};
+use crate::camera::CameraConfig;
 use crate::clock::TimeControl;
 use crate::deck::{PickStrategy, SetupConfig};
 use crate::game::{CaptureRule, RuleSet};
 use crate::pattern_catalog::PatternBook;
+use crate::puzzle::PuzzleSpec;
 use crate::scenario::Scenario;
 
 #[derive(Clone, Debug)]
@@ -24,6 +26,8 @@ pub struct GameConfig {
 	/// When set with `--screenshot`, capture `Game::start` (opening deal)
 	/// instead of the mid-game fixture.
 	pub screenshot_from_start: bool,
+	/// Seconds to wait before capturing `--screenshot` (puzzle intro frames).
+	pub screenshot_wait: f32,
 	/// Skip the interactive 7+4 bench draft even with a human seat: both
 	/// benches are picked like a bot game (`--pick`). `--skip-setup`.
 	pub skip_setup: bool,
@@ -45,6 +49,10 @@ pub struct GameConfig {
 	pub games_log_off: bool,
 	/// `--public-url` / `--api-url` overrides. See [`crate::host`].
 	pub host: crate::host::HostOverrides,
+	/// Solo puzzle (`--mode puzzle` / `--puzzle`). `None` is H2H.
+	pub puzzle: Option<PuzzleSpec>,
+	/// Pan/zoom speeds and clamps (`assets/camera.toml`, `--camera-config`).
+	pub camera: CameraConfig,
 }
 
 impl Default for GameConfig {
@@ -57,6 +65,7 @@ impl Default for GameConfig {
 			delay: Duration::from_millis(350),
 			screenshot: None,
 			screenshot_from_start: false,
+			screenshot_wait: 4.0,
 			skip_setup: false,
 			width: 1280,
 			height: 900,
@@ -70,11 +79,24 @@ impl Default for GameConfig {
 			games_log: None,
 			games_log_off: false,
 			host: crate::host::HostOverrides::default(),
+			puzzle: None,
+			camera: CameraConfig::default(),
 		}
 	}
 }
 
 impl GameConfig {
+	/// Load a puzzle board + hand and switch to the solo crown ruleset.
+	pub fn apply_puzzle(&mut self, name_or_path: &str) -> Result<(), String> {
+		self.puzzle = Some(PuzzleSpec::load(name_or_path)?);
+		self.rules = RuleSet::puzzle();
+		self.skip_setup = true;
+		self.bot1 = Actor::Human;
+		self.bot2 = Actor::Human;
+		self.show_shell = false;
+		Ok(())
+	}
+
 	pub fn from_args() -> Self {
 		#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
 		{
@@ -137,6 +159,12 @@ impl GameConfig {
 				}
 				"--from-start" => {
 					cfg.screenshot_from_start = true;
+				}
+				"--screenshot-wait" => {
+					cfg.screenshot_wait = parse_f32(
+						"--screenshot-wait",
+						&require_value("--screenshot-wait", it.next())?,
+					)?;
 				}
 				"--skip-setup" => {
 					cfg.skip_setup = true;
@@ -216,13 +244,41 @@ impl GameConfig {
 					}
 					cfg.search = cfg.search.with_threads(n as u8);
 				}
+				"--mode" => {
+					let v = require_value("--mode", it.next())?;
+					match v.to_ascii_lowercase().as_str() {
+						"puzzle" | "crown" => cfg.apply_puzzle("grove")?,
+						"h2h" | "head-to-head" | "control" => {
+							cfg.puzzle = None;
+							if cfg.rules.solo {
+								cfg.rules = RuleSet::default();
+							}
+						}
+						other => {
+							return Err(format!("unknown --mode '{other}' (expected puzzle|h2h)"));
+						}
+					}
+				}
+				"--puzzle" => {
+					cfg.apply_puzzle(&require_value("--puzzle", it.next())?)?;
+				}
+				"--camera-config" => {
+					let path = require_value("--camera-config", it.next())?;
+					let text = std::fs::read_to_string(&path)
+						.map_err(|e| format!("camera config {path}: {e}"))?;
+					cfg.camera = CameraConfig::from_toml_str(&text)?;
+				}
 				other => return Err(format!("unknown argument '{other}'")),
 			}
 		}
 		match (book, capture) {
 			(None, None) if !permuted => {}
 			(Some(book), Some(capture)) => {
-				if cfg.scenario.is_some() || cfg.show_shell || cfg.match_id.is_some() {
+				if cfg.puzzle.is_some()
+					|| cfg.scenario.is_some()
+					|| cfg.show_shell
+					|| cfg.match_id.is_some()
+				{
 					return Err(
 						"Pattern Maker requires a local match without scenario overrides".into()
 					);
@@ -264,6 +320,10 @@ fn parse_u64(flag: &str, value: &str) -> Result<u64, String> {
 	value.parse::<u64>().map_err(|_| format!("invalid {flag} '{value}'"))
 }
 
+fn parse_f32(flag: &str, value: &str) -> Result<f32, String> {
+	value.parse::<f32>().map_err(|_| format!("invalid {flag} '{value}'"))
+}
+
 fn parse_u32(flag: &str, value: &str) -> Result<u32, String> {
 	let n = parse_u64(flag, value)?;
 	if n < 320 || n > 7680 {
@@ -279,6 +339,7 @@ pub fn usage() -> &'static str {
   Search: --search-profile NAME --search SPEC --bot-config PATH --search-threads N --list-search-profiles
   Display: --width PX --height PX --screenshot PATH --from-start
   Logs: --games-log PATH --no-games-log
+  Solo: --puzzle NAME --camera-config PATH --screenshot-wait SECONDS
   App: --shell --no-shell --public-url URL --api-url URL --scenario NAME --list-scenarios"
 }
 #[cfg(test)]
@@ -404,7 +465,32 @@ mod tests {
 	#[test]
 	fn parses_skip_setup() {
 		assert!(GameConfig::parse(["--skip-setup"]).unwrap().skip_setup);
-		assert!(!GameConfig::parse(["--ruleset", "capture-d"]).unwrap().skip_setup);
+		assert!(
+			!GameConfig::parse(["--book", "classic", "--capture", "additive"])
+				.unwrap()
+				.skip_setup
+		);
+	}
+
+	#[test]
+	fn parses_puzzle_mode() {
+		let cfg = GameConfig::parse(["--mode", "puzzle"]).unwrap();
+		assert!(cfg.rules.solo);
+		assert!(cfg.skip_setup);
+		assert!(cfg.bot2.is_human());
+		assert_eq!(cfg.puzzle.as_ref().map(|p| p.name.as_str()), Some("Crown Ascent"));
+		let named = GameConfig::parse(["--puzzle", "grove"]).unwrap();
+		assert!(named.rules.solo);
+		assert_eq!(
+			GameConfig::parse(["--mode", "puzzle"])
+				.unwrap()
+				.puzzle
+				.as_ref()
+				.unwrap()
+				.hand
+				.len(),
+			8
+		);
 	}
 
 	#[test]
@@ -413,6 +499,23 @@ mod tests {
 		assert_eq!(cfg.screenshot.as_deref(), Some(std::path::Path::new("out.png")));
 		assert!(cfg.screenshot_from_start);
 		assert!(!GameConfig::parse(["--screenshot", "out.png"]).unwrap().screenshot_from_start);
+	}
+
+	#[test]
+	fn parses_screenshot_wait() {
+		let cfg = GameConfig::parse([
+			"--screenshot",
+			"out.png",
+			"--screenshot-wait",
+			"0.4",
+			"--from-start",
+		])
+		.unwrap();
+		assert!((cfg.screenshot_wait - 0.4).abs() < f32::EPSILON);
+		assert!(
+			(GameConfig::parse(["--screenshot", "out.png"]).unwrap().screenshot_wait - 4.0).abs()
+				< f32::EPSILON
+		);
 	}
 
 	#[test]

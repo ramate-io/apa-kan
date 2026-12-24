@@ -4,9 +4,46 @@ A turn-based game of colors and adjacency on an 8-petal rosette, built with Rust
 
 Rules, bots, JSONL replay, and match clocks live in `apa-kan-core` (`apa-kan/core`). The `apa-kan` crate is the Bevy client (display and in-match UI) and depends on core; core does not depend on Bevy. Default games stay unclocked. Optional Fischer 5+0 / 2+1 clocks are a match axis, not a `RuleSet` knob.
 
+## Playing in the app
+
+**Head-to-Head** opens the match options. Choose Control or Capture for a casual local or bot game. Capture uses the capture-e rules. Open **Graveyard** below the benches to view the piles and recover the oldest eligible tile when allowed. Use the arrows to review moves and **Live** to resume. The current move or capture briefly appears below the turn heading.
+
+**Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
+
+Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
+
+## Solo puzzles
+
+Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. On the first three boards, any ring can match the colored center of a goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Placements and moves both count toward par, and you can keep playing past it.
+
+| Board | Challenge | Par |
+| --- | --- | --- |
+| Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 34, 38 |
+| Lily Delta | Reach four lilies. A matching two-ring tile can pass through either guardian. A matching three-ring tile can only pass through the one on the right. | 16 |
+| Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
+| Moon Bridge | Join the two lanterns with one unbranched chain of five tiles. | 13 |
+| Firefly Ring | Close one six-tile loop around the firefly. A loop off to one side leaves the firefly outside. | 14 |
+
+On **Crown Ascent**, **Lily Delta** and **Peacock Court**, fill every colored goal at once. On **Moon Bridge** and **Firefly Ring**, build the pattern using your whole hand. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
+
+- A plain ring can match the same color on a neighboring tile.
+- A bead rewards a color match and adds a conflict when unmatched.
+- A braid needs a neighbor that covers all its colors.
+- A zigzag ring creates a conflict with its own color. It cannot supply a match.
+
+Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A **red-backed** rival moves one step after each of your actions if it can. It prefers captures, then approaches your tiles. A captured tile returns to your hand. Opponents affect connected edges and cannot be swapped or claimed. Tap one to inspect it. Finishing the puzzle wins before the rival can reply.
+
+**Undo** (U or Z) reverses your action and the reply together. **Retry** (R) restarts the same deal. Pinch or scroll to zoom, drag with a finger or the right mouse button to pan, and use **Recenter** (F) to see the whole board.
+
+Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. Replace `bridge` with `loop`, `crown`, `delta` or `plume` for the other boards. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
+
+[Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use coverage scoring for braids and count all matching channels. Omit crown slots when using either pattern.
+
+To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock Court](apa-kan/core/puzzles/plume.toml). Each optional `[[opponents]]` entry specifies a starting `node`, a `colors` list of one to three rings and a `kind` of `"fixed"` or `"bot"`. Single-ring files can still use `color`. Set `capture` to `"dot"` or `"triangle"` for the mark shape. A fixed tile can have one to three marks (`dots`), and a bot has one. A bot's optional `patrol` lists allowed nodes including its start. Without a patrol it can use any adjacent empty non-goal node. Bots resolve in file order. Set the optional top-level `par` to a verified action count.
+
 ## How to play
 
-The board is a 25-node rosette: a **center**, then three rings of eight (inner, spawn, outer). The eight yellow nodes are **spawns** — that is where new tiles enter. No two spawns touch.
+The board is a 25-node rosette: a **center**, then three rings of eight (inner, spawn, outer). The eight **spawns** have a dot in the middle. When you choose a bench tile, legal landing spots turn gold. No two spawns touch.
 
 **Setup.** Both players start from the same 27-tile collection. Draft an 11-tile public bench: pick 7 in secret, reveal, then pick 4 more from your reserves with the opponent's 7 in view. Leftover reserves are out of the game. You also start with 7 spawn tokens. Each tile has 1–3 colored rings (its **weight** is that ring count). A ring is normal, zag (never matches), bead, or a woven **braid**. A lone heavy on a 1-ring tile is a one-slot braid.
 

@@ -72,7 +72,7 @@ async function snap(page) {
 	]);
 	if (!raw) return null;
 	const s = JSON.parse(raw);
-	s.tick = tick; // bumped every Bevy update, unlike the snapshot (every 10 frames)
+	s.tick = tick; // bumped every Bevy update, unlike the snapshot (every 4 frames)
 	return s;
 }
 
@@ -184,7 +184,7 @@ async function humanAction(page, name, timeout = 90_000) {
 		// two clicks inside one frame collapse into a single press at the last position.
 		frame = (await waitSnap(page, (n) => n.frame > frame, `${name}: next frame`, 60_000)).frame;
 	}
-	// Snapshots are written every 10 frames; never act on one taken before the click landed.
+	// Snapshots are written every 4 frames; never act on one taken before the click landed.
 	const fresh = await waitSnap(page, (n) => n.frame > frame, `${name}: fresh snapshot`, 60_000);
 	const after = key(fresh) !== before ? fresh : await waitSnap(page, (n) => n.screen !== "match" || key(n) !== before, `${name}: response to click`, 45_000);
 	if (after.match?.warning) log(`${name}: warning after click: ${after.match.warning}`);
@@ -203,6 +203,13 @@ async function offlineBotGame(browser) {
 	await shot(page, "02-head-to-head");
 	await clickButton(page, "Play");
 	await waitSnap(page, (s) => s.screen === "match", "match screen");
+	await shot(page, "02b-draft");
+	const draft = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first draft tile");
+	await page.mouse.dblclick(...draft.match.clicks[0]);
+	await waitSnap(page, (s) => s.details, "double-click inspection");
+	await clickButton(page, "Close");
+	const unchanged = await waitSnap(page, (s) => !s.details, "closing draft details");
+	if (draft.match.log !== unchanged.match.log) throw new Error("double-click changed the draft");
 	// Setup picks + confirm, then a few board moves; the bot answers between them.
 	let setupClicks = 0;
 	while ((await snap(page))?.match?.setup && setupClicks < 40) {
@@ -217,6 +224,19 @@ async function offlineBotGame(browser) {
 	const inPlay = await waitSnap(page, (s) => s.screen === "match" && !s.match.setup, "setup finished", 60_000);
 	log(`setup done after ${setupClicks} clicks; turn ${inPlay.match.turn}`);
 	await shot(page, "03-setup-done");
+	// A long press must never spend a pick, claim, placement or swap.
+	const ready = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first human action");
+	const [x, y] = ready.match.clicks[0];
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await waitSnap(page, (s) => s.details, "tile details after holding");
+	await page.mouse.up();
+	await shot(page, "03b-inspect");
+	await clickButton(page, "Close");
+	const closed = await waitSnap(page, (s) => !s.details, "closing tile details");
+	if (closed.match.turn !== ready.match.turn || closed.match.selection !== "None") {
+		throw new Error("inspecting a tile altered the match");
+	}
 	const startTurn = inPlay.match.turn;
 	let moves = 0;
 	for (; moves < 3; moves++) {
@@ -226,6 +246,17 @@ async function offlineBotGame(browser) {
 	log(`made ${moves} moves; turn ${s.match.turn}; log: ${s.match.log}`);
 	if (moves < 1) throw new Error("could not make a single move against the bot");
 	await shot(page, "04-offline-moves");
+	await clickButton(page, "Characters");
+	await waitSnap(page, (s) => !s.characters, "minimal tiles");
+	await shot(page, "04b-minimal");
+	await page.setViewportSize({ width: 390, height: 844 });
+	await waitSnap(page, (s) => s.viewport?.[0] === 390, "portrait layout");
+	await shot(page, "04c-phone");
+	await clickButton(page, "Characters");
+	await waitSnap(page, (s) => s.characters, "character tiles");
+	await shot(page, "04d-phone-characters");
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await waitSnap(page, (s) => s.viewport?.[0] === 1280, "desktop layout");
 	// Leave (Esc returns to the shell when the match came from it), then Settings.
 	await page.keyboard.press("Escape");
 	await page.waitForTimeout(150);
@@ -238,6 +269,11 @@ async function offlineBotGame(browser) {
 	await clickButton(page, "Settings");
 	await waitSnap(page, (s) => s.buttons.some((b) => b.label.startsWith("Open license")), "Settings page");
 	await shot(page, "05-settings");
+	await clickButton(page, "Minimal");
+	await waitSnap(page, (s) => !s.characters, "saving tile preference");
+	await page.reload();
+	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
+	await waitSnap(page, (s) => !s.characters, "saved tile preference after reload");
 	await ctx.close();
 }
 
@@ -294,13 +330,119 @@ async function hostedJoin(browser) {
 	await b.close();
 }
 
+// Follow an actual route. The hand compacts after a placement and the
+// camera may have moved between actions, so refresh both coordinates.
+async function puzzleRoute(page, index, stops) {
+	for (const [i, to] of stops.entries()) {
+		const { match: m } = await snap(page);
+		const from = i === 0 ? m.hand[index] : m.nodes[stops[i - 1]];
+		await page.mouse.click(...from);
+		const selected = await waitSnap(page, (s) => s.match?.selection?.startsWith(i === 0 ? "Bench" : "Piece"), "select puzzle tile");
+		await page.mouse.click(...selected.match.nodes[to]);
+		const after = await waitSnap(page, (s) => s.match?.moves === m.moves + 1, "apply puzzle action");
+		const [filled, total] = after.match.puzzle_progress;
+		log(`${m.board} move ${after.match.moves} to ${to}, ${m.crown_total ? "goals" : "links"} ${filled}/${total}`);
+	}
+}
+
+async function puzzleGrove(browser) {
+	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	const page = await ctx.newPage();
+	watch(page, "puzzle");
+	await load(page, "/", "puzzle-home");
+	await clickButton(page, "Puzzles");
+	await waitSnap(page, (s) => s.buttons.some((b) => /Crown/i.test(b.label)), "puzzles page");
+	await shot(page, "20-puzzles-menu");
+	await clickButton(page, "Crown Ascent");
+	const opened = await waitSnap(
+		page,
+		(s) => s.screen === "match" && s.match && s.match.solo,
+		"puzzle match",
+		90_000,
+	);
+	log(`puzzle open zoom=${opened.match.zoom} status=${opened.match.status} intro=${opened.match.intro}`);
+	await waitSnap(
+		page,
+		(s) => s.match && s.match.intro === false,
+		"puzzle intro settled",
+		90_000,
+	);
+	await shot(page, "21-puzzle-start");
+	const z0 = (await snap(page)).match.zoom;
+	await page.mouse.move(640, 400);
+	await page.mouse.wheel(0, z0 >= 2.5 ? 480 : -480);
+	await page.waitForTimeout(300);
+	await page.keyboard.down("KeyD");
+	await page.waitForTimeout(250);
+	await page.keyboard.up("KeyD");
+	await waitSnap(
+		page,
+		(s) => s.match && Math.abs((s.match.zoom ?? z0) - z0) > 0.02,
+		"puzzle zoomed",
+		60_000,
+	);
+	await shot(page, "22-puzzle-zoom");
+	await clickButton(page, "Recenter");
+	await page.waitForTimeout(300);
+	await shot(page, "23-puzzle-recenter");
+	await waitSnap(page, (s) => Math.abs(s.match.zoom - z0) < 0.02, "fit puzzle");
+	await puzzleRoute(page, 1, [12, 47, 62, 63]);
+	await waitSnap(page, (s) => s.match?.crown_filled === 1, "first matching leaf");
+	await shot(page, "24-puzzle-play");
+	await clickButton(page, "Undo");
+	await waitSnap(page, (s) => s.match?.moves === 3 && !s.match.crown_filled, "undo last step");
+	await clickButton(page, "Next deal");
+	await waitSnap(page, (s) => s.match?.deal === 2 && s.match.moves === 0, "second deal");
+	await clickButton(page, "Give up");
+	await waitSnap(page, (s) => s.match?.over, "puzzle fail");
+	await shot(page, "25-puzzle-fail");
+	await clickButton(page, "Retry");
+	await waitSnap(page, (s) => s.match?.deal === 2 && !s.match.over, "retry same deal");
+	await shot(page, "26-puzzle-retry");
+
+	for (const [board, id, guard, index, stops] of [
+		// Teal-green crosses the two-ring guardian at 9 on the way from 5 to 14.
+		["Lily Delta", "27-delta", 9, 1, [0, 5, 14, 22]],
+		["Peacock Court", "28-plume", 9, 1, [0, 13, 24]],
+	]) {
+		await clickButton(page, "Home");
+		const shell = await waitSnap(page, (s) => s.screen === "shell" && s.buttons.length, "back to shell");
+		if (!shell.buttons.some((b) => b.label.startsWith(board))) await clickButton(page, "Puzzles");
+		await clickButton(page, board);
+		const start = await waitSnap(page, (s) => s.match?.board === board && !s.match.intro, board);
+		await shot(page, id);
+		await page.mouse.click(...start.match.nodes[guard]);
+		await waitSnap(page, (s) => s.details && s.match.moves === 0, "inspect opponent");
+		await shot(page, id + "-detail");
+		await page.keyboard.press("Escape");
+		await waitSnap(page, (s) => !s.details, "close opponent detail");
+		await puzzleRoute(page, index, stops);
+		const { match } = await snap(page);
+		if (match.crown_filled !== 1 || match.patrol.length !== (board === "Lily Delta" ? 0 : 1)) {
+			throw new Error(board + " did not resolve its opening route");
+		}
+		await shot(page, id + "-play");
+	}
+	// Inspect the rival at its new position on a narrow screen.
+	await page.setViewportSize({ width: 390, height: 844 });
+	const mobile = await waitSnap(page, (s) => s.viewport[0] === 390 && s.match?.patrol.length, "portrait patrol");
+	await shot(page, "29-plume-phone");
+	const [, rival] = mobile.match.patrol[0];
+	await page.mouse.click(...mobile.match.nodes[rival]);
+	await waitSnap(page, (s) => s.details && s.match.moves === mobile.match.moves, "inspect moved rival");
+	await shot(page, "29-plume-phone-detail");
+	await ctx.close();
+}
+
 const browser = await chromium.launch({
 	headless: true,
+	executablePath: process.env.CHROMIUM_PATH || undefined,
 	args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 });
 let code = 0;
 try {
 	await offlineBotGame(browser);
+	await puzzleGrove(browser);
 	if (HOSTED) await hostedJoin(browser);
 } catch (e) {
 	failures.push(String(e?.stack || e));

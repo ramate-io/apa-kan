@@ -11,7 +11,7 @@
 //! 3. Spawn the API server and a static server for the bundle as Kestrel
 //!    processes, each gated on a readiness line from its own output.
 //! 4. Run the headless-browser smoke (`packaging/web/smoke/smoke.mjs`):
-//!    offline bot game, Settings, and with `--hosted` a create/join/move flow
+//!    offline bot game, Grove puzzle (pan/zoom/play/retry), Settings, and with `--hosted` a create/join/move flow
 //!    across two browser contexts.
 //! 5. Tear down: abort the process tasks, which kills the children.
 //!

@@ -47,6 +47,36 @@ pub fn write_png_view_flash(
 	write_png_view_preview(game, path, caption, width, height, selected, flash, &[])
 }
 
+fn png_layout(game: &Game, width: u32, height: u32) -> ViewLayout {
+	if game.rules().solo {
+		let mut layout = ViewLayout::from_window_fitting_board(
+			width as f32,
+			height as f32,
+			game.rules().bag_size as usize,
+			game.board(),
+		);
+		layout.origin_x = 0.;
+		if matches!(
+			game.board().name(),
+			"Crown Ascent" | "Peacock Court" | "Lily Delta" | "Moon Bridge" | "Firefly Ring"
+		) {
+			// The outer ring is centered on the origin. The asymmetrical graph
+			// bounds omit the lower root ornaments and the tips of the leaves.
+			layout.board_origin = [0., 0.];
+			layout.origin_y += layout.tile_radius;
+		}
+		crate::tree_art::fit_nodes(&mut layout);
+		crate::puzzle_view::size_tiles(&mut layout, game);
+		layout
+	} else {
+		ViewLayout::from_window_with_deck(
+			width as f32,
+			height as f32,
+			game.rules().bag_size as usize,
+		)
+	}
+}
+
 /// Preview-only board PNG with character medallions in tile centers.
 /// Generation and the live painter do not call this.
 pub fn write_png_view_preview(
@@ -59,21 +89,26 @@ pub fn write_png_view_preview(
 	flash: Option<&CaptureFlash>,
 	characters: &[(NodeId, &RgbaImage)],
 ) -> Result<(), String> {
-	let layout = ViewLayout::from_window_with_deck(
-		width as f32,
-		height as f32,
-		game.rules().bag_size as usize,
-	);
-	let bg = visual::rgb8(visual::BG_RGB);
+	let layout = png_layout(game, width, height);
+	let bg = visual::rgb8(game.palette().map(|p| p.background).unwrap_or(visual::BG_RGB));
 	let mut img = RgbaImage::from_pixel(width, height, rgba(bg[0], bg[1], bg[2], 255));
+	// Paint the node outlines above the playable edges as in the live camera.
+	let art = crate::puzzle_view::art(&layout, game);
+	let (background, sockets) = art.split_at(art.partition_point(|p| p.z < visual::Z_ARC));
+	draw_grove_art(&mut img, background, &layout);
 	draw_arcs(&mut img, game, &layout);
+	draw_grove_art(&mut img, sockets, &layout);
 	draw_nodes(&mut img, game, &layout);
 	draw_tiles_preview(&mut img, game, &layout, characters);
 	draw_pattern_overlay(&mut img, game, &layout);
 	draw_marks(&mut img, game, &layout, selected);
-	draw_graveyard_panel(&mut img, game, &layout);
+	if !game.rules().solo {
+		draw_graveyard_panel(&mut img, game, &layout);
+	}
 	draw_benches(&mut img, game, &layout, flash);
-	draw_history_bar(&mut img, &layout);
+	if !game.rules().solo {
+		draw_history_bar(&mut img, &layout);
+	}
 	draw_hud(&mut img, game, &layout, caption);
 	if game.rules().pattern_book.is_some() {
 		crate::pattern_cards::draw_book_rail(&mut img, game);
@@ -115,7 +150,7 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		let normal_pts = visual::offset_polyline(&pts, lanes[0].unwrap_or(0.0));
 		match paint.body {
 			ArcBody::Neutral => {
-				back.push((pts.clone(), rgb_of(visual::NEUTRAL_ARC_RGB), width));
+				back.push((pts.clone(), rgb_of(visual::board_arc_rgb(game.palette())), width));
 			}
 			ArcBody::Solid { color, thick } => {
 				let w = if thick {
@@ -461,24 +496,41 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		if game.tile_at(id).is_some() {
 			continue;
 		}
+		let fill = visual::node_fill_rgb(mark, game.palette());
 		match mark {
-			visual::NodeMark::OpenSpawn => {
-				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(visual::SPAWN_RGB))
+			visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => {
+				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(fill))
 			}
-			visual::NodeMark::TeamSpawn(team) => fill_circle(
-				img,
-				tup(p),
-				f64::from(layout.spawn_radius),
-				rgb_of(visual::team_spawn_rgb(team)),
-			),
-			visual::NodeMark::Center => fill_circle(
-				img,
-				tup(p),
-				f64::from(layout.node_radius + 1.5),
-				rgb_of(visual::CENTER_RGB),
-			),
+			visual::NodeMark::Center => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius + 1.5), rgb_of(fill))
+			}
+			visual::NodeMark::Crown => {
+				if let Some(leaf) = (board.name() == "Crown Ascent")
+					.then(|| crate::tree_art::crown_leaf_near(board.position(id)))
+					.flatten()
+				{
+					let pts: Vec<[f32; 2]> = crate::grove_tree::leaf_polygon(&leaf)
+						.iter()
+						.map(|q| layout.board_to_image(*q))
+						.collect();
+					fill_polygon(img, &pts, rgb_of(fill));
+				} else {
+					fill_circle(img, tup(p), f64::from(layout.scale * 0.18), rgb_of(fill));
+				}
+				if let Some(need) = game.crown_required_color(id) {
+					fill_circle(
+						img,
+						tup(p),
+						f64::from((layout.scale * 0.087).max(3.5)),
+						rgb_of(visual::tile_rgb(need)),
+					);
+				}
+			}
+			visual::NodeMark::Rim => {
+				fill_circle(img, tup(p), f64::from(layout.node_radius + 1.2), rgb_of(fill))
+			}
 			visual::NodeMark::Plain => {
-				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(visual::NODE_RGB))
+				fill_circle(img, tup(p), f64::from(layout.node_radius), rgb_of(fill))
 			}
 		}
 	}
@@ -577,6 +629,25 @@ fn draw_graveyard_panel(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	}
 }
 
+fn draw_solo(
+	img: &mut RgbaImage,
+	[x, y]: [f32; 2],
+	r: f32,
+	tile: Tile,
+	role: Option<crate::puzzle::opponents::Kind>,
+) {
+	if let Some(face) = crate::puzzle_view::face(tile, role) {
+		for (mut poly, ink) in face {
+			for p in &mut poly {
+				*p = [x + r * p[0], y - r * p[1]];
+			}
+			fill_polygon(img, &poly, rgb_of(ink));
+		}
+	} else {
+		draw_tile(img, (x.into(), y.into()), r.into(), tile);
+	}
+}
+
 fn draw_tiles_preview(
 	img: &mut RgbaImage,
 	game: &Game,
@@ -587,6 +658,16 @@ fn draw_tiles_preview(
 	for id in 0..board.node_count() as u8 {
 		if let Some(tile) = game.tile_at(id) {
 			let p = image_pt(layout, board.position(id));
+			if game.rules().solo {
+				draw_solo(
+					img,
+					p.map(|v| v as f32),
+					layout.tile_radius,
+					tile,
+					game.opponent_kind(id),
+				);
+				continue;
+			}
 			let art = characters
 				.iter()
 				.find(|(n, _)| *n == id)
@@ -681,6 +762,19 @@ fn draw_benches(
 	layout: &ViewLayout,
 	flash: Option<&CaptureFlash>,
 ) {
+	if game.rules().solo {
+		// The single-player hand has no budget stacks or vacant opponent seat.
+		let hand = game.bench(Player::One);
+		let slots = layout.n_deck_slots.max(hand.len()) as f32;
+		let r = (layout.height * 0.028).min(layout.width / (2.5 * slots));
+		let count = hand.len().saturating_sub(1) as f32;
+		for (i, tile) in hand.iter().enumerate() {
+			let x = layout.width * 0.5 + (i as f32 - count * 0.5) * 2.45 * r;
+			let y = (layout.height * 0.925).min(layout.height - 29. - r);
+			draw_solo(img, [x, y], r, *tile, None);
+		}
+		return;
+	}
 	for player in [Player::Two, Player::One] {
 		let deck = game.deck_slots(player);
 		let n = deck.len();
@@ -766,11 +860,38 @@ fn draw_hud(img: &mut RgbaImage, game: &Game, layout: &ViewLayout, caption: &str
 	let hi = rgba(230, 230, 220, 255);
 	let mid = rgba(200, 204, 190, 255);
 	let lo = rgba(140, 146, 156, 255);
-	draw_text(img, 16, 12, "APA KAN  |  8-PETAL ROSETTE", hi);
-	draw_text(img, 16, 30, caption, mid);
+	let title = if game.rules().solo {
+		format!("Apa Kan    {}", game.board().name())
+	} else {
+		"Apa Kan    8-petal rosette".into()
+	};
+	draw_text(img, 16, 12, &title, hi);
 	let turn = visual::format_turn_line(game, "human");
-	draw_text(img, 16, 48, &turn, mid);
-	draw_text(img, 16, (layout.height - 22.0) as u32, &visual::help_text_game(game), lo);
+	let mut y = 30u32;
+	if !caption.is_empty() && !caption.eq_ignore_ascii_case(&turn) {
+		draw_text(img, 16, y, caption, mid);
+		y += 18;
+	}
+	draw_text(img, 16, y, &turn, mid);
+	draw_text(img, 16, (layout.height - 22.0) as u32, &visual::help_text(game.rules()), lo);
+}
+
+fn draw_grove_art(img: &mut RgbaImage, art: &[crate::tree_art::ArtPoly], layout: &ViewLayout) {
+	for poly in art {
+		let tris: Vec<[[f32; 2]; 3]> = poly
+			.tris
+			.iter()
+			.map(|t| {
+				[
+					layout.world_to_image(t[0]),
+					layout.world_to_image(t[1]),
+					layout.world_to_image(t[2]),
+				]
+			})
+			.collect();
+		let c = visual::rgb8(poly.color);
+		fill_tris(img, &tris, rgba(c[0], c[1], c[2], 255));
+	}
 }
 
 fn draw_solid_token(img: &mut RgbaImage, c: (f64, f64), r: f64, player: Player) {
@@ -1288,8 +1409,64 @@ mod tests {
 	}
 
 	#[test]
+	fn grove_png_paints_the_tree_of_life_and_the_puzzle_name() {
+		let spec = crate::puzzle::PuzzleSpec::grove();
+		let bundled =
+			crate::puzzle::PuzzleSpec::from_toml_str(include_str!("../assets/boards/grove.toml"))
+				.unwrap();
+		assert_eq!(&bundled, spec, "the packaged Grove must match the built-in puzzle");
+		let mut game = spec.build_game().unwrap();
+		let dir = std::env::temp_dir().join("apa-kan-grove-png");
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("grove.png");
+		write_png_sized(&game, &path, "", 1280, 900).unwrap();
+		let img = image::open(&path).unwrap().to_rgba8();
+		let bg = visual::rgb8(spec.theme.background);
+		let ivory = visual::rgb8(crate::tree_art::IVORY);
+		assert_eq!(img.get_pixel(8, 8).0[0..3], bg);
+		let layout = png_layout(&game, 1280, 900);
+		// No opponent stack in a single-player puzzle.
+		let upper = layout.world_to_image(layout.budget_stack_pos(Player::Two, 0, 8));
+		assert_eq!(img.get_pixel(upper[0] as u32, upper[1] as u32).0[0..3], bg);
+		// The open spaces around the branches should stay forest green.
+		let void = layout.board_to_image([1.22, 0.77]);
+		let vp = img.get_pixel(void[0] as u32, void[1] as u32);
+		assert!(
+			(0..3).map(|i| (i32::from(vp[i]) - i32::from(bg[i])).abs()).sum::<i32>() < 30,
+			"circle interior should stay green, got {:?}",
+			&vp.0[0..3]
+		);
+		let mut ivory_n = 0usize;
+		for p in img.pixels() {
+			if (0..3).map(|i| (i32::from(p[i]) - i32::from(ivory[i])).abs()).sum::<i32>() < 20 {
+				ivory_n += 1;
+			}
+		}
+		assert!(ivory_n > 2_000, "tree silhouette should cover the board, ivory={ivory_n}");
+		assert_eq!(img.get_pixel(16, 12).0[3], 255);
+		let plan = crate::puzzle::solve_crown(&game).expect("solvable");
+		let mid = plan.len() / 2;
+		for a in &plan[..mid] {
+			game.apply(*a).unwrap();
+		}
+		write_png_sized(&game, dir.join("grove-mid.png"), "", 1280, 900).unwrap();
+		for a in &plan[mid..] {
+			game.apply(*a).unwrap();
+		}
+		assert!(crate::puzzle::is_crown_win(game.status()));
+		write_png_sized(&game, dir.join("grove-complete.png"), "Crown complete!", 1280, 900)
+			.unwrap();
+	}
+
+	#[test]
 	fn png_shows_team_spawn_zones_and_the_graveyard_panel() {
-		let mut game = Game::new(RuleSet::capture_d(), 300);
+		let mut game = Game::new(
+			RuleSet::pattern_maker(
+				apa_kan_core::PatternBook::Classic,
+				crate::game::CaptureRule::Additive,
+			),
+			300,
+		);
 		let gy = crate::game::Tile::mono(900, Player::Two, TileColor::Orange, 1, 0);
 		game.push_graveyard_for_test(Player::One, gy);
 		let dir = std::env::temp_dir().join("apa-kan-spawn-png");
