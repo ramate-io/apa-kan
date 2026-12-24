@@ -1,6 +1,6 @@
 # Ododo deployment, 24 December 2026
 
-The staging and production services use the same three verified image digests in separate us-central1 repositories. See [operations and rollback](README.md) for the build, recovery, budget and proposed GitHub Actions workflow.
+At the initial handoff the staging and production services used the same three verified image digests in separate us-central1 repositories. See [operations and rollback](README.md) for the build, recovery, budget and current GitHub Actions workflow.
 
 | Environment | Project | Game | API | IAP |
 | --- | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ Use `liam@ramate.io` for Google sign-in. Use version 1 from the corresponding Se
 | Production | `6798797872eb7a411b25117605f151649dd1e0ff2c59d5ffbcf3d62a10ebfb56` | [Secret Manager](https://console.cloud.google.com/security/secret-manager/secret/ododo-production-admin-seed/versions?project=ododo-production-970923) |
 | Staging | `bea86aeb16c4e7bbabe277c1c62f3c0bb5d3f53032fbb25f4b7aaf4ef91d6b2f` | [Secret Manager](https://console.cloud.google.com/security/secret-manager/secret/ododo-staging-admin-seed/versions?project=ododo-staging-970923) |
 
-## Release evidence
+## Initial release evidence
 
 See [production manifest](releases/production.json) and [staging manifest](releases/staging.json) for full commit and build IDs, digest pins and restart markers. The web image applies the gzip fix to the original WASM build. The server includes the PostgreSQL rating decoder fix. Avoid rolling back to the original server or uncompressed web configuration.
 

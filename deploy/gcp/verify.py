@@ -13,7 +13,13 @@ from synth import project_for, REGION, ROOT
 
 env = os.environ["ODODO_ENV"]
 project = project_for(env)
-release = json.loads(Path(os.environ.get("ODODO_MANIFEST", ROOT / "releases" / (env + ".json"))).read_text())
+if "ODODO_MANIFEST" in os.environ:
+    release = json.loads(Path(os.environ["ODODO_MANIFEST"]).read_text())
+elif env in ("staging", "production"):
+    from rollout import Archive
+    release = Archive(env).refresh().current()
+else:
+    release = json.loads((ROOT / "releases" / (env + ".json")).read_text())
 domain = "ododo.org" if env == "production" else env + ".ododo.org"
 game = "https://" + domain
 api = "https://api." + domain

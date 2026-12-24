@@ -87,13 +87,14 @@ class Archive:
         self.names.add(key)
 
     def current(self):
-        return self.get(max(k for k in self.names if k.startswith("history/") and k.endswith(".json")))
+        return self.get(max(k for k in self.names if re.fullmatch(r"history/[0-9]+-[0-9]+\.json", k)))
 
     def floor(self):
         return max([0] + [int(k.split("/")[1]) for k in self.names if k.startswith("floor/")])
 
     def record(self, data):
-        key = f"history/{time.time_ns():020d}-{os.environ['GITHUB_RUN_ATTEMPT']}.json"
+        attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
+        key = f"history/{time.time_ns():020d}-{attempt}.json"
         print("Release record", key, flush=True)
         self.create(key, data)
 
@@ -174,6 +175,7 @@ class Run:
         if "compatibility" not in manifest:
             require(phase in ("pre", "post"), "This server predates migrations")
             return
+        print("Running migration phase", phase, flush=True)
         self.cloud("jobs", "update", "ododo-migrate", "--image=" + image(self.env, "server", manifest["images"]["server"]))
         self.cloud("jobs", "execute", "ododo-migrate", "--args=" + phase, "--wait")
 
@@ -195,7 +197,11 @@ def rollout(run, archive, current, target, keys, rollback=False):
     old = {k: run.serving(k, current["images"][k]) for k in SERVICES}
     if "server" in keys and not rollback:
         run.migrate(target, "pre")
-    candidates = {k: run.prepare(k, target["images"][k]) for k in keys}
+    candidates = {}
+    for key in keys:
+        print(f"Preparing {key} at {target['images'][key]} (currently {old[key]})", flush=True)
+        candidates[key] = run.prepare(key, target["images"][key])
+        require(run.serving(key, current["images"][key]) == old[key], "Traffic changed during preparation")
     switched = []
     try:
         for key in keys:
@@ -240,21 +246,22 @@ def main():
             run.migrate(current, mode)
         return
     if mode == "stage":
-        require(env == "staging" and selection == "all", "Staging tests the complete build")
+        require(env == "staging", "Only staging may build")
         source = build(archive, ref)
     elif mode == "promote":
         require(env == "production" and re.fullmatch("[0-9a-f]{40}", ref), "Expected a staging SHA")
         source = Archive("staging").refresh().get("verified/" + ref + ".json")
-        require(source["sha"] == ref and all(s["sha"] == ref for s in source["sources"].values()),
+        require(source["sha"] == ref and all(source["sources"][k]["sha"] == ref for k in SERVICES),
                 "Not a complete tested build")
     else:
         require(mode == "rollback" and re.fullmatch(r"[0-9]{20}-[0-9]+", ref), "Expected history ID")
         source = archive.get("history/" + ref + ".json")
     target, keys = select(current, source, selection, archive.floor())
+    target["delivery"] = dict(operation=mode, service=selection, run=os.environ.get("GITHUB_RUN_ID"))
     if mode == "promote":
         copy_images(source, keys)
     rollout(run, archive, current, target, keys, rollback=mode == "rollback")
-    if mode == "stage" and "verified/" + ref + ".json" not in archive.names:
+    if mode == "stage" and selection == "all" and "verified/" + ref + ".json" not in archive.names:
         archive.create("verified/" + ref + ".json", target)
 
 

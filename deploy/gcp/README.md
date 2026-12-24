@@ -22,56 +22,63 @@ Synthesis is local. Do not bootstrap preview just to test it. Project creation r
 1. Use `bash bootstrap.sh` once for a new environment. This creates the project, links its billing account, enables APIs, creates the versioned private GCS bucket, provisions the IAP service identity and sets a project-specific gross monthly budget. Inspect partial results after any error. Never recreate a project or bucket to retry a failed step.
 2. For the build project only, run `bash build-bootstrap.sh` once to create the immutable staging repository, source bucket and build service account. Other environments have their own immutable repository managed by OpenTofu.
 3. With no release file yet, run `python deploy.py plan`, inspect all additions, then `python deploy.py apply`. The initial plan creates DNS and TLS with empty backends, isolated service accounts and a protected PostgreSQL instance. It may take several minutes before Google issues the certificate.
-4. From the repository root with the virtual environment active, run `deploy/keys/provision.sh "ododo-$ODODO_ENV-970923" "$ODODO_ENV"`, then `python deploy/gcp/database.py` **only on the new empty instance**. See [key handoff](../keys/README.md). The database bootstrap gives postgres an ephemeral random password, uses a private Unix socket to the authenticated proxy, installs vector and runs both migrations under the application role. The URL specifies local socket transport. The connector encrypts the connection to Cloud SQL. The role owns application tables and has schema creation rights because the server reruns migrations at startup. Run `python deploy/gcp/catalog.py` from the same trusted checkout to populate missing admin previews. It reads the application URL in memory and never replaces existing images. Inspect a partial failure before proceeding. Never put credentials in Terraform, shell history or build substitutions.
+4. From the repository root with the virtual environment active, run `deploy/keys/provision.sh "ododo-$ODODO_ENV-970923" "$ODODO_ENV"`, then `python deploy/gcp/database.py` **only on the new empty instance**. See [key handoff](../keys/README.md). The database bootstrap gives postgres an ephemeral random password, uses a private Unix socket to the authenticated proxy, installs vector and runs the pre migration binary under the application role. The URL specifies local socket transport. The connector encrypts the connection to Cloud SQL. The role owns application tables and has schema creation rights for the migration job. Run `python deploy/gcp/catalog.py` from the same trusted checkout to populate missing admin previews. It reads the application URL in memory and never replaces existing images. Inspect a partial failure before proceeding. Never put credentials in Terraform, shell history or build substitutions.
 
-## Build and release
+## Delivery
 
-Build from a clean commit at repository root. Review `gcloud meta list-files-for-upload` first. Changes to the infrastructure or smoke scripts alone do not change image contents.
+The [Ododo delivery workflow](../../.github/workflows/ododo.yml) is the application entrypoint. Its [release signal](../../.github/workflows/ododo-release.yml) has no privileges. The workflow on main consumes the completed release event and reads the tested manifest for the exact commit. [Checks](../../.github/workflows/ododo-checks.yml) run without cloud credentials, including PostgreSQL 16 with pgvector, signed replay, isolated synthesis, provider validation and mocked OpenTofu plans. Only an authenticated operator can see an actual state-backed infrastructure plan.
+
+| Event | Result |
+| --- | --- |
+| Merge to main | Check the code, build all images once with Cloud Build and deploy staging. |
+| Publish a release at a fully verified staging commit | Wait for production environment approval. Copy those exact digests, then verify production. |
+| Run workflow on main with `stage` | Build or reuse the checked-out main SHA. Leave the target blank. Only a complete staging run can authorize promotion. |
+| Run `promote` in production | Supply the 40-character staging SHA. Select all or a single service. |
+| Run `rollback` | Supply the environment's earlier history ID and select all or one service. No database downgrade runs. |
+| Run `audit` | Supply the live server source SHA and select all. Replay every signed game into the disposable audit projection. |
+| Run `contract` | Supply the live server SHA and select all. Available only after adding a versioned contract. Complete it in staging first. |
+
+Allow staging to finish before publishing. The production approval applies to manual operations too. The owner can approve their own release. The workflow accepts only main and serializes deployments per environment. Each environment has a dedicated OIDC pool and service account bound to the numeric repository and owner IDs, workflow file, ref, event and environment. Actions has no state access, IAM editing or direct Secret Manager reads. A deployer controls the code running under the runtime identities and must be treated as trusted with the data those identities can reach. The migration identity uses the existing application database role and has no signing keys.
+
+[rollout.py](rollout.py) prepares zero-traffic revisions, checks Cloud Run readiness and moves traffic one service at a time, API first. The API probes HTTP health. Default Cloud Run URLs remain disabled, so public HTTPS, hosted play, reconnect, CORS, login, IAP denial and ledger checks run after cutover. A caught failure restores the prior revisions in reverse order. Readiness does not guarantee a successful public smoke test. A failed cutover may be briefly visible.
+
+Release history is append-only for the deployer. The initial record is `00000000000000000000-0`. Inspect history in the release bucket. Use the filename stem as a rollback target. For mixed releases check individual `sources` entries. Verify the running service against the latest successful record.
 
 ```sh
-p=ododo-staging-970923
-sha=$(git rev-parse HEAD)
-gcloud builds submit . --project="$p" --region=us-central1 --config=deploy/cloudbuild.yaml \
-  --service-account="projects/$p/serviceAccounts/ododo-builder@$p.iam.gserviceaccount.com" \
-  --gcs-source-staging-dir="gs://$p-sources/upload" --substitutions="_REGION=us-central1,_TAG=$sha"
-cd deploy/gcp
-ODODO_ENV=staging python release.py "$BUILD_ID" "$sha"
 export ODODO_ENV=staging
-python deploy.py plan
-# Review the plan and the public release manifest.
-python deploy.py apply
+gcloud storage ls "gs://ododo-$ODODO_ENV-970923-releases/history/"
 python verify.py
 ```
 
-For an independent release append the service name, e.g. `ODODO_ENV=staging python release.py "$BUILD_ID" "$sha" server`. The other two digests stay pinned. The manifest records each service's build and SHA. Use `deploy/cloudbuild.server.yaml` for API-only builds. For web configuration changes use `deploy/cloudbuild.web-config.yaml` with the additional substitution `_DIGEST` set to the previously tested web digest. For an admin-only release select `admin` from the full build. Apply only after verifying the plan changes the intended service. The wrapper checks bucket ownership, versioning, public access prevention, backend identity and default workspace. It rejects deletions. GCS locks the state during writes. Never force-unlock an active run. Restore an older state object generation only for state recovery after comparing real resources, with deployers stopped. A service rollback does not require state restoration.
+In an interruption, inspect traffic and the last release record before retrying. A force-cancel, runner loss or infrastructure outage can interrupt restoration. Restore each affected service to its recorded serving revision with `gcloud run services update-traffic SERVICE --project=PROJECT --region=us-central1 --to-revisions=REVISION=100`, then verify. Keep previous images available. A service rollback never requires restoring OpenTofu state. Existing builds are recorded under `builds/` and complete staging passes under `verified/`. The Git manifests in `releases/` seed the initial infrastructure only. Use `release.py` only to prepare a first installation.
 
-## Verification and promotion
+## Large changes
 
-From the repository root run the following with a local Chromium binary or Playwright's installed Chromium. Use a private directory for test artifacts.
+1. Add a uniquely named SQL file under `apa-kan/server/migrations` and append an entry to the appropriate list in [migrations.rs](../../apa-kan/server/src/migrations.rs). Never edit a recorded SQL body, including the original platform and ledger baselines. Keep each step transactional. The runner uses a session advisory lock, a five-second lock timeout, a two-minute SQL timeout and one transaction per schema step. The job has one task, no automatic retries and a 30-minute timeout.
+2. Expand with nullable columns, new tables or other changes tolerated by the old service. The pre job runs before any traffic changes. Managed APIs check history on startup. The local development initializers remain available. Keep new writes readable by the prior server throughout the rollback window.
+3. Use post steps for compatible changes after verification. For large backfills implement bounded units with a durable progress marker, following the per-game audit in the runner. It replays changed streams from a consistent snapshot, validates the chain, stream, sequence and head, and commits a versioned game view per stream. A retry skips matching heads. The projection is a point-in-time audit, never a source of signed transactions. A stream may advance again during a run.
+4. Update [compatibility.json](compatibility.json) and health metadata together. A fixed signed game guards v1 replay. Changes to the transaction domain, rules or API fail closed until a transition supporting both generations is implemented. Use separate adapters and historical fixtures before extending that gate. A declaration alone cannot implement a new protocol.
+5. Switch readers in a later release. Test restore to a separate instance, retire incompatible clients and wait out the rollback window. Append destructive SQL to CONTRACT only in a subsequent release. Increment the declared epoch to match the contract count. Run the manual operation on staging and confirm the result before approving production. Recording the epoch before execution prevents unsafe rollback even if the job is interrupted. Retry the same operation after diagnosis. No destructive steps ship in epoch zero.
+
+## Infrastructure changes
+
+Use the [Python CDKTN root](synth.py) and [delivery resources](delivery.py). The staging root also owns both GitHub environment protections. Authenticate the provider via a scoped GitHub token in the environment. The deployment identities cannot apply this stack.
 
 ```sh
-host=staging.ododo.org
-if [ "$ODODO_ENV" = production ]; then host=ododo.org; fi
-out=$(mktemp -d)
-SMOKE_URL="https://$host" SMOKE_HOSTED=1 SMOKE_OUT="$out" node packaging/web/smoke/smoke.mjs
-cargo run --locked -p apa-kan-admin --example verify_login
+export ODODO_ENV=staging
+export GITHUB_TOKEN="$(gh auth token)"
+python deploy.py plan
+# Review the saved plan before applying.
+python deploy.py apply
+unset GITHUB_TOKEN
 ```
 
-The browser test exercises the actual WASM UI and creates an ordinary two-seat game. Its guest reopens the game in a fresh tab. For an initial restart test before announcing the release, set `CHECK_RESTART=1` on the login check, then roll the API revision with an unchanged image by adding `"restart": {"server":"1","admin":"1"}` to the release manifest and running the plan and apply steps. Increment the marker for subsequent tests. Confirm session invalidation and repeat sign-in. Run `python deploy/gcp/verify.py "$out/hosted.json"` to compare the game ledger after restart. Test the IAP challenge in a signed-out browser and owner sign-in with the correct environment's signing key. Keep that key outside build and test automation.
+Use a fresh plan for production. The wrapper checks organization, bucket ownership, versioning, public access prevention, backend identity and workspace. It rejects deletions and binds apply to the saved plan. OpenTofu owns service settings, identities, job configuration and access. It ignores image and traffic changes managed by delivery. Coordinate infrastructure changes with releases and never force-unlock an active deployment. Apply an infrastructure expansion before merging dependent application changes.
 
-Only after staging passes, bootstrap production if necessary, then in this directory run `export ODODO_ENV=production` and `python release.py "$sha"`. It copies the tested images by digest into the target project and verifies the registry results. Review and apply a fresh production plan. Repeat all checks against the apex. Changing an environment manifest never moves the other environment's state.
+## Availability
 
-## Rollback and availability
-
-Restore the affected service's last known good digest in its environment manifest, review a new plan and apply it. For an emergency switch, use `gcloud run services update-traffic SERVICE --region=us-central1 --project=PROJECT --to-revisions=KNOWN_GOOD_REVISION=100`, then reconcile the manifest and traffic policy before further deploys. Keep old images and revisions available. Verify HTTPS, login, ledger and game after each change. Use additive, backwards-compatible migrations first. Backfill separately and delay removal until the rollback window closes. For incompatible data changes, restore PITR to a separate instance and validate recovery before any cutover.
 
 Each service scales to zero with one configured instance per revision. New revisions, crashes and idle shutdowns can clear sessions. Sign in again after restart. Rolling updates can briefly overlap instances. PostgreSQL is single-zone and shared-core. There is no automatic failover. Daily backups retain seven copies and transaction logs cover three days. Test restore periodically. NoopMailer does not send email recovery messages. Retain device keys and back up both administrative identities securely.
-
-## Proposed GitHub Actions pipeline
-
-Use GitHub OIDC and Workload Identity Federation with conditions on the immutable repository and owner IDs, approved workflow, protected ref and environment. Avoid service account key files. Run locked builds, host and admin tests, PostgreSQL integration, Python isolation tests, synthesis and validation on PRs. Forks receive no credentials. Run trusted plans using separate read-only identities and controlled state locking after review. Restrict plan artifacts and logs. Do not run contributor code with production state access.
-
-On merge build once, save the SHA and digests, deploy staging and run smoke tests. Require owner approval in a protected production environment for promotion of the tested digests. Serialize applies per environment. Use separate identities for builds, registry promotion, service releases and infrastructure changes. Limit production backend access to production automation and recovery operators. Keep bootstrap, signing keys and broad IAM changes outside ordinary releases. Enable manual per-service promotion and rollback with the same checks.
 
 ## Costs
 

@@ -47,7 +47,7 @@ class Releases(unittest.TestCase):
         release.attach_mock(verify, "verify")
         rollout(release.run, release.archive, self.live, self.target, ORDER)
         self.assertEqual([c[0] for c in release.mock_calls], [
-            "run.serving"] * 3 + ["run.migrate"] + ["run.prepare"] * 3 +
+            "run.serving"] * 3 + ["run.migrate"] + ["run.prepare", "run.serving"] * 3 +
             ["run.route"] * 3 + ["verify", "run.migrate", "archive.record"])
         self.assertEqual([c.args[1] for c in release.run.migrate.call_args_list], ["pre", "post"])
 
@@ -79,3 +79,31 @@ class Releases(unittest.TestCase):
         rollout(run, store, self.target, self.live, ORDER, rollback=True)
         run.migrate.assert_not_called()
         store.record.assert_called_once_with(self.live)
+
+    @patch("rollout.verify")
+    def test_post_failure_restores_traffic(self, verify):
+        run, store = Mock(), Mock()
+        run.migrate.side_effect = [None, RuntimeError("audit failed")]
+        run.serving.return_value = "old"
+        with self.assertRaises(RuntimeError):
+            rollout(run, store, self.live, self.target, ("server",))
+        verify.assert_called_once_with(self.target)
+        self.assertEqual(run.route.call_args.args, ("server", "old"))
+        store.record.assert_not_called()
+
+    @patch("rollout.verify")
+    def test_changed_traffic_blocks_cutover(self, verify):
+        run, store = Mock(), Mock()
+        run.serving.side_effect = ["web", "api", "admin", "changed"]
+        with self.assertRaisesRegex(ValueError, "Traffic changed"):
+            rollout(run, store, self.live, self.target, ("web",))
+        run.route.assert_not_called()
+        run.migrate.assert_not_called()
+        store.record.assert_not_called()
+
+    @patch("rollout.command")
+    def test_manifest_write_is_create_only(self, command):
+        store = Archive("production")
+        store.create("history/001-1.json", self.live)
+        self.assertIn("--if-generation-match=0", command.call_args.args)
+        self.assertIn("gs://ododo-production-970923-releases/history/001-1.json", command.call_args.args)

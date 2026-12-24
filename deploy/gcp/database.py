@@ -32,6 +32,11 @@ def initialize():
     users = json.loads(cloud("sql", "users", "list", "--instance=" + instance, "--format=json(name)"))
     if [u["name"] for u in users] != ["postgres"]:
         raise SystemExit("Expected a new instance with only the default user")
+    # Compile before changing the instance. The child receives its URL only in memory.
+    sp.run(["cargo", "build", "--locked", "-p", "apa-kan-server", "--bin", "ododo-migrate"], check=True)
+    runner = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/ododo-migrate"
+    if not runner.is_file():
+        raise SystemExit("Missing local migration runner")
     # The bootstrap password is ephemeral. Never pass a password on the command line.
     admin = secrets.token_hex(32)
     token = cloud("auth", "print-access-token")
@@ -73,13 +78,11 @@ def initialize():
                 db.execute("GRANT CONNECT ON DATABASE ododo TO ododo_app")
                 db.execute("GRANT USAGE, CREATE ON SCHEMA public TO ododo_app")
                 db.execute("GRANT ododo_app TO postgres")
-                db.execute("SET LOCAL ROLE ododo_app")
-                for module in ("store", "ledger"):
-                    migration, = Path(f"apa-kan/{module}/migrations/postgres").glob("*.sql")
-                    db.execute(migration.read_text())
                 url = f"postgres://ododo_app:{password}@localhost/ododo?host=/cloudsql/{connection}&sslmode=disable"
                 cloud("secrets", "create", secret, "--replication-policy=automatic",
                       "--data-file=-", payload=url.encode())
+            local_url = url.replace("/cloudsql/" + connection, str(socket))
+            sp.run([runner, "pre"], check=True, env=dict(os.environ, APA_KAN_DATABASE_URL=local_url))
             with connect("ododo_app", password) as db:
                 print("Signed in as", db.execute("SELECT current_user").fetchone())
                 for table in ["accounts", "ledger_entries"]:
