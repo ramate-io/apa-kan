@@ -935,10 +935,11 @@ mod tests {
 				"seeded MOVE {from}->{to} must stay legal"
 			);
 			let mut rng = StdRng::seed_from_u64(1);
-			let action = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
+			let action = choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
 			game.apply(action).unwrap();
 			if mode.is_two_phase() && !game.status().is_over() {
-				let action2 = choose(&game, Actor::Minimax, &mut rng, Duration::from_millis(80));
+				let action2 =
+					choose_with(&game, Actor::Minimax, &mut rng, SearchLimit::work(8_000, 8));
 				game.apply(action2).unwrap();
 			}
 			assert_eq!(
