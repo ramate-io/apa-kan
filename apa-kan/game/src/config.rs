@@ -12,8 +12,7 @@ use crate::deck::{DeckArchetype, PickStrategy, SetupConfig, DECK_SIZE_DEFAULT, D
 use crate::game::{
 	color_drift_diagonal, BlockerBlocks, CaptureMode, ChannelMode, EmblemWeights, EndgameRule,
 	HopWeightCmp, MustAdd, Objective, PassThroughRingCmp, PathConstraint, PatternFinish,
-	RingCountWeights,
-	RuleSet, SamePieceTwice, SwapMode, TurnMode, ZagMismatchCount, BAG_SIZE,
+	RingCountWeights, RuleSet, SamePieceTwice, SwapMode, TurnMode, ZagMismatchCount, BAG_SIZE,
 };
 use crate::scenario::Scenario;
 

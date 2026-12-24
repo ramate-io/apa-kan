@@ -1,18 +1,20 @@
 # Pattern Maker JSONL schema contract (#139)
 
-Optional fields so `#134`, `#137`, and `#138` can fill logs without a schema
-bump. **Every new field is `#[serde(default)]` and omitted when empty / `None`.**
-Stage 1 `h2h_simplified` JSONL and `--ruleset pattern-pairs` smoke logs stay
-valid. Unknown extra keys are ignored.
+Optional fields filled by `#134`, `#137`, and `#138`. **Every new field is
+`#[serde(default)]` and omitted when empty / `None` / false / zero.** Stage 1
+`h2h_simplified` JSONL and capture-e / capture-simple logs stay byte-identical.
+Unknown extra keys are ignored.
 
-`apa-kan-h2h summary` / `compare` / `pattern` parse these when present and
-reconstruct fortress / defense / fork metrics from engine replay when absent.
+`apa-kan-h2h summary` / `compare` / `pattern` / `forks` parse these when present
+and reconstruct fortress / defense / fork metrics from engine replay when
+absent. Live defaults (`capture-e`, `capture-simple`, `pattern-pairs` default
+`--turn-mode single --pattern-finish instant --must-add off`) are unchanged.
 
 ## Already on this stack (#133 / #128)
 
 | location | field | meaning |
 |---|---|---|
-| `EndLog.reason` | `pattern` / `simultaneous_pattern` | PascalCase `Pattern` / `SimultaneousPattern` also parse |
+| `EndLog.reason` | `pattern` / `simultaneous_pattern` | PascalCase aliases also parse; `#137` adds `pattern_hold` / `double_pattern` |
 | `EndLog.pattern_hits[]` | `player`, `family`, `nodes[4]`, `provenance`, `phase` | winning / simultaneous masks |
 | `GameLog.turn_mode` | `two-phase` or omitted (`single`) | |
 | `ActionLog.phase` | `prep` / `move` / `skip-prep` | omitted in single mode |
@@ -22,48 +24,81 @@ reconstruct fortress / defense / fork metrics from engine replay when absent.
 
 | field | example | when absent |
 |---|---|---|
-| `pattern_book` | `"bridge,constellation,wheel"` | fixed pairs matcher |
+| `pattern_book` | `"constellation,crescent,twins"` (canonical sorted IDs) | fixed pairs matcher |
 | `pattern_catalog` | `"pattern-book-134-v1"` | implicit crescent+twins |
 | `pattern_masks_fp` | 16-hex `PatternSet::identity` | recomputed on replay |
-| `pattern_finish` | `instant` / `hold` / `double` | instant |
-| `must_add` | `off` / `soft` | off |
+| `pattern_finish` | `hold` / `double` | omitted on `instant` |
+| `must_add` | `soft` | omitted when off |
 
-`RulesLog` mirrors `pattern_book`, `pattern_finish`, `must_add` as empty-omitted
-strings so a rules dump is reconstructable. They are **not** live `RuleSet`
-knobs on this PR (those land in `#134`/`#137`/`#138`).
+CLI `--pattern-book crescent,twins,constellation` (issue-table / `DEFAULT_TRIPLE`
+display order) canonicalizes to `constellation,crescent,twins`. Frozen
+challenger (`MANIFEST.json`, PR #143) is `bridge,constellation,wheel`. Card
+order never affects rules or search.
+
+## RulesLog
+
+Mirrors the GameLog knobs as empty-omitted strings so a rules dump is
+reconstructable:
+
+| field | when omitted |
+|---|---|
+| `pattern_book` | `--ruleset pattern-pairs` / older logs |
+| `pattern_catalog` | when `pattern_book` is empty |
+| `pattern_set_identity` | hex identity; replay checks when present |
+| `pattern_finish` | `instant` (historical pattern-pairs stay identical) |
+| `must_add` | `off` |
 
 ## EndLog extras (`#137`)
 
+| field | values | meaning |
+|---|---|---|
+| `pattern_hits` | mask objects | winning / simultaneous masks |
+| `pattern_double_kind` | `single-circle` / `multi-circle` | double-pattern win geometry |
+| `pattern_hold_reason` | `survived` / `priority_over_counter` / `broken` / … | hold conversion or break |
+| `pattern_phase` | `prep` / `move` / `skip-prep` | completing action two-phase label |
+| `reason` | `pattern_hold` / `double_pattern` | in addition to `pattern` / `simultaneous_pattern` |
+
+## ActionLog extras (`#137` / `#138`)
+
+Hold (`#137`; omitted unless `--pattern-finish hold`):
+
+| field | values |
+|---|---|
+| `pattern_hold_player` | `1` / `2` |
+| `pattern_hold_masks` | threatened 4-node hits |
+| `pattern_hold_event` | `threat` / `reply_survived` / `reply_broken` |
+| `pattern_hold_reason` | `armed` / `survived` / `broken` / `replaced` / `priority_over_counter` |
+
+Soft Must Add (`#138`; omitted when false / zero so capture-e / capture-simple
+stay byte-identical):
+
 | field | meaning |
 |---|---|
-| `pattern_phase` | completing action two-phase label when it differs from `hits[].phase` |
-| `hold_converted` | pending hold survived the complete reply |
-| `hold_broken` | complete reply cleared pending masks |
-| `double_circles` | distinct provenance ids among winning masks (`1` = single-circle double) |
+| `must_add_bind` | flag on and a candidate set exists |
+| `must_add_would_bind` | a candidate set would exist (filled even when the flag is off, on pattern-pairs) |
+| `must_add_safe` | safe (and, in two-phase, completable) ADD count |
+| `must_add_full_diamond` | mover’s four home nodes all occupied |
+| `must_add_one_reply` | exactly one legal complete reply after gating |
+| `must_add_hole` | opponent’s previous action opened a hole on the mover’s diamond |
+| `must_add_forced_win` | this ADD won while the rule was bound |
+| `must_add_stall` | full-diamond evasion or a one-reply bind |
 
-## ActionLog extras (all `Option`, omitted on Stage 1 / pairs)
-
-Defense / fork (`#135` / `#139` reconstruct if missing):
+Defense / fork (optional; `apa-kan-h2h pattern` / `forks` reconstruct when
+absent):
 
 - `pattern_threats` — geometric 1-away count after the action
 - `pattern_two_gaps` — distinct 2-of-4 masks
 - `pattern_legal_completions` — distinct legal finishing actions
 - `pattern_saving_replies` — complete replies that leave 0 legal finishes
-- `pattern_forced_loss` — every complete reply still loses
+- `pattern_forced_loss` — every complete legal reply still loses
 - `pattern_threat_broken` — this reply cleared the opponent 1-away set
 - `pattern_counter_created` — this reply created the mover's own threat/finish
 
-Hold (`#137`):
+`apa-kan-h2h` cell summary line:
 
-- `hold_pending` / `hold_broken` / `hold_converted`
-
-Soft Must Add (`#138`):
-
-- `must_add_bind` — the rule bound this turn
-- `must_add_would_bind` — a hole existed that would bind if the rule were on
-- `must_add_unique_replies` — `1` = unique legal complete reply under the bind
-- `must_add_full_diamond` — own four home nodes occupied at turn entry
-- `must_add_hole_opened` — this action vacated an opponent home node
+```
+# must_add present= bind= would_bind= safe_sum= full_diamond= one_reply= holes= forced_wins= stalls=
+```
 
 ## FinalLog extras
 

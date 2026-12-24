@@ -27,12 +27,10 @@ pub fn log_is_pattern(log: &GameLog) -> bool {
 			log.end.reason.as_deref(),
 			Some(
 				"pattern"
-					| "Pattern"
-					| "simultaneous_pattern"
+					| "Pattern" | "simultaneous_pattern"
 					| "SimultaneousPattern"
 					| "pattern_hold"
-					| "PatternHold"
-					| "double_pattern"
+					| "PatternHold" | "double_pattern"
 					| "DoublePattern"
 			)
 		)
@@ -184,8 +182,12 @@ pub fn accumulate_pattern(s: &mut PatternSummary, log: &GameLog) {
 		s.must_add_modes.insert(m.clone());
 	}
 	match log.end.reason.as_deref() {
-		Some("pattern") | Some("Pattern") | Some("pattern_hold") | Some("PatternHold")
-		| Some("double_pattern") | Some("DoublePattern") => s.pattern_wins += 1,
+		Some("pattern")
+		| Some("Pattern")
+		| Some("pattern_hold")
+		| Some("PatternHold")
+		| Some("double_pattern")
+		| Some("DoublePattern") => s.pattern_wins += 1,
 		Some("simultaneous_pattern") | Some("SimultaneousPattern") => s.simultaneous += 1,
 		_ => {}
 	}
