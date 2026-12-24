@@ -14,7 +14,7 @@ processes:
     availability:
       restart: on_failure
   admin:
-    command: env APA_KAN_SERVER_URL=http://127.0.0.1:8080 ADMIN_PORT=3000 cargo run -p apa-kan-admin
+    command: env ODODO_ENVIRONMENT=Local APA_KAN_SERVER_URL=http://127.0.0.1:8080 ADMIN_PORT=3000 cargo run -p apa-kan-admin
     depends_on:
       server:
         condition: process_started

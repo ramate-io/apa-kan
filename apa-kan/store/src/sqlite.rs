@@ -1075,14 +1075,16 @@ impl RoleRepo for SqliteStore {
 #[async_trait]
 impl IssuedTileRepo for SqliteStore {
 	async fn list_issued(&self, filter: TileFilter) -> Result<Vec<TileInstanceRow>, StoreError> {
-		let rows = sqlx::query(
-			r#"SELECT instance_id, account_id, tile_kind_id, origin, frozen, trade_bind_until_unix,
-                      generation_id, core_tile_id, tile_type_id, character_id, pass_version
-               FROM tile_instances ORDER BY instance_id"#,
-		)
-		.fetch_all(&self.pool)
-		.await
-		.map_err(|e| StoreError::Storage(e.to_string()))?;
+		let rows = sqlx::query(&filter.issued_sql())
+			.bind(filter.character_id)
+			.bind(filter.core_tile_id)
+			.bind(filter.tile_type_id)
+			.bind(filter.account_id.as_ref().map(|id| id.as_bytes().as_slice()))
+			.bind(filter.limit.map(i64::from).unwrap_or(i64::MAX))
+			.bind(i64::from(filter.offset.unwrap_or_default()))
+			.fetch_all(&self.pool)
+			.await
+			.map_err(|e| StoreError::Storage(e.to_string()))?;
 		let mut out = Vec::new();
 		for row in rows {
 			let account_id = AccountId::from_bytes(blob32(row.get::<Vec<u8>, _>(1).as_slice())?);
@@ -1099,21 +1101,7 @@ impl IssuedTileRepo for SqliteStore {
 				character_id: row.get(9),
 				pass_version: row.get::<i64, _>(10) as u16,
 			};
-			if filter.character_id.as_ref().map(|c| rec.character_id == *c).unwrap_or(true)
-				&& filter.core_tile_id.as_ref().map(|c| rec.core_tile_id == *c).unwrap_or(true)
-				&& filter.tile_type_id.as_ref().map(|c| rec.tile_type_id == *c).unwrap_or(true)
-				&& filter.account_id.as_ref().map(|a| rec.account_id == *a).unwrap_or(true)
-			{
-				out.push(rec);
-			}
-		}
-		let offset = filter.offset.unwrap_or(0) as usize;
-		if offset > out.len() {
-			return Ok(Vec::new());
-		}
-		out = out.split_off(offset);
-		if let Some(limit) = filter.limit {
-			out.truncate(limit as usize);
+			out.push(rec);
 		}
 		Ok(out)
 	}
@@ -1221,6 +1209,32 @@ mod tests {
 			.await
 			.unwrap();
 		assert!(store.get_account(&id).await.unwrap().is_some());
+	}
+
+	#[tokio::test]
+	async fn issued_tile_filters_run_before_sort_and_pagination() {
+		let store = SqliteStore::connect_in_memory().await.unwrap();
+		let id = AccountId::from_bytes([8u8; 32]);
+		let mut first = TileGrant::kind_only(1, "starter");
+		first.character_id = "first".into();
+		let other = TileGrant::kind_only(2, "starter");
+		let granted = store
+			.grant_tiles(&id, &[first.clone(), other, first.clone(), first], 0)
+			.await
+			.unwrap();
+		assert_eq!(store.list_issued(TileFilter::default()).await.unwrap(), granted);
+		let page = store
+			.list_issued(TileFilter {
+				account_id: Some(id),
+				character_id: Some("first".into()),
+				newest_first: true,
+				limit: Some(1),
+				offset: Some(1),
+				..Default::default()
+			})
+			.await
+			.unwrap();
+		assert_eq!(page, granted[2..3]);
 	}
 
 	#[tokio::test]

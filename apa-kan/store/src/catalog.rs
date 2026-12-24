@@ -71,4 +71,24 @@ pub struct TileFilter {
 	pub account_id: Option<AccountId>,
 	pub limit: Option<u32>,
 	pub offset: Option<u32>,
+	pub newest_first: bool,
+}
+
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+impl TileFilter {
+	/// Both SQL backends support numbered bindings. Keep the order and page in
+	/// the database so a small admin page never materializes every issued tile.
+	pub(crate) fn issued_sql(&self) -> String {
+		let order = if self.newest_first { "DESC" } else { "ASC" };
+		format!(
+			"SELECT instance_id, account_id, tile_kind_id, origin, frozen, trade_bind_until_unix,
+			        generation_id, core_tile_id, tile_type_id, character_id, pass_version
+			   FROM tile_instances
+			  WHERE (character_id = $1 OR $1 IS NULL)
+			    AND (core_tile_id = $2 OR $2 IS NULL)
+			    AND (tile_type_id = $3 OR $3 IS NULL)
+			    AND (account_id = $4 OR $4 IS NULL)
+			  ORDER BY instance_id {order} LIMIT $5 OFFSET $6"
+		)
+	}
 }

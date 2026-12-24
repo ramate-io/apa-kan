@@ -1,0 +1,113 @@
+.edit .crumb{width:fit-content;color:var(--teal);font-weight:600;margin:38px 0 28px;font-size:15px;gap:11px}
+.editor-layout{display:grid;grid-template-columns:39% 61%;grid-template-rows:auto 1fr;margin-bottom:42px;--gutter:clamp(26px,5vw,72px)}
+.editor-layout .profile,.edit .near{min-width:0;margin:0 var(--gutter) 0 12px}
+.edit .profile{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;justify-items:center}
+.edit .portrait,.edit .change-art{grid-column:1/-1}
+.edit .portrait{max-width:100%}
+.edit button.portrait{cursor:zoom-in;border-radius:50%}
+.edit .identity{grid-column:2;min-width:0;text-align:center;margin-top:12px;padding-left:40px}
+.edit .identity h1{font-size:clamp(33px,3.5vw,49px);overflow-wrap:anywhere}
+.edit .identity .slug{margin:0 auto;max-width:100%;min-height:34px}
+.edit .identity .slug span,.edit .match .spacer{overflow-wrap:anywhere;min-width:0}
+.edit .edit-name{color:var(--teal);width:40px;height:40px;justify-self:start;align-self:start;margin-top:18px}
+.edit .change-art{color:var(--teal);margin-top:8px;min-height:40px;font-size:15px;font-weight:600}
+.edit dialog input{display:block;width:100%;margin:8px 0 22px}
+.edit dialog .large-art{display:block;width:100%;max-height:60vh;object-fit:contain;margin:0 auto 16px}
+.edit dialog p{margin-bottom:24px}
+.edit .near{margin-top:26px;padding-top:27px;border-top:1px solid var(--rule)}
+.edit .pheading{justify-content:space-between;gap:8px}
+.edit .near .pheading{margin-bottom:12px}
+.edit .near button{min-height:36px}
+.edit .match{min-height:52px;gap:13px;font-weight:500}
+.edit .match:hover,.edit .near button:hover,.edit .slug:hover{color:var(--teal)}
+.edit .match svg{color:var(--muted)}
+.edit .match-art{height:33px;width:33px;border:1px dashed var(--line);border-radius:50%}
+.edit .match-art img{margin:-1px}
+.edit .meter{width:clamp(32px,4.7vw,67px);height:5px;background:var(--rule);border-radius:3px}
+.edit .meter i{display:block;background:var(--teal);height:100%;border-radius:3px}
+
+.edit .attributes{grid-column:2;grid-row:1/3;border-left:1px solid var(--rule);padding:8px 0 0 var(--gutter);min-width:0;
+  --label:clamp(130px,12vw,164px);--number:128px;--gap:clamp(10px,1.5vw,22px)}
+.edit .draft-tag{border-radius:30px;background:var(--tint);padding:6px 15px;color:var(--amber);font-size:14px;font-weight:600}
+.edit .draft-tag i{width:8px;height:8px;border-radius:50%;background:var(--gold)}
+.edit .weight-tabs{display:flex;align-items:center;gap:clamp(16px,2.5vw,38px);border-bottom:1px solid var(--rule);margin-top:15px;color:var(--muted);font-weight:500}
+.edit .weight-tabs button{position:relative;min-height:62px}
+.edit .weight-tabs [aria-selected=true]{color:var(--teal);font-weight:650}
+.edit .weight-tabs [aria-selected=true]::after{content:"";height:3px;border-radius:6px;position:absolute;bottom:-1px;background:var(--teal);left:0;right:0}
+.edit .explain{margin-top:26px}
+.edit .scale{display:flex;justify-content:space-between;color:var(--muted);font-size:14px;font-weight:500;margin:33px calc(var(--number) + var(--gap)) 4px calc(var(--label) + var(--gap))}
+.edit .weight{display:grid;grid-template-columns:var(--label) minmax(0,1fr) var(--number);align-items:center;min-height:68px;column-gap:var(--gap);--accent:var(--teal)}
+.edit .weight label{font-weight:500;gap:12px}
+.edit .weight label i{height:15px;width:15px;border-radius:50%;background:var(--accent);flex-shrink:0}
+.edit [data-key="color.green"]{--accent:#27945d}
+.edit [data-key="color.blue"]{--accent:#3872c9}
+.edit [data-key="color.orange"]{--accent:#ed7b33}
+.edit [data-key="color.lavender-pink"]{--accent:#cd70ae}
+.edit [data-key="color.teal"]{--accent:#008c8a}
+.edit [data-key="color.maroon"]{--accent:#9e4357}
+.dark .edit [data-key="color.green"]{--accent:#6bd69b}
+.dark .edit [data-key="color.blue"]{--accent:#78afff}
+.dark .edit [data-key="color.orange"]{--accent:#ff9953}
+.dark .edit [data-key="color.lavender-pink"]{--accent:#f495cd}
+.dark .edit [data-key="color.teal"]{--accent:#22c6bb}
+.dark .edit [data-key="color.maroon"]{--accent:#e6778f}
+.edit .weight input[type=range]{
+  appearance:none;width:100%;height:44px;margin:0;cursor:pointer;--border:var(--accent);
+  background:linear-gradient(var(--line),var(--line)) center/1px 16px no-repeat,
+    linear-gradient(to right,var(--rule) var(--start,50%),var(--accent) var(--start,50%) var(--end,50%),var(--rule) var(--end,50%)) center/calc(100% - 18px) 5px no-repeat
+}
+.edit .weight input.neutral{--border:var(--line)}
+.edit .weight input::-webkit-slider-thumb{appearance:none;width:19px;height:19px;border-radius:50%;border:3px solid var(--border);background:var(--paper)}
+.edit .weight input::-moz-range-thumb{width:13px;height:13px;border-radius:50%;border:3px solid var(--border);background:var(--paper)}
+.edit .value{min-height:40px;gap:0;border:1px solid var(--rule);border-radius:8px;background:var(--paper)}
+.edit .value button{flex:0 0 34px;min-height:38px;color:var(--muted)}
+.edit .value button:hover{color:var(--teal);background:var(--light);border-radius:7px}
+.edit .value input{appearance:textfield;min-width:0;width:100%;padding:0;text-align:center;font-variant-numeric:tabular-nums;min-height:34px;border:none;color:var(--ink);background:none}
+.edit .value input::-webkit-inner-spin-button,.edit .value input::-webkit-outer-spin-button{appearance:none;margin:0}
+.edit .editor-save{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--rule);margin-top:24px;padding:26px 0 14px;gap:24px;font-size:15px}
+.edit #changes{margin-right:auto}
+.edit #changes.unsaved::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:10px;background:var(--gold)}
+.edit .editor-save .btn{padding-inline:26px;font-size:16px}
+.edit .editor-save button:disabled{cursor:default;opacity:.68}
+@media (max-width:1000px){
+  .edit .attributes{--number:62px}
+  .edit .value button{display:none}
+  .edit .editor-save{gap:14px}
+  .edit .editor-save .btn{padding-inline:14px}
+  .edit .match{gap:8px}
+}
+@media (max-width:800px){
+  .edit .crumb{margin:19px 0 12px;font-size:14px}
+  .editor-layout{display:block}
+  .edit .profile{margin:0;grid-template-columns:auto minmax(0,1fr) auto;column-gap:12px;grid-template-rows:auto auto;border-bottom:1px solid var(--rule);padding:0 0 18px}
+  .edit .portrait{grid-column:1;grid-row:1/3;width:min(24vw,106px)}
+  .edit .identity{padding:0;margin:0;justify-self:start;text-align:left}
+  .edit .identity .slug{margin:0}
+  .edit .edit-name{margin:0;align-self:center;justify-self:end;border:1px solid var(--rule);border-radius:7px}
+  .edit .change-art{grid-column:2/4;justify-self:start;margin:0;font-size:14px;min-height:32px}
+  .edit .near{margin:20px 0 0}
+  .edit .attributes{border:none;padding:24px 0 0;--gap:12px;--label:113px}
+  .edit h2{font-size:29px}
+  .edit .draft-tag{font-size:13px;padding:5px 11px}
+  .edit .weight-tabs{font-size:14px;gap:8px;justify-content:space-between;margin-top:6px}
+  .edit .weight-tabs button{min-height:50px}
+  .edit .explain{font-size:14px;margin-top:18px;line-height:1.5}
+  .edit .scale{margin-top:19px;font-size:12px}
+  .edit .weight{min-height:52px;font-size:14px}
+  .edit .weight label{gap:8px}
+  .edit .weight label i{width:11px;height:11px}
+  .edit .value{min-height:36px}
+  .edit .value input{font-size:16px}
+  .edit .editor-save{margin-top:15px;padding-top:16px;padding-bottom:max(12px,env(safe-area-inset-bottom));font-size:14px}
+  .edit .editor-save .btn{font-size:15px;padding:9px 12px}
+}
+@media (max-width:380px){
+  .edit .attributes{--gap:7px;--label:95px;--number:54px}
+  .edit .weight-tabs{font-size:13px;gap:5px}
+  .edit .editor-save{gap:8px;font-size:13px}
+  .edit .editor-save .btn{padding-inline:8px;white-space:nowrap}
+  .edit .match .meter{display:none}
+}
+@media (forced-colors:active){
+  .edit .weight input[type=range]{appearance:auto}
+}
