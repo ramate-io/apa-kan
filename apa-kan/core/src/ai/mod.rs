@@ -3,6 +3,8 @@
 mod eval;
 mod mcts;
 mod minimax;
+#[cfg(test)]
+mod pattern_tests;
 mod search_config;
 mod search_move;
 mod zobrist;

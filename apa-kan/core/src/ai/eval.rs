@@ -512,10 +512,13 @@ fn can_reach_center(game: &Game, player: Player) -> bool {
 /// bonus, while mate scores come exclusively from GameStatus.
 fn pattern_progress(game: &Game, player: Player) -> i32 {
 	let Some(set) = game.pattern_set() else { return 0 };
-	let occupied = game.pattern_occupancy(player);
+	geometric_progress(set.masks(player), game.pattern_occupancy(player))
+}
+
+fn geometric_progress(masks: &[crate::pattern::PatternMask], occupied: u32) -> i32 {
 	let mut best = 0;
 	let mut targets = 0;
-	for mask in set.masks(player) {
+	for mask in masks {
 		let missing = mask.missing(occupied);
 		let score = match missing.count_ones() {
 			0 => 1_200,
@@ -1161,5 +1164,19 @@ mod tests {
 		let mut doubled = enhanced;
 		doubled.eval_margin_scale = 200;
 		assert_eq!(evaluate_with(&game, Player::One, 0, doubled), x);
+	}
+
+	#[test]
+	fn distance_depends_on_missing_bits_and_ignores_aliases() {
+		use crate::pattern::{nodes_to_bits, Family, PatternMask};
+
+		let long = PatternMask::from_nodes(Family::LongCrescent, &[0, 1, 2, 4, 7], 0);
+		let short = PatternMask::from_nodes(Family::Crescent, &[1, 2, 4, 7], 0);
+		let three = nodes_to_bits(&[1, 2, 4]);
+		let four = three | 1;
+		let near = geometric_progress(&[short], three);
+		assert!(geometric_progress(&[long], three) < near);
+		assert_eq!(geometric_progress(&[long], four), near);
+		assert_eq!(geometric_progress(&[long, long, short], four), near);
 	}
 }
