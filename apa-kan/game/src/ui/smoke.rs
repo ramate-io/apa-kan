@@ -101,7 +101,8 @@ fn match_snapshot(
 	cam: &super::camera::BoardCamera,
 	cameras: &Query<(&Camera, &GlobalTransform)>,
 ) -> serde_json::Value {
-	let status = play.game.status();
+	let provisional = play.remote.as_ref().is_some_and(|r| r.session.provisional().is_some());
+	let status = if provisional { crate::game::GameStatus::InProgress } else { play.game.status() };
 	let over = status.is_over();
 	let points: Vec<Vec2> =
 		if over || cam.intro_active() { Vec::new() } else { next_clicks(play, cfg, layout, cam) };
@@ -137,7 +138,9 @@ fn match_snapshot(
 		"status": format!("{status:?}"),
 		"log": play.log,
 		"warning": play.warning,
-		"selection": format!("{:?}", play.selection),
+		"selection": if provisional {String::new()} else {format!("{:?}", play.selection)},
+		"provisional": provisional,
+		"network": play.remote.as_ref().map(|r|r.status()),
 		"clicks": clicks,
 		"zoom": cam.view.zoom,
 		"pan": cam.view.pan,

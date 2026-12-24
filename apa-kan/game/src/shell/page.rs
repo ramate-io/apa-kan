@@ -622,6 +622,19 @@ pub(super) fn build(
 			));
 			let help = "Minimal tiles show dots or triangles in the center. Hold or double-click a tile to inspect it.";
 			items.push(copy(commands, font, help, MUTED));
+			let direct = crate::remote::direct_enabled();
+			items.push(choices(
+				commands,
+				font,
+				"New online games",
+				&[
+					("Server only", ShellBtn::Direct(false), !direct),
+					("Direct previews", ShellBtn::Direct(true), direct),
+				],
+			));
+			items.push(copy(commands,font,
+                "Direct previews can make moves appear sooner. Both players must opt in. Your opponent may learn your IP address.",
+                MUTED));
 			items.push(caption(commands, font, "Account"));
 			items.push(copy(commands, font, &crate::keyguard::status_line(), INK));
 			for (action, label) in account_buttons() {

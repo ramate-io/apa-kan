@@ -161,6 +161,7 @@ enum ShellBtn {
 	Capture(bool),
 	Rules,
 	Characters(bool),
+	Direct(bool),
 	Play,
 	PlayPuzzle(&'static str),
 	OpenMarket,
@@ -243,6 +244,7 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
 	shell.capture.hash(&mut h);
+	crate::remote::direct_enabled().hash(&mut h);
 	shell.show_rules.hash(&mut h);
 	shell.notice.hash(&mut h);
 	shell.ladder.elo.hash(&mut h);
@@ -362,6 +364,7 @@ fn handle_clicks(
 	if let Some(btn) = action {
 		match btn {
 			ShellBtn::Characters(on) => prefs.characters = on,
+			ShellBtn::Direct(on) => crate::remote::set_direct(on),
 			ShellBtn::Capture(on) => {
 				shell.capture = on;
 				shell.notice.clear();
@@ -657,19 +660,6 @@ fn start_puzzle_named(base: &GameConfig, name: &str) -> Result<GameConfig, Strin
 	let mut cfg = base.clone();
 	cfg.apply_puzzle(name)?;
 	Ok(cfg)
-}
-
-/// Seed a local match from `/game/<id>` until the server hosts real ids.
-pub fn seed_from_match_id(id: &str) -> u64 {
-	use std::hash::{Hash, Hasher};
-	let mut h = std::collections::hash_map::DefaultHasher::new();
-	id.hash(&mut h);
-	let n = h.finish();
-	if n == 0 {
-		1
-	} else {
-		n
-	}
 }
 
 #[cfg(test)]
