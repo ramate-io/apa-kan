@@ -16,6 +16,14 @@ Use `liam@ramate.io` for Google sign-in. Use version 1 from the corresponding Se
 | Production | `6798797872eb7a411b25117605f151649dd1e0ff2c59d5ffbcf3d62a10ebfb56` | [Secret Manager](https://console.cloud.google.com/security/secret-manager/secret/ododo-production-admin-seed/versions?project=ododo-production-970923) |
 | Staging | `bea86aeb16c4e7bbabe277c1c62f3c0bb5d3f53032fbb25f4b7aaf4ef91d6b2f` | [Secret Manager](https://console.cloud.google.com/security/secret-manager/secret/ododo-staging-admin-seed/versions?project=ododo-staging-970923) |
 
+## Delivery rehearsal
+
+Staging now serves the [5ff0c0e build](https://console.cloud.google.com/cloud-build/builds;region=us-central1/7b07a199-4010-4bbe-a78f-3fc8f4f6225d?project=ododo-staging-970923). Its release history ID is `01798143853803913000-2`. Production remains on the initial release below. Use the [runbook](README.md#delivery) for current digests and rollback.
+
+The operator ran the delivery script against staging. The pre job applied both existing baselines and the new game audit table. The initial candidate gate stopped before routing traffic because Cloud Run retired an untagged idle revision. After adding a temporary zero-traffic tag and checking container health, the same build passed a second pre job, public checks, browser gameplay, reconnect and ordinary player login with admin access denied. The [post job](https://console.cloud.google.com/run/jobs/executions/details/us-central1/ododo-migrate-rrlqx/tasks?project=ododo-staging-970923) verified three game streams. Both infrastructure plans converged after accounting for revision names assigned by Cloud Run.
+
+The GitHub environments and federation are provisioned. The main-only credential exchange and approved production promotion still need their first main-branch run. No GitHub release was published during this rehearsal.
+
 ## Initial release evidence
 
 See [production manifest](releases/production.json) and [staging manifest](releases/staging.json) for full commit and build IDs, digest pins and restart markers. The web image applies the gzip fix to the original WASM build. The server includes the PostgreSQL rating decoder fix. Avoid rolling back to the original server or uncompressed web configuration.

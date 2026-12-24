@@ -56,7 +56,7 @@ def configure(add, env, project, hosts, release, api_member):
             invoker_iam_disabled=key != "admin", iap_enabled=key == "admin",
             deletion_protection=True, template=template, depends_on=dependencies,
             **({"lifecycle": {"ignore_changes": [
-                "template[0].containers[0].image", "traffic", "client", "client_version"
+                "template[0].containers[0].image", "template[0].revision", "traffic", "client", "client_version"
             ]}} if env in ("staging", "production") else {}))
     admin = ref("google_cloud_run_v2_service.admin.name")
     add("cloud_run_v2_service_iam_member", "iap", name=admin, location=REGION,

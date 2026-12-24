@@ -42,6 +42,12 @@ class IsolationTests(unittest.TestCase):
             if env == "preview":
                 self.assertNotIn("google_cloud_run_v2_job", resources)
                 continue
+            for service in resources["google_cloud_run_v2_service"].values():
+                ignored = service["lifecycle"]["ignore_changes"]
+                self.assertIn("template[0].revision", ignored)
+                self.assertIn("template[0].containers[0].image", ignored)
+                self.assertIn("traffic", ignored)
+                self.assertNotIn("template", ignored)
             job = resources["google_cloud_run_v2_job"]["migration"]
             self.assertNotIn("operator-seed", json.dumps(job))
             self.assertNotIn("admin-seed", json.dumps(job))
