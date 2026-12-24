@@ -10,7 +10,8 @@ class Releases(unittest.TestCase):
     def setUp(self):
         self.live = json.loads((ROOT / "releases/production.json").read_text())
         self.next = json.loads((ROOT / "releases/staging.json").read_text())
-        self.next.update(compatibility=COMPAT, images={k: "sha256:"+"f"*64 for k in ORDER})
+        # The draft-reader migration was a v1 -> v1 transition.
+        self.next.update(compatibility=dict(COMPAT, rules=1, projection=1), images={k: "sha256:"+"f"*64 for k in ORDER})
         self.target, _ = select(self.live, self.next, "all", 0)
 
     def test_select(self):
@@ -21,7 +22,19 @@ class Releases(unittest.TestCase):
         self.assertEqual(result["images"]["server"], self.live["images"]["server"])
         self.assertEqual(result["admin_account"], self.live["admin_account"])
         self.assertNotIn("compatibility", result)
-        self.assertEqual(self.target["compatibility"], COMPAT)
+        self.assertEqual(self.target["compatibility"], self.next["compatibility"])
+
+    def test_developed_requires_explicit_transition(self):
+        source = dict(self.next, compatibility=COMPAT)
+        for service in ("web", "server", "all"):
+            with self.assertRaisesRegex(ValueError, "Explicit rules transition required"):
+                select(self.target, source, service, 0)
+        # After a transition, the new reader must never be downgraded.
+        current = dict(self.target, compatibility=COMPAT)
+        with self.assertRaisesRegex(ValueError, "Explicit rules transition required"):
+            select(current, self.next, "all", 0)
+        result, _ = select(current, source, "all", 0)
+        self.assertEqual(result["compatibility"], COMPAT)
 
     def test_invalid(self):
         with self.assertRaises(ValueError):
