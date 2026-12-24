@@ -1,11 +1,11 @@
 // Run inside page.evaluate. No test key, proof or transaction is returned
 // to the test runner. Requires the acceptance feature of web-account.
-export async function hostedMove() {
+export async function hostedMove(unlocked) {
 	const api = await import("/account/api.js");
 	const {load} = await import("/account/store.js");
 	const {game_tx} = await import("/account/bindings.js");
 	await api.ready();
-	const {identity, state} = await load();
+	const {identity, state} = unlocked ? {identity: unlocked, state: "ready"} : await load();
 	if (state !== "ready") throw Error("Expected an unlocked saved identity.");
 	const profile = await api.authorized(identity);
 	const opponent = api.generate();
