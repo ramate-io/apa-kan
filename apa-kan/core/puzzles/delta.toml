@@ -116,6 +116,7 @@ dots = 3
 node = 9
 kind = "fixed"
 colors = ["blue", "green"]
+zags = ["blue"]
 dots = 2
 capture = "dot"
 
@@ -123,5 +124,6 @@ capture = "dot"
 node = 13
 kind = "fixed"
 colors = ["teal", "green", "pink"]
+zags = ["pink"]
 dots = 2
 capture = "triangle"

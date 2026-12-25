@@ -273,3 +273,31 @@ mod tests {
 		assert_eq!(g.support_count(center), 0);
 	}
 }
+
+#[test]
+fn solo_contacts_match_developed_in_both_directions() {
+	use crate::game::{Emblem, Player::*, RingType::*, RuleSet, Tile, TileColor::*};
+	let mut solo = Game::empty(RuleSet::puzzle());
+	let mut duel = Game::empty(RuleSet::default());
+	for kind in [Normal, Bead, Braid, Zag] {
+		for emblem in
+			[Emblem::None, Emblem::TwoZagZs, Emblem::CrescentMoon, Emblem::Blocker, Emblem::Rosette]
+		{
+			let a = Tile::with_typed_rings(1, One, &[(Blue, kind), (Green, kind)], 2, 2)
+				.with_emblem(emblem);
+			for other in [Normal, Bead, Braid, Zag] {
+				let b = Tile::with_typed_rings(2, Two, &[(Blue, other), (Orange, other)], 2, 1);
+				for (x, y) in [(a, b), (b, a)] {
+					for g in [&mut solo, &mut duel] {
+						g.place_tile(0, x);
+						g.place_tile(1, y);
+					}
+					assert_eq!(solo.edge_score(x, y), duel.edge_score(x, y));
+					assert_eq!(solo.tile_score(0), duel.tile_score(0));
+					assert_eq!(solo.is_overwhelmed(0), duel.is_overwhelmed(0));
+					assert_eq!(solo.zs_bonus_count(0, x), duel.zs_bonus_count(0, x));
+				}
+			}
+		}
+	}
+}
