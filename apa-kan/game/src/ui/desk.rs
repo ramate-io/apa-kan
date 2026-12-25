@@ -37,7 +37,7 @@ impl Layout {
 	pub fn new(w: f32, h: f32) -> Self {
 		let phone = w < 790. && h > w * 0.95;
 		let header = if phone {
-			46.
+			52.
 		} else if h < 580. {
 			56.
 		} else {
@@ -54,7 +54,11 @@ impl Layout {
 		} else {
 			((h - header - 40.) / 660.).clamp(0.48, 1.16)
 		};
-		let top = if phone { header + 2. } else { header + (h - header - 610. * unit) * 0.5 };
+		let top = if phone {
+			header + if h < 700. { 6. } else { 12. }
+		} else {
+			header + (h - header - 610. * unit) * 0.5
+		};
 		let (board, diameter) = if phone {
 			let v = Self::phone_viewport(w, h, top);
 			(v.center(), v.size().min_element())
@@ -119,11 +123,7 @@ impl Layout {
 	}
 	fn player_y(&self, p: Player) -> f32 {
 		if self.phone {
-			if p == Player::One {
-				self.h - 72. - Self::row_height(self.w, self.h)
-			} else {
-				self.top
-			}
+			self.seat_top(p)
 		} else {
 			self.top + (if p == Player::One { 160. } else { 362. }) * self.unit
 		}
@@ -465,6 +465,12 @@ impl Paint<'_, '_, '_> {
 			|| (matches!(cmd, Command::Page(_)) && self.desk.panel == Panel::Graveyard)
 		{
 			26.
+		} else if matches!(cmd, Command::Zoom(_)) {
+			if self.l.w < 372. {
+				12.
+			} else {
+				13.
+			}
 		} else if self.l.phone {
 			14.
 		} else {
@@ -766,6 +772,7 @@ impl Paint<'_, '_, '_> {
 			format!("{}’s turn", label(p))
 		};
 		let mut msg = match play.selection {
+			Selection::None if l.phone => "",
 			Selection::None => "Choose a tile on the board or bench.",
 			Selection::Bench(_) => "Choose a gold spot to add your tile.",
 			Selection::Spawn(_) => "Choose a tile from your bench.",
@@ -880,12 +887,22 @@ impl Paint<'_, '_, '_> {
 				);
 			}
 		}
-		let (y, size, align) = if l.phone {
-			(l.viewport().max.y + 44., 22., Justify::Center)
+		let max = if l.phone {
+			49
+		} else if u < 0.8 {
+			39
 		} else {
-			(l.top + 23. * u, (55. * u).min(width / 5.), Justify::Left)
+			78
 		};
-		if !l.phone {
+		if hold.is_none() && g.pattern_report().is_none() && msg.chars().count() > max {
+			msg = msg.chars().take(max - 1).collect::<String>() + "…";
+		}
+		let alert = hold.is_some() || warning;
+		if l.phone {
+			self.turn_bar(play, &title, &msg, alert);
+		} else {
+			let y = l.top + 23. * u;
+			let size = (55. * u).min(width / 5.);
 			self.text(
 				x,
 				l.top,
@@ -914,49 +931,33 @@ impl Paint<'_, '_, '_> {
 				false,
 				Justify::Left,
 			);
-		}
-		let title_size = size.min(width * 1.82 / title.chars().count().max(1) as f32);
-		let short = l.phone && l.h < 700.;
-		if !short {
-			self.text(x, y, width, title_size, &title, INK, true, align);
-		}
-		let msg_y = y + if short { 1. } else { title_size * 1.26 };
-		let dot = !l.phone && play.selection != Selection::None && !warning && hold.is_none();
-		if dot {
-			self.disc(x + 7., msg_y + 10., 7., GOLD);
-		}
-		let max = if l.phone {
-			49
-		} else if u < 0.8 {
-			39
-		} else {
-			78
-		};
-		if hold.is_none() && g.pattern_report().is_none() && msg.chars().count() > max {
-			msg = msg.chars().take(max - 1).collect::<String>() + "…";
-		}
-		self.text(
-			x + if dot { 22. } else { 0. },
-			msg_y,
-			width - if dot { 22. } else { 0. },
-			if l.phone || u < 0.8 {
-				if msg.len() > 45 {
+			let title_size = size.min(width * 1.82 / title.chars().count().max(1) as f32);
+			self.text(x, y, width, title_size, &title, INK, true, Justify::Left);
+			let msg_y = y + title_size * 1.26;
+			let dot = play.selection != Selection::None && !alert;
+			if dot {
+				self.disc(x + 7., msg_y + 10., 7., GOLD);
+			}
+			let offset = if dot { 22. } else { 0. };
+			self.text(
+				x + offset,
+				msg_y,
+				width - offset,
+				if u >= 0.8 {
+					15.
+				} else if msg.len() > 45 {
 					11.
 				} else {
 					13.
-				}
-			} else {
-				15.
-			},
-			msg,
-			if hold.is_some() || warning { RUST } else { MUTED },
-			false,
-			align,
-		);
+				},
+				msg,
+				if alert { RUST } else { MUTED },
+				false,
+				Justify::Left,
+			);
+		}
 		for side in [Player::One, Player::Two] {
-			let name = if short && side == p {
-				title.clone()
-			} else if !l.phone && rival.is_none() && local.is_some() && g.rules().is_pattern() {
+			let name = if !l.phone && rival.is_none() && local.is_some() && g.rules().is_pattern() {
 				format!("{} · {}", side.label(), label(side))
 			} else {
 				label(side).into()
@@ -966,9 +967,6 @@ impl Paint<'_, '_, '_> {
 		}
 		if drafting {
 			return;
-		}
-		if l.phone {
-			self.camera_bar(play);
 		}
 		let foot = if l.phone { l.h - 22. } else { l.top + 589. * u };
 		self.line(x, foot - 26. * u, width, 1., RULE);

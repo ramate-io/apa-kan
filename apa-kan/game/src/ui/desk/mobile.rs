@@ -3,23 +3,45 @@ use super::*;
 
 pub(in crate::ui) const RACK_SIZE: usize = 4;
 const GUTTER: f32 = 36.;
+const FOOTER: f32 = 44.;
+const TURN_BAR: f32 = 60.;
 
 impl Layout {
 	pub(super) fn row_height(w: f32, h: f32) -> f32 {
 		((w - 2. * GUTTER) / RACK_SIZE as f32).min((h * 0.096).clamp(46., 88.))
 	}
 
-	pub(super) fn status_height(h: f32) -> f32 {
+	// Both hands have a little air above their tiles. Budget the extra
+	// clearance once so the viewport, swipe regions and clocks stay aligned.
+	fn name_height(h: f32) -> f32 {
 		if h < 700. {
 			28.
 		} else {
-			56.
+			34.
+		}
+	}
+
+	fn seat_height(w: f32, h: f32) -> f32 {
+		Self::name_height(h) + Self::row_height(w, h) + 4.
+	}
+
+	pub(super) fn seat_top(&self, p: Player) -> f32 {
+		if p == Player::One {
+			self.h - FOOTER - Self::seat_height(self.w, self.h)
+		} else {
+			self.top
 		}
 	}
 
 	pub(super) fn phone_viewport(w: f32, h: f32, top: f32) -> Rect {
-		let seat = 28. + Self::row_height(w, h);
-		Rect::new(0., top + seat, w, h - 88. - seat - Self::status_height(h))
+		let seat = Self::seat_height(w, h);
+		Rect::new(0., top + seat, w, h - FOOTER - seat - TURN_BAR)
+	}
+
+	// Hit areas are at least 44px wide. Reserve the rest for the turn title.
+	fn camera_slots(&self) -> [f32; 4] {
+		let label = (self.w * 0.186).clamp(65., 84.);
+		[self.right - 2. * label - 44., self.right - 2. * label, self.right - label, self.right]
 	}
 
 	// Bounds in logical screen coordinates. The board root has its own
@@ -54,7 +76,7 @@ impl Layout {
 		if solo {
 			self.h - 43.
 		} else {
-			self.player_y(p) + 25. + Self::row_height(self.w, self.h) / 2.
+			self.seat_top(p) + Self::name_height(self.h) + Self::row_height(self.w, self.h) / 2.
 		}
 	}
 
@@ -124,11 +146,17 @@ impl Paint<'_, '_, '_> {
 		}
 	}
 
-	pub(super) fn camera_bar(&mut self, play: &PlayState) {
+	pub(super) fn turn_bar(&mut self, play: &PlayState, title: &str, message: &str, alert: bool) {
 		let l = self.l;
-		let y = l.viewport().max.y + 22.;
-		let width = (l.w - 2. * l.x) / 3.;
-		self.line(0., y - 22., l.w, 1., RULE);
+		let top = l.viewport().max.y;
+		let slots = l.camera_slots();
+		// Keep the board stationary as selection changes. Without guidance
+		// the title and shortcuts sit together in the middle of this band.
+		let mid = top + if message.is_empty() { TURN_BAR * 0.5 } else { 22. };
+		self.line(l.x, top, l.right - l.x, 1., RULE);
+		let space = slots[0] - l.x;
+		let size = (space * 1.78 / title.chars().count().max(1) as f32).min(21.);
+		self.text(l.x, mid - size * 0.64, space, size, title, INK, true, Justify::Left);
 		let focus = if play.selection == Selection::None && shown(play).pattern_hold().is_some() {
 			"Focus Hold"
 		} else {
@@ -142,11 +170,27 @@ impl Paint<'_, '_, '_> {
 		.into_iter()
 		.enumerate()
 		{
-			let x = l.x + i as f32 * width;
-			self.button(x, y, width, label, Command::Zoom(action), false);
-			if i > 0 {
-				self.line(x, y - 10., 1., 20., RULE)
-			}
+			self.button(
+				slots[i],
+				mid,
+				slots[i + 1] - slots[i],
+				label,
+				Command::Zoom(action),
+				false,
+			);
+		}
+		if !message.is_empty() {
+			let size = if message.chars().count() > 44 { 11. } else { 13. };
+			self.text(
+				l.x,
+				top + 36.,
+				l.right - l.x,
+				size,
+				message,
+				if alert { RUST } else { MUTED },
+				false,
+				Justify::Left,
+			);
 		}
 	}
 }
@@ -154,6 +198,18 @@ impl Paint<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn turn_and_controls_share_one_row_above_the_hand() {
+		for (w, h) in [(320., 568.), (375., 667.), (390., 844.), (430., 932.)] {
+			let l = Layout::new(w, h);
+			let slots = l.camera_slots();
+			assert!(slots[0] - l.x >= 110.);
+			assert!(slots.windows(2).all(|x| x[1] - x[0] >= 43.99));
+			assert!((l.seat_top(Player::One) - l.viewport().max.y - TURN_BAR).abs() < 0.01);
+			assert!(l.viewport().height() >= w * 0.72);
+		}
+	}
+
 	#[test]
 	fn phone_benches_use_four_slots_without_overlapping_the_board() {
 		for (w, h) in [(320., 568.), (390., 844.), (430., 932.), (768., 1024.)] {
