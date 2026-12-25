@@ -1,170 +1,78 @@
-# Ododo web release decision · #224
+# Ododo web · #224 release record
 
-**Go for the web candidate at [e41ece9](https://github.com/ramate-io/apa-kan/commit/e41ece938207f2f2c226ab4783cabb988fc41710). Hold live rollout.** Integrate the phone-first price fix in [#228](https://github.com/ramate-io/apa-kan/pull/228) before packaging for players. [#222](https://github.com/ramate-io/apa-kan/pull/222) includes the tutorials, menus and saved starters. The first starter write requires every ledger reader to support projection 4. An operator still needs to verify the migration, recovery digest and release history. No deployment or live data access was part of this check.
+**Go for candidate integration. Hold production.** The verified source is [a1011ca](https://github.com/ramate-io/apa-kan/commit/a1011ca92326b8f42dd49fd5415a876273916fe6) on [#228](https://github.com/ramate-io/apa-kan/pull/228). This candidate uses **projection 5 and bench reader 3**. The projection 4 records in [the earlier report](history-v4.md) document historical tests only. Never use a v4 build to recover a ledger containing a v5 challenge.
 
-## Final integration on the 0.3.0 shell
-
-[Shop and the Developed migration](https://github.com/ramate-io/apa-kan/pull/239) landed during the study. #228 was updated to include that main revision. The [diff from 6a19471](https://github.com/ramate-io/apa-kan/compare/6a194715e8b18b478996bf633cfbda784f106567...e41ece938207f2f2c226ab4783cabb988fc41710) remains one UI file. The core, view, transaction and client session sources are identical to the #222 build. The benchmark base is fixed.
-
-| Source | Revision |
+| Milestone | Immutable source |
 | --- | --- |
-| Integrated main | `6a194715e8b18b478996bf633cfbda784f106567` |
-| Corrected candidate | `e41ece938207f2f2c226ab4783cabb988fc41710` |
-| Candidate tree | `1e686d807fbae3a4d4335a98e7d91cf98d2f49fa` |
+| Main with [#221](https://github.com/ramate-io/apa-kan/pull/221) and Access | `bb84b35f1ae14c2628a76ede0ad8db605c850fad` |
+| [#222](https://github.com/ramate-io/apa-kan/pull/222) reviewed and merged | `b8451f327cce344e42e70e74cc385c16e88d23b4` and `c9f66c35e0cf82cc310e37ed36d1a5d4efff0a8c` have identical trees |
+| Shop and Developed migration [#239](https://github.com/ramate-io/apa-kan/pull/239) | `6a194715e8b18b478996bf633cfbda784f106567` |
+| Main after owned tiles [#240](https://github.com/ramate-io/apa-kan/pull/240) and puzzle lessons [#246](https://github.com/ramate-io/apa-kan/pull/246) | `e1eb2de7d64a9666214307cb3dd6cffdb7510939` |
+| [One-file correction](https://github.com/ramate-io/apa-kan/compare/e1eb2de7d64a9666214307cb3dd6cffdb7510939...a1011ca92326b8f42dd49fd5415a876273916fe6) | `a1011ca92326b8f42dd49fd5415a876273916fe6` · tree `2e7419b43e73c6c80a333b539ef43ffbab9c0c80` |
 
-All 11 active checks passed. [Workspace release](https://github.com/ramate-io/apa-kan/actions/runs/51753052991) logged 831 passed, zero failed and two ignored. [Optimized web, account and browser tests](https://github.com/ramate-io/apa-kan/actions/runs/51753057786) passed. [0.3.0 web archive](https://github.com/ramate-io/apa-kan/actions/runs/51753057786/artifacts/17835392352) · [CI captures](https://github.com/ramate-io/apa-kan/actions/runs/51753057786/artifacts/17836002554). Archive SHA-256 `536fbfb44608b990055d6cba7e908448b3b8cd8f0105c2185919c5961491f4cd`.
+## Acceptance on 0.4.0
 
-[Health](healthlatest224.json) matched the [candidate manifest](https://github.com/ramate-io/apa-kan/blob/e41ece938207f2f2c226ab4783cabb988fc41710/deploy/gcp/compatibility.json). The local optimized game WASM was 48,501,318 bytes, 16,225,728 gzipped, SHA-256 `1b3f94631e8207e392335ff7bd91c05ac40a19ee0107c1fa559310f885cc65f6`. The tests ran on a disposable SQLite host and Chromium with software rendering. The watchdog woke the loop 186 times under concurrent load. These checks validate behavior and layout only.
+All 11 applicable PR checks passed, with five skipped. The [release tests](https://github.com/ramate-io/apa-kan/actions/runs/51761210660) had 841 passes, zero failures and three ignored. [Web CI](https://github.com/ramate-io/apa-kan/actions/runs/51761215181) passed the optimized build, disposable account acceptance and hosted Chromium smoke with all tutorial profiles. Download the [CI web bundle](https://github.com/ramate-io/apa-kan/actions/runs/51761215181/artifacts/17839391256) or the [smoke gallery](https://github.com/ramate-io/apa-kan/actions/runs/51761215181/artifacts/17839677473). CI bundle archive SHA-256 is `832b8f0e9d48322b54e0ae4e61ade3cf5926a65d7572bd524736ffa08e2bc6ee`.
 
-All 27 badge interiors had text contrast in all [six price captures](frames/current). The selected tile displayed −3 with a total of 3/17. Two fresh browser contexts completed the signed starter draft. At action 20 P2 held Twins on 3, 18, 22, 24. P1 reloaded at sequence 31 with the identical head, masks and one queued tile. P1's ADD at 19 left those sites intact. P2 won at sequence 32. [Recorded route and checkpoints](current.json). Both client reconstructions matched replay for 32 commits, 21 previews and two pending restores. This check reused the original replay helpers with unchanged core, transaction, view and session sources.
+The separate loopback build used wasm-bindgen 0.2.129 and Binaryen 133 with -Oz. Its WASM was 48,551,130 bytes, 16,239,822 gzipped, SHA-256 `7ea9f8b8b5a859f466d93bf38a7ae74a997f4036ae961626a21e0a71a50d5888`. Disposable [health](healthv5224.json) matched the manifest for rules 3, projection 5, bench draft 3, admin and API 1, epoch 0 and apa-kan/tx/v1.
 
-| Check | Desktop | Phone |
+All 27 price discs showed text contrast in each of six frames. The selected +3 tile displays a cost of 3/17. [Fresh phone](frames/v5/draft.png) · [selection](frames/v5/selected.png) · [320×640](frames/v5/selected-320-640.png) · [390×844](frames/v5/selected-390-844.png) · [390×930](frames/v5/selected-390-930.png) · [1280×800](frames/v5/selected-1280-800.png).
+
+In a private challenge using signed `game.create_owned_v1` and `game.join_owned_v1`, P1 established Long Crescent on sites 0, 12, 14, 15 and 21 on action 19. P2 reloaded at signed sequence 30. The identical head and exact pending mask survived. P2's ADD on site 6 left the pattern intact. P1 won by Hold on action 20, sequence 31. [Route, masks, FIFO lengths and signed heads](owned.json).
+
+| Moment | Desktop | Phone |
 | --- | --- | --- |
-| Individual costs | [1280 × 800](frames/current/selected-1280-800.png) | [390 × 844](frames/current/selected.png) · [320 × 640](frames/current/selected-320-640.png) |
-| Pending Twins | [P1](frames/current/before-reload-desktop.png) | [P1](frames/current/before-reload-phone.png) |
-| Restored | [Reconnected](frames/current/reconnected-desktop.png) | [Reconnected](frames/current/reconnected-phone.png) |
-| Reply and result | [P1](frames/current/result-desktop.png) · [P2](frames/current/result-other.png) | [P2 win](frames/current/result-phone.png) |
+| Pending | [P2](frames/v5/before-reload-desktop.png) | [P2](frames/v5/before-reload-phone.png) |
+| Reconnected | [P2](frames/v5/reconnected-desktop.png) | [P2](frames/v5/reconnected-phone.png) |
+| Result | [Desktop](frames/v5/result-desktop.png) · [other seat](frames/v5/result-other.png) | [P1](frames/v5/result-phone.png) |
 
-## Cutover for the current build
+At each action the two browser contexts retrieved identical server projections. Both sockets received the signed head. The UI exposed the expected actor during play, status and exact pending masks. Each signed prefix replayed successfully. Two independent production Session reconstructions checked board and queue against the transaction fold across 31 commits, 20 previews and two snapshot restores. Full board and FIFO comparisons used Session state. The browser probes did not read internal board memory. The queue stayed empty in this game. The historical checks below include nonempty queues.
 
-The [Developed procedure](https://github.com/ramate-io/apa-kan/blob/e41ece938207f2f2c226ab4783cabb988fc41710/deploy/gcp/SHOP.md#developed-migration) supersedes the original rollout notes below. All 20 local policy tests passed with `cd deploy/gcp && python3 -m unittest test_rollout test_developed test_payments`. Neither the live migration nor Checkout was exercised here.
+These are automated Chromium checks with disposable accounts, scripted play and a software renderer. The watchdog reported 69 frame-loop wakes during the extended run. These results establish functional behavior only. Physical device performance, human usability, purchases with real funds and production recovery remain unverified.
 
-1. Confirm the actual source environment, owner, operator, chain, release history, backups and identities. Rehearse on a disposable copy, resolve account exceptions and establish a compatible recovery digest. Preserve all records. Keep unverified mail recovery and hosted passkey enrollment disabled.
-2. Use the explicit all-service Access v1 → Developed transition on a single reviewed main SHA. Keep automatic staging held. Run the Developed checks, replay all accounts and games and complete the audit before traffic moves. Upgrade all readers and API instances before allowing personal starts. Keep the same images on retries. Check health against the manifest, hosted replay, reconnect, denial cases and offer mode before promotion.
-3. Stop on mixed readers, failed replay, stale mutation, identity changes or head drift. Freeze writes. Once writes are possible, use the recorded compatible images or repair forward. The current main source at 6a19471 contains the same server and Shop readers as #228. No live recovery digest or history ID has been certified. Pause sales and reconcile payment obligations before any recovery. Do not use pre-Shop images for a ledger with outstanding orders or any projection 3 reader after starter writes.
 
-## Earlier checks on 0.2.0
+## What ships
 
-The original checks below cover #222 at c9f66c3 and the isolated price correction at 86afc72. They provide the before and after comparison and the two historical v3 streams.
+- #222 added skippable tutorials, return through Help, launch menus and personal starter decks. It removed the Classic and auto-deal lobby paths. The [earlier controls](history-v4.md#rules-and-setup) cover six families, 55 masks per side, own-home exclusion, the exact one-reply Hold, opening, movement support, two-action return bans, local simultaneous removals and survivor-only neutral surrounds. The [additional fixture](checks/hold224.rs) checks how replacement and loss of a neighbor change Hold after SWAP.
+- #228 keeps cost text inside the background disc. A fresh phone start originally hid prices while updating the total correctly. [Original comparison](history-v4.md#phone-first-correction) · [personal and guest reloads](history-v4.md#corrected-build-with-the-account-service-unavailable) · [desktop and mobile tutorials, draft, bot, puzzles and Help](history-v4.md#browser-acceptance).
+- #240 changed new hosted creation. The latest browser uses signed owned creation and join, including with no replacements. Matches still draft 7 + 4 from 27, cost ≤17 with emblems, ≤5 physical rings per color and ≤6 of each special. Our private challenge used fresh test accounts with unchanged starters. Replacement admission, purchases and recovery delivery are separate from this starter-only acceptance route.
+- #246 extended Developed contact handling to solo boards. H2H still uses Developed C. The [research draft](https://github.com/ramate-io/apa-kan/pull/227) stays pinned to #222's original starter distribution. Neither it nor [#223](https://github.com/ramate-io/apa-kan/pull/223) belongs in the release.
 
-| Source | Revision |
-| --- | --- |
-| Previous main with [#221](https://github.com/ramate-io/apa-kan/pull/221) and Access | `bb84b35f1ae14c2628a76ede0ad8db605c850fad` |
-| Reviewed #222 head, 11 active PR checks passed | `b8451f327cce344e42e70e74cc385c16e88d23b4` |
-| [Merged main](https://github.com/ramate-io/apa-kan/commit/c9f66c35e0cf82cc310e37ed36d1a5d4efff0a8c) | `c9f66c35e0cf82cc310e37ed36d1a5d4efff0a8c` |
-| Identity of #222 and its merge only, verified by fetch and diff | `62847056d88066227aa6dad05c9f4527ac643080` |
+## Replay and reader compatibility
 
-The correction is a separate one-file PR. The files in this directory are evidence only. [#223](https://github.com/ramate-io/apa-kan/pull/223) and [#227](https://github.com/ramate-io/apa-kan/pull/227) remain separate research drafts.
+The v5 client and transaction code replayed **198 historical commits** from five disposable games. Session checks compared exact tiles and ownership, benches, FIFO order, legal actions, masks and outcome with the signed fold. All 105 v3 prefix projections also matched the original #221 outputs byte for byte. Server and reconnect tests cover stale heads, invalid reveals, account changes and signed replacement integrity. Earlier games retain their signed setup and never consult today's receipts to reinterpret a historical deal.
 
-## Phone-first correction
-
-Starting a draft at phone width hid all 27 individual cost labels. A first pick updated the total to 3/17 but left the teal selection disc blank. Starting at desktop width worked. Resizing an affected session to desktop did not recover the labels. This occurred on account and offline paths. The original automated smoke checked draft completion and totals, which still worked.
-
-[PR #228](https://github.com/ramate-io/apa-kan/pull/228) changes only [the label and badge hierarchy](https://github.com/ramate-io/apa-kan/blob/86afc7237a46e1e779cd77ed56246a15a92b75ce/apa-kan/game/src/ui/desk/draft.rs#L152). Parenting text to the disc guarantees the background draws first. The enabled actions, picker, prices, rules and readers are unchanged. The main and corrected builds used independent disposable accounts.
-
-| Main at 390 × 844 | Corrected at 390 × 844 |
-| --- | --- |
-| ![Total updates, badge is empty](frames/before/selected.png) | ![Tile prices visible, selected tile shows minus three](frames/after/selected.png) |
-
-| Fresh browser path | Main | Corrected |
-| --- | --- | --- |
-| Draft before first pick | [0/27](frames/before/draft.png) | [27/27](frames/after/draft.png) |
-| Selected | [0/27](frames/before/selected.png) | [27/27](frames/after/selected.png) |
-| 390 × 930 | [0/27](frames/before/selected-390-930.png) | [27/27](frames/after/selected-390-930.png) |
-| Resize to 1280 × 800 | [0/27](frames/before/selected-1280-800.png) | [27/27](frames/after/selected-1280-800.png) |
-| Back to 390 × 844 | [0/27](frames/before/selected-390-844.png) | [27/27](frames/after/selected-390-844.png) |
-| 320 × 640 | [0/27](frames/before/selected-320-640.png) | [27/27](frames/after/selected-320-640.png) |
-
-Counts use contrasting pixels inside the cost discs. The check detects missing text. Visual inspection confirmed signs and the selected cost in the 390- and 320-pixel views. Individual amounts still come from the same core function.
-
-## Build checks
-
-| Revision | Evidence |
-| --- | --- |
-| Merged main | All 12 workflows succeeded. [Workspace release](https://github.com/ramate-io/apa-kan/actions/runs/51731344725) counted 811 passed, zero failed, two ignored. [Delivery](https://github.com/ramate-io/apa-kan/actions/runs/51731344631) validated and skipped deployment. [Web](https://github.com/ramate-io/apa-kan/actions/runs/51731344521) passed account acceptance and browser smoke. [Bundle](https://github.com/ramate-io/apa-kan/actions/runs/51731344521/artifacts/17827233913) · [Gallery](https://github.com/ramate-io/apa-kan/actions/runs/51731344521/artifacts/17829213281) |
-| Correction | All 11 active checks passed. [Workspace release](https://github.com/ramate-io/apa-kan/actions/runs/51736022592) counted 811 passed, zero failed, two ignored. [Web](https://github.com/ramate-io/apa-kan/actions/runs/51736056962) passed. [Corrected bundle](https://github.com/ramate-io/apa-kan/actions/runs/51736056962/artifacts/17830550339) · [Gallery](https://github.com/ramate-io/apa-kan/actions/runs/51736056962/artifacts/17829109793) |
-| Both source trees locally | Release profile, 486 core and 147 client tests passed. One ignored artwork generator. Both optimized WASM builds passed. The workspace exceptions were the atlas generator and a native UDP test. |
-
-The corrected CI archive SHA-256 is `5532c9541d18afbef1c974d5cade15fb0090a74d15dd3c3ca6e3c17007105381`. The merged [CI bundle](https://github.com/ramate-io/apa-kan/actions/runs/51731344521/artifacts/17827233913) archive SHA-256 is `78f86ba2e770c0182dd7713f971c3bb27a126ecd347aa903f55a28d41d82c9b8`. CI artifacts expire. The corrected local optimized WASM was 48,501,313 bytes, 16,224,859 gzipped, SHA-256 `3d663548c8dea9f5aad1d895c34f00bf2cf8a851ee24aaa4ef8c8bbdfbcfcf93`.
-
-## Browser acceptance
-
-Playwright 1.65.1 drove headless Chromium with WebGL2 on SwiftShader. These are automated browser runs on disposable accounts. Phone captures use emulated viewports. Real-device responsiveness and first-time human completion time remain unmeasured. On main the host page watchdog woke the frame loop eight times in local checks and 48 times in signed play. Software rendering limits the value of latency measurements.
-
-| Check | Desktop | Phone |
-| --- | --- | --- |
-| First entry | [Welcome](frames/tutorial-desktop-00-welcome.png) | [Touch](frames/tutorial-phone-00-welcome.png) · [320 px](frames/tutorial-narrow-00-welcome.png) · [Rotation](frames/tutorial-phone-11-landscape.png) |
-| Practice | [Pending Fan](frames/tutorial-desktop-26-pending-hold.png) · [Reply](frames/tutorial-desktop-27-hold.png) | [Broken Fan](frames/tutorial-phone-24-broken-fan.png) · [Claim](frames/tutorial-phone-26-pending-hold.png) · [Win](frames/tutorial-phone-27-hold.png) · [320 px](frames/tutorial-narrow-27-hold.png) |
-| Help and local game | [Families](frames/developed-guide-desktop.png) · [Reserves](frames/developed-draft-desktop.png) · [Opening](frames/developed-play-desktop.png) | [Families](frames/developed-guide-phone.png) · [Reserves](frames/developed-draft-phone.png) · [Opening](frames/developed-play-phone.png) |
-| Bot and puzzle | [Bot turns](frames/04-offline-moves.png) · [Puzzle](frames/24-puzzle-play.png) | [Bot game with one queued tile](frames/04d-phone-characters.png) |
-
-All seven tutorial profiles passed. They covered welcome, skip, Help replay, reload and resume, blocked storage, direct routes, keyboard, touch, rotation, incorrect answers, inspection, hints, the puzzle miniature and the opposing Fan. Practice preserved unrelated progress and made no match writes or sockets after account handoff. Hot-seat draft took 26 inputs for the two rounds with automatic reveal and both opening moves followed. The account-bound collection preserved 27 faces in display order across reload. No Classic or automatic deal appeared in the bot lobby.
-
-### Corrected build with the account service unavailable
-
-A separate phone-first Playwright context received three simulated 503 responses to account requests and issued no writes. The offline deck key stayed stable. RGB comparison of the 390 × 844 screenshots in the grid rectangle from (0,272) up to (390,680), excluding the upper bounds, found zero differing pixels in each reload comparison and between P1 and bot mode. P1 and P2 differed at 51,103 pixels. The local secret draft and bot draft used actual canvas input.
-
-| Seat | Original | Reload | Other checks |
-| --- | --- | --- | --- |
-| P1 | [Local](frames/offline/local-p1.png) | [Restored](frames/offline/reloaded-p1.png) | [Same collection](frames/offline/bot-p1.png) |
-| Guest | [Local](frames/offline/local-p2.png) | [Restored](frames/offline/reloaded-p2.png) | [Reserves](frames/offline/bot-reserves.png) · [Three exchanges](frames/offline/bot-game.png) |
-
-### Corrected signed game
-
-The corrected bundle completed another two-browser challenge against the same isolated server. After both signed rounds and 17 actions P1 held Fan on 0, 6, 9, 12. P2 reloaded at sequence 28. The exact masks and signed head survived. P2 played ADD at 5. The four sites survived and P1 won at sequence 29. [All checkpoints and the route](corrected.json) were captured. Fresh client reconstruction agreed on all 29 commits, 18 incoming previews and two pending restores. The queue stayed empty. The software watchdog woke the loop 62 times.
-
-| Stage | Desktop | Phone |
-| --- | --- | --- |
-| Pending Fan | [P2 before](frames/signed/before-reload-desktop.png) | [Before](frames/signed/before-reload-phone.png) |
-| Reconnected P2 | [Restored](frames/signed/reconnected-desktop.png) | [Restored](frames/signed/reconnected-phone.png) |
-| P1 won | [P1](frames/signed/result-desktop.png) · [P2](frames/signed/result-other.png) | [Outcome](frames/signed/result-phone.png) |
-
-## The decisive reply on main
-
-Two isolated Chromium contexts on an optimized local bundle created a private starter challenge and signed both draft rounds against a temporary SQLite host. A cooperative route finder used legal actions from the completed draft. Playwright selected tiles and sites on the real canvas. No actions were inserted directly into the ledger.
-
-| Stage | Desktop | 390 × 844 |
-| --- | --- | --- |
-| P2 held Wheel on 1, 3, 18, 21 after action 20 | [Before reload](frames/before-reload-desktop.png) | [Phone](frames/before-reload-phone.png) |
-| Replying P1 reloaded the same invitation at sequence 31 | [Reconnected](frames/reconnected-desktop.png) | [Phone](frames/reconnected-phone.png) |
-| P1 added at 20. All four sites survived and P2 won at sequence 32 | [P1](frames/result-desktop.png) · [P2](frames/result-other.png) | [Phone](frames/result-phone.png) |
-
-![P1 facing the pending Wheel after reconnect](frames/reconnected-desktop.png)
-
-[Moves, pending sites, queue and signed heads](record.json) include 23 checkpoints covering setup, every turn and the duplicate reload state. The two contexts fetched identical projections. Full transaction replay agreed with the server at every checkpoint. Both pages received the expected socket head and their canvas snapshots agreed on turn, status and pending masks. The displayed queue was empty. Re-deriving both 27-tile collections with reversed seats preserved IDs and faces.
-
-For the internal board and queue, the browser hook exposes only part of the position. A second check fed the actual signed stream into two fresh production client sessions. It compared tiles with ownership, benches, queue order, exact masks, legal actions, result and the full view to prefix replay after each commit. It also exercised incoming provisional previews offline, then rebuilt both seats from pending snapshots. Direct peer transport was outside this run.
-
-| Disposable stream | Commits | Previews matched | Pending restores | Maximum FIFO |
+| Version and stream | Commits | Incoming previews | Pending restores | Maximum FIFO |
 | --- | ---: | ---: | ---: | ---: |
-| New starter v4 | 32 | 21 | 2 | 0 |
-| Historical v3 signed draft | 40 | 29 | 0 | 2 |
-| Historical v3 automatic | 65 | 62 | 2 | 2 |
+| v3 signed draft | 40 | 29 | 0 | 2 |
+| v3 automatic | 65 | 62 | 2 | 2 |
+| v4 Wheel | 32 | 21 | 2 | 0 |
+| v4 Fan | 29 | 18 | 2 | 0 |
+| v4 Twins | 32 | 21 | 2 | 1 |
 
-Both v3 transcripts came from earlier #221 disposable sessions. All 105 serialized prefix views, including both terminal heads, compared byte for byte between `9e12317` and the candidate. The SHA-256 digests of newline-delimited views are `065e3241c4372ad801f0d524adf17b5476a69f0ff4178c4ffc3a7e83cdc1264a` for the signed draft and `de4c6ef108742d43ee9f90941613bc7778128ae63cabc30efe9e67b8dd2baec9` for automatic. Raw session data stays local.
+## Rollout gate
 
-## Rules and setup
+All 21 local rollout, Developed transition and payment policy tests passed. The [current selection gate](https://github.com/ramate-io/apa-kan/blob/a1011ca92326b8f42dd49fd5415a876273916fe6/deploy/gcp/rollout.py) rejects an ordinary or partial transition. Use the [current operator procedure](https://github.com/ramate-io/apa-kan/blob/a1011ca92326b8f42dd49fd5415a876273916fe6/deploy/gcp/SHOP.md#developed-migration) and [hosted guidance](https://github.com/ramate-io/apa-kan/blob/a1011ca92326b8f42dd49fd5415a876273916fe6/apa-kan/net/README.md#deployment-and-rollback).
 
-- Local, bot and private hosted play use corrected Developed C. The lobby keeps a personal deck and stable guest. Offline play uses a device seed with session-only fallback when storage is blocked. No economic inventory is created. New private challenges sign `game.create_starter_v1` with account-derived starters and a mandatory draft.
-- Each 27-tile collection supplies seven secret picks, then four more after reveal. Cost at most 17 includes emblems. Physical limits are five rings per color and six each of bead, braid and zag. Core and UI fixtures distinguish 17 rings costing 18 from 18 rings costing 17.
-- Pattern Help lists 24 Long Crescents, 12 Twins, five Crowns, five Double Triangles, four Wheels and five Fans. That is 55 masks per side excluding own home. The tutorial breaks the opponent's Fan at 0, 1, 3, 21 using SWAP 18↔0. A different Fan at 0, 9, 12, 16 survives the legal reply at 7.
-- ADD follows opening obligations. Unsupported MOVE fails. Neutral support can suffice. SWAP exchanges adjacent normal singles with both origins protected for two actions. RECOVER takes the oldest shared tile and skips surround resolution. Normal and braid failures add zero pressure. Beads and zags can generate pressure. Local removals resolve together before a single simultaneous surround pass on the surviving board.
-- The release suite covers a banned suicide ADD, its simultaneous opposing removal exception, SWAP routing, both return windows, lockout and both Hold outcomes. [Additional fixture](checks/hold224.rs) tests a defensive SWAP at 0↔9. A replacement at 9 flips back on neutral contacts and preserves Wheel at 1, 3, 6, 9. With a zag, removal at 0 opens the surround and breaks Hold.
-- Existing v1 continuations retain signed rules. New v1 creation is rejected. Explicit v3 creation and old streams retain match-seeded deals. [Server cases](../../apa-kan/server/tests/e2e_games.rs) reject stale commits (409) and invalid reveals (422) before mutation. [Client cases](../../apa-kan/net/tests/reconciliation.rs) reject swapped seeds, changed accounts and relabelled v3. [Historical fixture](../../apa-kan/server/src/games.rs) covers signed v1 replay and cache reload.
-
-## Original 0.2.0 compatibility checks
-
-[Health](health224.json) matched the [manifest](../../deploy/gcp/compatibility.json) exactly. API 1, transaction `apa-kan/tx/v1`, rules 3, projection 4, epoch 0, bench reader 2 and admin Access 1. All 17 rollout tests passed. Nine synthetic selections also checked cross-version rejection and same-reader recovery. The ordinary bench checkpoint cannot bypass projection equality.
-
-1. Follow [account cutover](../../packaging/web/ACCOUNTS.md), [hosted compatibility](../../apa-kan/net/README.md#deployment-and-rollback) and [Access and release guidance](../../deploy/gcp/README.md). Verify running manifests, approved migration path and history. Pin and rehearse a compatible rollback image. Preserve account mappings, chain ID, origin, keys, credentials, ledger and private records. Replay a disposable copy before changing readers.
-2. Quiesce old writers and keep starter creation disabled. Coordinate the whole release for first Access activation. Upgrade API instances, audit and replay tools, admin and clients, in that order. Drain stale clients. Verify health, identities, historical replay, signed draft, pending reconnect and the reader checkpoint before opening writes.
-3. Stop for mixed readers, changed identities, mismatched health, divergent heads, replay failure, stale mutation or failed reconnect. Freeze writes and retain the ledger. Before new writes, recover only to a release compatible with everything present. After starter writes retain a v4-capable reader and repair forward. The previous main and maintenance lines cannot replay new starter records.
-4. Pre-Shop compatibility comparison only. Source [7246f62](https://github.com/ramate-io/apa-kan/commit/7246f6254cadf250f4d7588e2d532f90d534bc24) differs only in the smoke driver. It shares reader defects if any emerge. No live image digest or release history ID has been verified. Keep the automatic transition gate in place.
+1. Verify actual account state, Access owner, origin, chain, operator, backups, release history and recovery digest. Rehearse on a disposable copy, including old signed game replay and migration 005. Validate canonical-origin passkey enrollment and private mail delivery in the approved environment before promotion.
+2. After integration, verify the exact main tree. The first Access v1 or starter-only Developed transition to owned play requires explicit staging with all services at one reviewed main SHA and the Developed cutover option. Keep new writes closed. Run the account, recovery and game audits. Upgrade the API, all readers, admin and clients in order. Drain stale clients. Compare health with the target manifest, confirm admission checks and play through a reconnect before opening writes.
+3. Stop on identity or reader drift, replay or head divergence, stale mutation, failed draft, recovery or reconnect. Freeze writes and preserve the ledger. Retry interrupted rollout on the same commit and images. Once new writes are possible repair forward with a compatible reader. Retain owned history, Shop orders and additive tables. Reconcile payment obligations before any compatible recovery. The integrated base e1eb2de has matching readers. No live recovery image or history ID was certified. A shared reader defect would require a forward fix.
+4. This review made no deployment or live account, order, inventory or ledger changes. Production requires separate operator review.
 
 ## Reproduction
 
-Copy this `docs/web-224` directory to a fresh checkout at `e41ece938207f2f2c226ab4783cabb988fc41710`. Use the evidence branch itself for the original merged build or 86afc72 for the initial fix. The added examples, test and patch are standalone checks. They do not alter the served game. The original local optimized bundle used wasm-bindgen 0.2.129 and Binaryen 133 with `-Oz`. On merged main the game WASM was 48,488,000 bytes, 16,219,347 gzipped, SHA-256 `be19669417454a649de8ed1634ac91139a1928f9768e22cfea167d15c6597762`. URLs are loopback only.
+Copy this `docs/web-224` directory into a clean checkout of `a1011ca92326b8f42dd49fd5415a876273916fe6`. The evidence checkout itself predates v5. Use loopback URLs, disposable data and the locked dependencies with Binaryen 133 and wasm-bindgen 0.2.129. These standalone checks do not alter the served game.
 
 ```sh
 set -eu
 ev=docs/web-224/checks
 mkdir -p apa-kan/core/tests apa-kan/tx/examples apa-kan/net/examples
 cp "$ev/hold224.rs" apa-kan/core/tests/
-cp "$ev/accept224.rs" apa-kan/tx/examples/
+cp "$ev/accept5.rs" apa-kan/tx/examples/accept224.rs
 cp "$ev/sessions224.rs" apa-kan/net/examples/
 cargo test --release --locked --no-default-features -p apa-kan-core -p apa-kan --lib -- --test-threads=2
 cargo test --release --locked -p apa-kan-core --test hold224
-(cd deploy/gcp && python3 -m unittest test_rollout)
+(cd deploy/gcp && python3 -m unittest test_rollout test_developed test_payments)
 cargo build --locked -p apa-kan-server
 cargo build --release --locked -p apa-kan-tx --example accept224
 npm ci --prefix packaging/web/smoke
@@ -183,13 +91,13 @@ curl --retry 20 --retry-connrefused -fsS "$APAKAN_API_URL/health"
 export SMOKE_URL="$APAKAN_PUBLIC_URL" ACCEPT224="$target/release/examples/accept224"
 driver=packaging/web/smoke
 SMOKE_HOLD=1 SMOKE_TUTORIAL=all SMOKE_OUT="$d/local" node "$driver/smoke.mjs"
-patch -s -o - "$driver/smoke.mjs" "$ev/hold.patch" > "$driver/check224.mjs"
+patch -s -o - "$driver/smoke.mjs" "$ev/hold5.patch" > "$driver/check224.mjs"
 SMOKE_ONLY_HOSTED=1 SMOKE_HOSTED=1 SMOKE_OUT="$d/signed" node "$driver/check224.mjs"
 ```
 
 The extended driver writes the disposable host stream and projection to a fresh `/tmp/check-224-*` directory. Run `cargo run --locked -p apa-kan-net --example sessions224 -- /path/to/stream` on that stream. New accounts change the decks and legal line. The bounded route search can fail on a different deal. For a historical game, [historycheck224.rs](checks/historycheck224.rs) accepts a JSON object containing the signed transaction array `txs` and terminal `head`. Run it as a tx example on the two revisions and compare stdout with `cmp`.
 
-To reproduce the price regression, run the following while the local services above are running. Use a fresh output directory per revision, the same Playwright dependencies and Python with Pillow installed. Compare the selected cost against the displayed total. The check exits nonzero on the affected phone-first build.
+To reproduce the price regression, run the following while the local services above are running. Use a fresh output directory per revision, the same Playwright dependencies and Python with Pillow installed. Compare the selected cost against the displayed total. The check exits nonzero if it detects missing text.
 
 ```sh
 sed '/^let code = 0;/,$d' "$driver/smoke.mjs" > "$driver/badges224.mjs"

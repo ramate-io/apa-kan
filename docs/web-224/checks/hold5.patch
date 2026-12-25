@@ -1,0 +1,170 @@
+--- smoke.mjs
++++ check224.mjs
+@@ -0,0 +1,3 @@
++import {execFileSync} from 'node:child_process';
++import assert from 'node:assert/strict';
++const heads=new WeakMap();
+@@ -55,0 +59,4 @@
++ heads.set(page,new Set());
++ page.on("websocket",ws=>ws.on("framereceived",({payload})=>{
++    try { const frame=JSON.parse(payload.toString());const h=frame.commit?.hash??frame.ready?.head;if(h) heads.get(page).add(h); }catch{}
++ }));
+@@ -587,75 +594,83 @@
+-	// Whoever has clicks moves; the other side must see the turn advance.
+-	const movers = new Set();
+-	let moved = 0;
+-	const deadline = Date.now() + 240_000;
+-	while ((moved < 4 || movers.size < 2) && Date.now() < deadline) {
+-		const [sa, sb] = [await snap(pa), await snap(pb)];
+-		const mover = sa?.match?.clicks?.length ? pa : sb?.match?.clicks?.length ? pb : null;
+-		if (!mover) {
+-			await pa.waitForTimeout(250);
+-			continue;
+-		}
+-		const other = mover === pa ? pb : pa;
+-		const was = (await snap(other)).match;
+-		await humanAction(mover, mover === pa ? "host move" : "guest move");
+-		await waitSnap(other, (s) => JSON.stringify([s.match.turn, s.match.log, s.match.setup]) !== JSON.stringify([was.turn, was.log, was.setup]), "move to reach the other context", 30_000);
+-		movers.add(mover);
+-		moved++;
+-		log(`hosted: ${mover === pa ? "host" : "guest"} moved and the other side saw it`);
+-	}
+-	if (moved < 4 || movers.size < 2) throw new Error(`hosted: ${moved} moves from ${movers.size} seats`);
+-	// The reader checkpoint may still serve a pre-WebSocket client.
+-	if (!legacy || (await snap(pa)).match.network != null) {
+-		for (const player of [pa, pb]) {
+-			await waitSnap(player, (s) => s.match?.network === "Server only" && !s.match.provisional,
+-				"confirmed WebSocket delivery", 30_000);
+-		}
+-		log("both players confirmed server push");
+-	}
+-	await shot(pa, "13-host-after-moves");
+-	await shot(pb, "14-guest-after-moves");
+-	// Reopen the invite in the same guest context to recover the hosted position.
+-	const before = (await snap(pb)).match;
+-	const gameId = new URL(invite).hash.match(/game\/([a-zA-Z0-9_-]+)/)?.[1];
+-	if (!gameId) throw new Error("missing hosted game ID");
+-	const api = await pb.locator('meta[name="apakan:api-url"]').getAttribute("content");
+-	const view = async () => {
+-		const response = await b.request.get(api + "/v1/games/" + gameId);
+-		if (!response.ok()) throw new Error("hosted view unavailable");
+-		return response.json();
+-	};
+-	const saved = await view();
+-	// A reader-only checkpoint can still serve a schema-4 web image.
+-	const previousClient = allowLegacyWeb() && !await pa.evaluate(() => typeof window.apakanDeck === "function");
+-	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1)
+-		: previousClient || release?.compatibility?.projection === 4 ? 4 : 5;
+-	if (OWNED) {
+-		const {record} = saved.game;
+-		if (version !== 5 || new Set(owned).size !== 2 || JSON.stringify(saved.owned) !== JSON.stringify(record.owned)) {
+-			throw Error("Signed replacements missing or mixed between accounts");
+-		}
+-		for (const [i,instance] of owned.entries()) {
+-			const [swap] = record.owned[i];
+-			const deck = record.setup["p"+(i+1)+"_deck"];
+-			const picks = record.setup["p"+(i+1)+"_pick7"];
+-			if (record.owned[i].length !== 1 || swap.instance_id !== instance || swap.slot !== 0 ||
+-				swap.generation_id !== 4 || deck.length !== 27 || deck[0].character !== "merenmarch" ||
+-				!picks.some(t => t.id === deck[0].id && t.character === "merenmarch")) {
+-				throw Error("Signed purchased tile was not drafted for seat "+(i+1));
+-			}
+-		}
+-		log("both seats drafted their own issued Merenmarch in the opening seven");
+-	}
+-	if (saved.v !== version) throw new Error(`expected hosted game version ${version}, got ${saved.v}`);
+-	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
+-	await pb.close();
+-	const rejoined = await b.newPage();
+-	watch(rejoined, "reconnect");
+-	await load(rejoined, invite, "reconnect");
+-	await waitSnap(rejoined, (s) => s.screen === "match" && s.match.turn === before.turn &&
+-		s.match.player === before.player && s.match.log === before.log, "reconnected position");
+-	const restored = await view();
+-	if (JSON.stringify(saved.ledger) !== JSON.stringify(restored.ledger)) throw new Error("unexpected ledger change");
+-	fs.writeFileSync(path.join(OUT, "hosted.json"), JSON.stringify({ gameId, ledger: restored.ledger }));
+-	log("guest reconnected and ledger head matched");
+-	await a.close();
++	 const gameId=new URL(invite).hash.match(/game\/([a-zA-Z0-9_-]+)/)[1];
++ const api=await pb.locator('meta[name="apakan:api-url"]').getAttribute("content");
++ const url=api+"/v1/games/"+gameId;
++ const dir=fs.mkdtempSync("/tmp/check-224-");
++ const records=[];
++ const players=[pa,pb];
++ let route=null, restored=false;
++ const checkpoint=async (turn, initial=false)=>{
++   const snapPair=await Promise.all(players.map(p=>waitSnap(p,s=>s.match?.turn===turn && !s.match.setup && !s.match.provisional,"both seats "+turn,90000)));
++   const raw=await Promise.all([a,b].map(async ctx=>await (await ctx.request.get(url)).text()));
++   const view=JSON.parse(raw[0]);
++   assert.deepEqual(JSON.parse(raw[1]),view);
++   const ledger=await (await a.request.get(url+"/txs?from=0")).text();
++   fs.writeFileSync(dir+"/stream",ledger);fs.writeFileSync(dir+"/view",raw[0]);
++   const result=JSON.parse(execFileSync(process.env.ACCEPT224,[dir+"/stream",dir+"/view",...(initial?["plan"]:[])],{encoding:"utf8"}));
++   if(initial) route=result.path;
++   assert.equal(result.moves,turn);
++   assert.equal(result.head,view.ledger.head);
++   for (const [i,s] of snapPair.entries()) {
++     assert.deepEqual(s.match.hold,result.hold);
++     assert.equal(s.match.status,result.status);
++     if(!s.match.over) assert.equal(s.match.player,'P'+(1+turn%2));
++     const until=Date.now()+5000;
++     while(!heads.get(players[i]).has(result.head) && Date.now()<until) await players[i].waitForTimeout(150);
++     assert.ok(heads.get(players[i]).has(result.head),"seat "+i+" has not received signed head "+view.ledger.seq);
++   }
++   const record={turn,seq:view.ledger.seq,head:result.head,hold:result.hold,fifo:result.fifo,status:result.status};
++   log(JSON.stringify(record)); records.push(record);
++   fs.writeFileSync(path.join(OUT,"record.json"),JSON.stringify({route,records},null,2));
++   return result;
++ };
++ const resize=async (p,size)=>{
++   const before=(await snap(p)).frame;
++   await p.setViewportSize(size);
++   await waitSnap(p,s=>s.viewport?.[0]===size.width&&s.frame>before+5,"resize");
++ };
++ const views=async (p,label)=>{
++   await shot(p,label+"-desktop");
++   await resize(p,{width:390,height:844});await shot(p,label+"-phone");await resize(p,hostedViewport);
++ };
++ let actual=await checkpoint(0,true);
++ log("cooperative line "+JSON.stringify(route));
++ for(const [turn,[kind,i,j,count]] of route.entries()){
++    let p=players[turn%2];
++    if(actual.hold && !restored){
++      await views(p,"before-reload");
++      await p.reload({waitUntil:"load"});
++      await p.waitForSelector("#status.hidden",{state:"attached",timeout:240000});
++      const replay=await checkpoint(turn);
++      assert.equal(replay.head,actual.head);
++      await views(p,"reconnected");
++      restored=true;
++    }
++    const s=await waitSnap(p,s=>s.match?.turn===turn && s.match.clicks.length>0,"input ready "+turn);
++    const {width:w,height:h}=hostedViewport;
++    const split=.62*w,header=h*.105,strip=h*.15;
++    const scale=Math.min((h-header-strip)*.94,split*.91)/4.46;
++    const node=id=>{
++      const [x,y]=actual.nodes[id], {pan,zoom}=s.match;
++      return [w/2+pan[0]+zoom*((split-w)/2+scale*x),h/2-pan[1]-zoom*(scale*y-(header+strip)/2)];
++    };
++    const rack=()=>{
++      const unit=(h-header-40)/660,top=header+(h-header-610*unit)/2;
++      const inset=Math.min(.045*w,Math.max(18,w-split-264)/2),width=w-split-2*inset;
++      const cols=Math.min(6,count),rows=Math.ceil(count/cols),step=Math.min(width/cols,66*Math.max(unit,.8));
++      const r=Math.min(width/13.3,26*unit,45*unit/rows);
++      return [split+inset+step*(.5+i%cols),top+((turn%2?362:160)+(rows>1?137:127))*unit+(Math.floor(i/cols)-(rows-1)/2)*r*2.18];
++    };
++    const points=[kind==="add"?rack():node(i),node(j)];
++    log("action "+(turn+1)+" "+[kind,i,j]+" click "+JSON.stringify(points)+" suggestion "+JSON.stringify(s.match.clicks));
++    for (let k=0;k<2;k++){
++      await p.mouse.click(...points[k]);
++      const tick=(await snap(p)).tick;
++      const next=await waitSnap(p,t=>t.frame>tick,"input frame");
++      log("selection "+next.match?.selection+" "+next.match?.warning);
++    }
++    actual=await checkpoint(turn+1);
++ }
++ assert.ok(restored && actual.status.includes('PatternHold'));
++ await views(players[0],"result");
++ await shot(players[1],"result-other");
++ log("both browser seats received signed heads, projected status and masks matched, every ledger replayed, replying seat reloaded at Hold");
++await a.close();

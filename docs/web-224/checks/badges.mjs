@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 const viewport={width:390,height:844};
 const ctx=await browser.newContext({viewport,reducedMotion:'reduce'});
 const page=await ctx.newPage();
