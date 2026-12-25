@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
-from rollout import ACCESS_V1, DEVELOPED, OWNED, ORDER, deploy_selection, image, select
+import rollout
+from rollout import ACCESS_V1, DEVELOPED, OWNED, RANKED, ORDER, deploy_selection, image, select
 
 
 def release(env, version, digit):
@@ -41,6 +42,23 @@ class Transition(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     select(upgraded, old, "all", 0, developed=mode)
 
+    def test_ranked_requires_full_upgrade_and_keeps_the_clock_reader(self):
+        new = dict(self.new, compatibility=RANKED)
+        for baseline in (ACCESS_V1, DEVELOPED, OWNED):
+            old = dict(self.old, compatibility=baseline)
+            with self.assertRaises(ValueError):
+                select(old, new, "all", 0)
+            for service in ORDER:
+                with self.assertRaises(ValueError):
+                    select(old, new, service, 0, developed=True)
+            upgraded, _ = select(old, new, "all", 0, developed=True)
+            self.assertEqual(upgraded["compatibility"], RANKED)
+            for service in (*ORDER, "all"):
+                with self.assertRaises(ValueError):
+                    select(upgraded, old, service, 0)
+            with self.assertRaises(ValueError):
+                select(old, dict(new, compatibility=dict(RANKED, ranked=2)), "all", 0, developed=True)
+
     @patch("rollout.verify")
     def test_forward_recovery(self, verify):
         target, keys = select(self.old, self.new, "all", 0, developed=True)
@@ -72,3 +90,44 @@ class Transition(unittest.TestCase):
         deploy_selection(run, archive, self.old, target, keys)
         self.assertEqual(run.route.call_count,3)
         archive.record.assert_called_once_with(target)
+
+    @patch.dict("os.environ", ODODO_ENV="staging", ODODO_CUTOVER="developed",
+                GITHUB_EVENT_NAME="workflow_dispatch")
+    @patch("rollout.activate_access")
+    @patch("rollout.command")
+    @patch("rollout.build")
+    @patch("rollout.Archive")
+    def test_repeat_review(self, archive, build, command, activate):
+        current = release("staging", RANKED, "1")
+        source = release("staging", RANKED, "2")
+        records = archive.return_value.refresh.return_value
+        records.current.return_value = current
+        records.floor.return_value = 0
+        records.names = set()
+        build.return_value = source
+        sha = source["sha"]
+        command.return_value = sha
+        args = ["rollout.py", "staging", "stage", sha, "all"]
+        with patch("sys.argv", args[:-1] + ["web"]), self.assertRaisesRegex(ValueError, "complete"):
+            rollout.main()
+        with patch("sys.argv", args):
+            command.return_value = current["sha"]
+            with self.assertRaisesRegex(ValueError, "staging review"):
+                rollout.main()
+            activate.assert_not_called()
+            command.return_value = sha
+            rollout.main()
+            activate.assert_called_once()
+            self.assertTrue(activate.call_args.kwargs["developed"])
+            name, saved = records.create.call_args.args
+            self.assertEqual(name, "verified/" + sha + ".json")
+            self.assertEqual(saved["delivery"]["transition"], "developed")
+            records.names.add(name)
+            records.get.return_value = source
+            with self.assertRaisesRegex(ValueError, "Immutable"):
+                rollout.main()
+            records.current.return_value = records.get.return_value = saved
+            with patch("rollout.verify") as verify:
+                rollout.main()
+                verify.assert_called_once()
+            activate.assert_called_once()

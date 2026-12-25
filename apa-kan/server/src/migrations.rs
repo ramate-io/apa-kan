@@ -16,6 +16,7 @@ const PRE: &[Step] = &[
 	("003_game_audit", include_str!("../migrations/003_game_audit.sql")),
 	("004_shop", include_str!("../../store/migrations/004_shop.sql")),
 	("005_private_mail", include_str!("../migrations/005_private_mail.sql")),
+	("006_ranked", include_str!("../../store/migrations/006_ranked.sql")),
 ];
 const POST: &[Step] = &[];
 // Append only after all live versions tolerate the removal. Advance the deployment epoch.
@@ -130,6 +131,18 @@ async fn audit(db: &mut PgConnection, chain: &str, rebuild: bool) -> Result<()> 
 	Ok(())
 }
 
+async fn ensure_history(db: &mut PgConnection) -> Result<()> {
+	sqlx::query(
+		"CREATE TABLE IF NOT EXISTS ododo_migrations (
+            phase TEXT NOT NULL, ordinal INT NOT NULL, name TEXT NOT NULL UNIQUE,
+            checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY(phase,ordinal))",
+	)
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
 pub async fn run(url: &str, chain: &str, phase: &str) -> Result<()> {
 	let mut db = PgConnection::connect(url).await?;
 	if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)")
@@ -143,14 +156,7 @@ pub async fn run(url: &str, chain: &str, phase: &str) -> Result<()> {
 		.execute(&mut db)
 		.await?;
 	if phase == "pre" {
-		sqlx::query(
-			"CREATE TABLE IF NOT EXISTS ododo_migrations (
-            phase TEXT NOT NULL, ordinal INT NOT NULL, name TEXT NOT NULL UNIQUE,
-            checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY(phase,ordinal))",
-		)
-		.execute(&mut db)
-		.await?;
+		ensure_history(&mut db).await?;
 	}
 	history(&mut db, "contract", CONTRACT, false).await?;
 	history(&mut db, "post", POST, false).await?;
@@ -221,10 +227,30 @@ mod tests {
 		sqlx::query("SELECT pg_advisory_lock($1)").bind(LOCK).execute(&mut db).await?;
 		assert!(run(&url, "test", "pre").await.is_err());
 		sqlx::query("SELECT pg_advisory_unlock_all()").execute(&mut db).await?;
+		// Reproduce a running five-migration deployment with established
+		// ratings, then apply the new queue schema exactly as production does.
+		ensure_history(&mut db).await?;
+		apply(&mut db, "pre", &PRE[..5]).await?;
+		let existing = apa_kan_account::AccountId::from_bytes([52; 32]);
+		sqlx::query("INSERT INTO ratings(account_id,elo_milli,games) VALUES($1,1623456,27)")
+			.bind(existing.as_bytes().as_slice())
+			.execute(&mut db)
+			.await?;
+		assert!(check(&url).await.is_err());
 		for phase in ["pre", "pre", "post", "post", "audit"] {
 			run(&url, "test", phase).await?;
 		}
 		check(&url).await?;
+		// An old binary may restart after an additive upgrade. Its reader
+		// accepts later migration entries and observes the same rating.
+		history(&mut db, "pre", &PRE[..5], true).await?;
+		{
+			use apa_kan_store::{postgres::PostgresStore, RatingRepo};
+			let store = PostgresStore::connect_existing(&url).await?;
+			let row = store.upsert_default_rating(&existing, 1_500_000).await?;
+			assert_eq!((row.elo_milli, row.games), (1_623_456, 27));
+			assert_eq!(store.ranked_read().await?, (0, "{}".into()));
+		}
 		Box::pin(crate::email::tests::postgres_roundtrip(&url)).await;
 		assert_eq!(
 			sqlx::query_scalar::<_, String>("SELECT head_hash FROM ododo_game_audit_v1")

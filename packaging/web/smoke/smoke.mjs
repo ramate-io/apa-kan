@@ -10,6 +10,7 @@
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OWNED   "1" with SMOKE_HOSTED on the disposable loopback owned_fixture
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
+//   SMOKE_RANKED  "1" exercises two signed accounts with a local API
 //   SMOKE_HOSTED  "1" to also run the hosted create/join/move flow (needs the
 //                 bundle configured with APAKAN_API_URL and the server up)
 //
@@ -386,6 +387,7 @@ async function offlineBotGame(browser) {
 	if (closed.match.turn !== ready.match.turn || closed.match.selection !== "None") {
 		throw new Error("inspecting a tile altered the match");
 	}
+	if (inPlay.match.rival !== undefined && inPlay.match.rival !== "Squib") throw Error("Wrong practice opponent");
 	const startTurn = inPlay.match.turn;
 	let moves = 0;
 	for (; moves < 3; moves++) {
@@ -441,13 +443,18 @@ async function offlineBotGame(browser) {
 const hostedViewport = { width: 960, height: 640 };
 async function signRound(page, n) {
 	const ready = s => s.buttons.some(b => b.label === "Lock in picks");
-	const { width, height } = hostedViewport;
-	const top = height * (0.105 + 0.15) + 12, bottom = height - 20;
-	const split = width * 0.62, step = (split - 32) / 7, rows = Math.ceil(n / 7);
+	const { width, height } = page.viewportSize();
+	const phone = width < 790 && height > width * .95;
+	const columns = phone && height >= 700 ? 5 : 7;
+	const top = phone ? 56 + Math.max(70, Math.min(102, height*.11)) + 8 + 116 : height * (0.105 + 0.15) + 12;
+	const bottom = height - (phone ? 164 : 20);
+	const split = phone ? width : width * .62;
+	const rows = Math.ceil(n / columns);
+	const step = Math.min((split - 32) / columns, (bottom - top) / rows, 104);
 	let state = await waitSnap(page, s => s.match?.setup && !ready(s), "signed draft grid");
 	for (let i = 0; i < n && !ready(state); i++) {
-		const row = Math.floor(i / 7), cols = Math.min(7, n - 7 * row);
-		const x = split / 2 + (i % 7 - (cols - 1) / 2) * step;
+		const row = Math.floor(i / columns), cols = Math.min(columns, n - columns * row);
+		const x = split / 2 + (i % columns - (cols - 1) / 2) * step;
 		const y = (top + bottom) / 2 + (row - (rows - 1) / 2) * step;
 		await page.mouse.click(x, y);
 		// Wait for a snapshot after the press has reached the game. On slow
@@ -774,6 +781,149 @@ const browser = await chromium.launch({
 	executablePath: process.env.CHROMIUM_PATH || undefined,
 	args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 });
+
+// Two isolated browser accounts must reach the same board without an invite.
+async function rankedMatch(browser) {
+	const desktop = {width: 1280, height: 900};
+	const pages = await Promise.all(["north", "south"].map(async name => {
+		const page = await browser.newPage({viewport: desktop});
+		watch(page, name);
+		page.on("console", message => {
+			if (/Ododo invite/i.test(message.text())) failures.push("Ranked game advertised an invite");
+		});
+		await load(page, "/", name);
+		await dismiss(page);
+		await clickButton(page, "Head-to-Head");
+		await dismiss(page, "Duel");
+		return page;
+	}));
+	const [a, b] = pages;
+	await clickButton(a, "Bot");
+	await clickButton(a, "Squib");
+	await clickButton(a, "Captain");
+	await shot(a, "practice");
+	await a.setViewportSize({width: 390, height: 844});
+	await waitSnap(a, s => s.viewport[0] === 390, "portrait selector");
+	await clickButton(a, "Waking Rose");
+	await shot(a, "practice-phone");
+	await a.setViewportSize(desktop);
+	await waitSnap(a, s => s.viewport[0] === desktop.width, "wide lobby");
+	await Promise.all(pages.map(async p => {
+		await clickButton(p, "Online");
+		// Both practice and ranked have a blitz button at different positions.
+		await waitSnap(p, s => s.buttons.some(b => b.label === "Review deck"), "online controls");
+		await clickButton(p, "2 + 1");
+		if (p === a) await shot(p, "online");
+		await clickButton(p, "Review deck");
+		await waitSnap(p, s => s.buttons.some(b => b.label === "Find match"), "rated deck review");
+	}));
+	await clickButton(a, "Find match");
+	await waitSnap(a, s => s.buttons.some(b => b.label === "Cancel search"), "search");
+	await shot(a, "search");
+	// Refresh a waiting tab. It must resume its signed ticket rather than
+	// losing the reservation or competing against its old seat.
+	const nextPoll = a.waitForResponse(r => r.url().endsWith("/v1/matchmaking") && r.request().method() === "POST" && r.ok());
+	await reload(a);
+	await waitSnap(a, s => s.buttons.some(b => b.label === "Cancel search"), "queue after refresh");
+	if (!(await (await nextPoll).json()).waiting) throw Error("Expected a single waiting ticket");
+	await clickButton(a, "Cancel search");
+	await waitSnap(a, s => s.buttons.some(b => b.label === "Find match"), "cancel");
+	await Promise.all(pages.map(async p => {
+		draftConflicts.set(p, {replies: [], messages: 0});
+		await clickButton(p, "Find match");
+		await waitSnap(p, s => s.match?.setup, "matched draft", 90000);
+		await p.setViewportSize(hostedViewport);
+		await waitSnap(p, s => s.viewport[0] === hostedViewport.width, "draft layout");
+	}));
+	await shot(a, "ranked-draft");
+	const id = new URL(a.url()).hash.split("/game/")[1];
+	if (!id?.startsWith("rank-v1-2-") || !b.url().endsWith(id)) throw Error("Wrong queue or game");
+	const api = await a.locator('meta[name="apakan:api-url"]').getAttribute("content");
+	const read = async path => {
+		const response = await a.request.get(api + path);
+		if (!response.ok()) throw Error("Unable to read ranked projection");
+		return response.json();
+	};
+	const score = () => read("/v1/matchmaking/" + id);
+	const before = await score();
+	if (before.active || before.ms.some(t => t !== 120000)) throw Error("Draft consumed ranked clock");
+	for (const [n, width, height] of [[27, 320, 568], [20, 390, 844]]) {
+		await a.setViewportSize({width,height});
+		await waitSnap(a, s => s.viewport[0] === width && s.match?.setup, "portrait ranked draft");
+		await shot(a, "ranked-draft-" + width);
+		await Promise.all(pages.map(p => signRound(p, n)));
+	}
+	await a.setViewportSize(hostedViewport);
+	await waitSnap(a, s => s.viewport[0] === hostedViewport.width, "ranked match resize");
+	await Promise.all(pages.map(p => waitSnap(p, s => s.match && !s.match.setup, "rated match")));
+	for (const p of pages) {
+		const {replies, messages} = draftConflicts.get(p);
+		draftConflicts.delete(p);
+		if (messages > replies.length || !(await Promise.all(replies)).every(Boolean)) throw Error("unexpected ranked draft conflict");
+	}
+	// A player can finish picking before the opponent reveals. Neither
+	// context has a legal move until the signed draft is complete.
+	const movers = new Set();
+	const deadline = Date.now() + 120_000;
+	while (movers.size < 2 && Date.now() < deadline) {
+		const [left, right] = await Promise.all(pages.map(snap));
+		const mover = left.match.clicks.length ? a : right.match.clicks.length ? b : null;
+		if (!mover) {
+			await a.waitForTimeout(200);
+			continue;
+		}
+		const other = mover === a ? b : a;
+		const before = (other === a ? left : right).match.turn;
+		// The first action for either seat is an ADD. With software rendering
+		// a bench tap can be missed during the board transition. Confirm
+		// selection before tapping a site so a half-action cannot pass.
+		const points = (mover === a ? left : right).match.clicks;
+		if (points.length !== 2) throw new Error("Expected a two-tap ranked opening");
+		const [tile, site] = points;
+		let picked = false;
+		for (let i = 0; i < 3 && !picked; i++) {
+			await mover.mouse.click(...tile, { delay: 100 });
+			const tick = (await snap(mover)).tick;
+			const state = await waitSnap(mover, s => s.frame > tick, "rated tile selection");
+			picked = state.match.selection.startsWith("Bench");
+		}
+		if (!picked) throw new Error("Could not select a rated bench tile");
+		await mover.mouse.click(...site, { delay: 100 });
+		await waitSnap(other, s => s.match.turn !== before, "opponent received rated move");
+		movers.add(mover);
+	}
+	if (movers.size !== 2) throw new Error("Both rated seats must make a move");
+	await shot(a, "ranked-play");
+	const current = await score();
+	if (!current.active || current.ms.some(t => t <= 0 || t > 121000)) throw Error("Invalid authoritative clock");
+	const view = await read("/v1/games/" + id);
+	const ratings = () => Promise.all(view.seats.map(async seat => (await read("/v1/accounts/" + seat.account)).elo_milli));
+	const old = await ratings();
+	const timeout = process.env.SMOKE_RANKED_TIMEOUT === "1";
+	if (!timeout) {
+		await a.keyboard.press("Escape");
+		await clickButton(a, "Leave game");
+	}
+	const settled = await Promise.all(pages.map(p => waitSnap(p, s => s.match?.over && s.match?.ranked?.outcome &&
+		s.buttons.some(b => b.label === "Back to lobby"), "confirmed rated result", timeout ? 155000 : 30000)));
+	const final = await score();
+	if (final.outcome !== (timeout ? "timeout" : "resign") || !final.winner || final.active || !final.delta ||
+		settled.some(s => s.match.rival || s.match.clicks.length || s.match.ranked.winner !== final.winner)) {
+		throw Error("Players did not agree on the final rated result");
+	}
+	await shot(a, "ranked-result");
+	await reload(b);
+	await waitSnap(b, s => s.match?.over && s.match.ranked?.winner === final.winner, "archived result");
+	const updated = await ratings();
+	if (updated[0] !== old[0] + final.delta || updated[1] !== old[1] - final.delta) throw Error("Ratings changed incorrectly");
+	await Promise.all(pages.map(async p=>{
+		await clickButton(p, "Back to lobby");
+		await waitSnap(p, s=>s.screen==="shell" && s.buttons.some(b=>b.label==="Find match"), "return to rated lobby");
+	}));
+	log("ranked refresh, cancellation, portrait draft, clocks, result and Elo verified");
+	await Promise.all(pages.map(p => p.close()));
+}
+
 let code = 0;
 try {
 	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
@@ -783,6 +933,7 @@ try {
 		await puzzleGrove(browser);
 	}
 	if (HOSTED) await hostedJoin(browser);
+	if (process.env.SMOKE_RANKED === "1") await rankedMatch(browser);
 } catch (e) {
 	failures.push(String(e?.stack || e));
 } finally {

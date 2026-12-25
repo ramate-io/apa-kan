@@ -63,8 +63,42 @@ pub trait InventoryRepo: Send + Sync {
 	async fn list_tiles(&self, account_id: &AccountId) -> Result<Vec<TileInstanceRow>, StoreError>;
 }
 
+// Setup cancellation archives a result without affecting ratings. A rated
+// outcome always moves both distinct players together, even for a 0–0 draw.
+pub(crate) fn ranked_transition(
+	version: i64,
+	result: Option<(&str, &str)>,
+	changes: &[(AccountId, i32)],
+) -> Result<i64, StoreError> {
+	if result.is_some_and(|(id, score)| id.is_empty() || score.is_empty()) {
+		return Err(StoreError::InvalidInput("empty ranked result".into()));
+	}
+	match changes {
+		[] => {}
+		[(a, da), (b, db)] if result.is_some() && a != b && da.checked_add(*db) == Some(0) => {}
+		_ => return Err(StoreError::InvalidInput("invalid ranked rating changes".into())),
+	}
+	version
+		.checked_add(1)
+		.ok_or_else(|| StoreError::InvalidInput("ranked version overflow".into()))
+}
+
 #[async_trait]
 pub trait RatingRepo: Send + Sync {
+	/// A launch-sized matchmaking pool. Version checks serialize cross-host
+	/// queue changes and make the result marker atomic with both Elo updates.
+	async fn ranked_read(&self) -> Result<(i64, String), StoreError>;
+	async fn ranked_result(&self, id: &str) -> Result<Option<String>, StoreError>;
+	/// Returns false for a stale queue version. Reusing an archived game ID
+	/// at a fresh version is a conflict and cannot settle either account again.
+	async fn ranked_write(
+		&self,
+		version: i64,
+		state: &str,
+		result: Option<(&str, &str)>,
+		changes: &[(AccountId, i32)],
+	) -> Result<bool, StoreError>;
+
 	async fn upsert_default_rating(
 		&self,
 		account_id: &AccountId,

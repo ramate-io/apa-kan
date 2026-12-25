@@ -73,6 +73,7 @@ enum OpponentKind {
 	#[default]
 	Local,
 	Bot,
+	Ranked,
 	Online,
 }
 
@@ -266,9 +267,13 @@ fn rebuild_if_needed(
 		let personal = if shell.page == ShellPage::Tiles {
 			shell.collection.in_decks()
 		} else {
-			shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual
+			matches!(shell.opponent, OpponentKind::Online | OpponentKind::Ranked)
+				&& shell.reward == RewardKind::Casual
 		};
 		library.refresh(&base.0.rules, &mut images, personal);
+		if shell.page == ShellPage::HeadToHead && shell.opponent == OpponentKind::Bot {
+			library.prepare(None, true, &mut images);
+		}
 	}
 	page::build(
 		&mut commands,
@@ -302,6 +307,7 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
 	crate::remote::direct_enabled().hash(&mut h);
+	crate::remote::ranked::label().hash(&mut h);
 	shell.review.hash(&mut h);
 	shell.notice.hash(&mut h);
 	shell.ladder.elo.hash(&mut h);
@@ -481,6 +487,22 @@ fn handle_clicks(
 		None
 	};
 	if let Some(btn) = action {
+		if crate::remote::ranked::searching() {
+			if matches!(btn, ShellBtn::Play | ShellBtn::Page(_) | ShellBtn::Review(false)) {
+				crate::remote::ranked::cancel();
+				if matches!(btn, ShellBtn::Review(false)) {
+					shell.review = false;
+				}
+				if let ShellBtn::Page(page) = btn {
+					shell.review = false;
+					shell.page = page;
+					scroll.y = 0.;
+					replace_browser_route(&page_route(page));
+				}
+			}
+			shell.notice.clear();
+			return;
+		}
 		match btn {
 			ShellBtn::Lesson(a) => {
 				let old = shell.learn.screen;
@@ -534,8 +556,11 @@ fn handle_clicks(
 				shell.enter_lesson(&page_route(page));
 				replace_browser_route(&page_route(page));
 			}
-			ShellBtn::Opponent(OpponentKind::Online) => {
-				shell.opponent = OpponentKind::Online;
+			ShellBtn::Opponent(kind @ (OpponentKind::Ranked | OpponentKind::Online)) => {
+				shell.opponent = kind;
+				if kind == OpponentKind::Ranked && shell.clock == ClockKind::Unclocked {
+					shell.clock = ClockKind::FiveMin;
+				}
 				shell.reward = RewardKind::Casual;
 				if online_available(&host.0) {
 					shell.notice.clear();
@@ -575,11 +600,22 @@ fn handle_clicks(
 				shell.notice = crate::keyguard::show_phrase();
 			}
 			ShellBtn::Play
-				if shell.opponent == OpponentKind::Online
+				if matches!(shell.opponent, OpponentKind::Online | OpponentKind::Ranked)
 					&& shell.reward == RewardKind::Casual
 					&& crate::identity::is_locked() =>
 			{
 				shell.notice = "Open Account settings to resume online play.".into();
+			}
+			ShellBtn::Play
+				if shell.opponent == OpponentKind::Ranked && shell.reward == RewardKind::Casual =>
+			{
+				if crate::remote::ranked::start(&host.0, shell.clock == ClockKind::TwoPlusOne) {
+					replace_browser_route(&Route::HeadToHead);
+					division.pending = None;
+					shell.notice.clear();
+				} else {
+					shell.notice = OFFLINE_NOTICE.into();
+				}
 			}
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
@@ -633,7 +669,7 @@ fn handle_clicks(
 }
 
 const OFFLINE_NOTICE: &str =
-	"Online invitations need a connected server. Choose Local or Bot to play offline.";
+	"Online play needs a connected server. Choose Local or Bot to play offline.";
 
 fn focus_outline(
 	mut commands: Commands,
@@ -750,6 +786,15 @@ fn online_available(host: &HostConfig) -> bool {
 
 impl ShellState {
 	/// Show a message on the lobby (used by server replies).
+	pub(crate) fn ranked_lobby(&mut self, blitz: bool) {
+		self.dismiss_lesson();
+		self.page = ShellPage::HeadToHead;
+		self.opponent = OpponentKind::Ranked;
+		self.reward = RewardKind::Casual;
+		self.clock = if blitz { ClockKind::TwoPlusOne } else { ClockKind::FiveMin };
+		self.review = true;
+		self.notice.clear();
+	}
 	pub fn set_notice(&mut self, msg: impl Into<String>) {
 		self.notice = msg.into();
 	}
@@ -771,7 +816,7 @@ fn start_cfg(
 	base: &GameConfig,
 ) -> Result<(GameConfig, Option<Division>), String> {
 	let division = (shell.reward == RewardKind::Divisions).then(|| shell.ladder.division());
-	if division.is_none() && shell.opponent == OpponentKind::Online {
+	if division.is_none() && matches!(shell.opponent, OpponentKind::Online | OpponentKind::Ranked) {
 		return Err(OFFLINE_NOTICE.into());
 	}
 	let mut cfg = base.clone();
@@ -779,7 +824,7 @@ fn start_cfg(
 	cfg.bot1 = Actor::Human;
 	cfg.bot2 = match (division, shell.opponent) {
 		(Some(d), _) => d.bot,
-		(None, OpponentKind::Local | OpponentKind::Online) => Actor::Human,
+		(None, OpponentKind::Local | OpponentKind::Online | OpponentKind::Ranked) => Actor::Human,
 		(None, OpponentKind::Bot) => shell.bot,
 	};
 	if let Some(d) = division {
@@ -835,14 +880,21 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 					"local" => shell.opponent = OpponentKind::Local,
 					"bot" => shell.opponent = OpponentKind::Bot,
 					"online" | "challenge" => {
-						shell.opponent = OpponentKind::Online;
+						shell.opponent =
+							if v == "online" { OpponentKind::Ranked } else { OpponentKind::Online };
 						shell.reward = RewardKind::Casual;
 					}
 					_ => {}
 				}
 			}
 			if let Some(v) = link.query.get("bot") {
-				if let Ok(actor) = Actor::parse(v) {
+				if let Ok(actor) = Actor::parse(v).or_else(|e| {
+					crate::rivals::ROSTER
+						.iter()
+						.find(|r| r.name.replace(' ', "-").eq_ignore_ascii_case(v))
+						.map(|r| r.actor)
+						.ok_or(e)
+				}) {
 					if !actor.is_human() {
 						shell.bot = actor;
 						shell.opponent = OpponentKind::Bot;
@@ -866,6 +918,9 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 					Err(_) => {}
 				}
 			}
+			if shell.opponent == OpponentKind::Ranked && shell.clock == ClockKind::Unclocked {
+				shell.clock = ClockKind::FiveMin;
+			}
 		}
 		Route::Tiles | Route::Market => {
 			shell.page = ShellPage::Tiles;
@@ -880,6 +935,7 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 }
 
 fn apply_deep_links(
+	#[cfg(target_arch = "wasm32")] host: Res<HostRes>,
 	mut shell: ResMut<ShellState>,
 	mut links: MessageReader<IncomingUrl>,
 	base: Res<LobbyConfig>,
@@ -887,6 +943,17 @@ fn apply_deep_links(
 ) {
 	for IncomingUrl { uri } in links.read() {
 		let link = DeepLink::parse(uri);
+		if crate::remote::ranked::searching() {
+			crate::remote::ranked::cancel();
+			continue;
+		}
+		#[cfg(target_arch = "wasm32")]
+		if link.route == Route::HeadToHead && link.query.is_empty() {
+			if let Some(blitz) = crate::remote::ranked::resume_search(&host.0) {
+				shell.ranked_lobby(blitz);
+				continue;
+			}
+		}
 		if matches!(link.route, Route::Game { .. }) {
 			shell.dismiss_lesson();
 			continue;

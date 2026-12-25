@@ -23,7 +23,7 @@ def preflight():
     if not binary.is_file():
         raise SystemExit("Build the candidate migration binary")
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
-        proxy = sp.Popen(["cloud-sql-proxy", "--quiet", "--unix-socket", directory, connection])
+        proxy = sp.Popen(["cloud-sql-proxy", "--gcloud-auth", "--quiet", "--unix-socket", directory, connection])
         try:
             socket = Path(directory) / connection
             for _ in range(60):

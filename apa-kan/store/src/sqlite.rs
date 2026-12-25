@@ -64,6 +64,10 @@ async fn migrate(pool: &SqlitePool) -> Result<(), StoreError> {
 		.execute(pool)
 		.await
 		.map_err(|e| StoreError::Storage(e.to_string()))?;
+	sqlx::raw_sql(include_str!("../migrations/006_ranked.sql"))
+		.execute(pool)
+		.await
+		.map_err(|e| StoreError::Storage(e.to_string()))?;
 	sqlx::raw_sql(crate::shop::MIGRATION)
 		.execute(pool)
 		.await
@@ -509,37 +513,9 @@ impl InventoryRepo for SqliteStore {
 	}
 }
 
-#[async_trait]
-impl RatingRepo for SqliteStore {
-	async fn upsert_default_rating(
-		&self,
-		account_id: &AccountId,
-		elo_milli: i32,
-	) -> Result<RatingRow, StoreError> {
-		sqlx::query(
-			r#"INSERT INTO ratings (account_id, elo_milli, games) VALUES (?, ?, 0)
-               ON CONFLICT(account_id) DO UPDATE SET elo_milli = excluded.elo_milli"#,
-		)
-		.bind(account_id.as_bytes().as_slice())
-		.bind(elo_milli)
-		.execute(&self.pool)
-		.await
-		.map_err(|e| StoreError::Storage(e.to_string()))?;
-		Ok(RatingRow { account_id: *account_id, elo_milli, games: 0 })
-	}
-
-	async fn get_rating(&self, account_id: &AccountId) -> Result<Option<RatingRow>, StoreError> {
-		let row = sqlx::query(r#"SELECT elo_milli, games FROM ratings WHERE account_id = ?"#)
-			.bind(account_id.as_bytes().as_slice())
-			.fetch_optional(&self.pool)
-			.await
-			.map_err(|e| StoreError::Storage(e.to_string()))?;
-		Ok(row.map(|row| RatingRow {
-			account_id: *account_id,
-			elo_milli: row.get(0),
-			games: row.get::<i64, _>(1) as u32,
-		}))
-	}
+mod ratings {
+	use super::SqliteStore as Backend;
+	include!("ratings_sql.rs");
 }
 
 #[async_trait]

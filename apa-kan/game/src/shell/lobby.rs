@@ -237,10 +237,19 @@ fn opponents(
 ) -> Entity {
 	let group = c.spawn(column(9.)).id();
 	let title = heading(c, font, "Opponent", if width >= 810. { 25. } else { 22. });
-	let row = c.spawn(Node { column_gap: px(8), width: percent(100), ..default() }).id();
+	let row = c
+		.spawn(Node {
+			column_gap: px(8),
+			row_gap: px(8),
+			flex_wrap: FlexWrap::Wrap,
+			width: percent(100),
+			..default()
+		})
+		.id();
 	for (i, (name, hint, kind)) in [
 		("Local", "Hand-off", OpponentKind::Local),
 		("Bot", "Practice", OpponentKind::Bot),
+		("Online", "Rated", OpponentKind::Ranked),
 		("Challenge", "Invite a friend", OpponentKind::Online),
 	]
 	.into_iter()
@@ -251,13 +260,13 @@ fn opponents(
 		let glyph = icon(
 			c,
 			assets,
-			4 + i,
+			[4, 5, 1, 6][i],
 			if width >= 810. { 30. } else { 24. },
 			if on { TEAL } else { INK },
 		);
 		c.entity(item)
 			.insert(Node {
-				flex_basis: px(0),
+				flex_basis: if width < 810. { percent(46) } else { px(0) },
 				flex_grow: 1.,
 				min_width: px(0),
 				min_height: px(if width >= 810. { 118. } else { 78. }),
@@ -301,18 +310,43 @@ pub(super) fn build(
 		controls.push(opponents(c, font, s.opponent, width, assets));
 		match s.opponent {
 			OpponentKind::Bot => {
-				let bot = |name, actor| (name, ShellBtn::Bot(actor), actor == s.bot);
-				controls.push(choices(
-					c,
-					font,
-					"Bot strategy",
-					&[
-						bot("Greedy", Actor::Greedy),
-						bot("Minimax", Actor::Minimax),
-						bot("MCTS", Actor::Mcts),
-					],
-				));
+				let row =
+					c.spawn(Node { width: percent(100), column_gap: px(8), ..default() }).id();
+				for rival in &crate::rivals::ROSTER {
+					let on = rival.actor == s.bot;
+					let item =
+						button(c, font, rival.name, ShellBtn::Bot(rival.actor), Style::Choice(on));
+					let face =
+						lib.face_tile(c, rival.portrait(), if width < 400. { 44. } else { 58. });
+					c.entity(item)
+						.insert(Node {
+							flex_basis: px(0),
+							flex_grow: 1.,
+							min_width: px(0),
+							min_height: px(100),
+							row_gap: px(5),
+							align_items: AlignItems::Center,
+							justify_content: JustifyContent::Center,
+							flex_direction: FlexDirection::Column,
+							border: UiRect::all(px(if on { 2. } else { 1. })),
+							border_radius: BorderRadius::all(px(10)),
+							..default()
+						})
+						.insert_children(0, &[face]);
+					c.entity(row).add_child(item);
+				}
+				controls.push(row);
+				if let Some(r) = crate::rivals::profile(s.bot) {
+					controls.push(copy(c, font, r.style, MUTED));
+					controls.push(copy(c, font, &format!("“{}”", r.opening), TEAL));
+				}
 			}
+			OpponentKind::Ranked => controls.push(copy(
+				c,
+				font,
+				"Find a player near your Elo. Your clock starts after the draft.",
+				MUTED,
+			)),
 			OpponentKind::Local => controls.push(copy(
 				c,
 				font,
@@ -329,6 +363,7 @@ pub(super) fn build(
 	}
 	if s.opponent != OpponentKind::Online || division {
 		let clock = |name, kind| (name, ShellBtn::Clock(kind), s.clock == kind);
+		let n = if s.opponent == OpponentKind::Ranked { 2 } else { 3 };
 		controls.push(choices(
 			c,
 			font,
@@ -337,7 +372,7 @@ pub(super) fn build(
 				clock("5 minutes", ClockKind::FiveMin),
 				clock("2 + 1", ClockKind::TwoPlusOne),
 				clock("Untimed", ClockKind::Unclocked),
-			],
+			][..n],
 		));
 		if s.clock == ClockKind::TwoPlusOne {
 			controls.push(copy(c, font, "Two minutes each, plus one second per move.", MUTED));
@@ -369,9 +404,12 @@ pub(super) fn build(
 	let deck = button(c, font, "View deck", ShellBtn::Review(true), Style::Link);
 	c.entity(summary).add_children(&[face, description, deck]);
 	controls.push(summary);
-	let primary =
-		if s.opponent == OpponentKind::Online { "Create challenge" } else { "Lock in and play" };
-	controls.push(button(c, font, primary, ShellBtn::Play, Style::Primary));
+	let (primary, action) = match s.opponent {
+		OpponentKind::Online => ("Create challenge", ShellBtn::Play),
+		OpponentKind::Ranked => ("Review deck", ShellBtn::Review(true)),
+		_ => ("Lock in and play", ShellBtn::Play),
+	};
+	controls.push(button(c, font, primary, action, Style::Primary));
 	if s.opponent == OpponentKind::Bot || division {
 		controls.push(button(
 			c,

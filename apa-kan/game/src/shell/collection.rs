@@ -99,7 +99,10 @@ impl Library {
 				.chain(p.inspect)
 				.collect::<Vec<_>>()
 		} else {
-			super::lesson::cover().to_vec()
+			super::lesson::cover()
+				.into_iter()
+				.chain(crate::rivals::ROSTER.iter().map(|r| r.portrait()))
+				.collect()
 		};
 		for tile in tiles {
 			if self.practice.contains_key(&(tile, characters)) {
@@ -332,13 +335,33 @@ pub(super) fn review(
 	let hint =
 		"Pick seven tiles in secret, then four after the reveal. Spend up to 17 points in all.";
 	items.push(copy(c, font, hint, MUTED));
+	if s.opponent == OpponentKind::Ranked {
+		let time = if s.clock == ClockKind::TwoPlusOne { "2 + 1" } else { "5 minutes" };
+		items.push(copy(
+			c,
+			font,
+			&format!("Rated · {time}. The clock starts after the draft. Resigning costs rating."),
+			MUTED,
+		));
+	}
 	items.push(button(
 		c,
 		font,
-		if online { "Create challenge" } else { "Lock in deck" },
+		if crate::remote::ranked::searching() {
+			"Cancel search"
+		} else if s.opponent == OpponentKind::Ranked {
+			"Find match"
+		} else if online {
+			"Create challenge"
+		} else {
+			"Lock in deck"
+		},
 		ShellBtn::Play,
 		Style::Primary,
 	));
+	if let Some(label) = crate::remote::ranked::label() {
+		items.push(copy(c, font, &label, TEAL));
+	}
 	if online {
 		items.push(copy(c, font, "The invite link is copied when your game is ready.", MUTED));
 	}
@@ -422,7 +445,7 @@ pub(super) fn build(
 		Tab::Decks => {
 			let left = c.spawn(column(17.)).id();
 			let hint = if !lib.owned.is_empty() {
-				"Your swaps apply to new online challenges on this browser. Offline games and the Collection tab always use your original starter."
+				"Your swaps apply to new online games on this browser. Offline games and the Collection tab always use your original starter."
 			} else {
 				"These 27 tiles are yours to draft in Head-to-Head. Starter tiles cannot be traded."
 			};

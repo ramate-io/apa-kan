@@ -62,6 +62,10 @@ for url in (game, game + "/health", api + "/health"):
             check(health["status"] == "ok", "API healthy")
             if "compatibility" in release:
                 check(health.get("compatibility") == release["compatibility"], "API compatibility")
+if release.get("compatibility", {}).get("ranked") == 1:
+    # Exercise snapshot and result storage without joining the public queue.
+    with get(api + "/v1/matchmaking/rank-v1-5-0-000000000000000000000000") as response:
+        check(response.status == 404, "ranked score lookup for an absent game")
 if release.get("compatibility", {}).get("projection", 0) >= 4:
     from payments import ENROLLMENT
     with get(api + "/v1/shop/offers") as response:

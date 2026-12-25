@@ -54,6 +54,10 @@ impl PostgresStore {
 				.execute(&pool)
 				.await
 				.map_err(|e| StoreError::Storage(e.to_string()))?;
+			sqlx::raw_sql(include_str!("../migrations/006_ranked.sql"))
+				.execute(&pool)
+				.await
+				.map_err(|e| StoreError::Storage(e.to_string()))?;
 			sqlx::raw_sql(crate::shop::MIGRATION)
 				.execute(&pool)
 				.await
@@ -443,42 +447,9 @@ impl InventoryRepo for PostgresStore {
 	}
 }
 
-#[async_trait]
-impl RatingRepo for PostgresStore {
-	async fn upsert_default_rating(
-		&self,
-		account_id: &AccountId,
-		elo_milli: i32,
-	) -> Result<RatingRow, StoreError> {
-		sqlx::query(
-			r#"INSERT INTO ratings (account_id, elo_milli, games) VALUES ($1, $2, 0)
-               ON CONFLICT (account_id) DO UPDATE SET elo_milli = excluded.elo_milli"#,
-		)
-		.bind(account_id.as_bytes().as_slice())
-		.bind(elo_milli)
-		.execute(&self.pool)
-		.await
-		.map_err(|e| StoreError::Storage(e.to_string()))?;
-		Ok(RatingRow { account_id: *account_id, elo_milli, games: 0 })
-	}
-
-	async fn get_rating(&self, account_id: &AccountId) -> Result<Option<RatingRow>, StoreError> {
-		let row = sqlx::query_as::<_, (i32, i32)>(
-			"SELECT elo_milli, games FROM ratings WHERE account_id = $1",
-		)
-		.bind(account_id.as_bytes().as_slice())
-		.fetch_optional(&self.pool)
-		.await
-		.map_err(|e| StoreError::Storage(e.to_string()))?;
-		row.map(|(elo_milli, games)| {
-			Ok(RatingRow {
-				account_id: *account_id,
-				elo_milli,
-				games: u32::try_from(games).map_err(|e| StoreError::Storage(e.to_string()))?,
-			})
-		})
-		.transpose()
-	}
+mod ratings {
+	use super::PostgresStore as Backend;
+	include!("ratings_sql.rs");
 }
 
 #[async_trait]
@@ -1110,22 +1081,6 @@ mod tests {
 	async fn maybe_store() -> Option<PostgresStore> {
 		let url = std::env::var("APA_KAN_POSTGRES_URL").ok()?;
 		Some(PostgresStore::connect(&url).await.expect("postgres"))
-	}
-
-	#[tokio::test]
-	async fn postgres_rating_round_trip_when_available() {
-		let Ok(url) = std::env::var("APA_KAN_POSTGRES_URL") else { return };
-		// One session shadows the real ratings table with its exact column types.
-		let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
-		sqlx::query("CREATE TEMP TABLE ratings (LIKE public.ratings INCLUDING ALL)")
-			.execute(&pool)
-			.await
-			.unwrap();
-		let store = PostgresStore { pool };
-		let id = AccountId::from_bytes(apa_kan_account::Seed::random().0);
-		store.upsert_default_rating(&id, 1_500_000).await.unwrap();
-		let rating = store.get_rating(&id).await.unwrap().unwrap();
-		assert_eq!((rating.elo_milli, rating.games), (1_500_000, 0));
 	}
 
 	#[tokio::test]

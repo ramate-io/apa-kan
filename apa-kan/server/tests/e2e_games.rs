@@ -300,24 +300,38 @@ async fn e2e_game_survives_server_restart() {
 #[tokio::test]
 #[allow(clippy::unwrap_used)]
 async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
-	signed_draft(false).await;
+	signed_draft(false, false, false).await;
 }
 
 #[tokio::test]
 async fn personal_draft_reaches_play_and_replays_from_each_snapshot() {
-	signed_draft(true).await;
+	signed_draft(true, false, false).await;
 }
 
 #[allow(clippy::unwrap_used)]
-async fn signed_draft(personal: bool) {
+#[tokio::test]
+async fn ranked_draft_flags_and_settles_once() {
+	signed_draft(true, true, false).await;
+}
+#[tokio::test]
+async fn ranked_resign_remains_final_after_both_clocks_expire() {
+	signed_draft(true, true, true).await;
+}
+#[allow(clippy::unwrap_used)]
+async fn signed_draft(personal: bool, ranked: bool, resign: bool) {
 	use apa_kan_core::deck::{find_legal_subset, with_bench_caps, BENCH_SIZE};
 	use apa_kan_tx::{bench_commitment, bench_decks, game::replay, live::CommittedTx, GameState};
 	use apa_kan_view::DraftRound;
-	let (addr, server) =
-		spawn_test_server(Arc::new(SystemClock), Arc::new(NoopMailer)).await.unwrap();
+	let clock = Arc::new(apa_kan_store::FakeClock::new(1700000000));
+	let (addr, server) = spawn_test_server(clock.clone(), Arc::new(NoopMailer)).await.unwrap();
 	let client = reqwest::Client::new();
 	let root = base_url(addr);
-	let stream = "game/drafting";
+	let stream = if ranked {
+		"game/rank-v1-2-1700000000000-aaaaaaaaaaaaaaaaaaaaaaaa"
+	} else {
+		"game/drafting"
+	};
+	let id = &stream[5..];
 	let chain = chain(&client, &root).await;
 	let (a, b) = (signer(11), signer(12));
 	let create = a
@@ -326,7 +340,15 @@ async fn signed_draft(personal: bool) {
 			stream,
 			0,
 			GENESIS_PREV,
-			if personal {
+			if ranked {
+				TxPayload::GameCreateOwnedV1 {
+					owned: vec![],
+					seat: 1,
+					label: String::new(),
+					seed_commit: seed_commitment(stream, &SALT),
+					preview_pk: None,
+				}
+			} else if personal {
 				TxPayload::GameCreateStarterV1 {
 					seat: 1,
 					label: "a".into(),
@@ -344,20 +366,114 @@ async fn signed_draft(personal: bool) {
 			},
 		)
 		.unwrap();
-	let mut v = accept(&client, &root, &create).await;
+	let mut v = if ranked {
+		let queue = format!("{root}/v1/matchmaking");
+		for k in [&a, &b] {
+			let registration = k
+				.sign(
+					&chain,
+					&account_stream(&k.account()),
+					0,
+					GENESIS_PREV,
+					TxPayload::AccountRegister { label: String::new() },
+				)
+				.unwrap();
+			assert_eq!(post(&client, &root, &registration).await.status(), 200);
+		}
+		let request = |prefix: &str, cancel: bool| {
+			let stream = format!("game/rank-v1-{prefix}-1700000000000-bbbbbbbbbbbbbbbbbbbbbbbb");
+			b.sign(
+				&chain,
+				&stream,
+				0,
+				GENESIS_PREV,
+				if cancel {
+					TxPayload::GameCancel
+				} else {
+					TxPayload::GameCreateOwnedV1 {
+						owned: vec![],
+						seat: 1,
+						label: String::new(),
+						preview_pk: None,
+						seed_commit: seed_commitment(&stream, &SALT),
+					}
+				},
+			)
+			.unwrap()
+		};
+		let send = |tx: &SignedTx| client.post(&queue).json(tx).send();
+		let json = |r: reqwest::Response| async move {
+			assert_eq!(r.status(), 200, "{:?}", r.text().await);
+			r.json::<serde_json::Value>().await.unwrap()
+		};
+		assert_eq!(json(send(&request("5", false)).await.unwrap()).await["waiting"], true);
+		assert_eq!(send(&request("2", false)).await.unwrap().status(), 409);
+		assert_eq!(json(send(&request("5", true)).await.unwrap()).await["waiting"], false);
+		assert_eq!(json(send(&request("5", false)).await.unwrap()).await["waiting"], false);
+		assert_eq!(post(&client, &root, &create).await.status(), 403);
+		let offer = request("2", false);
+		assert_eq!(json(send(&offer).await.unwrap()).await["waiting"], true);
+		assert_eq!(json(send(&create).await.unwrap()).await["game"], id);
+		let guest = json(send(&offer).await.unwrap()).await;
+		assert_eq!(guest["game"], id);
+		assert_eq!(guest["owned"], serde_json::json!([]));
+		let view: HostedGameView = client
+			.get(format!("{root}/v1/games/{id}"))
+			.send()
+			.await
+			.unwrap()
+			.json()
+			.await
+			.unwrap();
+		let intruder = next(
+			&signer(123),
+			&view,
+			TxPayload::GameJoin { label: String::new(), preview_pk: None },
+		);
+		assert_eq!(post(&client, &root, &intruder).await.status(), 403);
+		let bypass =
+			next(&b, &view, TxPayload::GameJoin { label: String::new(), preview_pk: None });
+		assert_eq!(post(&client, &root, &bypass).await.status(), 403);
+		assert_eq!(
+			post(&client, &root, &next(&a, &view, TxPayload::GameCancel)).await.status(),
+			403
+		);
+		view
+	} else {
+		accept(&client, &root, &create).await
+	};
 	v = accept(
 		&client,
 		&root,
-		&next(&b, &v, TxPayload::GameJoin { label: "b".into(), preview_pk: None }),
+		&next(
+			&b,
+			&v,
+			if ranked {
+				TxPayload::GameJoinOwnedV1 { label: String::new(), preview_pk: None, owned: vec![] }
+			} else {
+				TxPayload::GameJoin { label: "b".into(), preview_pk: None }
+			},
+		),
 	)
 	.await;
+	if ranked {
+		// A guest cannot claim the creator failed to reveal immediately on joining.
+		assert_eq!(post(&client, &root, &next(&b, &v, TxPayload::GameCancel)).await.status(), 403);
+	}
 	v = accept(&client, &root, &next(&a, &v, TxPayload::GameReveal { salt: hex::encode(SALT) }))
 		.await;
 	let seed = v.draft.as_ref().unwrap().seed.unwrap();
 	let rules = v.rule_set().unwrap();
 	assert!(rules.is_pattern());
 	let decks = if personal {
-		assert_eq!(v.v, apa_kan_view::STARTER_GAME_SCHEMA);
+		assert_eq!(
+			v.v,
+			if ranked {
+				apa_kan_view::OWNED_GAME_SCHEMA
+			} else {
+				apa_kan_view::STARTER_GAME_SCHEMA
+			}
+		);
 		let seeds = [&a, &b].map(|key| apa_kan_tx::starter_seed(key.account()));
 		apa_kan_tx::starter_decks(&rules, seeds)
 	} else {
@@ -414,10 +530,51 @@ async fn signed_draft(personal: bool) {
 		let ids: Vec<_> = setup.pick7[i].iter().chain(&setup.extend[i]).map(|t| t.id).collect();
 		assert_eq!(ids, picks[i].iter().map(|&j| decks[i][j as usize].id).collect::<Vec<_>>());
 	}
+	let first = v.game.as_ref().unwrap().to_move;
+	clock.advance_secs(7);
 	v = accept(&client, &root, &play_first(&v, &a, &b)).await;
+	if ranked {
+		let url = format!("{root}/v1/matchmaking/{id}");
+		let before: serde_json::Value =
+			client.get(&url).send().await.unwrap().json().await.unwrap();
+		assert_eq!(before["ms"][usize::from(first - 1)], 114000);
+		if resign {
+			let tx = next(to_move(&v, &a, &b), &v, TxPayload::GameResign);
+			v = accept(&client, &root, &tx).await;
+			assert_eq!(post(&client, &root, &tx).await.status(), 409);
+		}
+		clock.advance_secs(120);
+		let (left, right) = tokio::join!(client.get(&url).send(), client.get(&url).send());
+		assert_eq!(left.unwrap().status(), 200);
+		assert_eq!(right.unwrap().status(), 200);
+		for _ in 0..2 {
+			let score: serde_json::Value =
+				client.get(&url).send().await.unwrap().json().await.unwrap();
+			assert_eq!(score["winner"], first);
+			assert_eq!(score["outcome"], if resign { "resign" } else { "timeout" });
+			assert_eq!(score["active"], serde_json::Value::Null);
+		}
+		if !resign {
+			assert_eq!(post(&client, &root, &play_first(&v, &a, &b)).await.status(), 409);
+		}
+		for (i, k) in [&a, &b].iter().enumerate() {
+			let profile: serde_json::Value = client
+				.get(format!("{root}/v1/accounts/{}", k.account().to_hex()))
+				.send()
+				.await
+				.unwrap()
+				.json()
+				.await
+				.unwrap();
+			assert_eq!(
+				profile["elo_milli"],
+				if i + 1 == first as usize { 1516000 } else { 1484000 }
+			);
+		}
+	}
 	assert_eq!(v.game.as_ref().unwrap().seq, 1);
 	let log: Vec<CommittedTx> = client
-		.get(format!("{root}/v1/games/drafting/txs"))
+		.get(format!("{root}/v1/games/{id}/txs"))
 		.send()
 		.await
 		.unwrap()

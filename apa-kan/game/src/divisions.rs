@@ -204,7 +204,7 @@ impl Ladder {
 			self.wins,
 			self.losses,
 			self.draws,
-			d.bot.name(),
+			crate::rivals::profile(d.bot).map_or(d.bot.name(), |r| r.name),
 			d.bot_elo
 		)
 	}

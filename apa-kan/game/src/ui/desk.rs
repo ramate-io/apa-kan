@@ -152,7 +152,9 @@ impl Layout {
 		(self.world(Vec2::new(px, center)), r)
 	}
 	pub fn grid(&self, i: usize, n: usize) -> (Vec2, f32) {
-		let cols = (if self.phone { 5 } else { 7 }).min(n.max(1));
+		// Short phone screens have room for four larger rows. Six rows
+		// squeeze the opening tiles down to 18px at 320 × 568.
+		let cols = (if self.phone && self.h >= 700. { 5 } else { 7 }).min(n.max(1));
 		let rows = n.div_ceil(cols).max(1);
 		let (top, end) = if self.phone {
 			(self.top + 116., self.h - 164.)
@@ -573,7 +575,7 @@ impl Paint<'_, '_, '_> {
 			self.draft(play, s);
 		}
 	}
-	fn player(&mut self, p: Player, g: &Game, label: &str) {
+	fn player(&mut self, p: Player, g: &Game, label: &str, hosted: Option<u64>) {
 		let l = self.l;
 		let x = l.x;
 		let y = l.player_y(p);
@@ -600,14 +602,14 @@ impl Paint<'_, '_, '_> {
 			true,
 			Justify::Left,
 		);
-		if let Some(ms) = g.remaining_ms(p) {
+		if let Some(ms) = hosted.or_else(|| g.remaining_ms(p)) {
 			let s = if l.phone { 16. } else { (22. * u).max(15.) };
 			self.text(
 				l.right - 78.,
 				mid - s * 0.66,
 				78.,
 				s,
-				fmt_clock(ms),
+				fmt_clock(if hosted.is_some() { ms.saturating_add(999) } else { ms }),
 				if g.current_player() == p { TEAL } else { INK },
 				false,
 				Justify::Right,
@@ -680,12 +682,15 @@ impl Paint<'_, '_, '_> {
 		let u = l.unit;
 		let p = g.current_player();
 		let local = self.local;
+		let rival = local
+			.filter(|_| play.remote.is_none())
+			.and_then(|me| crate::rivals::profile(cfg.actor(me.other())));
 		let label = |side: Player| {
 			if let Some(me) = local {
 				if side == me {
 					"You"
 				} else {
-					"Opponent"
+					rival.map_or("Opponent", |r| r.name)
 				}
 			} else if side == Player::One {
 				"Player 1"
@@ -704,9 +709,10 @@ impl Paint<'_, '_, '_> {
 		let pending = remote.is_some_and(|r| r.session.pending());
 		let result = remote.and_then(|r| r.session.view()).and_then(|v| v.result.as_ref());
 		let open = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Open);
-		let drafting = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting);
+		let drafting = remote
+			.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting && !r.ranked_over());
 		let hold = status::hold_summary(g).filter(|_| result.is_none());
-		let title = if remote.is_some_and(|r| !r.loaded) {
+		let mut title = if remote.is_some_and(|r| !r.loaded) {
 			"Connecting…".into()
 		} else if drafting {
 			"Bench selection".into()
@@ -731,7 +737,7 @@ impl Paint<'_, '_, '_> {
 		} else if local == Some(p) {
 			"Your turn".into()
 		} else if local.is_some() {
-			"Their turn".into()
+			rival.map_or_else(|| "Their turn".to_owned(), |r| format!("{}’s turn", r.name))
 		} else {
 			format!("{}’s turn", label(p))
 		};
@@ -744,6 +750,24 @@ impl Paint<'_, '_, '_> {
 		.to_owned();
 		if !cfg.actor(p).is_human() {
 			msg = "Thinking…".into();
+			// Only replace the idle thinking line. Live threats, history and warnings take precedence.
+			if let Some(r) = rival {
+				if g.turn_count() <= 1 {
+					msg = format!("“{}”", r.opening);
+				} else if play
+					.history
+					.entries
+					.iter()
+					.rev()
+					.filter(|e| !e.half)
+					.nth(1)
+					.and_then(|e| e.game.pattern_hold())
+					.is_some_and(|hold| hold.player == p)
+					&& !g.status().is_over()
+				{
+					msg = format!("“{}”", r.broken_hold);
+				}
+			}
 		}
 		if g.rules().is_pattern() && cfg.actor(p).is_human() {
 			if g.team_opening_forces_add()
@@ -767,7 +791,12 @@ impl Paint<'_, '_, '_> {
 			}
 		}
 		if open && local.is_some() {
-			msg = "Share the invite with your opponent.".into();
+			msg = if remote.is_some_and(|r| r.ranked.is_some()) {
+				"Your opponent is connecting…"
+			} else {
+				"Share the invite with your opponent."
+			}
+			.into();
 		} else if queued && play.selection == Selection::None {
 			msg = "Private until confirmed. Play again to edit.".into();
 		} else if incoming && g.status().is_over() {
@@ -805,6 +834,27 @@ impl Paint<'_, '_, '_> {
 			} else {
 				summary.clone()
 			};
+		}
+		if let Some(score) =
+			remote.and_then(|r| r.ranked.as_ref()?.score()).filter(|s| s.outcome.is_some())
+		{
+			let reason = score.outcome.as_deref().unwrap_or_default();
+			if matches!(reason, "setup_expired" | "cancelled") {
+				title = "Match cancelled".into();
+				msg = "No rating change.".into();
+			} else {
+				let d = if local == Some(Player::Two) { -score.delta } else { score.delta };
+				title = score.winner.map_or_else(|| "Draw".into(), |w| format!("P{w} wins!"));
+				msg = format!(
+					"{}  ·  {:+.1} Elo",
+					match reason {
+						"timeout" => "Time expired",
+						"resign" => "Resignation",
+						_ => "Rated match",
+					},
+					f64::from(d) / 1000.
+				);
+			}
 		}
 		let (y, size, align) = if l.phone {
 			(l.h - 254. * u, 30. * u, Justify::Center)
@@ -877,21 +927,23 @@ impl Paint<'_, '_, '_> {
 			align,
 		);
 		for side in [Player::One, Player::Two] {
-			let name = if local.is_some() && g.rules().is_pattern() {
+			let name = if rival.is_none() && local.is_some() && g.rules().is_pattern() {
 				format!("{} · {}", side.label(), label(side))
 			} else {
 				label(side).into()
 			};
-			self.player(side, g, &name);
+			self.player(side, g, &name, remote.and_then(|r| r.ranked.as_ref()?.time(side)));
 		}
 		if drafting {
 			return;
 		}
 		let foot = if l.phone { l.h - 26. } else { l.top + 589. * u };
 		self.line(x, foot - 26. * u, width, 1., RULE);
-		if queued {
+		if remote.is_some_and(|r| r.ranked_over()) {
+			self.button(x, foot, 128., "Back to lobby", Command::Leave, true);
+		} else if queued {
 			self.button(x, foot, 128., "Cancel reply", Command::CancelReply, true);
-		} else if open && local == Some(Player::One) {
+		} else if open && local == Some(Player::One) && remote.is_some_and(|r| r.invite.is_some()) {
 			self.button(x, foot, 128., "Copy invite", Command::Invite, true);
 		} else if g.graveyards_live() {
 			let n = visual::graveyard_sections(g).iter().map(|s| s.tiles.len()).sum::<usize>();
@@ -1244,10 +1296,26 @@ impl Paint<'_, '_, '_> {
 					);
 				}
 				self.button(x, h * 0.735, w, "Switch character artwork", Command::Toggle, false);
-				self.button(x, h * 0.86, w, "Leave game", Command::Open(Panel::Leave), true);
+				if play.remote.as_ref().is_some_and(|r| r.ranked_over()) {
+					self.button(x, h * 0.86, w, "Back to lobby", Command::Leave, true);
+				} else {
+					self.button(x, h * 0.86, w, "Leave game", Command::Open(Panel::Leave), true);
+				}
 			}
 			Panel::Leave => {
-				let note = if play.remote.is_some() {
+				let note = if let Some(r) = play.remote.as_ref().filter(|r| r.ranked.is_some()) {
+					if r.ranked_over() {
+						"This rated match has ended."
+					} else if r.seat.is_none()
+						|| !matches!(
+							r.phase,
+							apa_kan_view::GamePhase::Playing | apa_kan_view::GamePhase::Drafting
+						) {
+						"Leaving this screen does not cancel a reservation. Find match will reopen it."
+					} else {
+						"Resigning a rated match counts as a loss, including during the draft."
+					}
+				} else if play.remote.is_some() {
 					"Leaving a live hosted game resigns your seat."
 				} else {
 					"Your current game will end."
@@ -1404,6 +1472,12 @@ pub(super) fn update_hud(
 		r.session.queued().is_some().hash(&mut key);
 		r.seat.hash(&mut key);
 		r.invite.is_some().hash(&mut key);
+		if let Some(clock) = &r.ranked {
+			for p in [Player::One, Player::Two] {
+				clock.time(p).map(|v| v.div_ceil(1000)).hash(&mut key);
+			}
+			clock.score().and_then(|s| s.outcome).hash(&mut key);
+		}
 		(r.phase as u8).hash(&mut key);
 		if r.player() == Some(g.current_player()) {
 			r.inflight.hash(&mut key);
@@ -1525,6 +1599,7 @@ impl Desk {
 				self.page = 0;
 			}
 			Command::Leave => {
+				self.close();
 				leave.write(LeaveMatch);
 			}
 			Command::Page(fwd) => {
@@ -1625,10 +1700,11 @@ pub(super) fn handle_click(
 			desk.command(Command::CancelReply, &mut play, &cfg, &mut prefs, &mut leave);
 		} else if play.from_shell {
 			if play.remote.as_ref().is_some_and(|r| {
-				matches!(
-					r.phase,
-					apa_kan_view::GamePhase::Playing | apa_kan_view::GamePhase::Drafting
-				)
+				!r.ranked_over()
+					&& matches!(
+						r.phase,
+						apa_kan_view::GamePhase::Playing | apa_kan_view::GamePhase::Drafting
+					)
 			}) {
 				desk.panel = Panel::Leave;
 			} else {

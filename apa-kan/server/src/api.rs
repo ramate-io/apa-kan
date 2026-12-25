@@ -62,6 +62,8 @@ pub fn router(state: AppState) -> Router {
 		// One write route for every signed transaction; reads are views.
 		.route("/v1/ledger", get(ledger_info))
 		.route("/v1/tx", post(submit_tx))
+		.route("/v1/matchmaking", post(crate::ranked::queue))
+		.route("/v1/matchmaking/{id}", get(crate::ranked::status))
 		.route("/v1/games/{game_id}", get(get_game))
 		.route("/v1/games/{game_id}/live", get(crate::live::upgrade))
 		.route("/v1/games/{game_id}/txs", get(get_game_txs))
@@ -148,7 +150,7 @@ async fn submit_tx(
 	}
 	let stream = tx.body.stream.as_str();
 	if stream.starts_with("game/") {
-		to_json(Box::pin(state.games.submit(tx)).await.map_err(tx_error)?)
+		to_json(Box::pin(crate::ranked::submit(&state, tx)).await.map_err(tx_error)?)
 	} else if stream.starts_with("account/") {
 		to_json(Box::pin(state.accounts.submit(tx)).await.map_err(tx_error)?)
 	} else if stream.starts_with("admin/") {
@@ -261,7 +263,7 @@ async fn health() -> Json<HealthResponse> {
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
 			"rules": apa_kan_view::GAME_SCHEMA, "projection": apa_kan_view::OWNED_GAME_SCHEMA,
-			"epoch": epoch, "bench_draft": 3, "admin_access": 1
+			"epoch": epoch, "bench_draft": 3, "admin_access": 1, "ranked": 1
 		}),
 	})
 }

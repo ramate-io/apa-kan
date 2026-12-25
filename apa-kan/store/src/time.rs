@@ -3,11 +3,20 @@ use std::sync::Arc;
 
 pub trait Clock: Send + Sync {
 	fn now_unix(&self) -> i64;
+	fn now_ms(&self) -> i64 {
+		self.now_unix() * 1000
+	}
 }
 
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+	fn now_ms(&self) -> i64 {
+		std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.unwrap_or_default()
+			.as_millis() as i64
+	}
 	fn now_unix(&self) -> i64 {
 		std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
