@@ -10,6 +10,7 @@
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OWNED   "1" with SMOKE_HOSTED on the disposable loopback owned_fixture
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
+//   SMOKE_RANKED  "1" exercises two signed accounts with a local API
 //   SMOKE_HOSTED  "1" to also run the hosted create/join/move flow (needs the
 //                 bundle configured with APAKAN_API_URL and the server up)
 //
@@ -774,6 +775,72 @@ const browser = await chromium.launch({
 	executablePath: process.env.CHROMIUM_PATH || undefined,
 	args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 });
+
+// Two isolated browser accounts must reach the same board without an invite.
+async function rankedMatch(browser) {
+	const desktop = {width: 1280, height: 900};
+	const pages = await Promise.all(["north", "south"].map(async name => {
+		const page = await browser.newPage({viewport: desktop});
+		watch(page, name);
+		page.on("console", message => {
+			if (/Ododo invite/i.test(message.text())) failures.push("Ranked game advertised an invite");
+		});
+		await load(page, "/", name);
+		await dismiss(page);
+		await clickButton(page, "Head-to-Head");
+		await dismiss(page, "Duel");
+		return page;
+	}));
+	const [a, b] = pages;
+	await clickButton(a, "Bot");
+	await clickButton(a, "Squib");
+	await clickButton(a, "Captain");
+	await shot(a, "practice");
+	await a.setViewportSize({width: 390, height: 844});
+	await waitSnap(a, s => s.viewport[0] === 390, "portrait selector");
+	await clickButton(a, "Waking Rose");
+	await shot(a, "practice-phone");
+	await a.setViewportSize(desktop);
+	await waitSnap(a, s => s.viewport[0] === desktop.width, "wide lobby");
+	await Promise.all(pages.map(async p => {
+		await clickButton(p, "Online");
+		await clickButton(p, "2 + 1");
+		if (p === a) await shot(p, "online");
+		await clickButton(p, "Review deck");
+		await waitSnap(p, s => s.buttons.some(b => b.label === "Find match"), "rated deck review");
+	}));
+	await clickButton(a, "Find match");
+	await waitSnap(a, s => s.buttons.some(b => b.label === "Cancel search"), "search");
+	await shot(a, "search");
+	await clickButton(a, "Cancel search");
+	await waitSnap(a, s => s.buttons.some(b => b.label === "Find match"), "cancel");
+	await Promise.all(pages.map(async p => {
+		draftConflicts.set(p, {replies: [], messages: 0});
+		await clickButton(p, "Find match");
+		await waitSnap(p, s => s.match?.setup, "matched draft", 90000);
+		await p.setViewportSize(hostedViewport);
+		await waitSnap(p, s => s.viewport[0] === hostedViewport.width, "draft layout");
+	}));
+	await shot(a, "ranked-draft");
+	for (const n of [27, 20]) await Promise.all(pages.map(p => signRound(p, n)));
+	await Promise.all(pages.map(p => waitSnap(p, s => s.match && !s.match.setup, "rated match")));
+	for (const p of pages) {
+		const {replies, messages} = draftConflicts.get(p);
+		draftConflicts.delete(p);
+		if (messages > replies.length || !(await Promise.all(replies)).every(Boolean)) throw Error("unexpected ranked draft conflict");
+	}
+	for (let i = 0; i < 2; i++) {
+		const [left, right] = await Promise.all(pages.map(snap));
+		const mover = left.match.clicks.length ? a : b;
+		const other = mover === a ? b : a;
+		const before = (other === a ? left : right).match.turn;
+		await humanAction(mover, "rated move");
+		await waitSnap(other, s => s.match.turn !== before, "opponent received rated move");
+	}
+	await shot(a, "ranked-play");
+	await Promise.all(pages.map(p => p.close()));
+}
+
 let code = 0;
 try {
 	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
@@ -783,6 +850,7 @@ try {
 		await puzzleGrove(browser);
 	}
 	if (HOSTED) await hostedJoin(browser);
+	if (process.env.SMOKE_RANKED === "1") await rankedMatch(browser);
 } catch (e) {
 	failures.push(String(e?.stack || e));
 } finally {
