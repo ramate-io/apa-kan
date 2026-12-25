@@ -490,6 +490,15 @@ fn handle_clicks(
 		if crate::remote::ranked::searching() {
 			if matches!(btn, ShellBtn::Play | ShellBtn::Page(_) | ShellBtn::Review(false)) {
 				crate::remote::ranked::cancel();
+				if matches!(btn, ShellBtn::Review(false)) {
+					shell.review = false;
+				}
+				if let ShellBtn::Page(page) = btn {
+					shell.review = false;
+					shell.page = page;
+					scroll.y = 0.;
+					replace_browser_route(&page_route(page));
+				}
 			}
 			shell.notice.clear();
 			return;
@@ -601,6 +610,7 @@ fn handle_clicks(
 				if shell.opponent == OpponentKind::Ranked && shell.reward == RewardKind::Casual =>
 			{
 				if crate::remote::ranked::start(&host.0, shell.clock == ClockKind::TwoPlusOne) {
+					replace_browser_route(&Route::HeadToHead);
 					division.pending = None;
 					shell.notice.clear();
 				} else {
@@ -776,6 +786,15 @@ fn online_available(host: &HostConfig) -> bool {
 
 impl ShellState {
 	/// Show a message on the lobby (used by server replies).
+	pub(crate) fn ranked_lobby(&mut self, blitz: bool) {
+		self.dismiss_lesson();
+		self.page = ShellPage::HeadToHead;
+		self.opponent = OpponentKind::Ranked;
+		self.reward = RewardKind::Casual;
+		self.clock = if blitz { ClockKind::TwoPlusOne } else { ClockKind::FiveMin };
+		self.review = true;
+		self.notice.clear();
+	}
 	pub fn set_notice(&mut self, msg: impl Into<String>) {
 		self.notice = msg.into();
 	}
@@ -916,6 +935,7 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 }
 
 fn apply_deep_links(
+	#[cfg(target_arch = "wasm32")] host: Res<HostRes>,
 	mut shell: ResMut<ShellState>,
 	mut links: MessageReader<IncomingUrl>,
 	base: Res<LobbyConfig>,
@@ -923,6 +943,17 @@ fn apply_deep_links(
 ) {
 	for IncomingUrl { uri } in links.read() {
 		let link = DeepLink::parse(uri);
+		if crate::remote::ranked::searching() {
+			crate::remote::ranked::cancel();
+			continue;
+		}
+		#[cfg(target_arch = "wasm32")]
+		if link.route == Route::HeadToHead && link.query.is_empty() {
+			if let Some(blitz) = crate::remote::ranked::resume_search(&host.0) {
+				shell.ranked_lobby(blitz);
+				continue;
+			}
+		}
 		if matches!(link.route, Route::Game { .. }) {
 			shell.dismiss_lesson();
 			continue;

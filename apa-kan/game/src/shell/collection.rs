@@ -335,6 +335,15 @@ pub(super) fn review(
 	let hint =
 		"Pick seven tiles in secret, then four after the reveal. Spend up to 17 points in all.";
 	items.push(copy(c, font, hint, MUTED));
+	if s.opponent == OpponentKind::Ranked {
+		let time = if s.clock == ClockKind::TwoPlusOne { "2 + 1" } else { "5 minutes" };
+		items.push(copy(
+			c,
+			font,
+			&format!("Rated · {time}. The clock starts after the draft. Resigning costs rating."),
+			MUTED,
+		));
+	}
 	items.push(button(
 		c,
 		font,

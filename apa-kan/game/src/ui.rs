@@ -1780,6 +1780,7 @@ fn record_division_result(
 }
 
 fn handle_leave_match(
+	mut lobby: ResMut<shell::ShellState>,
 	mut leaves: MessageReader<LeaveMatch>,
 	mut screen: ResMut<NextState<AppScreen>>,
 	mut play: ResMut<PlayState>,
@@ -1789,13 +1790,21 @@ fn handle_leave_match(
 		return;
 	}
 	// Leaving a started hosted game resigns it: not finishing is a loss.
+	if play.remote.as_mut().is_some_and(|r| r.resign_ranked()) {
+		return;
+	}
+	let mut route = Route::Home;
 	if let Some(mut r) = play.remote.take() {
+		if r.ranked.is_some() {
+			lobby.ranked_lobby(r.id.starts_with("rank-v1-2-"));
+			route = Route::HeadToHead;
+		}
 		r.leave();
 	}
 	// Leaving an unfinished Divisions match does not rate it.
 	division.pending = None;
 	play.bot_thinking = false;
-	replace_browser_route(&Route::Home);
+	replace_browser_route(&route);
 	screen.set(AppScreen::Shell);
 }
 

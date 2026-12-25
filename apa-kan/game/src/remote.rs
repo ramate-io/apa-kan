@@ -204,6 +204,7 @@ pub struct RemoteSession {
 	signing: Option<sign::Pending>,
 	reset_board: bool,
 	setup_attempt: Option<String>,
+	resigning: bool,
 }
 
 impl std::ops::Deref for RemoteSession {
@@ -225,7 +226,8 @@ impl RemoteSession {
 			.ok()
 			.or_else(|| option_env!("APAKAN_STUN_URL").map(String::from));
 		let creation = claim_key(id);
-		let key = direct_enabled().then(|| creation.unwrap_or_else(PreviewKey::fresh));
+		let key = (!id.starts_with("rank-v1-") && direct_enabled())
+			.then(|| creation.unwrap_or_else(PreviewKey::fresh));
 		let live = Client::new(
 			Session::new(id.into(), account.clone()),
 			HttpWebSocketHost::new(host.api_url.as_deref().unwrap_or_default(), id),
@@ -246,6 +248,7 @@ impl RemoteSession {
 			signing: None,
 			reset_board: false,
 			setup_attempt: None,
+			resigning: false,
 		}
 	}
 
@@ -255,6 +258,8 @@ impl RemoteSession {
 	pub fn status(&self) -> &'static str {
 		if self.ranked_over() {
 			"Match over"
+		} else if self.resigning {
+			"Confirming resignation"
 		} else if !self.online {
 			"Reconnecting"
 		} else if self.phase == GamePhase::Drafting {
@@ -277,7 +282,7 @@ impl RemoteSession {
 			"HTTP fallback"
 		} else if self.direct {
 			"Direct + host"
-		} else if direct_enabled() {
+		} else if self.ranked.is_none() && direct_enabled() {
 			"Host · direct unavailable"
 		} else {
 			"Server only"
@@ -295,6 +300,9 @@ impl RemoteSession {
 	pub fn can_act(&self, game: &Game) -> Result<(), &'static str> {
 		if self.ranked_over() {
 			return Err("Match over");
+		}
+		if self.resigning {
+			return Err("Confirming resignation");
 		}
 		if !self.online {
 			return Err("Waiting for the host…");
@@ -353,7 +361,7 @@ impl RemoteSession {
 	}
 
 	pub fn bench_prompt(&self) -> Option<(u64, DraftRound, [Vec<u8>; 2])> {
-		if self.ranked_over() {
+		if self.ranked_over() || self.resigning {
 			return None;
 		}
 		self.session.bench_prompt()
@@ -374,6 +382,21 @@ impl RemoteSession {
 			identity::deal_salt(&format!("bench/v1/{chain}/{}/{seed}/{seat}/{stage}", self.id))
 				.ok_or("Account locked")?;
 		self.session.choose_bench(indices, salt)
+	}
+
+	// A ranked resignation must survive a pending move or a stale head.
+	// Keep the transport alive until the server confirms the result.
+	pub fn resign_ranked(&mut self) -> bool {
+		if self.ranked.is_none()
+			|| self.ranked_over()
+			|| self.seat.is_none()
+			|| !matches!(self.phase, GamePhase::Playing | GamePhase::Drafting)
+		{
+			return false;
+		}
+		self.resigning = true;
+		self.session.cancel_reply();
+		true
 	}
 
 	pub fn leave(&mut self) {
@@ -403,6 +426,9 @@ impl RemoteSession {
 			return;
 		}
 		let payload = match (view.phase, self.seat) {
+			(GamePhase::Playing | GamePhase::Drafting, Some(_)) if self.resigning => {
+				TxPayload::GameResign
+			}
 			(GamePhase::Drafting, Some(_)) => {
 				let Some(payload) = self.session.bench_transaction() else { return };
 				payload
@@ -411,7 +437,7 @@ impl RemoteSession {
 				TxPayload::GameJoinOwnedV1 {
 					label: String::new(),
 					preview_pk: self.live.preview_public(),
-					owned: owned_slots(),
+					owned: ranked::reserved(&self.id).unwrap_or_else(owned_slots),
 				}
 			}
 			(GamePhase::Open, None) => {
@@ -438,7 +464,7 @@ impl RemoteSession {
 		let key = self.signer();
 		let incoming = self.session.incoming();
 		let mut out = self.live.tick(now, key.as_deref());
-		if !self.live.online && !self.live.pending() {
+		if (!self.live.online || out.warning.is_some()) && !self.live.pending() {
 			self.setup_attempt = None;
 		}
 		if out.committed.is_some() {

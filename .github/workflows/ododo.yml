@@ -17,10 +17,10 @@ on:
         options: [stage, promote, rollback, audit, contract]
         required: true
       target:
-        description: Full tested SHA, history ID for rollback, or live server SHA for audit/contract. Leave blank for stage.
+        description: Full tested SHA, history ID for rollback, or live server SHA for audit/contract. Use the main SHA for a cutover.
         type: string
       cutover:
-        description: Full staging upgrade from Access or starter decks to Developed owned play. Requires reviewed replay, backup and forward recovery.
+        description: Full staging upgrade to Developed ranked play or repeat certification. Requires reviewed replay, backup and forward recovery.
         type: choice
         options: [none, developed]
         default: none

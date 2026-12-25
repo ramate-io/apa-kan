@@ -51,10 +51,12 @@ DEVELOPED = dict(ACCESS_V1, rules=3, projection=4, bench_draft=2)
 
 
 OWNED = dict(DEVELOPED, projection=5, bench_draft=3)
+RANKED = dict(OWNED, ranked=1)
 
 
 def transition(old, new):
-    return (old, new) in ((ACCESS_V1, DEVELOPED), (ACCESS_V1, OWNED), (DEVELOPED, OWNED))
+    return ((old, new) in ((ACCESS_V1, DEVELOPED), (ACCESS_V1, OWNED), (DEVELOPED, OWNED))
+            or (old in (ACCESS_V1, DEVELOPED, OWNED) and new == RANKED))
 
 
 def select(current, source, selection, floor, *, developed=False):
@@ -83,6 +85,9 @@ def select(current, source, selection, floor, *, developed=False):
     for key in ("transaction", "rules", "api"):
         require(old[key] == new[key], f"Explicit {key} transition required")
     require(old["projection"] == new["projection"], "Explicit projection transition required")
+    # Pre-ranked servers can replay the board, but cannot enforce reserved
+    # seats, timeouts or rating settlements on new signed games.
+    require(old.get("ranked", 0) == new.get("ranked", 0), "Explicit ranked transition required")
     if access_format(source) != access_format(current) and selection != "web":
         require(access_format(current) == 0 and access_format(source) == 1,
                 "Cannot downgrade the signed Access reader")
@@ -389,7 +394,11 @@ def main():
         require(mode == "rollback" and re.fullmatch(r"[0-9]{20}-[0-9]+", ref), "Expected history ID")
         source = archive.get("history/" + ref + ".json")
     changing = transition(current.get("compatibility"), source.get("compatibility"))
-    if changing:
+    # A follow-up candidate on staging can be explicitly re-certified if
+    # production has not transitioned yet. The entire preflight must run.
+    certify = (env == "staging" and mode == "stage" and os.environ.get("ODODO_CUTOVER") == "developed"
+               and current.get("compatibility") == source.get("compatibility") == RANKED)
+    if changing or certify:
         # Only a manual, SHA-bound staging run can authorize a first transition.
         # Production also needs the corresponding verified record and environment review.
         if env == "staging":
@@ -402,11 +411,26 @@ def main():
                     "Missing reviewed staging transition")
     target, keys = select(current, source, selection, archive.floor(), developed=changing)
     target["delivery"] = dict(operation=mode, service=selection, run=os.environ.get("GITHUB_RUN_ID"))
-    if changing:
+    if changing or certify:
         target["delivery"]["transition"] = "developed"
     if mode == "promote":
         copy_images(source, keys)
-    deploy_selection(run, archive, current, target, keys, rollback=mode == "rollback")
+    if certify:
+        require(keys == ORDER and all(target["sources"][k]["sha"] == ref for k in SERVICES),
+                "Re-certification requires the complete staging build")
+        verified = "verified/" + ref + ".json"
+        if verified in archive.names:
+            prior = archive.get(verified)
+            require(prior["images"] == target["images"]
+                    and prior.get("delivery", {}).get("transition") == "developed",
+                    "Immutable staging record already exists. Review a new commit.")
+            if current["images"] == target["images"]:
+                verify(target)
+                return
+            raise ValueError("Already certified. Review a new commit to stage again.")
+        activate_access(run, archive, current, target, developed=True)
+    else:
+        deploy_selection(run, archive, current, target, keys, rollback=mode == "rollback")
     if mode == "stage" and selection == "all" and "verified/" + ref + ".json" not in archive.names:
         archive.create("verified/" + ref + ".json", target)
 

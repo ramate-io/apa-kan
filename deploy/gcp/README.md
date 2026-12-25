@@ -122,3 +122,9 @@ At 730 hours per month, two db-f1-micro instances cost about $15.33 combined, tw
 Pricing references include [SQL](https://cloud.google.com/sql/pricing), [load balancing](https://cloud.google.com/load-balancing/pricing), [builds](https://cloud.google.com/build/pricing), [Cloud Run](https://cloud.google.com/run/pricing) and [budget behavior](https://docs.cloud.google.com/billing/docs/how-to/budgets).
 
 See [Shop operations and Developed cutover](SHOP.md) for the reviewed transition, Stripe setup and payment recovery.
+
+## Rated play
+
+Migration 006 adds queue and result storage. The first server that accepts timed games declares `ranked=1`. Follow the [Developed cutover](SHOP.md#developed-migration) for this upgrade, including when staging already has owned decks. Use all services and a reviewed main SHA. Save a fresh backup, check the account projections and replay signed games before traffic moves. The server goes first. A previous server cannot enforce reservations, timeouts or rating settlement, so recover forward with the ranked reader.
+
+If production is still awaiting the transition and the candidate changes, repeat the full staging review with `cutover=developed` on the new commit. A normal staging record cannot be promoted across the transition or overwritten by a later review. See [rated play](../../docs/ranked-play.md) for clock and restart semantics.

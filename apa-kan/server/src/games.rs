@@ -168,6 +168,15 @@ impl GameHost {
 		else {
 			return Ok(());
 		};
+		self.verify_slots(tx.body.signer, owned, key).await
+	}
+
+	pub(crate) async fn verify_slots(
+		&self,
+		who: AccountId,
+		owned: &[apa_kan_view::OwnedSlot],
+		key: KeyStatus,
+	) -> Result<(), TxError> {
 		if owned.is_empty() {
 			return Ok(());
 		}
@@ -200,7 +209,7 @@ impl GameHost {
 				.find(|line| line.grant.generation_id == item.generation_id)
 				.ok_or(TxError::Unauthorized)?;
 			let grant = store
-				.paid_grant(scope, tx.body.signer, item.instance_id)
+				.paid_grant(scope, who, item.instance_id)
 				.await
 				.map_err(|_| host_err("inventory unavailable"))?;
 			if grant.as_ref() != Some(&design.grant) {
@@ -253,10 +262,26 @@ impl GameHost {
 
 	/// Admit, apply, commit, then acknowledge one transaction.
 	pub async fn submit(&self, tx: SignedTx) -> Result<TxResponse, TxError> {
+		let (tx, id) = self.admit_game(tx, false).await?;
+		self.check_capacity(&tx).await?;
+		self.append(tx, id).await
+	}
+
+	pub(crate) async fn admit_game(
+		&self,
+		tx: SignedTx,
+		ranked: bool,
+	) -> Result<(SignedTx, [u8; 32]), TxError> {
+		if crate::ranked::reserved(&tx.body.stream) != ranked {
+			return Err(TxError::Unauthorized);
+		}
 		let stream = tx.body.stream.clone();
 		game_id_of(&stream).ok_or_else(|| TxError::UnsupportedStream { stream: stream.clone() })?;
 		let started = std::time::Instant::now();
 		let key = self.keys.status(&tx.body.signer, &tx.body.signer_vk).await.map_err(host_err)?;
+		if ranked && key != KeyStatus::Active {
+			return Err(TxError::KeyNotAuthorized);
+		}
 		let chain = self.chain().to_string();
 		// ML-DSA verification is CPU work; keep it off the async workers.
 		let (tx, id) =
@@ -264,14 +289,42 @@ impl GameHost {
 				.await
 				.map_err(|e| host_err(e.to_string()))??;
 		self.verify_owned(&tx, key).await?;
+		tracing::debug!(target:"apakan_latency", admission_us=started.elapsed().as_micros() as u64);
+		Ok((tx, id))
+	}
+
+	pub(crate) async fn preflight_ranked(
+		&self,
+		tx: &SignedTx,
+		id: &[u8; 32],
+	) -> Result<(), TxError> {
+		self.check_capacity(tx).await?;
+		let current = self.streams.current(&tx.body.stream).await?;
+		GameState::apply(current.as_ref(), tx, id)?;
+		Ok(())
+	}
+
+	async fn check_capacity(&self, tx: &SignedTx) -> Result<(), TxError> {
 		if tx.body.seq == 0
 			&& self.ledger().count_streams("game/").await.map_err(ledger_err)?
 				>= self.max_games as u64
 		{
 			return Err(host_err("game capacity reached"));
 		}
+		Ok(())
+	}
+
+	/// Only the ranked coordinator can supply this pre-admitted command.
+	pub(crate) async fn append_ranked(
+		&self,
+		command: crate::ranked::Command,
+	) -> Result<TxResponse, TxError> {
+		let (tx, id) = command.into_parts()?;
+		self.append(tx, id).await
+	}
+
+	async fn append(&self, tx: SignedTx, id: [u8; 32]) -> Result<TxResponse, TxError> {
 		let committed_at_unix = now_unix();
-		tracing::debug!(target:"apakan_latency", admission_us=started.elapsed().as_micros() as u64);
 		let (next, receipt) = self.streams.commit(&tx, &id, Some(committed_at_unix)).await?;
 		// The append and cache swap are complete. No subscriber I/O or awaits here.
 		self.live.publish(CommittedTx {

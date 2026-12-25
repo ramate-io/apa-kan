@@ -131,7 +131,7 @@ fn match_snapshot(
 		.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting);
 	let provisional = play.remote.as_ref().is_some_and(|r| r.session.provisional().is_some());
 	let status = if provisional { crate::game::GameStatus::InProgress } else { play.game.status() };
-	let over = status.is_over();
+	let over = status.is_over() || play.remote.as_ref().is_some_and(|r| r.ranked_over());
 	let points: Vec<Vec2> = if drafting || over || cam.intro_active() {
 		Vec::new()
 	} else {
@@ -173,6 +173,8 @@ fn match_snapshot(
 		"selection": if drafting || provisional {String::new()} else {format!("{:?}", play.selection)},
 		"provisional": provisional,
 		"network": play.remote.as_ref().map(|r|r.status()),
+		"ranked": play.remote.as_ref().and_then(|r|r.ranked.as_ref()?.score()).map(|score|serde_json::json!({"outcome":score.outcome,"winner":score.winner,"delta":score.delta})),
+		"rival": if play.remote.is_none() {crate::rivals::profile(cfg.bot2).map(|r|r.name)} else {None},
 		"clicks": clicks,
 		"zoom": cam.view.zoom,
 		"pan": cam.view.pan,

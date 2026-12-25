@@ -156,7 +156,7 @@ impl Paint<'_, '_, '_> {
 			let (pos, r) = l.grid(i, pool.len());
 			let x = l.w / 2. + pos.x + r * 0.84;
 			let y = l.h / 2. - pos.y + r * 0.84;
-			let radius = (r * 0.38).clamp(8., 13.);
+			let radius = (r * 0.38).clamp(if l.phone { 10. } else { 8. }, 13.);
 			let selected = s.selected.contains(&i);
 			// Rebuilding the HUD can reverse sibling draw order. Keep the price
 			// inside its badge so the background always paints first.

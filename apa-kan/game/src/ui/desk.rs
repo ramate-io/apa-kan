@@ -152,7 +152,9 @@ impl Layout {
 		(self.world(Vec2::new(px, center)), r)
 	}
 	pub fn grid(&self, i: usize, n: usize) -> (Vec2, f32) {
-		let cols = (if self.phone { 5 } else { 7 }).min(n.max(1));
+		// Short phone screens have room for four larger rows. Six rows
+		// squeeze the opening tiles down to 18px at 320 × 568.
+		let cols = (if self.phone && self.h >= 700. { 5 } else { 7 }).min(n.max(1));
 		let rows = n.div_ceil(cols).max(1);
 		let (top, end) = if self.phone {
 			(self.top + 116., self.h - 164.)
@@ -607,7 +609,7 @@ impl Paint<'_, '_, '_> {
 				mid - s * 0.66,
 				78.,
 				s,
-				fmt_clock(ms),
+				fmt_clock(if hosted.is_some() { ms.saturating_add(999) } else { ms }),
 				if g.current_player() == p { TEAL } else { INK },
 				false,
 				Justify::Right,
@@ -707,7 +709,8 @@ impl Paint<'_, '_, '_> {
 		let pending = remote.is_some_and(|r| r.session.pending());
 		let result = remote.and_then(|r| r.session.view()).and_then(|v| v.result.as_ref());
 		let open = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Open);
-		let drafting = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting);
+		let drafting = remote
+			.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting && !r.ranked_over());
 		let hold = status::hold_summary(g).filter(|_| result.is_none());
 		let mut title = if remote.is_some_and(|r| !r.loaded) {
 			"Connecting…".into()
@@ -936,7 +939,9 @@ impl Paint<'_, '_, '_> {
 		}
 		let foot = if l.phone { l.h - 26. } else { l.top + 589. * u };
 		self.line(x, foot - 26. * u, width, 1., RULE);
-		if queued {
+		if remote.is_some_and(|r| r.ranked_over()) {
+			self.button(x, foot, 128., "Back to lobby", Command::Leave, true);
+		} else if queued {
 			self.button(x, foot, 128., "Cancel reply", Command::CancelReply, true);
 		} else if open && local == Some(Player::One) && remote.is_some_and(|r| r.invite.is_some()) {
 			self.button(x, foot, 128., "Copy invite", Command::Invite, true);
@@ -1292,13 +1297,25 @@ impl Paint<'_, '_, '_> {
 				}
 				self.button(x, h * 0.735, w, "Switch character artwork", Command::Toggle, false);
 				if play.remote.as_ref().is_some_and(|r| r.ranked_over()) {
-					self.button(x, h * 0.86, w, "Back to menu", Command::Leave, true);
+					self.button(x, h * 0.86, w, "Back to lobby", Command::Leave, true);
 				} else {
 					self.button(x, h * 0.86, w, "Leave game", Command::Open(Panel::Leave), true);
 				}
 			}
 			Panel::Leave => {
-				let note = if play.remote.is_some() {
+				let note = if let Some(r) = play.remote.as_ref().filter(|r| r.ranked.is_some()) {
+					if r.ranked_over() {
+						"This rated match has ended."
+					} else if r.seat.is_none()
+						|| !matches!(
+							r.phase,
+							apa_kan_view::GamePhase::Playing | apa_kan_view::GamePhase::Drafting
+						) {
+						"Leaving this screen does not cancel a reservation. Find match will reopen it."
+					} else {
+						"Resigning a rated match counts as a loss, including during the draft."
+					}
+				} else if play.remote.is_some() {
 					"Leaving a live hosted game resigns your seat."
 				} else {
 					"Your current game will end."
@@ -1457,7 +1474,7 @@ pub(super) fn update_hud(
 		r.invite.is_some().hash(&mut key);
 		if let Some(clock) = &r.ranked {
 			for p in [Player::One, Player::Two] {
-				clock.time(p).map(|v| v / 1000).hash(&mut key);
+				clock.time(p).map(|v| v.div_ceil(1000)).hash(&mut key);
 			}
 			clock.score().and_then(|s| s.outcome).hash(&mut key);
 		}
@@ -1582,6 +1599,7 @@ impl Desk {
 				self.page = 0;
 			}
 			Command::Leave => {
+				self.close();
 				leave.write(LeaveMatch);
 			}
 			Command::Page(fwd) => {

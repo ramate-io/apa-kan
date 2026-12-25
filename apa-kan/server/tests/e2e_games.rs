@@ -300,20 +300,25 @@ async fn e2e_game_survives_server_restart() {
 #[tokio::test]
 #[allow(clippy::unwrap_used)]
 async fn signed_draft_reaches_play_and_replays_from_each_snapshot() {
-	signed_draft(false, false).await;
+	signed_draft(false, false, false).await;
 }
 
 #[tokio::test]
 async fn personal_draft_reaches_play_and_replays_from_each_snapshot() {
-	signed_draft(true, false).await;
+	signed_draft(true, false, false).await;
 }
 
 #[allow(clippy::unwrap_used)]
 #[tokio::test]
 async fn ranked_draft_flags_and_settles_once() {
-	signed_draft(true, true).await;
+	signed_draft(true, true, false).await;
 }
-async fn signed_draft(personal: bool, ranked: bool) {
+#[tokio::test]
+async fn ranked_resign_remains_final_after_both_clocks_expire() {
+	signed_draft(true, true, true).await;
+}
+#[allow(clippy::unwrap_used)]
+async fn signed_draft(personal: bool, ranked: bool, resign: bool) {
 	use apa_kan_core::deck::{find_legal_subset, with_bench_caps, BENCH_SIZE};
 	use apa_kan_tx::{bench_commitment, bench_decks, game::replay, live::CommittedTx, GameState};
 	use apa_kan_view::DraftRound;
@@ -409,7 +414,9 @@ async fn signed_draft(personal: bool, ranked: bool) {
 		let offer = request("2", false);
 		assert_eq!(json(send(&offer).await.unwrap()).await["waiting"], true);
 		assert_eq!(json(send(&create).await.unwrap()).await["game"], id);
-		assert_eq!(json(send(&offer).await.unwrap()).await["game"], id);
+		let guest = json(send(&offer).await.unwrap()).await;
+		assert_eq!(guest["game"], id);
+		assert_eq!(guest["owned"], serde_json::json!([]));
 		let view: HostedGameView = client
 			.get(format!("{root}/v1/games/{id}"))
 			.send()
@@ -424,6 +431,13 @@ async fn signed_draft(personal: bool, ranked: bool) {
 			TxPayload::GameJoin { label: String::new(), preview_pk: None },
 		);
 		assert_eq!(post(&client, &root, &intruder).await.status(), 403);
+		let bypass =
+			next(&b, &view, TxPayload::GameJoin { label: String::new(), preview_pk: None });
+		assert_eq!(post(&client, &root, &bypass).await.status(), 403);
+		assert_eq!(
+			post(&client, &root, &next(&a, &view, TxPayload::GameCancel)).await.status(),
+			403
+		);
 		view
 	} else {
 		accept(&client, &root, &create).await
@@ -442,6 +456,10 @@ async fn signed_draft(personal: bool, ranked: bool) {
 		),
 	)
 	.await;
+	if ranked {
+		// A guest cannot claim the creator failed to reveal immediately on joining.
+		assert_eq!(post(&client, &root, &next(&b, &v, TxPayload::GameCancel)).await.status(), 403);
+	}
 	v = accept(&client, &root, &next(&a, &v, TxPayload::GameReveal { salt: hex::encode(SALT) }))
 		.await;
 	let seed = v.draft.as_ref().unwrap().seed.unwrap();
@@ -520,14 +538,25 @@ async fn signed_draft(personal: bool, ranked: bool) {
 		let before: serde_json::Value =
 			client.get(&url).send().await.unwrap().json().await.unwrap();
 		assert_eq!(before["ms"][usize::from(first - 1)], 114000);
-		clock.advance_secs(121);
+		if resign {
+			let tx = next(to_move(&v, &a, &b), &v, TxPayload::GameResign);
+			v = accept(&client, &root, &tx).await;
+			assert_eq!(post(&client, &root, &tx).await.status(), 409);
+		}
+		clock.advance_secs(120);
+		let (left, right) = tokio::join!(client.get(&url).send(), client.get(&url).send());
+		assert_eq!(left.unwrap().status(), 200);
+		assert_eq!(right.unwrap().status(), 200);
 		for _ in 0..2 {
 			let score: serde_json::Value =
 				client.get(&url).send().await.unwrap().json().await.unwrap();
 			assert_eq!(score["winner"], first);
-			assert_eq!(score["outcome"], "timeout");
+			assert_eq!(score["outcome"], if resign { "resign" } else { "timeout" });
+			assert_eq!(score["active"], serde_json::Value::Null);
 		}
-		assert_eq!(post(&client, &root, &play_first(&v, &a, &b)).await.status(), 409);
+		if !resign {
+			assert_eq!(post(&client, &root, &play_first(&v, &a, &b)).await.status(), 409);
+		}
 		for (i, k) in [&a, &b].iter().enumerate() {
 			let profile: serde_json::Value = client
 				.get(format!("{root}/v1/accounts/{}", k.account().to_hex()))

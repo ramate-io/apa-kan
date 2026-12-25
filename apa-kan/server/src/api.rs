@@ -263,7 +263,7 @@ async fn health() -> Json<HealthResponse> {
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
 			"rules": apa_kan_view::GAME_SCHEMA, "projection": apa_kan_view::OWNED_GAME_SCHEMA,
-			"epoch": epoch, "bench_draft": 3, "admin_access": 1
+			"epoch": epoch, "bench_draft": 3, "admin_access": 1, "ranked": 1
 		}),
 	})
 }

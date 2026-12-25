@@ -27,7 +27,7 @@ pub struct MemoryStore {
 
 #[derive(Default)]
 struct MemoryState {
-	ranked: (i64, String),
+	ranked: Option<(i64, String)>,
 	results: HashMap<String, String>,
 	shop: shop::Database,
 	accounts: HashMap<[u8; 32], AccountRow>,
@@ -229,7 +229,7 @@ impl InventoryRepo for MemoryStore {
 #[async_trait]
 impl RatingRepo for MemoryStore {
 	async fn ranked_read(&self) -> Result<(i64, String), StoreError> {
-		Ok(self.inner.lock().unwrap().ranked.clone())
+		Ok(self.inner.lock().unwrap().ranked.clone().unwrap_or_else(|| (0, "{}".into())))
 	}
 	async fn ranked_result(&self, id: &str) -> Result<Option<String>, StoreError> {
 		Ok(self.inner.lock().unwrap().results.get(id).cloned())
@@ -241,23 +241,38 @@ impl RatingRepo for MemoryStore {
 		result: Option<(&str, &str)>,
 		changes: &[(AccountId, i32)],
 	) -> Result<bool, StoreError> {
+		let next = ranked_transition(version, result, changes)?;
 		let mut db = self.inner.lock().unwrap();
-		if db.ranked.0 != version {
+		if db.ranked.as_ref().map_or(0, |row| row.0) != version {
 			return Ok(false);
 		}
-		if changes.iter().any(|(a, _)| !db.ratings.contains_key(a.as_bytes())) {
-			return Err(StoreError::NotFound);
+		if result.is_some_and(|(id, _)| db.results.contains_key(id)) {
+			return Err(StoreError::Conflict("ranked result already archived".into()));
 		}
-		for (a, d) in changes {
-			if let Some(r) = db.ratings.get_mut(a.as_bytes()) {
-				r.elo_milli += d;
-				r.games += 1;
-			}
+		// Validate both changes before mutating either row. The SQL backends
+		// have signed 32-bit Elo and played-game counters.
+		let mut updated = Vec::with_capacity(changes.len());
+		for (account, delta) in changes {
+			let mut row =
+				db.ratings.get(account.as_bytes()).cloned().ok_or(StoreError::NotFound)?;
+			row.elo_milli = row
+				.elo_milli
+				.checked_add(*delta)
+				.ok_or_else(|| StoreError::Storage("ranked Elo overflow".into()))?;
+			row.games = row
+				.games
+				.checked_add(1)
+				.filter(|n| *n <= i32::MAX as u32)
+				.ok_or_else(|| StoreError::Storage("ranked games overflow".into()))?;
+			updated.push(row);
+		}
+		for row in updated {
+			db.ratings.insert(*row.account_id.as_bytes(), row);
 		}
 		if let Some((id, score)) = result {
-			db.results.insert(id.to_owned(), score.to_owned());
+			db.results.insert(id.into(), score.into());
 		}
-		db.ranked = (version + 1, state.to_owned());
+		db.ranked = Some((next, state.into()));
 		Ok(true)
 	}
 

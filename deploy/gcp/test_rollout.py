@@ -11,7 +11,7 @@ class Releases(unittest.TestCase):
         self.live = json.loads((ROOT / "releases/production.json").read_text())
         self.next = json.loads((ROOT / "releases/staging.json").read_text())
         # The draft-reader migration was a v1 -> v1 transition.
-        self.next.update(compatibility=dict(COMPAT, rules=LEGACY["rules"], projection=LEGACY["projection"], admin_access=0), images={k: "sha256:"+"f"*64 for k in ORDER})
+        self.next.update(compatibility=dict(LEGACY, bench_draft=COMPAT["bench_draft"], admin_access=0), images={k: "sha256:"+"f"*64 for k in ORDER})
         self.target, _ = select(self.live, self.next, "all", 0)
 
     def test_select(self):
