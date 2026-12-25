@@ -352,6 +352,12 @@ pub(super) fn build(
 		.into_iter()
 		.map(|(name, t)| (name, ShellBtn::Browse(Action::Tab(t)), t == state.tab))
 		.collect::<Vec<_>>();
+	#[cfg(target_arch = "wasm32")]
+	let options = {
+		let mut options = options;
+		options.push(("Shop", ShellBtn::Account(AccountAction::Shop), false));
+		options
+	};
 	let nav = tabs(c, font, &options);
 	c.entity(root).add_children(&[title, nav]);
 	let body = match state.tab {

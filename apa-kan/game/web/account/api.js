@@ -22,8 +22,8 @@ export function generate() {
 	return identify(Array.from(bytes, n => n.toString(16).padStart(2, "0")).join(""));
 }
 
-const base = document.querySelector('meta[name="apakan:api-url"]').content.replace(/\/+$/, "");
-export async function request(path, body) {
+export const base = document.querySelector('meta[name="apakan:api-url"]').content.replace(/\/+$/, "");
+export async function request(path, body, bearer) {
 	if (!base || base.startsWith("%")) throw Error("Online accounts are unavailable on this host.");
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 15000);
@@ -32,7 +32,10 @@ export async function request(path, body) {
 		response = await fetch(base + path, {
 			method: body === undefined ? "GET" : "POST",
 			body: JSON.stringify(body),
-			headers: body === undefined ? {} : { "Content-Type": "application/json" },
+			headers: {
+				...(body === undefined ? {} : { "Content-Type": "application/json" }),
+				...(bearer ? { Authorization: "Bearer " + bearer } : {}),
+			},
 			cache: "no-store", credentials: "omit", redirect: "error",
 			referrerPolicy: "no-referrer", signal: controller.signal,
 		});
@@ -52,6 +55,29 @@ export async function request(path, body) {
 		503: "The service is unavailable. Try again later.",
 	}[response.status] || "The host declined this request. Check your details and retry.";
 	throw Object.assign(Error(message), { status: response.status });
+}
+
+// Issue a fresh session in memory. No token or signing material is stored
+// by the Shop, included in URLs, or shared with the checkout provider.
+export function shopClient(identity) {
+	let token;
+	return async (path, body) => {
+		if (!/^\/v1\/shop\/(checkout|orders(\/[a-zA-Z0-9_-]+)?)$/.test(path)) throw Error("Invalid Shop request.");
+		if (!token) {
+			const { account, vk } = identity;
+			const { payload } = await request("/v1/auth/challenge", {account_id: account, vk_hex: vk});
+			const proof = rust.challenge(identity.seed, account, JSON.stringify(payload));
+			const session = await request("/v1/auth/session", JSON.parse(proof));
+			if (session.account_id !== account || !session.token) throw Error("Sign in again to open Shop.");
+			token = session.token;
+		}
+		try {
+			return await request(path, body, token);
+		} catch (error) {
+			if (error.status === 401) token = undefined;
+			throw error;
+		}
+	};
 }
 
 export async function view(account) {

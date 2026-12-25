@@ -172,6 +172,8 @@ enum ShellBtn {
 enum AccountAction {
 	#[cfg(target_arch = "wasm32")]
 	Settings,
+	#[cfg(target_arch = "wasm32")]
+	Shop,
 	#[cfg(not(target_arch = "wasm32"))]
 	ShowPhrase,
 }
@@ -181,6 +183,8 @@ enum AccountAction {
 extern "C" {
 	#[wasm_bindgen(js_name = apakanSettings)]
 	fn open_account_settings();
+	#[wasm_bindgen(js_name = apakanShop)]
+	fn open_shop();
 }
 
 pub fn plugin(app: &mut App) {
@@ -543,6 +547,8 @@ fn handle_clicks(
 			}
 			#[cfg(target_arch = "wasm32")]
 			ShellBtn::Account(AccountAction::Settings) => open_account_settings(),
+			#[cfg(target_arch = "wasm32")]
+			ShellBtn::Account(AccountAction::Shop) => open_shop(),
 			#[cfg(not(target_arch = "wasm32"))]
 			ShellBtn::Account(AccountAction::ShowPhrase) => {
 				shell.notice = crate::keyguard::show_phrase();
