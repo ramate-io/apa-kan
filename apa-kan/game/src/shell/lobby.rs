@@ -310,17 +310,36 @@ pub(super) fn build(
 		controls.push(opponents(c, font, s.opponent, width, assets));
 		match s.opponent {
 			OpponentKind::Bot => {
-				let bot = |name, actor| (name, ShellBtn::Bot(actor), actor == s.bot);
-				controls.push(choices(
-					c,
-					font,
-					"Bot strategy",
-					&[
-						bot("Greedy", Actor::Greedy),
-						bot("Minimax", Actor::Minimax),
-						bot("MCTS", Actor::Mcts),
-					],
-				));
+				let row =
+					c.spawn(Node { width: percent(100), column_gap: px(8), ..default() }).id();
+				for rival in &crate::rivals::ROSTER {
+					let on = rival.actor == s.bot;
+					let item =
+						button(c, font, rival.name, ShellBtn::Bot(rival.actor), Style::Choice(on));
+					let face =
+						lib.face_tile(c, rival.portrait(), if width < 400. { 44. } else { 58. });
+					c.entity(item)
+						.insert(Node {
+							flex_basis: px(0),
+							flex_grow: 1.,
+							min_width: px(0),
+							min_height: px(100),
+							row_gap: px(5),
+							align_items: AlignItems::Center,
+							justify_content: JustifyContent::Center,
+							flex_direction: FlexDirection::Column,
+							border: UiRect::all(px(if on { 2. } else { 1. })),
+							border_radius: BorderRadius::all(px(10)),
+							..default()
+						})
+						.insert_children(0, &[face]);
+					c.entity(row).add_child(item);
+				}
+				controls.push(row);
+				if let Some(r) = crate::rivals::profile(s.bot) {
+					controls.push(copy(c, font, r.style, MUTED));
+					controls.push(copy(c, font, &format!("“{}”", r.opening), TEAL));
+				}
 			}
 			OpponentKind::Ranked => controls.push(copy(
 				c,

@@ -680,12 +680,15 @@ impl Paint<'_, '_, '_> {
 		let u = l.unit;
 		let p = g.current_player();
 		let local = self.local;
+		let rival = local
+			.filter(|_| play.remote.is_none())
+			.and_then(|me| crate::rivals::profile(cfg.actor(me.other())));
 		let label = |side: Player| {
 			if let Some(me) = local {
 				if side == me {
 					"You"
 				} else {
-					"Opponent"
+					rival.map_or("Opponent", |r| r.name)
 				}
 			} else if side == Player::One {
 				"Player 1"
@@ -731,7 +734,7 @@ impl Paint<'_, '_, '_> {
 		} else if local == Some(p) {
 			"Your turn".into()
 		} else if local.is_some() {
-			"Their turn".into()
+			rival.map_or_else(|| "Their turn".to_owned(), |r| format!("{}’s turn", r.name))
 		} else {
 			format!("{}’s turn", label(p))
 		};
@@ -744,6 +747,24 @@ impl Paint<'_, '_, '_> {
 		.to_owned();
 		if !cfg.actor(p).is_human() {
 			msg = "Thinking…".into();
+			// Only replace the idle thinking line. Live threats, history and warnings take precedence.
+			if let Some(r) = rival {
+				if g.turn_count() <= 1 {
+					msg = format!("“{}”", r.opening);
+				} else if play
+					.history
+					.entries
+					.iter()
+					.rev()
+					.filter(|e| !e.half)
+					.nth(1)
+					.and_then(|e| e.game.pattern_hold())
+					.is_some_and(|hold| hold.player == p)
+					&& !g.status().is_over()
+				{
+					msg = format!("“{}”", r.broken_hold);
+				}
+			}
 		}
 		if g.rules().is_pattern() && cfg.actor(p).is_human() {
 			if g.team_opening_forces_add()
@@ -903,7 +924,7 @@ impl Paint<'_, '_, '_> {
 			align,
 		);
 		for side in [Player::One, Player::Two] {
-			let name = if local.is_some() && g.rules().is_pattern() {
+			let name = if rival.is_none() && local.is_some() && g.rules().is_pattern() {
 				format!("{} · {}", side.label(), label(side))
 			} else {
 				label(side).into()

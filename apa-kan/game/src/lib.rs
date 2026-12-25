@@ -28,6 +28,7 @@ mod puzzle_view;
 #[cfg(feature = "desktop")]
 pub mod remote;
 pub mod render;
+pub mod rivals;
 pub mod route;
 #[cfg(feature = "desktop")]
 pub mod shell;

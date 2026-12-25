@@ -271,6 +271,9 @@ fn rebuild_if_needed(
 				&& shell.reward == RewardKind::Casual
 		};
 		library.refresh(&base.0.rules, &mut images, personal);
+		if shell.page == ShellPage::HeadToHead && shell.opponent == OpponentKind::Bot {
+			library.prepare(None, true, &mut images);
+		}
 	}
 	page::build(
 		&mut commands,
@@ -866,7 +869,13 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 				}
 			}
 			if let Some(v) = link.query.get("bot") {
-				if let Ok(actor) = Actor::parse(v) {
+				if let Ok(actor) = Actor::parse(v).or_else(|e| {
+					crate::rivals::ROSTER
+						.iter()
+						.find(|r| r.name.replace(' ', "-").eq_ignore_ascii_case(v))
+						.map(|r| r.actor)
+						.ok_or(e)
+				}) {
 					if !actor.is_human() {
 						shell.bot = actor;
 						shell.opponent = OpponentKind::Bot;

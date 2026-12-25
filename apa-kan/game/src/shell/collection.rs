@@ -99,7 +99,10 @@ impl Library {
 				.chain(p.inspect)
 				.collect::<Vec<_>>()
 		} else {
-			super::lesson::cover().to_vec()
+			super::lesson::cover()
+				.into_iter()
+				.chain(crate::rivals::ROSTER.iter().map(|r| r.portrait()))
+				.collect()
 		};
 		for tile in tiles {
 			if self.practice.contains_key(&(tile, characters)) {
