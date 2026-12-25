@@ -1,22 +1,26 @@
 # Puzzle checks after Developed C
 
-All seven deals use the same directed arc scores, defense threshold, Crescent and Two Zag Zs rules as competitive play. A plain color mismatch is neutral. Lily Delta’s guardians now use blue and pink zags, and the Peacock Court patrol has an orange zag. Their plain rings still allow compatible tiles through. A guardian stays in place and a patrol moves after each successful nonwinning action. Captured player tiles go back to their owner. Solo play keeps exact travel, its own goals and no friendly support requirement.
+All seven deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Two Zag Zs rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
+
+Puzzle opponents cannot be swapped. A guardian stays in place. After each successful nonwinning action a patrol moves if it can. This response is part of the same action. Captured player tiles return to their owner. Lily Delta’s guardians have blue and pink zigzags. The Peacock Court patrol has an orange zigzag. Their plain rings allow compatible tiles through.
 
 | Deal | Minimum actions | Compatible finishes | Finishes at distance bound | Difficulty |
 |---|---:|---:|---:|---|
-| Crown Ascent 1 | 32 | 16 | 1 | Expert |
-| Crown Ascent 2 | 34 | 16 | 4 | Expert |
-| Crown Ascent 3 | 38 | 8 | 2 | Expert |
-| Lily Delta | 16 | 1 | 1 at 14, unreachable | Tricky |
+| Crown Ascent 1 | 32 | 16 | 16 | Expert |
+| Crown Ascent 2 | 36 | 8 | 2 | Expert |
+| Crown Ascent 3 | 39 | 4 | 4 | Expert |
+| Lily Delta | 16 | 1 | 1 | Tricky |
 | Peacock Court | 18 | 1 | 1 | Hard |
-| Moon Bridge | 13 | 10 | 2 | Tricky |
-| Firefly Ring | 14 | 96 | 12 | Hard |
+| Moon Bridge | 12 | 10 | 10 | Tricky |
+| Firefly Ring | 13 | 96 | 32 | Hard |
 
-Finishes count distinct assignments of actual tiles to goal sites, ignoring reachability. The loop enumerator visits each placement twelve times, once per start and direction. Divide both loop counts by twelve. These counts describe the space of candidate layouts, not the number of winning move sequences.
+Finishes count distinct assignments of tiles to goal sites, ignoring reachability. Different move sequences can reach the same layout. The loop enumerator visits each placement twelve times, once per start and direction. The table divides both raw loop counts by twelve.
 
-Each tile earns one point for entering play plus the distance from the nearest spawn divided by its stride, rounded up. Counted traversal makes every move worth at most one more point. Adjacent swaps can raise only one of the two distances, and captures decrease the total. All valid final layouts therefore give lower bounds. For Lily Delta, a second exhaustive check allows free restarts for the cost of an ADD, ignores blocking by other player pieces and permits repeated adjacent swaps. Even with these advantages no win is possible through action 15. The legal replays attain the listed minima.
+Each tile earns one point for entering play plus the distance from the nearest spawn divided by its stride, rounded up. Counted traversal makes every move worth at most one more point. Adjacent swaps can raise only one of the two distances, and captures decrease the total. The smallest sum across compatible layouts gives a lower bound on the number of actions.
 
-Difficulty is a design estimate. A route of 30 or more actions with eight assigned leaves is Expert. A moving patrol or a six-tile enclosing loop with one compatible order up to symmetry is Hard. The shorter fixed-channel and five-tile bridge challenges are Tricky. These labels have no human completion-rate data behind them.
+All seven deals have legal replays that attain the bound. The Crown Ascent solver interleaves the eight climbs to bring helpers into position. Each of the other boards has a replay in `puzzle_art`. The engine checks support, traversal, captures, the return window and puzzle-specific win conditions on those routes.
+
+Difficulty is a design estimate. A route of 30 or more actions with eight assigned leaves is Expert. A moving patrol or a six-tile enclosing loop is Hard. The shorter fixed-channel and five-tile bridge challenges are Tricky. These labels have no human completion-rate data behind them.
 
 Run the proofs and the matching legal replays with
 

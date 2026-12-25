@@ -977,10 +977,10 @@ pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool)
 			image::imageops::crop_imm(atlas, index % 5 * 160, index / 5 * 160, 160, 160).to_image(),
 		)
 	});
-	// The headless painter blends only RGB. Give the rim a smooth alpha mask.
+	// Give the rim a smooth alpha mask.
 	let mut img = RgbaImage::from_fn(192, 192, |x, y| {
 		let d = (x as f32 - 95.5).hypot(y as f32 - 95.5);
-		Rgba([149, 171, 160, ((96. - d).clamp(0., 1.) * 255.) as u8])
+		Rgba([22, 47, 43, ((96. - d).clamp(0., 1.) * 255.) as u8])
 	});
 	let center = (96., 96.);
 
@@ -992,9 +992,9 @@ pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool)
 		portrait.as_ref(),
 		Some(characters),
 		if tile.owner == Player::Two {
-			Rgba([27, 55, 52, 255])
+			Rgba([23, 47, 43, 255])
 		} else {
-			Rgba([255, 253, 243, 255])
+			Rgba([255, 255, 255, 255])
 		},
 		|color| {
 			let [r, g, b] = crate::ui::art::pigment_rgb(color, tile.owner == Player::Two);
@@ -1016,16 +1016,24 @@ fn draw_face(
 	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
 ) {
 	fill_circle(img, c, r, paper);
+	let draw = if menu.is_some() {
+		visual::TileRingDraw::medallion(r as f32, tile.owner == Player::Two)
+	} else {
+		visual::TileRingDraw::for_radius(r as f32)
+	};
 	if let Some(art) = character {
-		blit_character_medallion(img, c, r, tile, art);
+		blit_character_medallion(img, c, r, tile, art, draw);
 	}
 	let primary = ink(tile.primary());
-	let draw = visual::TileRingDraw::for_radius(r as f32);
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
 	let mut notches = visual::tile_notches(tile, down);
 	if menu == Some(false) {
-		notches.clear();
+		notches.retain(|(angle, _)| *angle < 0.);
+	}
+	if menu.is_some() && tile.owner == Player::One {
+		let [r0, g, b] = visual::SEPARATOR;
+		fill_tris(img, &draw.separator([c.0, c.1], r as f32, tile, &notches), rgba(r0, g, b, 255));
 	}
 	let strokes = tile.ring_strokes();
 	for k in 0..strokes {
@@ -1114,7 +1122,7 @@ fn draw_face(
 	let ink = match (menu, tile.owner) {
 		(None, _) => primary,
 		(_, Player::One) => Rgba([20, 46, 43, 255]),
-		(_, Player::Two) => Rgba([255, 253, 243, 255]),
+		(_, Player::Two) => Rgba([255, 255, 255, 255]),
 	};
 	for i in 0..marks {
 		let triangle = matches!(tile.capture, crate::game::CaptureMark::Triangle);
@@ -1148,14 +1156,14 @@ fn draw_face(
 		draw.emblem_glyph(tile.emblem, [c.0 as f32, c.1 as f32], r as f32, [-down[0], -down[1]]);
 	for fill in glyph.fills {
 		match fill {
-			visual::EmblemFill::Tris(tris) => fill_tris(img, &tris, primary),
-			visual::EmblemFill::Poly(poly) => fill_polygon(img, &poly, primary),
+			visual::EmblemFill::Tris(tris) => fill_tris(img, &tris, ink),
+			visual::EmblemFill::Poly(poly) => fill_polygon(img, &poly, ink),
 		}
 	}
 	for stroke in glyph.strokes {
 		let pts: Vec<[f64; 2]> =
 			stroke.pts.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-		stroke_polyline(img, &pts, primary, f64::from(stroke.width).max(1.4));
+		stroke_polyline(img, &pts, ink, f64::from(stroke.width).max(1.4));
 	}
 }
 
@@ -1173,7 +1181,7 @@ fn rgb_of(rgb: [f32; 3]) -> Rgba<u8> {
 	rgba(c[0], c[1], c[2], 255)
 }
 
-fn stroke_polyline(img: &mut RgbaImage, pts: &[[f64; 2]], color: Rgba<u8>, width: f64) {
+pub(crate) fn stroke_polyline(img: &mut RgbaImage, pts: &[[f64; 2]], color: Rgba<u8>, width: f64) {
 	for w in pts.windows(2) {
 		draw_line(img, (w[0][0], w[0][1]), (w[1][0], w[1][1]), color, width);
 	}
@@ -1188,6 +1196,15 @@ fn blend(dst: &mut Rgba<u8>, src: Rgba<u8>, a: f64) {
 		return;
 	}
 	let a = a.min(1.0);
+	// Lesson strokes are composited over a transparent layer so the tree,
+	// highlighted paths and Fan mask remain visible underneath.
+	let a = if dst[3] == 255 {
+		a
+	} else {
+		let alpha = a + (1. - a) * f64::from(dst[3]) / 255.;
+		dst[3] = (alpha * 255.).round() as u8;
+		a / alpha
+	};
 	let ia = 1.0 - a;
 	for i in 0..3 {
 		dst.0[i] = (f64::from(dst.0[i]) * ia + f64::from(src.0[i]) * a) as u8;
@@ -1209,7 +1226,7 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[[f32; 2]], color: Rgba<u8>) {
 	fill_tris(img, &visual::polygon_triangles(pts), color);
 }
 
-fn fill_tris(img: &mut RgbaImage, tris: &[[[f32; 2]; 3]], color: Rgba<u8>) {
+pub(crate) fn fill_tris(img: &mut RgbaImage, tris: &[[[f32; 2]; 3]], color: Rgba<u8>) {
 	for tri in tris {
 		fill_triangle(
 			img,
@@ -1265,8 +1282,8 @@ fn blit_character_medallion(
 	tile_r: f64,
 	tile: Tile,
 	art: &RgbaImage,
+	draw: visual::TileRingDraw,
 ) {
-	let draw = visual::TileRingDraw::for_radius(tile_r as f32);
 	let fit = f64::from(draw.character_fit_radius(tile, tile_r as f32));
 	if fit < 2.0 {
 		return;

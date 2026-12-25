@@ -3,7 +3,7 @@
 name = "Crown Ascent"
 board = "grove"
 par = 32
-description = "Start on gold. Move exactly as many steps as the marks on each tile. Match any ring to a leaf. Fill all eight leaves."
+description = "Start on gold. Use one helper for a double ring and two for a triple. Match any ring to a leaf. Fill all eight leaves."
 
 [theme]
 name = "tree-of-life"
@@ -21,7 +21,7 @@ capture = "dot"
 
 [[hand]]
 colors = ["teal", "orange"]
-dots = 2
+dots = 3
 capture = "triangle"
 
 [[hand]]
@@ -30,26 +30,26 @@ dots = 2
 capture = "dot"
 
 [[hand]]
-colors = ["orange", "green"]
+colors = ["teal"]
 dots = 3
 capture = "triangle"
 
 [[hand]]
-colors = ["teal", "orange", "green"]
+colors = ["green", "blue", "teal"]
 dots = 3
 capture = "dot"
 
 [[hand]]
-colors = ["green"]
-dots = 2
+colors = ["blue"]
+dots = 3
 capture = "triangle"
 
 [[hand]]
-colors = ["orange", "blue"]
+colors = ["orange"]
 dots = 2
 capture = "dot"
 
 [[hand]]
-colors = ["blue", "green", "teal"]
+colors = ["blue"]
 dots = 3
 capture = "triangle"

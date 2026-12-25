@@ -171,7 +171,7 @@ mod tests {
 	}
 
 	#[test]
-	fn second_ring_counts_even_without_a_supporting_neighbor() -> Result<(), String> {
+	fn second_ring_matches_the_leaf_but_needs_support_to_move() -> Result<(), String> {
 		let mut game = position(0);
 		let tile = game.alloc_rings(Player::One, &[TileColor::Blue, TileColor::Green], 1, 2);
 		let green = game.crown_slots()[0];
@@ -179,6 +179,12 @@ mod tests {
 		assert!(!green.accepts(game.alloc_tile(Player::One, TileColor::Blue, 1, 2)));
 		assert!(green.accepts(tile));
 		game.set_bench(Player::One, vec![tile]);
+		let mut stranded = game.clone();
+		stranded.apply(ADD)?;
+		assert!(stranded.legal_destinations(0).is_empty());
+		assert!(stranded.apply(WALK).is_err());
+		let helper = game.alloc_tile(Player::One, TileColor::Blue, 1, 1);
+		game.place_tile(3, helper);
 		game.apply(ADD)?;
 		game.apply(WALK)?;
 		assert!(is_crown_win(game.status()));

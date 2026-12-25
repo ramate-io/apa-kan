@@ -16,6 +16,7 @@ pub(super) enum Tab {
 pub(super) enum Action {
 	Tab(Tab),
 	Inspect(usize),
+	Page { forward: bool, index: usize },
 	Filter(usize, usize),
 }
 
@@ -24,6 +25,7 @@ pub(super) struct Browser {
 	tab: Tab,
 	tile: usize,
 	filter: usize,
+	page: usize,
 }
 
 impl Browser {
@@ -35,9 +37,14 @@ impl Browser {
 	}
 	pub(super) fn apply(&mut self, a: Action) {
 		match a {
-			Action::Tab(t) => self.tab = t,
+			Action::Tab(t) => {
+				self.tab = t;
+				self.page = 0;
+			}
+			Action::Page { index, .. } => self.page = index,
 			Action::Inspect(i) => self.tile = i,
 			Action::Filter(n, i) => {
+				self.page = 0;
 				self.filter = n;
 				self.tile = i;
 			}
@@ -203,12 +210,28 @@ fn gallery(
 	lib: &Library,
 	w: f32,
 	names: bool,
+	mobile: bool,
 ) -> Entity {
-	let cols =
-		if names { (w / 105.).floor().clamp(3., 6.) } else { (w / 74.).floor().clamp(5., 7.) };
-	let gap = if names { 6. } else { 3. };
+	let cols = if mobile {
+		if w < 400. {
+			3.
+		} else {
+			4.
+		}
+	} else if names {
+		(w / 105.).floor().clamp(3., 6.)
+	} else {
+		(w / 74.).floor().clamp(5., 7.)
+	};
+	let gap = if names || mobile { 6. } else { 3. };
 	let cell = ((w - gap * (cols - 1.)) / cols).floor() - 1.;
-	let size = (cell - 10.).min(if names { 96. } else { 82. });
+	let size = (cell - 10.).min(if mobile {
+		118.
+	} else if names {
+		96.
+	} else {
+		82.
+	});
 	let panel = c
 		.spawn(Node {
 			width: percent(100),
@@ -219,10 +242,14 @@ fn gallery(
 			..default()
 		})
 		.id();
-	for (i, entry) in lib.tiles.iter().enumerate() {
-		if names && state.filter > 0 && entry.tile.n_rings as usize != state.filter {
-			continue;
-		}
+	let items = lib.tiles.iter().enumerate().filter(|(_, entry)| {
+		!names || state.filter == 0 || entry.tile.n_rings as usize == state.filter
+	});
+	let count = items.clone().count();
+	let capacity = if mobile { cols as usize * 2 } else { count.max(1) };
+	let pages = count.div_ceil(capacity).max(1);
+	let page = state.page.min(pages - 1);
+	for (i, entry) in items.skip(page * capacity).take(capacity) {
 		let active = i == state.tile;
 		let owned = lib.owned.iter().any(|o| usize::from(o.slot) == i);
 		let paint = Paint { normal: if active { WASH } else { PAPER }, hover: WASH };
@@ -264,7 +291,39 @@ fn gallery(
 		}
 		c.entity(panel).add_child(card);
 	}
-	panel
+	if pages == 1 {
+		return panel;
+	}
+	let stack = c.spawn(column(8.)).id();
+	let nav = c
+		.spawn(Node {
+			width: percent(100),
+			align_items: AlignItems::Center,
+			justify_content: JustifyContent::SpaceBetween,
+			..default()
+		})
+		.id();
+	for forward in [false, true] {
+		if forward {
+			let index = caption(c, font, &format!("{} / {pages}", page + 1));
+			c.entity(nav).add_child(index);
+		}
+		let index = if forward { (page + 1).min(pages - 1) } else { page.saturating_sub(1) };
+		let slot = c.spawn(Node { width: px(96), height: px(44), ..default() }).id();
+		if index != page {
+			let btn = button(
+				c,
+				font,
+				if forward { "Next ›" } else { "‹ Previous" },
+				ShellBtn::Browse(Action::Page { forward, index }),
+				Style::Link,
+			);
+			c.entity(slot).add_child(btn);
+		}
+		c.entity(nav).add_child(slot);
+	}
+	c.entity(stack).add_children(&[nav, panel]);
+	stack
 }
 
 fn description(c: &mut Commands, font: &UiFont, lib: &Library, i: usize, small: bool) -> Entity {
@@ -380,6 +439,7 @@ fn pool(c: &mut Commands, font: &UiFont, s: &ShellState, width: f32, lib: &Libra
 		lib,
 		if width >= 810. { width * 0.45 } else { width },
 		false,
+		width < 630.,
 	);
 	let info = description(c, font, lib, s.collection.tile, true);
 	c.entity(panel).add_children(&[title, grid, info]);
@@ -433,7 +493,15 @@ pub(super) fn build(
 				}
 			}
 			let filters = choices(c, font, "Starter tiles", &opts);
-			let grid = gallery(c, font, state, lib, if wide { width * 0.45 } else { width }, true);
+			let grid = gallery(
+				c,
+				font,
+				state,
+				lib,
+				if wide { width * 0.45 } else { width },
+				true,
+				width < 630.,
+			);
 			c.entity(catalog).add_children(&[filters, grid]);
 			let detail = description(c, font, lib, state.tile, !wide);
 			if wide {

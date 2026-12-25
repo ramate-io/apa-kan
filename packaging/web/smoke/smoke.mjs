@@ -237,12 +237,97 @@ async function dismiss(page, course) {
 	await waitSnap(page,s=>!s.tutorial && s.buttons.some(b=>b.action==="Help"),"return to menu");
 }
 
-// The native smoke retains the fixed Crown route. Local matches now draw
-// from different saved pools. Verify the draft and opening with those pools.
+// Queue the events together. Waiting for a slow software renderer to
+// acknowledge each point separately can turn a flick into a long press.
+async function swipeRow(session, y, from, to) {
+	const send = (type, x) => session.send("Input.dispatchTouchEvent", {
+		type, touchPoints: x == null ? [] : [{x, y, id: 1}],
+	});
+	await Promise.all([
+		send("touchStart", from),
+		send("touchMove", (from + to) / 2),
+		send("touchMove", to),
+		send("touchEnd"),
+	]);
+}
+
+// Run after five human picks. The latest pick must be on the second tray
+// page, independently of the unfiltered opening pool's first page.
+async function verifyDraftSwipes(page) {
+	const before = await waitSnap(page, s => s.buttons.some(b => b.label === "All tiles"), "phone draft filters");
+	const { width, height } = page.viewportSize();
+	const session = await page.context().newCDPSession(page);
+	const swipe = async (y, forward, arrow, tray) => {
+		const from = forward ? width * 0.8 : width * 0.16;
+		await swipeRow(session, y, from, width - from);
+		const fresh = await waitSnap(page, s => s.buttons.some(b =>
+			b.label === arrow && (tray ? b.y > height / 2 : b.y < height / 2)), "draft swipe " + arrow);
+		if (fresh.details || fresh.match?.log !== before.match.log || fresh.match?.warning) {
+			throw Error("Swiping the draft changed a pick or opened details");
+		}
+	};
+	try {
+		await clickButton(page, "Limits");
+		await shot(page, "draft-limits");
+		await clickButton(page, "Limits");
+		await swipe(243, true, "‹", false);
+		await swipe(height - 110, false, "›", true);
+		await shot(page, "draft-scrolled");
+		await swipe(height - 110, true, "‹", true);
+		await clickButton(page, "1 pt");
+		await waitSnap(page, s => !s.buttons.some(b => b.label === "‹" && b.y < height/2), "filter resets page");
+		await clickButton(page, "All tiles");
+	} finally {
+		await session.detach();
+	}
+}
+
+// Exercise the same touch and camera commands available on a phone. The
+// local match has no background bot turns while we inspect the position.
+async function phoneCamera(page) {
+	const initial = await waitSnap(page, s => s.match?.hand?.[0] && s.buttons.some(b=>b.label==="Fit"), "phone hand");
+	const cdp = await page.context().newCDPSession(page);
+	const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {
+		type, touchPoints: points.map(([x,y],id)=>({x,y,id})),
+	});
+	const [x,y] = initial.match.hand[0];
+	try {
+		await swipeRow(cdp, y, 330, 50);
+		const next = await waitSnap(page, s=> !s.match.hand[0] && s.match.hand[4], "next hand page");
+		if (next.match.turn !== initial.match.turn || next.match.selection !== "None" || next.details || next.match.zoom !== 1) {
+			throw Error("Paging the hand affected the board");
+		}
+		await swipeRow(cdp, y, x, 310);
+		const back = await waitSnap(page, s=>s.match.hand[0], "first hand page");
+		await touch("touchStart", [[154,364],[236,364]]);
+		await waitSnap(page,s=>s.frame>back.frame+4,"pinch start");
+		for (let dx=10;dx<=60;dx+=10) {
+			await touch("touchMove", [[154-dx,364],[236+dx,364]]);
+			await page.waitForTimeout(100);
+		}
+		await touch("touchEnd", []);
+		await waitSnap(page, s=>s.match.zoom>1.05,"match pinch");
+		await clickButton(page,"Fit");
+		await waitSnap(page, s=>s.match.zoom===1,"fit match");
+		await clickButton(page,"Last move");
+		await waitSnap(page, s=>s.match.zoom>1,"last move");
+		await shot(page,"developed-last-move");
+		await clickButton(page,"Fit");
+		await page.mouse.click(x,y);
+		await waitSnap(page,s=>s.match.selection==="Bench(0)","select before focusing");
+		await clickButton(page,"Focus tile");
+		const focused = await waitSnap(page,s=>s.match.zoom>1,"focus open home sites");
+		if(focused.match.turn!==initial.match.turn || focused.match.selection!=="Bench(0)")throw Error("Focus played a tile");
+		await shot(page,"developed-focus");
+	} finally {
+		await cdp.detach();
+	}
+}
+
 async function localHold(browser) {
 	const desktop = { width: 1280, height: 800 };
 	const phone = { width: 390, height: 844 };
-	const ctx = await browser.newContext({ viewport: desktop });
+	const ctx = await browser.newContext({ viewport: desktop, hasTouch: true });
 	const page = await ctx.newPage();
 	watch(page, "hold");
 	const resize = async (size) => {
@@ -281,6 +366,11 @@ async function localHold(browser) {
 	let step = 0;
 	while ((await snap(page)).match?.setup) {
 		if (step >= 27) throw new Error("local draft did not complete");
+		if (step === 5) {
+			await resize(phone);
+			await verifyDraftSwipes(page);
+			await resize(desktop);
+		}
 		if (step === 21) await pair("developed-draft");
 		await humanAction(page, "hot seat draft " + step++);
 	}
@@ -289,6 +379,8 @@ async function localHold(browser) {
 	for (let i=0;i<2;i++) await humanAction(page, "local opening");
 	await waitSnap(page,s=>s.match.turn===2,"both human turns");
 	await pair("developed-play");
+	await resize(phone);
+	await phoneCamera(page);
 	await ctx.close();
 }
 
@@ -445,15 +537,28 @@ async function signRound(page, n) {
 	const ready = s => s.buttons.some(b => b.label === "Lock in picks");
 	const { width, height } = page.viewportSize();
 	const phone = width < 790 && height > width * .95;
-	const columns = phone && height >= 700 ? 5 : 7;
-	const top = phone ? 56 + Math.max(70, Math.min(102, height*.11)) + 8 + 116 : height * (0.105 + 0.15) + 12;
-	const bottom = height - (phone ? 164 : 20);
+	// Mirror Gallery::new using public viewport dimensions only. Never read a
+	// seat's secret picks or ask the hosted client to choose a card for us.
+	const columns = phone ? 3 : 7;
+	const top = phone ? 46 + 140 : height * (0.105 + 0.15) + 12;
+	const tray = Math.min((width - 24) / 4, height * 0.128, 98);
+	const bottom = height - (phone ? 64 + tray + 38 : 20);
 	const split = phone ? width : width * .62;
-	const rows = Math.ceil(n / columns);
-	const step = Math.min((split - 32) / columns, (bottom - top) / rows, 104);
+	const span = phone ? Math.min((width - 24) / columns, 156) : Math.min((split - 32) / columns, 104);
+	const rows = phone ? Math.min(5, Math.max(1, Math.floor((bottom - top) / (span * .89)))) : Math.ceil(n / columns);
+	const step = Math.min(span, (bottom - top) / rows);
+	const capacity = rows * columns;
 	let state = await waitSnap(page, s => s.match?.setup && !ready(s), "signed draft grid");
 	for (let i = 0; i < n && !ready(state); i++) {
-		const row = Math.floor(i / columns), cols = Math.min(columns, n - columns * row);
+		if (i > 0 && i % capacity === 0) {
+			const next = state.buttons.find(b => b.label === "›" && b.y < top);
+			if (!next) throw Error("Missing draft gallery navigation");
+			await page.mouse.click(next.x, next.y);
+			const tick = (await snap(page)).tick;
+			state = await waitSnap(page, s => s.frame > tick, "next draft page", 120_000);
+		}
+		const row = Math.floor(i % capacity / columns);
+		const cols = phone ? columns : Math.min(columns, n - columns * row);
 		const x = split / 2 + (i % columns - (cols - 1) / 2) * step;
 		const y = (top + bottom) / 2 + (row - (rows - 1) / 2) * step;
 		await page.mouse.click(x, y);
@@ -728,7 +833,7 @@ async function puzzleGrove(browser) {
 	await page.waitForTimeout(300);
 	await shot(page, "23-puzzle-recenter");
 	await waitSnap(page, (s) => Math.abs(s.match.zoom - z0) < 0.02, "fit puzzle");
-	await puzzleRoute(page, 1, [12, 47, 62, 63]);
+	await puzzleRoute(page, 0, [0, 3, 39, 59]);
 	await waitSnap(page, (s) => s.match?.crown_filled === 1, "first matching leaf");
 	await shot(page, "24-puzzle-play");
 	await clickButton(page, "Undo");
@@ -743,9 +848,9 @@ async function puzzleGrove(browser) {
 	await shot(page, "26-puzzle-retry");
 
 	for (const [board, id, guard, index, stops] of [
-		// Teal-green crosses the two-ring guardian at 9 on the way from 5 to 14.
+		// Teal crosses the two-ring guardian at 9 on the way from 5 to 14.
 		["Lily Delta", "27-delta", 9, 1, [0, 5, 14, 22]],
-		["Peacock Court", "28-plume", 9, 1, [0, 13, 24]],
+		["Peacock Court", "28-plume", 9, 0, [4, 6, 23]],
 	]) {
 		await clickButton(page, "Home");
 		const shell = await waitSnap(page, (s) => s.screen === "shell" && s.buttons.length, "back to shell");

@@ -926,7 +926,17 @@ impl ArcPaint {
 	pub fn keep_extremum_lanes(mut self, ch: EdgeChannels) -> Self {
 		let (m, x) = ch.extremum_score();
 		if m == 0 && x == 0 {
-			self.body = ArcBody::Neutral;
+			// A plain mismatch has no pressure in Developed C, but the
+			// two ring colors still meet at a diamond. A real scoring tie
+			// (e.g. a match canceled by a bead) stays visually quiet.
+			self.body = match self.body {
+				ArcBody::Hitch { from, to }
+					if ch.match_candidates() == 0 && from[0].is_some() && to[0].is_some() =>
+				{
+					self.body
+				}
+				_ => ArcBody::Neutral,
+			};
 			self.zags_from = Self::no_zags();
 			self.zags_to = Self::no_zags();
 			self.zags_mid = Self::no_mid();
@@ -1412,7 +1422,7 @@ pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet
 		(None, Some(t)) => one_ended_with(t, false, fold, rules.braid_scoring),
 		(Some(a), Some(b)) => two_ended_with(a, b, rules.zag_mismatch, fold, rules.braid_scoring),
 	};
-	match (from, to, rules.is_pattern()) {
+	match (from, to, rules.developed_contacts()) {
 		(Some(a), Some(b), true) => paint.keep_extremum_lanes(EdgeChannels::between(a, b, rules)),
 		_ => paint,
 	}
@@ -1543,6 +1553,50 @@ impl TileRingDraw {
 
 	pub fn ring_radius(self, tile_radius: f32, k: u8) -> f32 {
 		tile_radius - self.inset - f32::from(k) * self.gap
+	}
+
+	/// One relative layout for the live game, gallery and exercises. Fixed
+	/// pixel floors would make adjacent rings merge on small phones.
+	pub(crate) fn medallion(radius: f32, dark: bool) -> Self {
+		Self {
+			inset: radius * if dark { 0.14 } else { 0.195 },
+			gap: radius * if dark { 0.16 } else { 0.18 },
+			stroke: radius * if dark { 0.113 } else { 0.124 },
+			zag_amp: radius * 0.046,
+			zag_stroke: radius * 0.075,
+			bead_r: radius * 0.068,
+			braid_amp: radius * 0.062,
+			braid_stroke: radius * 0.054,
+			..Self::for_radius(radius)
+		}
+	}
+
+	/// The dark band separates adjacent colors. Respect both the notch
+	/// for stride marks and the top slot for an emblem.
+	pub(crate) fn separator(
+		self,
+		center: [f64; 2],
+		radius: f32,
+		tile: Tile,
+		notches: &[(f32, f32)],
+	) -> Vec<[[f32; 2]; 3]> {
+		let inner = self.ring_radius(radius, tile.ring_strokes() - 1) - self.gap * 0.55;
+		let outer = self.ring_radius(radius, 0) + self.gap * 0.55;
+		let mut tris = Vec::new();
+		for (from, sweep) in ring_open_spans(notches) {
+			let mut prev = None;
+			for p in circle_arc_polyline([0., 0.], 1., from, sweep, TILE_RING_ARC_SAMPLES) {
+				let [a, b] = [inner, outer].map(|r| {
+					[center[0] as f32 + r * p[0] as f32, center[1] as f32 + r * p[1] as f32]
+				});
+				if let Some((c, d)) = prev {
+					tris.push([c, d, a]);
+					tris.push([d, b, a]);
+				}
+				prev = Some((a, b));
+			}
+		}
+		tris
 	}
 
 	/// Capture-mark radius sized to the bottom notch for `count` marks (1–3).
@@ -2149,6 +2203,25 @@ pub fn polygon_triangles(pts: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
 pub fn capture_mark_count(tile: Tile) -> u8 {
 	tile.dots.clamp(1, 3)
 }
+
+/// Presentation only. Never feed these colors back into the generator.
+pub(crate) fn ring_rgb(color: TileColor, dark: bool) -> [u8; 3] {
+	let [light, deep] = match color {
+		TileColor::Green => [[128, 232, 37], [163, 216, 90]],
+		TileColor::Blue => [[64, 109, 255], [147, 170, 255]],
+		TileColor::Orange => [[255, 144, 8], [255, 180, 74]],
+		TileColor::LavenderPink => [[255, 116, 239], [242, 165, 240]],
+		TileColor::Teal => [[0, 194, 207], [67, 225, 220]],
+		TileColor::Maroon => [[215, 22, 64], [250, 113, 133]],
+	};
+	if dark {
+		deep
+	} else {
+		light
+	}
+}
+
+pub(crate) const SEPARATOR: [u8; 3] = [23, 47, 43];
 
 pub fn tile_rgb(color: TileColor) -> [f32; 3] {
 	color.rgb()
@@ -4523,6 +4596,17 @@ mod tests {
 		assert!(matches!(paint.braid, Some(BraidLane::Weave { .. })));
 		let offs = paint.lane_offsets(pitch);
 		assert_eq!(offs, [Some(pitch), Some(0.0), Some(-pitch), None]);
+	}
+
+	#[test]
+	fn ordinary_mismatch_keeps_the_diamond_without_adding_pressure() {
+		let green = Tile::with_rings(1, Player::One, &[TileColor::Green], 1, 1);
+		let blue = Tile::with_rings(2, Player::Two, &[TileColor::Blue], 1, 1);
+		for rules in [RuleSet::pattern_maker(), RuleSet::puzzle()] {
+			assert_eq!(EdgeChannels::between(green, blue, &rules).extremum_score(), (0, 0));
+			let paint = arc_paint_for_rules(Some(green), Some(blue), &rules);
+			assert!(matches!(paint.body, ArcBody::Hitch { .. }));
+		}
 	}
 
 	#[test]

@@ -6,6 +6,8 @@ use crate::puzzle::opponents::Kind;
 
 mod book;
 mod draft;
+mod mobile;
+pub(super) use draft::PhoneDraft;
 mod status;
 
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
@@ -34,8 +36,14 @@ pub(super) struct Layout {
 impl Layout {
 	pub fn new(w: f32, h: f32) -> Self {
 		let phone = w < 790. && h > w * 0.95;
-		let header = if phone || h < 580. { 56. } else { (h * 0.105).clamp(66., 92.) };
-		let strip = if phone { (h * 0.11).clamp(70., 102.) } else { (h * 0.15).clamp(74., 124.) };
+		let header = if phone {
+			46.
+		} else if h < 580. {
+			56.
+		} else {
+			(h * 0.105).clamp(66., 92.)
+		};
+		let strip = if phone { 0. } else { (h * 0.15).clamp(74., 124.) };
 		let split = if phone { w } else { (w * 0.62).min(w - 306.).max(w * 0.46) };
 		let inset =
 			if phone { w * 0.049 } else { (w * 0.045).min((w - split - 264.).max(18.) / 2.) };
@@ -46,12 +54,10 @@ impl Layout {
 		} else {
 			((h - header - 40.) / 660.).clamp(0.48, 1.16)
 		};
-		let top =
-			if phone { header + strip + 8. } else { header + (h - header - 610. * unit) * 0.5 };
+		let top = if phone { header + 2. } else { header + (h - header - 610. * unit) * 0.5 };
 		let (board, diameter) = if phone {
-			let start = top + 136. * unit;
-			let end = h - 256. * unit;
-			(Vec2::new(w / 2., (start + end) * 0.5), (end - start).min(w * 0.95))
+			let v = Self::phone_viewport(w, h, top);
+			(v.center(), v.size().min_element())
 		} else {
 			(
 				Vec2::new(split / 2., (h + header + strip) * 0.5),
@@ -114,7 +120,7 @@ impl Layout {
 	fn player_y(&self, p: Player) -> f32 {
 		if self.phone {
 			if p == Player::One {
-				self.h - 179. * self.unit
+				self.h - 72. - Self::row_height(self.w, self.h)
 			} else {
 				self.top
 			}
@@ -152,15 +158,9 @@ impl Layout {
 		(self.world(Vec2::new(px, center)), r)
 	}
 	pub fn grid(&self, i: usize, n: usize) -> (Vec2, f32) {
-		// Short phone screens have room for four larger rows. Six rows
-		// squeeze the opening tiles down to 18px at 320 × 568.
-		let cols = (if self.phone && self.h >= 700. { 5 } else { 7 }).min(n.max(1));
+		let cols = 7.min(n.max(1));
 		let rows = n.div_ceil(cols).max(1);
-		let (top, end) = if self.phone {
-			(self.top + 116., self.h - 164.)
-		} else {
-			(self.header + self.strip + 12., self.h - 20.)
-		};
+		let (top, end) = (self.header + self.strip + 12., self.h - 20.);
 		let step = ((self.split - 32.) / cols as f32)
 			.min((end - top) / rows as f32)
 			.clamp(18., 104.);
@@ -177,17 +177,6 @@ impl Layout {
 			(self.x + self.right) / 2.,
 			if self.phone { self.h - 36. } else { self.top + 582. * self.unit },
 		))
-	}
-	fn draft_tile(&self, player: Player, i: usize, n: usize) -> (Vec2, f32) {
-		if !self.phone {
-			return self.rack(player, i, n, false);
-		}
-		let step = ((self.w - 58.) / n.max(1) as f32).min(42.);
-		let y = self.h - if player == Player::One { 94. } else { 143. };
-		(
-			self.world(Vec2::new(self.w / 2. + 16. + (i as f32 - (n - 1) as f32 / 2.) * step, y)),
-			step * 0.41,
-		)
 	}
 	fn grave_tile(&self, section: usize, i: usize, count: usize, shared: bool) -> (Vec2, f32) {
 		let row = i / 5;
@@ -226,6 +215,7 @@ pub(super) enum Panel {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Command {
+	Draft(draft::DraftCommand),
 	Invite,
 	CancelReply,
 	Back,
@@ -238,6 +228,8 @@ enum Command {
 	Leave,
 	Recover,
 	Page(bool),
+	Rack(Player, bool),
+	Zoom(camera::Target),
 	Confirm,
 	Pass,
 }
@@ -259,6 +251,8 @@ pub(super) struct Desk {
 	focus: Option<usize>,
 	buttons: Vec<(Rect, Command)>,
 	press: Option<(Vec2, f64)>,
+	swiped: bool,
+	pub(super) zoom: Option<camera::Target>,
 	pending: Option<Tap>,
 	last_key: u64,
 }
@@ -346,6 +340,9 @@ impl Desk {
 			}
 		} else if self.panel == Panel::Board {
 			if let Some(session) = &play.setup {
+				if l.phone {
+					return session.phone_pieces(l);
+				}
 				let pool = session.pool_tiles();
 				for (i, &tile) in pool.iter().enumerate() {
 					add(tile, l.grid(i, pool.len()), session.selected.contains(&i), false)
@@ -353,7 +350,7 @@ impl Desk {
 				for p in [Player::One, Player::Two] {
 					let bench = session.visible_bench(p);
 					for (i, &tile) in bench.iter().enumerate() {
-						add(tile, l.draft_tile(p, i, bench.len()), false, false)
+						add(tile, l.rack(p, i, bench.len(), false), false, false)
 					}
 				}
 			} else {
@@ -371,9 +368,18 @@ impl Desk {
 					}
 					let bench = game.bench(p);
 					for (i, &tile) in bench.iter().enumerate() {
+						let Some(slot) = l.rack_slot(
+							p,
+							i,
+							bench.len(),
+							game.rules().solo,
+							play.rack_page[p.index()],
+						) else {
+							continue;
+						};
 						add(
 							tile,
-							l.rack(p, i, bench.len(), game.rules().solo),
+							slot,
 							game.current_player() == p && play.selection == Selection::Bench(i),
 							false,
 						)
@@ -455,7 +461,7 @@ impl Paint<'_, '_, '_> {
 	fn button(&mut self, x: f32, y: f32, w: f32, value: &str, cmd: Command, primary: bool) {
 		let h = if self.l.h < 550. { 34. } else { 44. };
 		self.desk.buttons.push((Rect::new(x, y - h / 2., x + w, y + h / 2.), cmd));
-		let size = if matches!(cmd, Command::Forward | Command::Back)
+		let size = if matches!(cmd, Command::Forward | Command::Back | Command::Rack(..))
 			|| (matches!(cmd, Command::Page(_)) && self.desk.panel == Panel::Graveyard)
 		{
 			26.
@@ -509,7 +515,9 @@ impl Paint<'_, '_, '_> {
 				size + 6.
 			};
 			self.button(x, mid, 78., "Patterns", Command::Open(Panel::Patterns), false);
-			self.pattern_strip(book, play);
+			if !l.phone {
+				self.pattern_strip(book, play);
+			}
 		} else if !l.phone && l.w > 850. {
 			self.line(m + 192., mid - 13., 1., 26., RULE);
 			self.text(
@@ -582,7 +590,11 @@ impl Paint<'_, '_, '_> {
 		let w = l.right - x;
 		let u = l.unit;
 		let dark = p == Player::Two;
-		let name_h = if l.phone { 19. } else { (28. * u).max(17.) };
+		let name_h = if l.phone {
+			(w * 0.83 / label.chars().count().max(1) as f32).min(19.)
+		} else {
+			(28. * u).max(17.)
+		};
 		let mid = if l.phone { y + 12. } else { y + 37. * u };
 		let r = if l.phone { 6. } else { 8. * u };
 		if !l.phone {
@@ -616,6 +628,18 @@ impl Paint<'_, '_, '_> {
 			)
 		}
 		let st = visual::status_line(g);
+		if l.phone {
+			let count = g.bench(p).len();
+			let hint = if g.rules().is_pattern() && st.scores[p.index()] != "0" {
+				format!("{} one away", st.scores[p.index()])
+			} else if !g.rules().is_pattern() {
+				format!("{} tokens", g.budget(p))
+			} else {
+				format!("{count} in hand")
+			};
+			self.text(l.right - 144., mid - 8., 86., 12., hint, MUTED, false, Justify::Right);
+			return;
+		}
 		let (count, target) =
 			if g.rules().is_pattern() { (0, 0) } else { (g.control_count(p), g.control_need()) };
 		let second = if l.phone { mid } else { y + 73. * u };
@@ -857,7 +881,7 @@ impl Paint<'_, '_, '_> {
 			}
 		}
 		let (y, size, align) = if l.phone {
-			(l.h - 254. * u, 30. * u, Justify::Center)
+			(l.viewport().max.y + 44., 22., Justify::Center)
 		} else {
 			(l.top + 23. * u, (55. * u).min(width / 5.), Justify::Left)
 		};
@@ -892,8 +916,11 @@ impl Paint<'_, '_, '_> {
 			);
 		}
 		let title_size = size.min(width * 1.82 / title.chars().count().max(1) as f32);
-		self.text(x, y, width, title_size, title, INK, true, align);
-		let msg_y = y + title_size * 1.26;
+		let short = l.phone && l.h < 700.;
+		if !short {
+			self.text(x, y, width, title_size, &title, INK, true, align);
+		}
+		let msg_y = y + if short { 1. } else { title_size * 1.26 };
 		let dot = !l.phone && play.selection != Selection::None && !warning && hold.is_none();
 		if dot {
 			self.disc(x + 7., msg_y + 10., 7., GOLD);
@@ -927,17 +954,23 @@ impl Paint<'_, '_, '_> {
 			align,
 		);
 		for side in [Player::One, Player::Two] {
-			let name = if rival.is_none() && local.is_some() && g.rules().is_pattern() {
+			let name = if short && side == p {
+				title.clone()
+			} else if !l.phone && rival.is_none() && local.is_some() && g.rules().is_pattern() {
 				format!("{} · {}", side.label(), label(side))
 			} else {
 				label(side).into()
 			};
 			self.player(side, g, &name, remote.and_then(|r| r.ranked.as_ref()?.time(side)));
+			self.rack_buttons(play, side);
 		}
 		if drafting {
 			return;
 		}
-		let foot = if l.phone { l.h - 26. } else { l.top + 589. * u };
+		if l.phone {
+			self.camera_bar(play);
+		}
+		let foot = if l.phone { l.h - 22. } else { l.top + 589. * u };
 		self.line(x, foot - 26. * u, width, 1., RULE);
 		if remote.is_some_and(|r| r.ranked_over()) {
 			self.button(x, foot, 128., "Back to lobby", Command::Leave, true);
@@ -1337,6 +1370,7 @@ impl Paint<'_, '_, '_> {
 			Goal::Crown => "Goals",
 			Goal::Loop | Goal::Bridge { .. } => "Links",
 		};
+		self.rack_buttons(play, Player::One);
 		let moves = play.history.entries.len().saturating_sub(1);
 		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
 		let won = crate::puzzle::is_puzzle_win(g.status());
@@ -1407,12 +1441,7 @@ impl Paint<'_, '_, '_> {
 		} else if !play.warning.is_empty() && !play.warning.starts_with("Selected ") {
 			events::friendly_error(&play.warning)
 		} else if let Selection::Piece(node) = play.selection {
-			let n = g.tile_at(node).map_or(1, |t| t.dots);
-			if g.legal_destinations(node).is_empty() {
-				"No open route. Try another tile.".into()
-			} else {
-				format!("Move exactly {n} step{} to a marked spot.", if n == 1 { "" } else { "s" })
-			}
+			status::movement(g, node)
 		} else if matches!(play.selection, Selection::Bench(_)) {
 			"Choose a gold starting spot.".into()
 		} else if let Some((msg, _)) = &play.notice {
@@ -1436,7 +1465,7 @@ impl Paint<'_, '_, '_> {
 		};
 		self.text(
 			6.,
-			l.h - 98.,
+			l.h - 108.,
 			l.w - 12.,
 			if compact { 13. } else { 16. },
 			note,
@@ -1602,6 +1631,8 @@ impl Desk {
 				self.close();
 				leave.write(LeaveMatch);
 			}
+			Command::Rack(p, fwd) => mobile::page_rack(play, p, fwd),
+			Command::Zoom(target) => self.zoom = Some(target),
 			Command::Page(fwd) => {
 				if let Panel::Placement(current) = self.panel {
 					self.panel = Panel::Placement(current.step(fwd));
@@ -1614,6 +1645,12 @@ impl Desk {
 					.unwrap_or(0);
 				self.page =
 					if fwd { (self.page + 1).min(max) } else { self.page.saturating_sub(1) };
+			}
+			Command::Draft(action) => {
+				if let Some(session) = play.setup.as_mut() {
+					session.draft_command(action);
+					play.warning.clear();
+				}
 			}
 			Command::Confirm => {
 				if let (Some(remote), Some(setup)) = (&mut play.remote, &play.setup) {
@@ -1799,31 +1836,45 @@ pub(super) fn handle_click(
 		if solo && !desk.covered() && screen.y < 54. {
 			return;
 		}
-		desk.press = Some((screen, now));
+		desk.swiped = false;
+		desk.press = Some((down.map_or(screen, |t| t.start_position()), now));
 	}
 	let Some((start, when)) = desk.press else { return };
-	if start.distance(screen) > 10. {
-		let pageable = browsing || desk.panel == Panel::Graveyard;
-		if released && pageable && desk.enlarged.is_none() && (start - screen).x.abs() > 45. {
-			desk.command(
-				Command::Page(start.x > screen.x),
-				&mut play,
-				&cfg,
-				&mut prefs,
-				&mut leave,
-			);
-		}
-		if released || !pageable {
+	desk.swiped |= start.distance(screen) > 10.;
+	if desk.swiped {
+		desk.pending = None;
+		if released {
 			desk.press = None;
+			let delta = start - screen;
+			if desk.enlarged.is_none() && delta.x.abs() > 32. && delta.x.abs() > delta.y.abs() {
+				if browsing || desk.panel == Panel::Graveyard {
+					desk.command(
+						Command::Page(delta.x > 0.),
+						&mut play,
+						&cfg,
+						&mut prefs,
+						&mut leave,
+					);
+				} else if !desk.covered() && l.phone {
+					l.swipe_row(&mut play, start, delta.x > 0.);
+				}
+			}
 		}
 		return;
 	}
-	let long = now - when >= 0.5;
+	// A slow frame can deliver a quick tap’s release more than 500 ms after
+	// the press. Only a pointer still held down can start inspection.
+	let long = !released && now - when >= 0.5;
 	if !released && !long {
 		return;
 	}
 	desk.press = None;
 	if let Some(cmd) = desk.buttons.iter().find(|(rect, _)| rect.contains(screen)).map(|b| b.1) {
+		if matches!(cmd, Command::Zoom(_)) {
+			if let Some(tap) = desk.pending.take() {
+				commit(&mut play, &layout, &cfg, tap);
+			}
+		}
 		desk.command(cmd, &mut play, &cfg, &mut prefs, &mut leave);
 		return;
 	}
@@ -1836,6 +1887,9 @@ pub(super) fn handle_click(
 	let pos = l.world(screen);
 	let board = cam.to_board(pos);
 	let hit = desk.pieces(&play, l, &layout).into_iter().find(|item| {
+		if item.board && !solo && !l.viewport().contains(screen) {
+			return false;
+		}
 		let point = if item.board { board } else { pos };
 		item.pos.distance(point) <= item.r + 4.
 	});

@@ -1,6 +1,6 @@
 name = "Moon Bridge"
 description = "Join the two lanterns with a chain of five linked tiles."
-par = 13
+par = 12
 goal = { kind = "bridge", ends = [0,1] }
 
 [theme]
@@ -17,7 +17,7 @@ name = "Moon Bridge"
 center = 5
 
 [board.spawns]
-open = [11, 12]
+open = [9, 11, 12]
 
 [board.geometry]
 kind = "graph"
@@ -93,8 +93,8 @@ dots = 1
 [[hand]]
 colors = ["blue", "teal"]
 braid = true
-dots = 2
+dots = 3
 
 [[hand]]
 colors = ["orange", "blue", "teal"]
-dots = 1
+dots = 2

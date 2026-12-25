@@ -6,6 +6,8 @@ use crate::game::{CaptureMark, Player, Tile, TileColor};
 use crate::tutorial::{Action, Course, Practice};
 use crate::ui::ui_text_font;
 
+mod edges;
+
 const SAGE: Color = Color::srgb_u8(121, 156, 142);
 const FOREST: Color = Color::srgb_u8(15, 59, 53);
 const OCHRE: Color = Color::srgb_u8(162, 98, 10);
@@ -56,6 +58,7 @@ pub(super) fn build(
 	size: Vec2,
 	offset: Vec2,
 	library: &collection::Library,
+	images: &mut Assets<Image>,
 ) {
 	let mobile = size.x < MOBILE_WIDTH;
 	let header_h = if mobile { MOBILE_HEADER } else { HEADER };
@@ -183,7 +186,7 @@ pub(super) fn build(
 		if p.course == Course::Basics && p.step == 0 {
 			anatomy(c, font, library, characters, p, stage, dimensions);
 		} else {
-			board(c, font, library, p, stage, dimensions);
+			board(c, font, library, p, stage, dimensions, images);
 		}
 		instructions(c, font, library, p, panel, w, small);
 		stage
@@ -690,8 +693,8 @@ fn anatomy(
 			Vec2::new(0.16, 0.075),
 			MUTED,
 		),
-		("Green ring", Vec2::new(0.31, -0.31), Vec2::new(0.85, 0.075), TEAL),
-		("Orange ring", Vec2::new(0.32, 0.18), Vec2::new(0.84, 0.85), RUST),
+		("Green ring", Vec2::new(0.27, -0.27), Vec2::new(0.85, 0.075), TEAL),
+		("Orange ring", Vec2::new(0.256, 0.148), Vec2::new(0.84, 0.85), RUST),
 		(
 			"Marks",
 			Vec2::new(0., if characters { 0.51 } else { 0.11 }),
@@ -715,7 +718,7 @@ fn anatomy(
 					border_radius: BorderRadius::MAX,
 					border: UiRect::all(px(2.)),
 					..centered(
-						center + Vec2::Y * (d * if characters { 0.4 } else { 0. }),
+						center + Vec2::Y * (d * if characters { 0.345 } else { 0. }),
 						Vec2::new(if characters { 0.56 } else { 0.39 }, 0.22) * d,
 					)
 				},
@@ -782,6 +785,7 @@ fn board(
 	p: &Practice,
 	stage: Entity,
 	size: Vec2,
+	images: &mut Assets<Image>,
 ) {
 	let puzzle = p.course == Course::Puzzle;
 	let duel = p.course == Course::Duel;
@@ -812,21 +816,13 @@ fn board(
 	} else if puzzle {
 		(size.y * 0.21).min(size.x * 0.2)
 	} else {
-		(size.x * 0.22).min(spacing * 0.79).min(size.y * 0.265)
+		// A single row has extra room for the ring detail and emblem.
+		let height = if centers.len() <= 3 { 0.43 } else { 0.265 };
+		(size.x * 0.22).min(spacing * 0.79).min(size.y * height)
 	};
 	let label_size = (size.x * 0.039).clamp(13., 18.);
+	let preview = edges::preview(p);
 	if duel {
-		for (x, y, r) in crate::pattern_cards::mini_circles(1., 1.) {
-			disc(
-				c,
-				stage,
-				project(x, y),
-				r * 2. * extent,
-				Color::NONE,
-				SAGE,
-				if size.x < 400. { 1. } else { 2. },
-			);
-		}
 		// Join only the four sites in the live Fan. Home sites and the
 		// three remaining pieces of a broken Fan stay visually separate.
 		let mask = if lesson.gold.contains(&0) { &lesson.gold } else { &lesson.outline };
@@ -840,40 +836,32 @@ fn board(
 		if puzzle {
 			tree(c, stage, &centers, size);
 		}
-		for &(a, b) in &lesson.edges {
-			let path = (p.hint || p.solved || p.phase != 0)
-				&& lesson.path.windows(2).any(|pair| pair == [a, b] || pair == [b, a]);
-			let (weight, color) =
-				if p.course == Course::Basics && p.step == 1 && p.solved {
-					let color = if a == 0 || b == 0 { TileColor::Green } else { TileColor::Orange };
-					let [r, g, b] = crate::ui::art::pigment_rgb(color, false);
-					(7., Color::srgb_u8(r, g, b))
-				} else if p.course == Course::Basics
-					&& p.step == 2 && p.phase != 0
-					&& a.min(b) == 3
-					&& a.max(b) == 4
-				{
-					(7., RUST)
-				} else if p.course == Course::Basics
-					&& p.step == 4 && (p.selected == Some(Action::Site(1)) || p.hint)
-					&& a.min(b) == 0
-					&& a.max(b) == 1
-				{
-					(7., TEAL)
-				} else if path {
-					(6., if puzzle { MINT } else { TEAL })
-				} else if puzzle {
-					(5., PAPER)
-				} else {
-					(3., SAGE)
-				};
-			line(c, stage, point(a), point(b), weight, color);
+		if p.hint || p.solved || p.phase != 0 {
+			for pair in lesson.path.windows(2) {
+				line(
+					c,
+					stage,
+					point(pair[0]),
+					point(pair[1]),
+					diameter * 0.20,
+					if puzzle { MINT } else { GOLD },
+				);
+			}
 		}
+	}
+	if duel || !lesson.edges.is_empty() {
+		let img = edges::layer(p, size, &centers, project, diameter, preview);
+		let overlay = c.spawn((ImageNode::new(images.add(img)), centered(size * 0.5, size))).id();
+		c.entity(stage).add_child(overlay);
 	}
 	for (index, &center) in centers.iter().enumerate() {
 		let i = index as u8;
 		let action = Action::Site(i);
-		let piece = lesson.pieces.iter().find(|(id, _)| *id == i);
+		let piece = lesson
+			.pieces
+			.iter()
+			.find(|(id, _)| *id == i)
+			.or_else(|| preview.as_ref().filter(|(id, _)| *id == i));
 		let gold = lesson.gold.contains(&i);
 		let outlined = lesson.outline.contains(&i);
 		let selected = p.selected == Some(action);
@@ -1030,8 +1018,9 @@ fn board(
 		}
 		if p.course == Course::Basics {
 			let message = match (p.step, i) {
-				(1, 0) => "Green",
-				(1, 2) => "Orange",
+				(1, 0) => edges::join_label(p, preview, 0),
+				(1, 1) if preview.is_some() => "Preview",
+				(1, 2) => edges::join_label(p, preview, 2),
 				(2, 3 | 4) if p.phase != 0 => "1 hit",
 				(2, 4) if p.solved => "Discarded",
 				(4, 1) if piece.is_some() => "A",
@@ -1046,8 +1035,17 @@ fn board(
 				_ => "",
 			};
 			if !message.is_empty() {
-				let y = if matches!(p.step, 2 | 4) { -1. } else { 1. };
-				let pos = center + Vec2::Y * y * (diameter * 0.5 + label_size);
+				let gap = diameter * 0.5 + label_size;
+				// Move the captions into the empty interior of the graph,
+				// clear of the two sloping contact lanes on narrow screens.
+				let offset = match (p.step, i) {
+					(2, 3) => Vec2::new(0.08 * size.x, -gap),
+					(2, 4) if p.solved => Vec2::new(-0.12 * size.x, -gap),
+					(2, 4) => Vec2::new(-0.08 * size.x, -gap),
+					(4, _) => -Vec2::Y * gap,
+					_ => Vec2::Y * gap,
+				};
+				let pos = center + offset;
 				note(c, f, stage, pos, message, MUTED, label_size);
 			}
 		}

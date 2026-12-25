@@ -56,7 +56,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 			};
 			Lesson {
 				title: "Take the blue tile",
-				task: "In Head-to-Head, a zigzag hits its own color on a neighbor.\n\nWhich \
+				task: "A zigzag hits its own color on a neighbor.\n\nWhich \
 				tile takes the rival and stays on the board?",
 				hint: "Look for a blue zigzag. Two rings can withstand one hit.",
 				success: "Your two-ring tile stays. The rival’s single ring falls. Your \
@@ -77,17 +77,17 @@ pub(super) fn lesson(step: usize) -> Lesson {
 			title: "Walk two steps",
 			task: "Use all the marks and land on an empty site.\n\nMove Harteld to the \
 				gold flag.",
-			hint: "Start at Harteld, pass the fork and finish at the flag.",
-			success: "Two dots, two steps. The other branch was also a legal route.",
+			hint: "One ring needs no help. Pass the fork and finish at the flag.",
+			success: "Two dots, two steps. Wait two actions before returning to the site you left.",
 			sites: vec![(0.14, 0.5), (0.42, 0.5), (0.67, 0.17), (0.87, 0.5), (0.67, 0.83)],
 			edges: vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 1)],
-			pieces: vec![(0, hart)],
+			pieces: vec![(0, tile("harteld", 2, &[Green], 2))],
 			gold: vec![2],
 			..Default::default()
 		},
 		4 => Lesson {
 			title: "Find the helper",
-			task: "In Head-to-Head, a two-ring tile needs a matching or tied \
+			task: "A two-ring tile needs a matching or tied \
 				friendly neighbor to move.\n\nWhich two-ring tile can move to gold?",
 			hint: "Check each starting site. Which tile has a green neighbor?",
 			success: "Check support where a tile starts each move. One, two and three \
@@ -112,12 +112,12 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		},
 		_ => Lesson {
 			title: "Trade places",
-			task: "In Head-to-Head, a single plain ring can start a swap with a \
-				neighbor, even a rival.\n\nTap the ivory tile, then its charcoal \
+			task: "A tile with one plain ring can swap with a neighbor. \
+				Puzzle guardians and patrols are immune.\n\nTap the ivory tile, then its charcoal \
 				neighbor.",
 			hint: "Start with the ivory tile on the left.",
-			success: "Both tiles keep their owners. Neither can return to the site it \
-				left during the next two actions.",
+			success: "Both tiles keep their owners. Neither can return to its starting site \
+				for two actions.",
 			sites: vec![(0.10, 0.62), (0.36, 0.62), (0.64, 0.62), (0.90, 0.62), (0.5, 0.22)],
 			edges: vec![(0, 1), (1, 2), (2, 3), (1, 4), (2, 4)],
 			pieces: vec![(1, squib), (2, rival)],
@@ -133,8 +133,8 @@ pub(super) fn setup(l: &Lesson, step: usize) -> Game {
 	let board = Board::from_graph("Lesson", &xy, &edges, 0)
 		.expect("fixed teaching graph")
 		.with_team_spawns([l.gold.clone(), vec![]]);
-	// The distance exercise uses solo movement. Head-to-Head support is
-	// introduced separately, on the following graph.
+	// The one-ring fork uses a real solo turn. The other exercises use
+	// the same movement rules in small Pattern Maker positions.
 	let mut game = Game::empty_on(
 		board.into(),
 		if step == 3 { RuleSet::puzzle() } else { RuleSet::pattern_maker() },
@@ -234,7 +234,7 @@ fn move_or_swap(p: &mut Practice, g: Game, to: u8) {
 	if let Some(t) = g.tile_at(to) {
 		if t.owner == One {
 			if !g.move_is_supported(to, t) {
-				p.feedback = "B has no matching friendly neighbor. Check the other starting site.";
+				p.feedback = "B has no friendly neighbor. Check the other starting site.";
 				p.selected = None;
 				return;
 			}

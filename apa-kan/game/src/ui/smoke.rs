@@ -158,7 +158,16 @@ fn match_snapshot(
 		let player = play.game.current_player();
 		let count = play.game.bench(player).len();
 		for i in 0..count {
-			hand.push(screen(l.rack(player, i, count, play.game.rules().solo).0));
+			hand.push(
+				l.rack_slot(
+					player,
+					i,
+					count,
+					play.game.rules().solo,
+					play.rack_page[player.index()],
+				)
+				.map(|(pos, _)| screen(pos)),
+			);
 		}
 	}
 	serde_json::json!({
@@ -212,6 +221,9 @@ fn next_clicks(
 		if session.can_confirm() {
 			return confirm();
 		}
+		if l.phone {
+			return session.draft_clicks(l);
+		}
 		// Exercise completion under the cap by trying the most expensive tiles first.
 		let pool = session.pool_tiles();
 		let len = pool.len();
@@ -243,15 +255,16 @@ fn next_clicks(
 		match action {
 			Action::Move { from, to } => return vec![node_pos(from), node_pos(to)],
 			Action::Add { bench_index, node } => {
-				let bench = l
-					.rack(
-						current,
-						bench_index,
-						play.game.bench(current).len(),
-						play.game.rules().solo,
-					)
-					.0;
-				if hit_bench(&play.game, layout, current, bench) != Some(bench_index) {
+				let Some((bench, _)) = l.rack_slot(
+					current,
+					bench_index,
+					play.game.bench(current).len(),
+					play.game.rules().solo,
+					play.rack_page[current.index()],
+				) else {
+					continue;
+				};
+				if hit_bench(play, layout, current, bench) != Some(bench_index) {
 					continue;
 				}
 				let dest = node_pos(node);

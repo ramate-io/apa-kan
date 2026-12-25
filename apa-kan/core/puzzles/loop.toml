@@ -1,6 +1,6 @@
 name = "Firefly Ring"
 description = "Surround the firefly with a closed loop of six linked tiles."
-par = 14
+par = 13
 goal = { kind = "loop" }
 
 [theme]
@@ -17,7 +17,7 @@ name = "Firefly Ring"
 center = 4
 
 [board.spawns]
-open = [15, 17]
+open = [8, 11, 16]
 
 [board.geometry]
 kind = "graph"

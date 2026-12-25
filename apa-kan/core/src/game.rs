@@ -3065,7 +3065,7 @@ impl RuleSet {
 		}
 	}
 
-	/// Solo puzzles retain their movement and return casualties to their owners.
+	/// Solo puzzles use Developed movement and return casualties to their owners.
 	pub fn puzzle() -> Self {
 		Self {
 			solo: true,
@@ -3110,9 +3110,13 @@ impl RuleSet {
 	pub fn folds_beads_into_normal(self) -> bool {
 		self.bead_scoring == BeadScoring::SharedChannel
 	}
-	/// Solo boards share contact and emblem resolution, while keeping their
-	/// own turn sequence, movement, opponent immunity and win conditions.
+	/// Solo and Pattern Maker share the Developed contact and emblem rules.
 	pub fn developed_contacts(self) -> bool {
+		self.solo || self.is_pattern()
+	}
+	/// Origin support, swap eligibility and the two-action return window
+	/// travel together. Legacy control replays keep their pair cooldown.
+	pub fn developed_movement(self) -> bool {
 		self.solo || self.is_pattern()
 	}
 	pub fn is_pattern(self) -> bool {
@@ -4909,7 +4913,7 @@ impl Game {
 		self.team_opening_adds_owed(self.current) > 0 && self.add_options().next().is_some()
 	}
 	pub fn move_is_supported(&self, node: NodeId, tile: Tile) -> bool {
-		!self.rules.is_pattern()
+		!self.rules.developed_movement()
 			|| tile.n_rings <= 1
 			|| self.support_count(node) + 1 >= usize::from(tile.n_rings)
 	}
@@ -5390,7 +5394,7 @@ impl Game {
 		if !self.extra_swap_active() && !self.board.neighbors(from).contains(&to) {
 			return false;
 		}
-		if self.rules.is_pattern() {
+		if self.rules.developed_movement() {
 			return true;
 		}
 		let key = swap_pair_key(init.id, partner.id);
@@ -5458,7 +5462,7 @@ impl Game {
 	}
 
 	fn same_piece_is_restricted_for(&self, player: Player, tile_id: u32) -> bool {
-		if self.rules.is_pattern() || self.last_moved[player.index()] != Some(tile_id) {
+		if self.rules.developed_movement() || self.last_moved[player.index()] != Some(tile_id) {
 			return false;
 		}
 		match self.rules.no_same_piece_twice {
@@ -5966,7 +5970,7 @@ impl Game {
 				|| (self.opening_stays_left[self.current.index()] > 0
 					&& !self.playing_ratchet_reward
 					&& !self.playing_extra_turn));
-		if self.rules.is_pattern() {
+		if self.rules.developed_movement() {
 			self.advance_return_window(action);
 		} else if action.is_pass() {
 			self.consecutive_passes = self.consecutive_passes.saturating_add(1);
@@ -6783,7 +6787,7 @@ impl Game {
 		}
 		self.tiles[from as usize] = None;
 		self.tiles[to as usize] = Some(tile);
-		if !self.rules.is_pattern() {
+		if !self.rules.developed_movement() {
 			self.moved_this_turn = Some(tile.id);
 		}
 		Ok(())
@@ -6809,7 +6813,7 @@ impl Game {
 		}
 		self.tiles[from as usize] = Some(partner);
 		self.tiles[to as usize] = Some(init);
-		if !self.rules.is_pattern() {
+		if !self.rules.developed_movement() {
 			self.moved_this_turn = Some(init.id);
 			self.swapped_this_turn = Some(swap_pair_key(init.id, partner.id));
 		}

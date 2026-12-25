@@ -141,6 +141,22 @@ pub fn mini_nodes(width: f32, height: f32) -> Vec<(NodeId, f32, f32)> {
 		.collect()
 }
 
+/// Use the actual printed arcs for the playable lesson, including the
+/// distinct parallel curves between the center and the inner sites.
+#[cfg(feature = "desktop")]
+pub(crate) fn mini_arcs() -> Vec<(NodeId, NodeId, Vec<(f32, f32)>)> {
+	let p = Projection::new(1., 1.);
+	p.board
+		.arcs()
+		.iter()
+		.map(|a| {
+			let samples =
+				a.sample(visual::ARC_SAMPLES).into_iter().map(|point| p.point(point)).collect();
+			(a.from, a.to, samples)
+		})
+		.collect()
+}
+
 /// Projected centers and radii in printed-circle order.
 pub fn mini_circles(width: f32, height: f32) -> Vec<(f32, f32, f32)> {
 	let p = Projection::new(width, height);

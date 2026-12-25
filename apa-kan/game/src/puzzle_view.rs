@@ -116,6 +116,12 @@ fn braid_pair(
 	}
 }
 
+// Solo pieces use one common ring palette. Only the center denotes a
+// guardian or patrol, so a hand tile keeps its color after placement.
+fn ring_ink(color: crate::game::TileColor) -> [f32; 3] {
+	visual::ring_rgb(color, false).map(|v| f32::from(v) / 255.)
+}
+
 /// Draw the same rings and centered stride marks on all standard pieces.
 /// The backing shows allegiance. Emblems retain their regular renderer.
 pub(crate) fn face(tile: Tile, role: Option<Kind>) -> Option<Vec<Layer>> {
@@ -129,7 +135,8 @@ pub(crate) fn face(tile: Tile, role: Option<Kind>) -> Option<Vec<Layer>> {
 		Some(Kind::Bot) => ([0.66, 0.08, 0.25], pearl),
 		None => (pearl, [0.054, 0.167, 0.166]),
 	};
-	// Keep a narrow paper separation even between repeated colors.
+	// Keep a dark gap even between repeated colors.
+	let band = visual::SEPARATOR.map(|v| f32::from(v) / 255.);
 	let (width, gap) = match n {
 		1 => (0.18, 0.),
 		2 => (0.148, 0.078),
@@ -139,22 +146,22 @@ pub(crate) fn face(tile: Tile, role: Option<Kind>) -> Option<Vec<Layer>> {
 	let mut i = 0;
 	while i < n {
 		let radius = 0.928 - f32::from(i) * (width + gap);
-		let color = visual::tile_rgb(tile.stroke_color(i));
+		let color = ring_ink(tile.stroke_color(i));
 		let kind = tile.stroke_type(i);
 		if kind == RingType::Braid && i + 1 < n && tile.stroke_type(i + 1) == RingType::Braid {
-			let colors = [color, visual::tile_rgb(tile.stroke_color(i + 1))];
+			let colors = [color, ring_ink(tile.stroke_color(i + 1))];
 			braid_pair(
 				&mut layers,
 				colors,
 				radius - width - gap * 0.5,
 				width,
-				pearl,
-				if i + 2 == n { back } else { pearl },
+				band,
+				if i + 2 == n { back } else { band },
 			);
 			i += 2;
 		} else {
 			layers.push((rim(kind, radius, width, 1.), color));
-			layers.push((rim(kind, radius, width, -1.), if i + 1 == n { back } else { pearl }));
+			layers.push((rim(kind, radius, width, -1.), if i + 1 == n { back } else { band }));
 			i += 1;
 		}
 	}
@@ -231,7 +238,7 @@ mod tests {
 			let center = player.len() - 4;
 			assert!(center <= 6);
 			for (color, _) in parts {
-				assert!(player[..center].iter().any(|(_, ink)| *ink == visual::tile_rgb(color)));
+				assert!(player[..center].iter().any(|(_, ink)| *ink == ring_ink(color)));
 			}
 			// A centroid fan must wind consistently even at the valleys
 			// between beads, teeth, or crossings.

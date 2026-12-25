@@ -17,7 +17,7 @@ center = 9
 crowns = [23, 24, 25, 26, 27]
 
 [board.spawns]
-open = [0, 1]
+open = [0, 1, 2, 3, 4, 5]
 
 [board.geometry]
 kind = "graph"
@@ -115,7 +115,7 @@ colors = ["teal", "green"]
 dots = 3
 
 [[hand]]
-colors = ["blue", "pink", "orange"]
+colors = ["blue"]
 dots = 1
 capture = "dot"
 
@@ -126,7 +126,7 @@ capture = "dot"
 
 [[hand]]
 colors = ["orange"]
-dots = 2
+dots = 1
 
 [[opponents]]
 node = 7
