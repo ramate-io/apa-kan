@@ -10,6 +10,7 @@ use apa_kan_view::{ActionWire, Seat};
 use ml_dsa::SigningKey;
 use serde::{Deserialize, Serialize};
 
+use crate::admin::Privilege;
 use crate::TxError;
 
 /// Domain tag in every [`TxBody`]; bump the version for incompatible changes.
@@ -167,7 +168,24 @@ pub enum TxPayload {
 	#[serde(rename = "account.remove_passkey_backup")]
 	AccountRemovePasskeyBackup { credential_id: String },
 
-	/// Give `account` a role (`admin/roles`; operator or an `admin`).
+	/// A grant is identified by this transaction's hash. The signing account
+	/// issues it under one parent grant, or as a root if it is the operator.
+	#[serde(rename = "admin.grant_privilege")]
+	GrantPrivilege {
+		account: AccountId,
+		privilege: Privilege,
+		character: Option<String>,
+		#[serde(default)]
+		delegable: bool,
+		expires_at: Option<i64>,
+		parent: Option<String>,
+		at_unix: i64,
+	},
+	/// Withdraw one grant and all authority derived from it.
+	#[serde(rename = "admin.revoke_privilege")]
+	RevokePrivilege { grant_id: String, at_unix: i64 },
+
+	/// Legacy role transactions are decoded only for historical replay.
 	#[serde(rename = "admin.grant_role")]
 	AdminGrantRole { account: AccountId, role: String },
 	/// Take a role away.
@@ -195,9 +213,10 @@ impl TxPayload {
 	/// is an admin payload.
 	pub fn admin_topic(&self) -> Option<&'static str> {
 		match self {
-			TxPayload::AdminGrantRole { .. } | TxPayload::AdminRevokeRole { .. } => {
-				Some(crate::admin::ROLES_TOPIC)
-			}
+			TxPayload::GrantPrivilege { .. }
+			| TxPayload::RevokePrivilege { .. }
+			| TxPayload::AdminGrantRole { .. }
+			| TxPayload::AdminRevokeRole { .. } => Some(crate::admin::ROLES_TOPIC),
 			_ => None,
 		}
 	}
@@ -232,6 +251,8 @@ impl TxPayload {
 			TxPayload::AccountRecoveryFinishV2 { .. } => "account.recovery_finish_v2",
 			TxPayload::AccountSetPasskeyBackup { .. } => "account.set_passkey_backup",
 			TxPayload::AccountRemovePasskeyBackup { .. } => "account.remove_passkey_backup",
+			TxPayload::GrantPrivilege { .. } => "admin.grant_privilege",
+			TxPayload::RevokePrivilege { .. } => "admin.revoke_privilege",
 			TxPayload::AdminGrantRole { .. } => "admin.grant_role",
 			TxPayload::AdminRevokeRole { .. } => "admin.revoke_role",
 		}

@@ -1,4 +1,4 @@
-// Exercise real signed admin workflows against a fresh, disposable SQLite database.
+// Exercise signed admin workflows with SQLite or a private PostgreSQL upgrade fixture.
 // Run after building apa-kan-admin and apa-kan-server. No external URL or credentials.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -8,6 +8,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { once } from "node:events";
+import { scratch } from "./admin-postgres.mjs";
 import { chromium } from "playwright";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -16,13 +18,22 @@ const out = path.resolve(process.env.SMOKE_OUT || "smoke-out");
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ododo-admin-"));
 const services = [];
 
-async function launch(name, vars, health) {
+async function stop() {
+  for (const child of services.splice(0).reverse()) {
+    if (child.exitCode !== null || child.signalCode !== null || !child.pid) continue;
+    const exited = once(child, "exit");
+    child.kill();
+    await exited;
+  }
+}
+
+async function launch(name, vars, health, binaries = bin) {
   const socket = net.createServer();
   await new Promise(resolve => socket.listen(0, "127.0.0.1", resolve));
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const url = "http://127.0.0.1:" + port;
-  const child = spawn(path.join(bin, "apa-kan-" + name), [], {
+  const child = spawn(path.join(binaries, "apa-kan-" + name), [], {
     cwd: tmp, stdio: "inherit", env: { ...vars, PORT: port, ADMIN_PORT: port },
   });
   services.push(child);
@@ -37,16 +48,56 @@ async function launch(name, vars, health) {
   throw Error(name + " failed to start");
 }
 
-let browser;
+const previous = process.env.ODODO_PREVIOUS_BIN;
+let browser, pg;
 try {
-  const api = await launch("server", {
+  await fs.mkdir(out, { recursive: true });
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  const adminKey = randomBytes(32).toString("hex");
+  let api;
+  async function start(vars, binaries = bin) {
+    api = await launch("server", vars, "/health", binaries);
+    return launch("admin", { APA_KAN_SERVER_URL: api, ODODO_ENVIRONMENT: "Local" }, "/", binaries);
+  }
+  let operator;
+  if (previous) {
+    pg = scratch();
+    pg.migrate(previous, "pre");
+    // Only the disposable legacy host may grant its first verified login.
+    const old = await start({ ...pg.server, APA_KAN_ALLOW_FIRST_ADMIN: "1" }, previous);
+    const owner = await browser.newPage();
+    await owner.goto(old);
+    await owner.locator("#seed_hex").fill(adminKey);
+    await owner.locator(".login .primary").click();
+    await owner.locator("#character-search").waitFor();
+    const ledger = await fetch(api + "/v1/ledger");
+    operator = (await ledger.json()).operator;
+    assert.match(operator, /^[0-9a-f]{64}$/);
+    await owner.close();
+    await stop();
+    pg.pin();
+    pg.migrate(previous, "post");
+    pg.migrate(bin, "pre");
+    pg.migrate(bin, "pre");
+    const check = () => pg.migrate(bin, "access-check", pg.server.APA_KAN_ADMIN_ACCOUNT, operator);
+    check();
+    pg.sql("INSERT INTO account_roles VALUES (decode(repeat('ff',32),'hex'),'admin',0)");
+    assert.throws(check, /unpinned legacy/);
+    pg.sql("DELETE FROM account_roles WHERE granted_at_unix=0");
+    const stream = "account/" + pg.server.APA_KAN_ADMIN_ACCOUNT;
+    const original = pg.sql("SELECT head_hash FROM ledger_streams WHERE stream_id='" + stream + "'");
+    assert.match(original, /^[0-9a-f]{64}$/);
+    pg.sql("UPDATE ledger_streams SET head_hash='broken' WHERE stream_id='" + stream + "'");
+    assert.throws(check, /head mismatch/);
+    pg.sql("UPDATE ledger_streams SET head_hash='" + original + "' WHERE stream_id='" + stream + "'");
+    check();
+    console.log("Legacy owner, repeat migration and refusal of stray grants and bad history ok");
+  }
+  let admin = await start(pg?.server || {
     APA_KAN_ALLOW_FIRST_ADMIN: "1",
     APA_KAN_DATABASE_URL: "sqlite:" + path.join(tmp, "admin.db"),
     APAKAN_OPERATOR_SEED: randomBytes(32).toString("hex"),
-  }, "/health");
-  const admin = await launch("admin", { APA_KAN_SERVER_URL: api, ODODO_ENVIRONMENT: "Local" }, "/");
-  await fs.mkdir(out, { recursive: true });
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  });
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: "light" });
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -73,9 +124,15 @@ try {
   await $("#reveal").click();
   assert.equal(await $("#seed_hex").getAttribute("type"), "text");
   await $("#reveal").click();
-  await $("#seed_hex").fill(randomBytes(32).toString("hex"));
+  await $("#seed_hex").fill(adminKey);
   await $(".login .primary").click();
   await $("#character-search").waitFor();
+  if (pg) {
+    assert.match(pg.head(), /^1\//);
+    pg.migrate(bin, "access-check", pg.server.APA_KAN_ADMIN_ACCOUNT, operator);
+    assert.throws(() => pg.migrate(bin, "access-check", pg.server.APA_KAN_ADMIN_ACCOUNT,
+      "f".repeat(64)), /role replay failed/);
+  }
   await shot("library");
   assert.equal(await $(".collection a:visible").count(), 12);
   await $("button[aria-label='Next page']").click();
@@ -156,13 +213,186 @@ try {
   await $(".change-art").click();
   await $("#art-file").setInputFiles(path.join(root, "apa-kan/game/assets/characters/captain.png"));
   await submit("#editor-image .primary", "Image saved.");
+  // Register two ordinary accounts through the same signed challenge flow.
+  // No signing keys or tokens are written to the captures.
+  const curatorKey = randomBytes(32).toString("hex");
+  const editorKey = randomBytes(32).toString("hex");
+  async function loginAs(client, key, account) {
+    await client.goto(admin + "/");
+    if (account) {
+      await client.locator(".linked-key summary").click();
+      await client.locator("#account_id").fill(account);
+    }
+    await client.locator("#seed_hex").fill(key);
+    await client.locator(".login .primary").click();
+    await client.locator("#character-search, .login .err").waitFor();
+  }
+  async function player(key) {
+    const client = await browser.newPage();
+    client.setDefaultTimeout(10000);
+    client.on("pageerror", e => errors.push(e.message));
+    await loginAs(client, key);
+    const id = (await client.locator(".login .err").innerText()).match(/[a-f0-9]{64}/)?.[0];
+    assert(id, "missing public ID for a registered player");
+    assert(!(await client.content()).includes(key));
+    return { client, id };
+  }
+  const { client: curator, id: curatorId } = await player(curatorKey);
+  const { client: editor, id: editorId } = await player(editorKey);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(admin + "/access");
+  assert.equal(await $("a.entry").count(), 1);
+  await $("input[name=account]").fill(curatorId);
+  await $("input[name=account]").press("Enter");
+  await $(".add-grant").click();
+  assert.equal(await $("#recipient").inputValue(), curatorId);
+  assert(!(await $("[name=delegable]").isChecked()));
+
+  async function prepare(client, account, role, delegate = false, character = "") {
+    await client.goto(admin + "/access?tab=grant");
+    await client.locator("#recipient").fill(account);
+    await client.locator("#grant-role").selectOption(role);
+    if (delegate) await client.locator("[name=delegable]").check();
+    if (character) {
+      await client.locator("#one-character").check();
+      await client.locator("[name=character]").selectOption(character);
+      const expiry = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+      await client.locator("#expires").fill(expiry);
+    }
+    await client.locator("#grant-form button[type=submit]").click();
+    await client.locator("#sign-form").waitFor();
+    assert((await client.locator("main").textContent()).includes(account));
+  }
+  async function sign(client, key, expected) {
+    await client.locator("#sign-form [name=seed_hex]").fill(key);
+    await client.locator("#sign-form button[type=submit]").click();
+    await client.locator(".flash").waitFor();
+    assert.match(await client.locator(".flash").innerText(), expected);
+    assert(!(await client.content()).includes(key));
+  }
+  await prepare(page, curatorId, "character_curator", true);
+  const original = await $("#sign-form").evaluate(f => Object.fromEntries(new FormData(f)));
+  const csrf = await page.request.post(admin + "/access/sign", { form: { ...original, csrf: "wrong" } });
+  assert.equal(csrf.status(), 403);
+  await sign(page, editorKey, /does not match/);
+  const replay = await page.request.post(admin + "/access/sign", { form: { ...original, seed_hex: adminKey } });
+  assert.match(await replay.text(), /review expired/);
+  await prepare(page, curatorId, "character_curator", true);
+  await sign(page, adminKey, /Access granted/);
+  await loginAs(curator, editorKey, curatorId);
+  assert(await curator.locator(".login .err").isVisible());
+  await loginAs(curator, curatorKey, curatorId);
+  assert.equal(await curator.locator("nav a[href='/tiles']").count(), 0);
+  await curator.goto(admin + "/access?tab=grant");
+  assert.equal(await curator.locator("#grant-role option[value=administrator]").count(), 0);
+
+  // The curator changes the same ledger between the admin's review and signature.
+  await prepare(page, editorId, "auditor");
+  await prepare(curator, editorId, "character_editor", false, "tiblone");
+  await sign(curator, curatorKey, /Access granted/);
+  await sign(page, adminKey, /Access changed/);
+  await loginAs(editor, editorKey);
+  assert.equal(await editor.locator("#add-character, nav a[href='/access'], nav a[href='/tiles']").count(), 0);
+  await editor.goto(admin + "/characters/tiblone");
+  assert(await editor.locator(".edit-name").isVisible());
+  await editor.locator(".edit-name").click();
+  await editor.locator("#display-name").fill("Tiblone II");
+  await editor.locator("#editor-name .primary").click();
+  await editor.locator(".flash").waitFor();
+  assert.equal(await editor.locator(".identity h1").innerText(), "Tiblone II");
+  await editor.goto(admin + "/characters/captain");
+  assert.equal(await editor.locator(".edit-name, .editor-save").count(), 0);
+  assert(await editor.locator("#weights input").first().isDisabled());
+  await editor.goto(admin + "/pass");
+  assert.equal(await editor.locator("#config, #review-pass").count(), 0);
+
+  // Independent audit access should survive revoking the curator branch.
+  await prepare(page, editorId, "auditor");
+  await shot("access-review");
+  await sign(page, adminKey, /Access granted/);
+  assert.equal(await $("a.entry").count(), 3);
+  await page.goto(admin + "/access");
+  await shot("access-people");
+  await $("a[href='/access?tab=roles']").click();
+  assert.equal(await $("a.preset").count(), 5);
+  await shot("access-roles");
+  await $("a[href='/access?tab=history']").click();
+  await $("details.event summary").first().focus();
+  await page.keyboard.press("Enter");
+  assert(await $("details.event[open]").count());
+  await shot("access-history");
+  await $("#theme").click();
+  await page.goto(admin + "/access");
+  await shot("access-dark");
+  await $("#theme").click();
+  await page.goto(admin + "/access?tab=grant&selected=" + editorId);
+  await $("#grant-role").selectOption("character_editor");
+  await $("#one-character").check();
+  await $("[name=character]").selectOption("captain");
+  await shot("access-grant");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot("mobile-access-grant");
+  for (const tab of ["people", "roles", "history"]) {
+    await page.goto(admin + "/access?tab=" + tab);
+    await shot("mobile-access-" + tab);
+  }
+  await page.goto(admin + "/access");
+  await $('a.entry[data-id="' + curatorId + '"]').click();
+  await shot("mobile-access-account");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await shot("access-account");
+  await $("a.remove").click();
+  assert.match(await $("main").textContent(), /2 grants will end/);
+  assert.match(await $("main").textContent(), /keeps Auditor access/);
+  await shot("access-revoke");
+  await $("#revoke-form button[type=submit]").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot("mobile-access-revoke-review");
+  await sign(page, adminKey, /Access revoked/);
+  assert.equal(await $("a.entry").count(), 2);
+  await curator.goto(admin + "/characters");
+  assert.equal(curator.url(), admin + "/");
+  await editor.goto(admin + "/characters/tiblone");
+  assert.equal(await editor.locator(".edit-name, .editor-save").count(), 0);
+  assert.equal(await editor.locator("nav a[href='/tiles']").count(), 1);
+  await page.goto(admin + "/access?tab=history");
+  assert.equal(await $('details.event[data-kind="revoke"]').count(), 1);
+  await shot("mobile-access-after-revocation");
+  await page.setViewportSize({ width: 320, height: 720 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert(await $(".event .time").first().evaluate(time => {
+    const range = document.createRange();
+    range.selectNode(time.firstChild);
+    return range.getClientRects().length === 1;
+  }), "History time wraps on a narrow screen");
+  await page.setViewportSize({ width: 390, height: 844 });
   await $("#menu").click();
   await $(".mobile-exit").click();
   await $("#seed_hex").waitFor();
   await shot("mobile-sign-in");
+  if (pg) {
+    await stop();
+    const head = pg.head();
+    assert.match(head, /^5\//);
+    for (const phase of ["post", "post", "audit"]) pg.migrate(bin, phase);
+    admin = await start(pg.server);
+    const fresh = await browser.newPage();
+    await loginAs(fresh, adminKey);
+    await fresh.goto(admin + "/access?tab=history");
+    assert.equal(await fresh.locator('details.event[data-kind="revoke"]').count(), 1);
+    await loginAs(curator, curatorKey);
+    await curator.locator(".login .err").waitFor();
+    await loginAs(editor, editorKey);
+    await editor.goto(admin + "/characters/tiblone");
+    assert.equal(await editor.locator(".edit-name, .editor-save").count(), 0);
+    assert.equal(await editor.locator("nav a[href='/tiles']").count(), 1);
+    assert.equal(pg.head(), head, "login or restart duplicated a grant");
+    console.log("PostgreSQL restart preserved owner, revocation, independent audit access and ledger head");
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
-  for (const child of services) child.kill();
+  await stop();
+  pg?.close();
   await fs.rm(tmp, { recursive: true, force: true });
 }

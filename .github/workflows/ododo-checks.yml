@@ -4,7 +4,14 @@ on:
   push:
     branches: [ododo-cloud]
   workflow_call:
+    inputs:
+      target:
+        type: string
+        required: false
     outputs:
+      source:
+        description: Exact checkout validated for this deployment
+        value: ${{ jobs.validate.outputs.source }}
       auto_stage:
         description: Whether this rules version can stage automatically
         value: ${{ jobs.validate.outputs.auto_stage }}
@@ -17,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       auto_stage: ${{ steps.compatibility.outputs.auto_stage }}
+      source: ${{ steps.source.outputs.sha }}
     timeout-minutes: 35
     services:
       postgres:
@@ -32,6 +40,31 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      # Only main can authorize a second checkout. Never run release tools
+      # from an arbitrary dispatch input, tag or mutable branch.
+      - name: Resolve approved application source
+        id: source
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          source_sha="$GITHUB_SHA"
+          if [[ "$GITHUB_REF" == refs/heads/main && -n "$TARGET" && -f deploy/gcp/maintenance-revision ]]; then
+            pin=$(cat deploy/gcp/maintenance-revision)
+            [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "$TARGET" == "$pin" ]]; then
+              source_sha="$pin"
+            fi
+          fi
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        if: steps.source.outputs.sha != github.sha
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+      - name: Confirm validated commit
+        env:
+          EXPECTED_SHA: ${{ steps.source.outputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f
         with:
           tofu_version: 1.11.8
@@ -56,7 +89,7 @@ jobs:
           ODODO_TEST_URL: postgres://postgres:postgres@localhost:5432/migration_test
         run: |
           cargo test --locked -p apa-kan-tx -p apa-kan-server --lib
-          cargo test --locked -p apa-kan-server --test e2e_live --test e2e_games -- --test-threads=1
+          cargo test --locked -p apa-kan-server --test e2e_admin --test e2e_accounts --test e2e_live --test e2e_games -- --test-threads=1
           cargo test --locked -p apa-kan-net --tests
           cargo build --locked -p apa-kan-server --bins
           cargo check --locked -p apa-kan-admin --example verify_login

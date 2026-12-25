@@ -11,7 +11,7 @@ use apa_kan_account::id::AccountId;
 use apa_kan_account::PasskeyWrappedSeed;
 use apa_kan_store::StoreError;
 use apa_kan_tx::{SignedTx, TxError};
-use apa_kan_view::{AccountKeyView, AccountView, HostedGameView, RolesView};
+use apa_kan_view::{AccountKeyView, AccountView, HostedGameView};
 
 use crate::games::{CommittedTx, LedgerInfo};
 use crate::state::AppState;
@@ -68,7 +68,6 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/accounts/{account_id}", get(get_account))
 		.route("/v1/accounts/{account_id}/keys", get(get_account_keys))
 		.route("/v1/accounts/{account_id}/passkeys/{credential_id}", post(get_passkey_backup))
-		.route("/v1/admin/roles", get(get_roles))
 		.merge(crate::admin::router())
 		.merge(crate::email::router())
 		.merge(crate::link::router())
@@ -248,10 +247,6 @@ async fn get_passkey_backup(
 	}
 }
 
-async fn get_roles(State(state): State<AppState>) -> Result<Json<RolesView>, GameApiError> {
-	state.accounts.roles_view().await.map(Json).map_err(tx_error)
-}
-
 async fn health() -> Json<HealthResponse> {
 	#[cfg(feature = "postgres")]
 	let epoch = crate::migrations::CONTRACT_EPOCH;
@@ -263,7 +258,7 @@ async fn health() -> Json<HealthResponse> {
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
 			"rules": apa_kan_view::GAME_SCHEMA, "projection": apa_kan_view::STARTER_GAME_SCHEMA,
-			"epoch": epoch, "bench_draft": 2
+			"epoch": epoch, "bench_draft": 2, "admin_access": 1
 		}),
 	})
 }

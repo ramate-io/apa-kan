@@ -32,11 +32,7 @@ impl Api {
 
 	/// Registers `seed`'s account with a signed `account.register` transaction
 	/// on `POST /v1/tx` (a no-op when the account already exists).
-	pub async fn ensure_account(
-		&self,
-		seed: &Seed,
-	) -> Result<(String, apa_kan_account::crypto::VerifyingKeyBytes), String> {
-		let (_sk, vk) = generate_keypair(seed);
+	pub async fn ensure_account(&self, seed: &Seed) -> Result<String, String> {
 		let signer = TxSigner::from_seed(seed);
 		let account_id = signer.account().to_hex();
 		let existing = self
@@ -46,7 +42,7 @@ impl Api {
 			.await
 			.map_err(|e| e.to_string())?;
 		if existing.status().is_success() {
-			return Ok((account_id, vk));
+			return Ok(account_id);
 		}
 		let info: Value = self
 			.http
@@ -75,18 +71,23 @@ impl Api {
 			.await
 			.map_err(|e| e.to_string())?;
 		if resp.status() == 409 || resp.status().is_success() {
-			return Ok((account_id, vk));
+			return Ok(account_id);
 		}
 		Err(format!("register account: {}", resp.status()))
 	}
 
-	pub async fn sign_in(&self, seed: &Seed) -> Result<(String, String, bool), String> {
+	pub async fn sign_in(
+		&self,
+		seed: &Seed,
+		linked: Option<&str>,
+	) -> Result<(String, String, AccountId, bool), String> {
 		let (sk, vk) = generate_keypair(seed);
-		let (account_id, vk) = match self.ensure_account(seed).await {
-			Ok(pair) => pair,
-			Err(_) => (AccountId::from_genesis_vk(&vk).to_hex(), vk),
+		let key_id = AccountId::from_genesis_vk(&vk);
+		let account_id = match linked.map(str::trim).filter(|id| !id.is_empty()) {
+			Some(id) => AccountId::from_hex(id).map_err(|_| "Invalid public account ID.")?.to_hex(),
+			None => self.ensure_account(seed).await?,
 		};
-		let challenge: Value = self
+		let challenge = self
 			.http
 			.post(format!("{}/v1/auth/challenge", self.root))
 			.json(&serde_json::json!({
@@ -95,12 +96,16 @@ impl Api {
 			}))
 			.send()
 			.await
-			.map_err(|e| e.to_string())?
-			.json()
-			.await
 			.map_err(|e| e.to_string())?;
+		let challenge = response_json(challenge).await?;
 		let payload: AuthChallengePayload =
 			serde_json::from_value(challenge["payload"].clone()).map_err(|e| e.to_string())?;
+		if payload.account_id.to_hex() != account_id
+			|| payload.vk != vk
+			|| payload.domain != apa_kan_account::envelope::DOMAIN_AUTH_CHALLENGE
+		{
+			return Err("The sign-in challenge does not match this account.".into());
+		}
 		let id = payload.message_id().map_err(|e| e.to_string())?;
 		let response = AuthChallengeResponse { payload, signature: sign_bytes(&sk, &id) };
 		let session: Value = self
@@ -114,8 +119,8 @@ impl Api {
 			.await
 			.map_err(|e| e.to_string())?;
 		let token = session["token"].as_str().ok_or("no token")?.to_string();
-		let is_admin = session["is_admin"].as_bool().unwrap_or(false);
-		Ok((account_id, token, is_admin))
+		let elevated = session["access"]["elevated"].as_bool().unwrap_or(false);
+		Ok((account_id, token, key_id, elevated))
 	}
 
 	pub async fn get(&self, token: &str, path: &str) -> Result<Value, String> {

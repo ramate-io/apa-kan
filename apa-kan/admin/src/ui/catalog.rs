@@ -4,19 +4,21 @@ use serde_json::Value;
 use super::{icon, medal};
 
 #[component]
-pub(super) fn Characters(rows: Value) -> Element {
+pub(super) fn Characters(rows: Value, can_create: bool) -> Element {
 	let characters = rows.as_array().map(Vec::as_slice).unwrap_or_default();
 	rsx! {
 		main { class: "catalog",
 			div { class: "row",
 				h1 { "Characters" }
-				button { class: "btn primary", "data-open": "add-character", "aria-label": "Add character", "aria-haspopup": "dialog",
-					{icon("plus", 18)}
-					span { "Add" span { class: "catalog-long", " character" } }
+				if can_create {
+					button { class: "btn primary", "data-open": "add-character", "aria-label": "Add character", "aria-haspopup": "dialog",
+						{icon("plus", 18)}
+						span { "Add" span { class: "catalog-long", " character" } }
+					}
 				}
 			}
 			if characters.is_empty() {
-				p { class: "catalog-empty", "Add your first character to start the library." }
+				p { class: "catalog-empty", if can_create {"Add your first character to start the library."} else {"The library is empty."} }
 			} else {
 				div { class: "catalog-bar",
 					label { class: "catalog-search",
@@ -82,24 +84,26 @@ pub(super) fn Characters(rows: Value) -> Element {
 					}
 				}
 			}
-			dialog { id: "add-character", "aria-labelledby": "add-character-title",
-				h2 { id: "add-character-title", "Add character" }
-				form { method: "post", action: "/characters",
-					label { "Display name"
-						input { class: "field", name: "display_name", required: true, autofocus: true,
-							pattern: r".*\S.*", title: "Enter a display name" }
-					}
-					label { "Character ID"
-						input { class: "field", name: "character_id", required: true, autocomplete: "off",
-							pattern: r"[a-z][a-z0-9\-]*", "aria-describedby": "character-id-help",
-							spellcheck: "false", autocapitalize: "off", placeholder: "waking-rose" }
-					}
-					p { id: "character-id-help", class: "small",
-						"Start with a lowercase letter. Use lowercase letters, numbers and hyphens."
-					}
-					div { class: "dialog-actions",
-						button { r#type: "button", class: "btn", "data-close": "", "Cancel" }
-						button { class: "btn primary", "Create character" }
+			if can_create {
+				dialog { id: "add-character", "aria-labelledby": "add-character-title",
+					h2 { id: "add-character-title", "Add character" }
+					form { method: "post", action: "/characters",
+						label { "Display name"
+							input { class: "field", name: "display_name", required: true, autofocus: true,
+								pattern: r".*\S.*", title: "Enter a display name" }
+						}
+						label { "Character ID"
+							input { class: "field", name: "character_id", required: true, autocomplete: "off",
+								pattern: r"[a-z][a-z0-9\-]*", "aria-describedby": "character-id-help",
+								spellcheck: "false", autocapitalize: "off", placeholder: "waking-rose" }
+						}
+						p { id: "character-id-help", class: "small",
+							"Start with a lowercase letter. Use lowercase letters, numbers and hyphens."
+						}
+						div { class: "dialog-actions",
+							button { r#type: "button", class: "btn", "data-close": "", "Cancel" }
+							button { class: "btn primary", "Create character" }
+						}
 					}
 				}
 			}
@@ -115,7 +119,7 @@ mod tests {
 	#[test]
 	fn empty_catalog_still_offers_creation() {
 		let rows = json!([]);
-		let html = dioxus_ssr::render_element(rsx! { Characters { rows } });
+		let html = dioxus_ssr::render_element(rsx! { Characters { rows,can_create:true } });
 		assert!(html.contains("Add your first character"));
 		assert!(html.contains(r#"action="/characters""#));
 		assert!(html.contains(r#"name="character_id""#));
@@ -128,7 +132,7 @@ mod tests {
 			"character_id": "new-face", "display_name": "New <Face>",
 			"created_at_unix": 123, "has_image": false
 		}]);
-		let html = dioxus_ssr::render_element(rsx! { Characters { rows } });
+		let html = dioxus_ssr::render_element(rsx! { Characters { rows,can_create:true } });
 		assert!(html.contains(r#"id="character-search""#));
 		assert!(html.contains(r#"href="/characters/new-face""#));
 		assert!(html.contains(r#"data-created="123""#));

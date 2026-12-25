@@ -8,6 +8,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import urllib.request
 
 from synth import ROOT, REGION, SERVICES, project_for
 
@@ -41,6 +42,10 @@ def checked(manifest, env):
     return manifest
 
 
+def access_format(manifest):
+    return manifest.get("compatibility", {}).get("admin_access", 0)
+
+
 def select(current, source, selection, floor):
     env = current["environment"]
     checked(current, env)
@@ -60,6 +65,13 @@ def select(current, source, selection, floor):
     require(new["epoch"] >= floor, "Cannot roll back across a contract migration")
     for key in ("transaction", "rules", "api"):
         require(old[key] == new[key], f"Explicit {key} transition required")
+    require(old["projection"] == new["projection"], "Explicit projection transition required")
+    if access_format(source) != access_format(current) and selection != "web":
+        require(access_format(current) == 0 and access_format(source) == 1,
+                "Cannot downgrade the signed Access reader")
+        require(selection == "all", "Upgrade the Access API and admin together")
+        require(old.get("bench_draft", 0) == new.get("bench_draft", 0),
+                "Complete the bench upgrade before Access")
     result = copy.deepcopy(current)
     result["sources"] = {}
     for key in SERVICES:
@@ -158,13 +170,17 @@ class Run:
     def service(self, key):
         return json.loads(self.cloud("services", "describe", "ododo-" + key, "--format=json"))["status"]
 
-    def serving(self, key, digest):
+    def live_image(self, key):
         active = [t["revisionName"] for t in self.service(key)["traffic"] if t.get("percent") == 100]
         require(len(active) == 1, "Unexpected traffic split")
         revision = json.loads(self.cloud("revisions", "describe", active[0], "--format=json"))
-        require(revision["spec"]["containers"][0]["image"] == image(self.env, key, digest),
+        return active[0], revision["spec"]["containers"][0]["image"]
+
+    def serving(self, key, digest):
+        revision, actual = self.live_image(key)
+        require(actual == image(self.env, key, digest),
                 "Live revision differs from release history")
-        return active[0]
+        return revision
 
     def prepare(self, key, digest):
         # Untagged 0% revisions can be retired without ever starting. A tag
@@ -186,13 +202,30 @@ class Run:
         self.cloud("services", "update-traffic", "ododo-" + key, "--to-revisions=" + revision + "=100",
                    "--remove-tags=ododo-candidate")
 
-    def migrate(self, manifest, phase):
+    def check_access_config(self, owner):
+        service = json.loads(self.cloud("services", "describe", "ododo-server", "--format=json"))
+        container = service["spec"]["template"]["spec"]["containers"][0]
+        env = {v["name"]: v.get("value") for v in container["env"]}
+        require(env.get("APA_KAN_ADMIN_ACCOUNT") == owner, "Unexpected administrator pin")
+        require(env.get("APA_KAN_ALLOW_FIRST_ADMIN") == "0", "First-login bootstrap must be disabled")
+        require(env.get("APAKAN_CHAIN_ID") == f"ododo-{self.env}-v1", "Unexpected chain ID")
+
+    def public_operator(self):
+        host = "api.ododo.org" if self.env == "production" else "api.staging.ododo.org"
+        with urllib.request.urlopen("https://" + host + "/v1/ledger", timeout=30) as response:
+            info = json.load(response)
+        require(info["chain"] == f"ododo-{self.env}-v1" and info["backend"] == "postgres",
+                "Wrong ledger for Access transition")
+        require(re.fullmatch("[a-f0-9]{64}", info["operator"]), "Invalid public operator ID")
+        return info["operator"]
+
+    def migrate(self, manifest, phase, *args):
         if "compatibility" not in manifest:
             require(phase in ("pre", "post"), "This server predates migrations")
             return
         print("Running migration phase", phase, flush=True)
         self.cloud("jobs", "update", "ododo-migrate", "--image=" + image(self.env, "server", manifest["images"]["server"]))
-        self.cloud("jobs", "execute", "ododo-migrate", "--args=" + phase, "--wait")
+        self.cloud("jobs", "execute", "ododo-migrate", "--args=" + ",".join((phase, *args)), "--wait")
 
 
 def verify(data):
@@ -236,7 +269,53 @@ def rollout(run, archive, current, target, keys, rollback=False):
         raise
 
 
+def activate_access(run, archive, current, target):
+    """The first owner login may append a grant as soon as the API receives traffic.
+    Once routing starts, finish forward instead of restoring an incompatible reader.
+    An interrupted attempt may resume only the recorded digests on the same base.
+    """
+    key = "access/" + target["sha"] + ".json"
+    retry = key in archive.names
+    if retry:
+        saved = archive.get(key)
+        require(saved["images"] == target["images"] and saved["before"] == current["images"],
+                "Access retry does not match recorded transition")
+        operator = saved["operator"]
+        require(run.public_operator() == operator, "Operator changed during Access rollout")
+    else:
+        operator = run.public_operator()
+    owner = current["admin_account"]
+    require(re.fullmatch("[a-f0-9]{64}", owner), "Invalid public admin ID")
+    run.check_access_config(owner)
+    pending = {}
+    for service in ORDER:
+        revision, actual = run.live_image(service)
+        if retry and actual == image(run.env, service, target["images"][service]):
+            continue
+        require(actual == image(run.env, service, current["images"][service]),
+                "Unexpected live image during Access rollout")
+        pending[service] = revision
+    run.migrate(target, "pre")
+    run.migrate(target, "access-check", owner, operator)
+    candidates = {k: run.prepare(k, target["images"][k]) for k in pending}
+    for k, revision in pending.items():
+        require(run.serving(k, current["images"][k]) == revision, "Traffic changed during preparation")
+    if not retry:
+        archive.create(key, dict(target, before=current["images"], operator=operator))
+    for service, candidate in candidates.items():
+        run.route(service, candidate)
+        if service == "server":
+            require(run.public_operator() == operator, "Operator changed during Access rollout")
+    require(run.public_operator() == operator, "Operator changed during Access rollout")
+    verify(target)
+    run.migrate(target, "post")
+    archive.record(target)
+
+
 def deploy_selection(run, archive, current, target, keys, rollback=False):
+    if access_format(target) > access_format(current):
+        require(keys == ORDER and not rollback, "First Access deployment requires a complete release")
+        return activate_access(run, archive, current, target)
     previous = current.get("compatibility", LEGACY).get("bench_draft", 0)
     incoming = target.get("compatibility", LEGACY).get("bench_draft", 0)
     if incoming > previous and "web" in keys and "server" in keys:

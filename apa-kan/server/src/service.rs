@@ -81,6 +81,14 @@ impl AccountService {
 /// tiles, default rating. Re-running for an existing account is a no-op.
 #[async_trait::async_trait]
 impl crate::accounts::Projection for AccountService {
+	async fn character_exists(&self, id: &str) -> Result<bool, String> {
+		self.store
+			.get_character(id)
+			.await
+			.map(|row| row.is_some())
+			.map_err(|e| e.to_string())
+	}
+
 	async fn registered(&self, id: AccountId, genesis_vk: VerifyingKeyBytes) -> Result<(), String> {
 		if self.store.get_account(&id).await.map_err(|e| e.to_string())?.is_some() {
 			return Ok(());

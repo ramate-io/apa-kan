@@ -59,6 +59,7 @@
     range.style.setProperty('--end', Math.max(50, end) + '%');
     range.classList.toggle('neutral', end === 50);
   }
+  if (!save) { fields.forEach(sync); return; }
   for (const field of fields) {
     const row = field.closest('.weight');
     const range = row.querySelector('input[type=range]');
@@ -89,7 +90,8 @@
   update();
   form.addEventListener('reset', event => {
     event.preventDefault();
-    for (const field of fields) {
+    if (!save) { fields.forEach(sync); return; }
+  for (const field of fields) {
       field.value = field.defaultValue;
       sync(field);
     }

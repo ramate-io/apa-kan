@@ -29,7 +29,7 @@ fn orbit(version: Option<u64>, label: &str, draft: bool) -> Element {
 }
 
 #[component]
-pub(super) fn PassPanel(pass: Value) -> Element {
+pub(super) fn PassPanel(pass: Value, can_publish: bool) -> Element {
 	let draft = pass["draft_version"].as_u64().unwrap_or_default();
 	let published = pass["published_version"].as_u64();
 	let pending = Some(draft) != published;
@@ -48,7 +48,10 @@ pub(super) fn PassPanel(pass: Value) -> Element {
 						}
 					}
 					div { class:"publish",
-						if pending {
+						if pending && !can_publish {
+							h2 { "Draft {draft}" }
+							p { "Only a publisher or administrator can publish this draft." }
+						} else if pending {
 							h2 { "Publish draft {draft}" }
 							p { "New tiles will use version {draft}. Previously issued tiles will keep their original version." }
 							button { id:"review", class:"btn primary", "data-open":"review-pass", "aria-haspopup":"dialog",
@@ -76,22 +79,24 @@ pub(super) fn PassPanel(pass: Value) -> Element {
 					div { class:"eyebrow", if pending { "Draft {draft}" } else { "Published version {draft}" } }
 					h2 { "Match threshold" }
 					p { "A character qualifies when its similarity score meets or exceeds this value." }
-					form { id:"config", method:"post", action:"/pass/config",
-						div { class:"tau",
-							label { r#for:"tau", "Minimum similarity (τ)" }
-							div { class:"tau-number",
-								button { r#type:"button", id:"lower", "aria-label":"Decrease threshold", {icon("minus",16)} }
-								input { id:"tau", name:"tau", r#type:"number", required:true, min:0, max:1, step:"0.01", value:"{tau}" }
-								button { r#type:"button", id:"raise", "aria-label":"Increase threshold", {icon("plus",16)} }
+					if can_publish {
+						form { id:"config", method:"post", action:"/pass/config",
+							div { class:"tau",
+								label { r#for:"tau", "Minimum similarity (τ)" }
+								div { class:"tau-number",
+									button { r#type:"button", id:"lower", "aria-label":"Decrease threshold", {icon("minus",16)} }
+									input { id:"tau", name:"tau", r#type:"number", required:true, min:0, max:1, step:"0.01", value:"{tau}" }
+									button { r#type:"button", id:"raise", "aria-label":"Increase threshold", {icon("plus",16)} }
+								}
+							}
+							input { id:"range", r#type:"range", min:0, max:1, step:"0.01", value:"{tau}", "aria-label":"Match threshold" }
+							div { class:"extremes", span { "0 · Broader" } span { "1 · Stricter" } }
+							div { class:"end",
+								button { r#type:"reset", id:"undo", hidden:true, "Reset" }
+								button { class:"btn", "Save threshold" }
 							}
 						}
-						input { id:"range", r#type:"range", min:0, max:1, step:"0.01", value:"{tau}", "aria-label":"Match threshold" }
-						div { class:"extremes", span { "0 · Broader" } span { "1 · Stricter" } }
-						div { class:"end",
-							button { r#type:"reset", id:"undo", hidden:true, "Reset" }
-							button { class:"btn", "Save threshold" }
-						}
-					}
+					} else { p { strong { "Minimum similarity (τ) {tau}" } } }
 					div { class:"fallback",
 						h3 { "Fallback characters" }
 						p { "Used when no character meets the threshold." }

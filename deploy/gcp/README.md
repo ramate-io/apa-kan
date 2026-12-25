@@ -40,9 +40,11 @@ The [Ododo delivery workflow](../../.github/workflows/ododo.yml) is the applicat
 
 The [account cutover](../../packaging/web/ACCOUNTS.md#cutover-decision) is part of the transition to rules v3, which includes the v2 account changes and Developed play. While both environments use v1, main pushes with new rules run checks and skip deployment before cloud authentication or image builds. The checks summary records the hold. Manual jobs still enforce the live compatibility check in `rollout.py`. Update automatic eligibility in the checks workflow with the reviewed transition. A workflow edit alone cannot permit a new rules version.
 
+For a maintenance release while main is held, commit one reviewed full application SHA to [maintenance-revision](maintenance-revision) on main. This pin authorizes that exact revision's application and delivery scripts. Dispatch `stage` on main with that SHA and service `all`. Validation and deployment both check out the pinned commit, while workflow permissions and approvals still come from main. A tag or arbitrary dispatch input cannot select new executable code. Remove the pin when the release line retires. Existing verified manifests remain usable under the compatibility rules.
+
 Allow staging to finish before publishing. The production approval applies to manual operations too. The owner can approve their own release. The workflow accepts only main and serializes deployments per environment. Each environment has a dedicated OIDC pool and service account bound to the numeric repository and owner IDs, workflow file, ref, event and environment. Actions has no state access, IAM editing or direct Secret Manager reads. A deployer controls the code running under the runtime identities and must be treated as trusted with the data those identities can reach. The migration identity uses the existing application database role and has no signing keys.
 
-[rollout.py](rollout.py) tags each zero-traffic candidate to activate its startup probe, requires both Ready and ContainerHealthy for the expected digest, removes the temporary tag at cutover and moves traffic one service at a time, API first. The API probes HTTP health. Default Cloud Run URLs remain disabled, so public HTTPS, hosted play, reconnect, CORS, login, IAP denial and ledger checks run after cutover. A caught failure restores the prior revisions in reverse order. Readiness does not guarantee a successful public smoke test. A failed cutover may be briefly visible.
+[rollout.py](rollout.py) tags each zero-traffic candidate to activate its startup probe, requires both Ready and ContainerHealthy for the expected digest, removes the temporary tag at cutover and moves traffic one service at a time, API first. The API probes HTTP health. Default Cloud Run URLs remain disabled, so public HTTPS, hosted play, reconnect, CORS, login, IAP denial and ledger checks run after cutover. For compatible upgrades, a caught failure restores the prior revisions in reverse order. Readiness does not guarantee a successful public smoke test. A failed cutover may be briefly visible.
 
 Release history is append-only for the deployer. The initial record is `00000000000000000000-0`. Inspect history in the release bucket. Use the filename stem as a rollback target. For mixed releases check individual `sources` entries. Verify the running service against the latest successful record.
 
@@ -52,13 +54,38 @@ gcloud storage ls "gs://ododo-$ODODO_ENV-970923-releases/history/"
 python verify.py
 ```
 
-In an interruption, inspect traffic and the last release record before retrying. A force-cancel, runner loss or infrastructure outage can interrupt restoration. Restore each affected service to its recorded serving revision with `gcloud run services update-traffic SERVICE --project=PROJECT --region=us-central1 --to-revisions=REVISION=100`, then verify. Keep previous images available. A service rollback never requires restoring OpenTofu state. Existing builds are recorded under `builds/` and complete staging passes under `verified/`. The Git manifests in `releases/` seed the initial infrastructure only. Use `release.py` only to prepare a first installation.
+For a first signed Access activation, follow [Access recovery](#signed-access-migration) below. Never restore a legacy server or panel after the new API has taken traffic.
+
+For other interruptions, inspect traffic and the last release record before retrying. A force-cancel, runner loss or infrastructure outage can interrupt restoration. Restore each affected service to its recorded serving revision with `gcloud run services update-traffic SERVICE --project=PROJECT --region=us-central1 --to-revisions=REVISION=100`, then verify. Keep previous images available. A service rollback never requires restoring OpenTofu state. Existing builds are recorded under `builds/` and complete staging passes under `verified/`. The Git manifests in `releases/` seed the initial infrastructure only. Use `release.py` only to prepare a first installation.
 
 ## Hosted play from v0.2.0
 
 The current [manifest](compatibility.json) declares rules 3, game projection 4 and bench draft reader 2. Upgrade all readers before accepting personal starter games (`game.create_starter_v1`). The server retains signed replay for historical v1 and match-seeded v3 games. Direct previews stay opt-in.
 
 Within the same rules version, a bench reader upgrade checks the new server with the old client and records that combination before switching web and admin. The hosted smoke checks the older lobby at that checkpoint and both signed draft rounds on the new client. Keep the upgraded reader when rolling back the web client. An earlier server cannot replay the new signed games.
+
+## Signed Access migration
+
+[Access](../README.md#access-in-ododo-admin) changes how permissions are read and written. It does not require a table rewrite. The first verified login imports an eligible administrator by appending a signed grant. Existing revocations and expiry continue to apply after restart. An active linked or recovered key can exercise the account's grants. Cloud Run IAP still limits who can reach the panel and is independent of those grants.
+
+### Local rehearsal
+
+From the repository root, activate the deployment Python environment and install the locked dependencies in `packaging/web/smoke`. Use Chromium installed by Playwright or set `CHROMIUM_PATH`. Put `initdb`, `pg_ctl` and `psql` from a PostgreSQL installation with pgvector on PATH. The v0.2.0 Git object must exist locally.
+
+```sh
+SMOKE_OUT="$PWD/smoke-out/access" deploy/gcp/rehearse-access.sh
+```
+
+The script builds the pinned release and the checkout. It uses a temporary PostgreSQL cluster over a private Unix socket and generates temporary identities. Chromium signs in on the old app, upgrades, grants and delegates permissions, revokes the parent, and signs in again after restarting both services. An independent Auditor grant must survive. The test also rejects an unknown legacy administrator, a damaged ledger head and a different operator. The script leaves local screenshots and makes no deployment requests.
+
+### Activation and recovery
+
+The first `admin_access` transition requires a full release with matching game rules, projection, API, transaction domain and bench format. This checkout has game rules v3, projection v4 and bench reader v2. The projection change requires its own explicit transition before rollout. Live v0.2.0 uses v1. The rehearsal exercises the admin upgrade in isolation. A direct production promotion of this checkout remains blocked by the independent game and account cutovers.
+
+1. Confirm a recoverable database backup and preservation of the chain and operator identity. Review all legacy administrators and keys. Keep first-login bootstrap off. Pause permission changes until verification completes.
+2. The existing migration job receives only public account and operator IDs for `access-check`. It replays the pinned account and roles in a read-only snapshot. Unexpected elevated users, non-genesis active keys on the pinned account, pending recovery or mismatched history stop the first activation. Investigate a refusal without deleting grants or ledger rows.
+3. The workflow prepares zero-traffic revisions, records the original and intended image digests under `access/<sha>.json`, then routes API, admin and web in order. These are separate traffic changes. Sign in again after cutover. Check the owner in People, History and a normal player's denial of admin access.
+4. If interrupted, retry the identical SHA and full selection. The workflow checks the operator and digests, skips services already at the target and repeats verification before recording success. Once the API can accept signed grants, the workflow never automatically returns it to a legacy reader. If a different image is serving or there are new unreviewed grants, stop and reconcile before attempting a forward repair. No downgrade to the old privilege model is supported.
 
 ## Large changes
 

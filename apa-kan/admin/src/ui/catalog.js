@@ -9,7 +9,7 @@
     created: Number(node.dataset.created)
   }));
   const id = document.querySelector('#add-character [name=character_id]');
-  id.addEventListener('input', () => {
+  id?.addEventListener('input', () => {
     const duplicate = entries.some(entry => entry.id === id.value);
     id.setCustomValidity(duplicate ? 'A character with this ID already exists.' : '');
   });

@@ -4,5 +4,6 @@
   "rules": 3,
   "projection": 4,
   "epoch": 0,
-  "bench_draft": 2
+  "bench_draft": 2,
+  "admin_access": 1
 }

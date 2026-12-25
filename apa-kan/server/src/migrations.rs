@@ -1,5 +1,8 @@
 //! One connection owns the session lock across commits. Each schema step commits
 //! with its checksum. Each game is a resumable unit of post-release work.
+mod access;
+pub use access::check_access;
+
 use apa_kan_tx::{game::replay, game_stream, SignedTx};
 use sha3::{Digest, Sha3_256};
 use sqlx::{Connection, PgConnection};

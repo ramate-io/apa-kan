@@ -8,7 +8,13 @@ const GROUPS: [(&str, &str); 4] =
 	[("color", "Colors"), ("type", "Ring types"), ("emblem", "Emblems"), ("marks", "Marks")];
 
 #[component]
-pub(super) fn CharacterEdit(id: String, detail: Value, vocab: Value, preview: Value) -> Element {
+pub(super) fn CharacterEdit(
+	id: String,
+	detail: Value,
+	vocab: Value,
+	preview: Value,
+	can_edit: bool,
+) -> Element {
 	let path_id = urlencoding_lite(&id);
 	let name = detail["display_name"].as_str().unwrap_or(&id);
 	let has_image = detail["has_image"] == true;
@@ -33,7 +39,7 @@ pub(super) fn CharacterEdit(id: String, detail: Value, vocab: Value, preview: Va
 		main { class: "edit",
 			a { class: "inline crumb", href: "/characters", {icon("back", 18)} "All characters" }
 			div { class: "editor-layout",
-				{profile(&id, name, has_image)}
+				{profile(&id, name, has_image,can_edit)}
 				section { class: "attributes", "aria-labelledby": "attributes-title",
 					div { class: "pheading",
 						h2 { id: "attributes-title", "Attributes" }
@@ -62,15 +68,17 @@ pub(super) fn CharacterEdit(id: String, detail: Value, vocab: Value, preview: Va
 								div { role: "tabpanel", id: "panel-{group}", "aria-labelledby": "tab-{group}",
 									hidden: group != "color",
 									for entry in entries.iter().filter(|entry| entry["group"] == group) {
-										{slider(entry, weights, bound)}
+										{slider(entry, weights, bound,can_edit)}
 									}
 								}
 							}
-							div { class: "editor-save inline",
-								span { class: "muted", role: "status", id: "changes" }
-								button { r#type: "reset", "Discard" }
-								button { class: "btn primary", "Save draft" }
-							}
+							if can_edit {
+								div { class: "editor-save inline",
+									span { class: "muted", role: "status", id: "changes" }
+									button { r#type: "reset", "Discard" }
+									button { class: "btn primary", "Save draft" }
+								}
+							} else { p { class: "muted", "Read only" } }
 						}
 					}
 				}
@@ -80,7 +88,7 @@ pub(super) fn CharacterEdit(id: String, detail: Value, vocab: Value, preview: Va
 	}
 }
 
-fn profile(id: &str, name: &str, has_image: bool) -> Element {
+fn profile(id: &str, name: &str, has_image: bool, can_edit: bool) -> Element {
 	let attr_name = escape_attr(name);
 	let path_id = urlencoding_lite(id);
 	let attr_id = escape_attr(id);
@@ -104,29 +112,31 @@ fn profile(id: &str, name: &str, has_image: bool) -> Element {
 					span { "{id}" } {icon("copy", 15)}
 				}
 			}
-			button { class: "edit-name", "data-open": "editor-name", "aria-label": "Edit display name",
-				{icon("edit", 19)}
-			}
-			button { class: "change-art inline", "data-open": "editor-image", {icon("upload", 17)} "{upload}" }
-			dialog { id: "editor-name", "aria-labelledby": "editor-name-title",
-				form { method: "post", action: "/characters/{path_id}",
-					h2 { id: "editor-name-title", "Edit character" }
-					label { r#for: "display-name", "Display name" }
-					input { class: "field", id: "display-name", name: "display_name", value: "{attr_name}", required: true }
-					div { class: "dialog-actions",
-						button { r#type: "button", "data-close": "", "Cancel" }
-						button { class: "btn primary", "Save name" }
+			if can_edit {
+				button { class: "edit-name", "data-open": "editor-name", "aria-label": "Edit display name",
+					{icon("edit", 19)}
+				}
+				button { class: "change-art inline", "data-open": "editor-image", {icon("upload", 17)} "{upload}" }
+				dialog { id: "editor-name", "aria-labelledby": "editor-name-title",
+					form { method: "post", action: "/characters/{path_id}",
+						h2 { id: "editor-name-title", "Edit character" }
+						label { r#for: "display-name", "Display name" }
+						input { class: "field", id: "display-name", name: "display_name", value: "{attr_name}", required: true }
+						div { class: "dialog-actions",
+							button { r#type: "button", "data-close": "", "Cancel" }
+							button { class: "btn primary", "Save name" }
+						}
 					}
 				}
-			}
-			dialog { id: "editor-image", "aria-labelledby": "editor-image-title",
-				form { method: "post", action: "/characters/{path_id}/image", enctype: "multipart/form-data",
-					h2 { id: "editor-image-title", "{upload}" }
-					label { r#for: "art-file", "PNG file up to 2 MB" }
-					input { id: "art-file", r#type: "file", name: "image", accept: "image/png", required: true }
-					div { class: "dialog-actions",
-						button { r#type: "button", "data-close": "", "Cancel" }
-						button { class: "btn primary", "Upload PNG" }
+				dialog { id: "editor-image", "aria-labelledby": "editor-image-title",
+					form { method: "post", action: "/characters/{path_id}/image", enctype: "multipart/form-data",
+						h2 { id: "editor-image-title", "{upload}" }
+						label { r#for: "art-file", "PNG file up to 2 MB" }
+						input { id: "art-file", r#type: "file", name: "image", accept: "image/png", required: true }
+						div { class: "dialog-actions",
+							button { r#type: "button", "data-close": "", "Cancel" }
+							button { class: "btn primary", "Upload PNG" }
+						}
 					}
 				}
 			}
@@ -192,7 +202,7 @@ fn weight_for(weights: &Value, key: &str) -> f32 {
 		.unwrap_or_default() as f32
 }
 
-fn slider(entry: &Value, weights: &Value, bound: f32) -> Element {
+fn slider(entry: &Value, weights: &Value, bound: f32, can_edit: bool) -> Element {
 	let key = entry["key"].as_str().unwrap_or("");
 	let label = entry["label"].as_str().unwrap_or(key);
 	let weight = weight_for(weights, key);
@@ -207,12 +217,12 @@ fn slider(entry: &Value, weights: &Value, bound: f32) -> Element {
 				if entry["group"] == "color" { i {} }
 				"{label}"
 			}
-			input { id: "range-{key}", r#type: "range", min: "-{bound}", max: "{bound}", step: "0.01", value: "{current}" }
+			input { disabled: !can_edit,id: "range-{key}", r#type: "range", min: "-{bound}", max: "{bound}", step: "0.01", value: "{current}" }
 			div { class: "value inline",
-				button { r#type: "button", "aria-label": "Decrease {attr_label}", "data-step": "-1", {icon("minus", 14)} }
-				input { r#type: "number", "aria-label": "Exact weight for {attr_label}", name: "{key}",
+				button { disabled: !can_edit,r#type: "button", "aria-label": "Decrease {attr_label}", "data-step": "-1", {icon("minus", 14)} }
+				input { disabled: !can_edit,r#type: "number", "aria-label": "Exact weight for {attr_label}", name: "{key}",
 					min: "-{bound}", max: "{bound}", step: "any", required: true, value: "{current}" }
-				button { r#type: "button", "aria-label": "Increase {attr_label}", "data-step": "1", {icon("plus", 14)} }
+				button { disabled: !can_edit,r#type: "button", "aria-label": "Increase {attr_label}", "data-step": "1", {icon("plus", 14)} }
 			}
 		}
 	}
