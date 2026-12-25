@@ -23,7 +23,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		0 => Lesson {
 			title: "How far can it go?",
 			task: "Count the marks at the bottom. Each dot or triangle means one \
-				step. How many steps can Harteld take?",
+				step.\n\nHow many steps can Harteld take?",
 			hint: "Look below the portrait. Count the dark dots at the bottom.",
 			success: "Two dots mean two steps. The portrait is a name you can remember. \
 				The back shows who owns it. The rings show its colors.",
@@ -32,7 +32,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		},
 		1 => Lesson {
 			title: "Join both colors",
-			task: "Two sites joined by a line are neighbors. Pick a tile that \
+			task: "Two sites joined by a line are neighbors.\n\nPick a tile that \
 				matches both neighbors. Then tap the gold site.",
 			hint: "Look for a green ring and an orange ring on the same tile.",
 			success: "Both links match. Green joins the left neighbor and orange joins \
@@ -56,12 +56,12 @@ pub(super) fn lesson(step: usize) -> Lesson {
 			};
 			Lesson {
 				title: "Take the blue tile",
-				task: "In Head-to-Head, a zigzag hits its own color on a neighbor. Which \
+				task: "In Head-to-Head, a zigzag hits its own color on a neighbor.\n\nWhich \
 				tile takes the rival and stays on the board?",
 				hint: "Look for a blue zigzag. Two rings can withstand one hit.",
 				success: "Your two-ring tile stays. The rival’s single ring falls. Your \
 				triangle sends it to the discard pile.",
-				sites: vec![(0.16, 0.4), (0.5, 0.15), (0.84, 0.4), (0.29, 0.81), (0.71, 0.81)],
+				sites: vec![(0.15, 0.16), (0.5, 0.16), (0.85, 0.16), (0.30, 0.64), (0.70, 0.64)],
 				edges: vec![(0, 1), (1, 2), (2, 4), (4, 3), (3, 0)],
 				gold: vec![3],
 				pieces: vec![(4, rival)],
@@ -75,7 +75,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		}
 		3 => Lesson {
 			title: "Walk two steps",
-			task: "Use all the marks and land on an empty site. Move Harteld to the \
+			task: "Use all the marks and land on an empty site.\n\nMove Harteld to the \
 				gold flag.",
 			hint: "Start at Harteld, pass the fork and finish at the flag.",
 			success: "Two dots, two steps. The other branch was also a legal route.",
@@ -88,7 +88,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		4 => Lesson {
 			title: "Find the helper",
 			task: "In Head-to-Head, a two-ring tile needs a matching or tied \
-				friendly neighbor to move. Which two-ring tile can move to gold?",
+				friendly neighbor to move.\n\nWhich two-ring tile can move to gold?",
 			hint: "Check each starting site. Which tile has a green neighbor?",
 			success: "Check support where a tile starts each move. One, two and three \
 				rings need zero, one and two different friendly neighbors that \
@@ -113,7 +113,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		_ => Lesson {
 			title: "Trade places",
 			task: "In Head-to-Head, a single plain ring can start a swap with a \
-				neighbor, even a rival. Tap the ivory tile, then its charcoal \
+				neighbor, even a rival.\n\nTap the ivory tile, then its charcoal \
 				neighbor.",
 			hint: "Start with the ivory tile on the left.",
 			success: "Both tiles keep their owners. Neither can return to the site it \

@@ -73,8 +73,14 @@ pub(super) fn build(
 	let brand = heading(c, font, "Ododo", if mobile { 28. } else { 35. });
 	c.entity(logo).add_children(&[mark, brand]);
 	c.entity(header).add_child(logo);
-	if playing {
-		let skip = control(c, font, "Skip", Action::Skip, Style::Link);
+	if playing || shell.learn.screen == Screen::Welcome {
+		let skip = control(
+			c,
+			font,
+			if playing { "Skip" } else { "Skip tutorial" },
+			Action::Skip,
+			Style::Link,
+		);
 		c.entity(header).add_child(skip);
 	}
 	let root = c
@@ -96,7 +102,17 @@ pub(super) fn build(
 		let footer = rail(c, 52., margin, false);
 		let back = control(c, font, "‹   Back", Action::Back, Style::Link);
 		let exit = control(c, font, "Exit lesson", Action::Exit, Style::Link);
-		c.entity(footer).add_children(&[back, exit]);
+		c.entity(footer).add_child(back);
+		if size.x >= 520. {
+			let label = match shell.practice.as_ref().map(|p| p.course) {
+				Some(Course::Duel) => "Rosette 8    /    Practice",
+				Some(Course::Puzzle) => "Crown Ascent    /    Practice",
+				_ => "Learn to play",
+			};
+			let name = c.spawn((Text::new(label), ui_text_font(font, 15.), TextColor(MUTED))).id();
+			c.entity(footer).add_child(name);
+		}
+		c.entity(footer).add_child(exit);
 		c.entity(frame).add_child(footer);
 	}
 
@@ -168,9 +184,7 @@ pub(super) fn build(
 		let stage = canvas(c, Vec2::new(board_width, h), PAPER);
 		let d = (board_width * 0.39).min(h * 0.54);
 		let center = Vec2::new(board_width * 0.5, h * 0.5);
-		for i in [1.42, 1.82] {
-			disc(c, stage, center, d * i, Color::NONE, RULE, 1.);
-		}
+		watermark(c, stage, center, h.min(board_width) * 0.95, true);
 		let tiles = cover();
 		for (i, x, y, scale) in [(0, -0.83, 0.19, 0.65), (2, 0.83, -0.19, 0.65), (1, 0., 0., 1.)] {
 			let pos = center + Vec2::new(x, y) * d;
@@ -181,6 +195,34 @@ pub(super) fn build(
 	};
 	c.entity(content).add_children(&[stage, panel]);
 	c.entity(root).add_child(content);
+}
+
+fn watermark(c: &mut Commands, stage: Entity, center: Vec2, span: f32, marks: bool) {
+	let radius = span * 0.25;
+	for i in 0..8 {
+		let angle = std::f32::consts::FRAC_PI_4 * i as f32;
+		let offset = Vec2::from_angle(angle + std::f32::consts::FRAC_PI_8);
+		disc(
+			c,
+			stage,
+			center + offset * radius,
+			radius * 2.,
+			Color::NONE,
+			if marks { RULE } else { Color::srgb_u8(226, 230, 218) },
+			1.,
+		);
+		if marks {
+			disc(
+				c,
+				stage,
+				center + Vec2::from_angle(angle) * span * 0.462,
+				span * 0.029,
+				PAPER,
+				SAGE,
+				1.5,
+			);
+		}
+	}
 }
 
 fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, width: f32) {
@@ -194,6 +236,10 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 	} else {
 		"What shall we play?"
 	};
+	if welcome {
+		let eyebrow = caption(c, f, "A first game");
+		c.entity(panel).add_child(eyebrow);
+	}
 	let header = heading(c, f, title, (width * 0.106).clamp(30., 53.));
 	c.entity(panel).add_child(header);
 	if welcome {
@@ -231,14 +277,9 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 	if welcome {
 		let modes = control(c, f, "Choose a mode tutorial", Action::Choose, Style::Action);
 		c.entity(panel).add_child(modes);
+		return;
 	}
-	let close = if help {
-		("Back", Action::Exit)
-	} else if welcome {
-		("Skip tutorial", Action::Skip)
-	} else {
-		("Later", Action::Skip)
-	};
+	let close = if help { ("Back", Action::Exit) } else { ("Later", Action::Skip) };
 	let end = control(c, f, close.0, close.1, Style::Link);
 	c.entity(panel).add_child(end);
 }
@@ -280,13 +321,28 @@ fn instructions(
 					border_radius: BorderRadius::MAX,
 					..default()
 				},
-				BackgroundColor(if i <= p.step { TEAL } else { RULE }),
+				BackgroundColor(if i < p.step || (i == p.step && p.solved) {
+					TEAL
+				} else if i == p.step {
+					Color::srgb_u8(217, 124, 17)
+				} else {
+					RULE
+				}),
 			))
 			.id();
 		c.entity(progress).add_child(segment);
 	}
-	let heading = heading(c, f, p.lesson.title, (w * 0.092).clamp(27., 44.));
-	c.entity(panel).add_children(&[section, progress, heading]);
+	let heading = heading(
+		c,
+		f,
+		if p.course == Course::Duel && p.step == 2 && p.solved {
+			"Your Fan holds."
+		} else {
+			p.lesson.title
+		},
+		(w * 0.092).clamp(27., 44.),
+	);
+	c.entity(panel).add_children(&[progress, section, heading]);
 	if let Some(tile) = p.inspect {
 		let text = tile
 			.ring_colors()
@@ -329,6 +385,17 @@ fn instructions(
 	} else {
 		p.lesson.task
 	};
+	let (message, prompt) = if !p.solved && !p.hint && p.feedback.is_empty() {
+		message
+			.split_once(
+				"
+
+",
+			)
+			.map_or((message, None), |(intro, task)| (intro, Some(task)))
+	} else {
+		(message, None)
+	};
 	let body = copy(
 		c,
 		f,
@@ -352,6 +419,23 @@ fn instructions(
 		},
 	));
 	c.entity(panel).add_child(body);
+	if let Some(text) = prompt {
+		let prompt = copy(c, f, text, INK);
+		c.entity(prompt).insert(
+			ui_text_font(
+				f,
+				if small {
+					15.
+				} else if w > 385. {
+					19.
+				} else {
+					16.
+				},
+			)
+			.with_font_weight(FontWeight::BOLD),
+		);
+		c.entity(panel).add_child(prompt);
+	}
 	if p.solved || p.phase != 0 {
 		let label = match (p.solved, p.course, p.step + 1 == n) {
 			(true, Course::Puzzle, true) => "Open Puzzles",
@@ -369,7 +453,7 @@ fn instructions(
 			let b = control(
 				c,
 				f,
-				&i.to_string(),
+				&format!("{i} step{}", if i == 1 { "" } else { "s" }),
 				Action::Answer(i),
 				Style::Choice(p.selected == Some(Action::Answer(i))),
 			);
@@ -394,7 +478,7 @@ fn instructions(
 				.spawn((
 					Button,
 					ShellBtn::Lesson(action),
-					BorderColor::all(if active { TEAL } else { RULE }),
+					BorderColor::all(if active { TEAL } else { Color::NONE }),
 					BackgroundColor(paint.normal),
 					paint,
 					Node {
@@ -419,7 +503,13 @@ fn instructions(
 				.id();
 			let face = lib.face_tile(c, tile, d);
 			let label = if single { "Squib" } else { ["A", "B", "C"][i] };
-			let letter = caption(c, f, label);
+			let letter = c
+				.spawn((
+					Text::new(label),
+					ui_text_font(f, 15.).with_font_weight(FontWeight::BOLD),
+					TextColor(INK),
+				))
+				.id();
 			c.entity(choice).add_children(&[face, letter]);
 			if !single {
 				let colors = if p.step == 2 {
@@ -574,7 +664,8 @@ fn anatomy(
 	size: Vec2,
 ) {
 	let center = size * 0.5;
-	let d = (size.x * 0.54).min(size.y * 0.65);
+	let d = (size.x * 0.50).min(size.y * 0.61);
+	watermark(c, stage, center, size.y.min(size.x) * 0.94, false);
 	let label_size = (size.x * 0.04).clamp(13., 18.);
 	let highlight = p.hint || !p.feedback.is_empty() || p.solved;
 	disc(c, stage, center, d + 12., PAPER, RULE, 1.);
@@ -622,34 +713,52 @@ fn anatomy(
 	}
 }
 
-/// Reuse the Grove crown leaf proportions and branch palette on the
-/// miniature. Only the thick ivory strokes are playable edges.
+/// A muted canopy behind the five sockets. The ivory graph is drawn last,
+/// so the decorative stems never cover a playable route.
 fn tree(c: &mut Commands, stage: Entity, centers: &[Vec2], size: Vec2) {
-	let [r, g, b] = crate::tree_art::IVORY;
-	let ivory = Color::srgb(r, g, b);
-	for (i, leaf) in crate::grove_tree::crown_leaves().enumerate() {
-		let branch = if i < 4 { 1 } else { 3 };
-		let side = if branch == 1 { -1. } else { 1. };
-		let at = centers[branch].lerp(centers[if i % 4 < 2 { 0 } else { branch + 1 }], 0.44);
-		let angle = if i % 2 == 0 { Vec2::new(side, -0.15) } else { Vec2::new(-side * 0.23, -1.) };
-		let span = leaf.length as f32 * size.y * 0.18;
-		let width = leaf.width as f32 * size.y * 0.14;
-		let blade = c
-			.spawn((
-				Node {
-					border_radius: BorderRadius::px(width, 0., width, 0.),
-					..centered(at + angle * span * 0.5, Vec2::new(span, width))
-				},
-				UiTransform::from_rotation(Rot2::radians(angle.to_angle())),
-				BackgroundColor(Color::srgb_u8(71, 128, 94)),
-			))
-			.id();
-		c.entity(stage).add_child(blade);
+	let h = size.y;
+	let bark = Color::srgb_u8(54, 104, 85);
+	let vein = Color::srgb_u8(131, 177, 137);
+	for i in 0..8 {
+		let angle = (i as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
+		let center = size * Vec2::new(0.5, 0.48) + Vec2::from_angle(angle) * (h * 0.22);
+		disc(c, stage, center, h * 0.44, Color::NONE, Color::srgb_u8(43, 83, 71), 1.);
 	}
-	for side in [-1., 1.] {
-		let tip = centers[0] + Vec2::new(side * 0.18, 0.08) * size;
-		line(c, stage, centers[0], tip, 3., ivory);
-		line(c, stage, tip, tip + Vec2::new(side * 0.11, 0.) * size, 2., ivory);
+	for (branch, side) in [(1, -1.), (3, 1.)] {
+		let fork = centers[branch];
+		let root = centers[0];
+		let tip = root + Vec2::new(side * 0.16, 0.09) * size;
+		line(c, stage, root, tip, h * 0.025, bark);
+		line(c, stage, root, fork, h * 0.055, bark);
+		line(c, stage, fork, centers[branch + 1], h * 0.03, bark);
+
+		// Opposite rounded corners leave two fine points on each blade.
+		for (base, inclination, length) in [
+			(fork.lerp(centers[branch + 1], 0.41), -14., 0.10),
+			(fork.lerp(centers[branch + 1], 0.31), 78., 0.11),
+			(fork.lerp(root, 0.48), -13., 0.12),
+			(fork.lerp(root, 0.36), 84., 0.10),
+			(tip, 56., 0.105),
+			(tip.lerp(root, 0.32), 26., 0.095),
+		] {
+			let axis = Rot2::degrees(side * inclination);
+			let span = h * length;
+			let delta = axis * Vec2::NEG_Y * span;
+			let blade = c
+				.spawn((
+					Node {
+						border_radius: BorderRadius::px(0., span, 0., span),
+						border: UiRect::all(px(1.)),
+						..centered(base + delta * 0.5, Vec2::splat(span * 0.71))
+					},
+					UiTransform::from_rotation(axis * Rot2::degrees(45.)),
+					BackgroundColor(Color::srgb_u8(55, 118, 96)),
+					BorderColor::all(Color::srgb_u8(99, 149, 118)),
+				))
+				.id();
+			c.entity(stage).add_child(blade);
+			line(c, stage, base, base + delta * 0.76, 1., vein);
+		}
 	}
 }
 
@@ -666,11 +775,13 @@ fn board(
 	let lesson = &p.lesson;
 	// The pattern card leaves space around the rosette for a caption.
 	// Scale that projection uniformly and center it within the practice pane.
-	let extent = size.min_element() * 1.12;
+	let key = (duel && p.step > 0) || (p.course == Course::Basics && matches!(p.step, 2 | 5));
+	let extent = size.min_element() * if key { 1.02 } else { 1.10 };
 	let project = |x: f32, y: f32| {
 		let point = Vec2::new(x, y);
 		if duel {
-			(point - Vec2::new(0.5, 0.52)) * extent + size * 0.5
+			(point - Vec2::new(0.5, 0.52)) * extent
+				+ size * Vec2::new(0.5, if key { 0.46 } else { 0.5 })
 		} else {
 			point * size
 		}
@@ -789,7 +900,21 @@ fn board(
 		if duel && selected {
 			disc(c, button, local, diameter + 8., PAPER, OCHRE, 2.);
 		}
-		if outlined || selected || gold {
+		if puzzle && (i == 2 || i == 4) {
+			let leaf = c
+				.spawn((
+					Node {
+						border_radius: BorderRadius::px(0., diameter, 0., diameter),
+						border: UiRect::all(px(if gold { 3. } else { 1.5 })),
+						..centered(local, Vec2::splat(diameter * 0.92))
+					},
+					UiTransform::from_rotation(Rot2::degrees(45.)),
+					BorderColor::all(GOLD),
+					BackgroundColor(Color::srgb_u8(56, 103, 69)),
+				))
+				.id();
+			c.entity(button).add_child(leaf);
+		} else if outlined || selected || gold {
 			let heavy = selected || outlined || !duel || rival_fan;
 			disc(
 				c,
@@ -819,7 +944,7 @@ fn board(
 			};
 			medallion(c, lib, button, local, *tile, diameter - inset);
 		} else if puzzle && i == 2 {
-			disc(c, button, local, diameter - 10., Color::srgb_u8(38, 147, 90), PAPER, 2.);
+			disc(c, button, local, diameter * 0.77, Color::srgb_u8(19, 127, 89), GOLD, 2.);
 		} else if gold && p.course == Course::Basics && p.step == 3 {
 			let start = local - Vec2::new(0.12, 0.24) * diameter;
 			line(c, button, start, start + Vec2::Y * diameter * 0.5, 3., INK);
@@ -833,8 +958,20 @@ fn board(
 			);
 		} else if gold {
 			if outlined || !duel {
-				disc(c, button, local, diameter * 0.66, Color::NONE, OCHRE, 2.);
-				disc(c, button, local, diameter * 0.14, OCHRE, Color::NONE, 0.);
+				let reach = diameter * 0.15;
+				for axis in [Vec2::X, Vec2::Y] {
+					line(
+						c,
+						button,
+						local - axis * reach,
+						local + axis * reach,
+						(diameter * 0.045).clamp(2., 4.),
+						INK,
+					);
+				}
+				if outlined || !p.solved {
+					disc(c, button, local, diameter + 7., Color::NONE, OCHRE, 1.5);
+				}
 			}
 		} else if !outlined {
 			let ink = if puzzle { PAPER } else { MUTED };
@@ -846,10 +983,10 @@ fn board(
 				c,
 				f,
 				stage,
-				Vec2::new(center.x, size.y * 0.067),
-				if i == 2 { "Green" } else { "Orange" },
-				PAPER,
-				label_size,
+				Vec2::new(center.x, size.y * 0.046),
+				if i == 2 { "Green leaf" } else { "Orange leaf" },
+				GOLD,
+				label_size.min((size.y * 0.055).max(11.)),
 			);
 		}
 		if p.course == Course::Basics {
@@ -890,15 +1027,32 @@ fn board(
 		);
 		note(c, f, stage, size * Vec2::new(0.5, 0.31), "Par 2", GOLD, label_size);
 	}
+	if key {
+		let center = Vec2::new(size.x * 0.5, size.y - label_size * 0.68);
+		let d = label_size * 0.82;
+		for (offset, owner, paint) in [(-3.9, "You", PAPER), (0.6, "Rival", INK)] {
+			let point = center + Vec2::X * label_size * offset;
+			disc(c, stage, point, d, paint, INK, 1.5);
+			note(
+				c,
+				f,
+				stage,
+				point + Vec2::X * label_size * if owner == "You" { 1.85 } else { 2.1 },
+				owner,
+				INK,
+				label_size,
+			);
+		}
+	}
 	if duel && p.step > 0 {
 		let status = if p.solved && p.step == 2 {
 			"Fan held"
 		} else if p.phase != 0 {
 			"Fan broken"
 		} else if p.step == 1 && !p.solved {
-			"Your reply"
+			"Rival’s Fan"
 		} else {
-			"Rival’s reply"
+			"Your Fan"
 		};
 		note(c, f, stage, Vec2::new(size.x * 0.15, label_size), status, TEAL, label_size);
 	}

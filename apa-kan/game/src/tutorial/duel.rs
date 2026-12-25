@@ -84,7 +84,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 	match step {
 		0 => {
 			view.title = "Start at home";
-			view.task = "After the draft, take turns adding three tiles each, one per turn while legal. Pick Squib and add it to the outlined home site.";
+			view.task = "After the draft, take turns adding three tiles each, one per turn while legal.\n\nPick Squib and add it to the outlined home site.";
 			view.hint = "Pick the green tile. Look for the outline just below the center.";
 			view.success = "Your home sites can’t count toward a win. Let’s jump ahead to see one of the six winning patterns.";
 			view.gold = g.team_spawn_zone(One).to_vec();
@@ -102,7 +102,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 			view.title = "Hold for one reply";
 			view.task = "You need to keep these same four sites through the rival’s next action.";
 			view.hint = "Play their reply. Watch the four outlined sites as your rival adds a tile at home.";
-			view.success = "Your Fan holds. You still own all four marked sites, so you win. Any of the six patterns can win this way.";
+			view.success = "You still own all four marked sites, so you win. Any of the six patterns can win this way.";
 			view.outline = marked(&g);
 		}
 	}

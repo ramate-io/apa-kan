@@ -435,7 +435,12 @@ fn handle_clicks(
 			.find(|(btn, _, node, xf)| {
 				(if learning {
 					match btn {
-						ShellBtn::Lesson(Learn::Skip) if shell.practice.is_some() => pos.y < header,
+						ShellBtn::Lesson(Learn::Skip)
+							if shell.practice.is_some()
+								|| shell.learn.screen == Screen::Welcome =>
+						{
+							pos.y < header
+						}
 						ShellBtn::Lesson(Learn::Back | Learn::Exit) if shell.practice.is_some() => {
 							pos.y >= header + y
 						}
