@@ -253,7 +253,7 @@ pub fn graph() -> GroveGraph {
 		.zip(colors)
 		.map(|(node, color)| CrownSlot { node, color: Some(color) })
 		.collect();
-	GroveGraph { nodes, edges, paths, crowns, spawns: vec![0, 6, 7, 11, 12, 18], center: 4 }
+	GroveGraph { nodes, edges, paths, crowns, spawns: vec![0, 5, 6, 10, 11, 12], center: 4 }
 }
 
 pub fn crown_leaves() -> impl Iterator<Item = Leaf> {
@@ -631,7 +631,7 @@ mod tests {
 			g.crowns.iter().map(|c| c.node).collect::<Vec<_>>(),
 			[51, 53, 55, 56, 58, 59, 61, 63]
 		);
-		assert_eq!(g.spawns, [0, 6, 7, 11, 12, 18]);
+		assert_eq!(g.spawns, [0, 5, 6, 10, 11, 12]);
 		assert_eq!(g.paths.len(), g.edges.len());
 		for slot in &g.crowns {
 			assert!(g.nodes[slot.node as usize][1] > 0.8, "crown must sit on the upper rim");

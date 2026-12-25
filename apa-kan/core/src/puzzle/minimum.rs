@@ -5,7 +5,7 @@
 //! gain, by at most one. Removal only lowers this potential. Thus even with
 //! patrols and swaps, the final sum is a lower bound on player actions.
 use super::*;
-use crate::game::{SwapMode, Tile};
+use crate::game::Tile;
 
 fn distances(g: &Game) -> Vec<usize> {
 	assert!(g.rules().counted_pass_through);
@@ -80,75 +80,16 @@ fn layouts(
 	}
 }
 
-// Delta's four unique targets have a distance bound of only 14. Exhaust
-// a relaxation through turn 15. Ignore collisions and return restrictions,
-// permit any tile to restart on either spawn for one action (covering free
-// captures followed by ADD), and allow every adjacent swap with the sole
-// normal single. Fixed guardian sites can be crossed but never occupied.
-#[test]
-fn delta_has_no_shortcut() -> Result<(), String> {
-	let g = PuzzleSpec::load("delta")?.build_game()?;
-	let hand = g.bench(Player::One);
-	let targets = [21, 22, 23, 24];
-	assert_eq!(hand.len(), 4);
-	assert_eq!(g.rules().swap_mode, SwapMode::NormalOnly);
-	assert_eq!(g.board().node_count(), 25);
-	let mut reach = vec![vec![vec![]; 26]; 4];
-	for (i, &tile) in hand.iter().enumerate() {
-		assert_eq!(g.rules().swap_mode.allows_initiator(tile), i == 0);
-		assert_eq!(g.crown_slots()[i].node, targets[i]);
-		assert!(g.crown_slots()[i].accepts(tile));
-		for src in 0..=25u8 {
-			let dest = &mut reach[i][src as usize];
-			dest.extend_from_slice(g.board().spawns());
-			if src < 25 && g.tile_at(src).is_none() {
-				let mut probe = g.clone();
-				probe.place_tile(src, tile);
-				dest.extend(probe.destinations(src));
-			}
-		}
-	}
-	let mut seen = vec![false; 26usize.pow(4)];
-	let mut frontier = vec![[25u8; 4]];
-	for _ in 1..16 {
-		let mut next = Vec::new();
-		let mut visit = |v: [u8; 4]| {
-			assert_ne!(v, targets);
-			let key = v.iter().fold(0, |n, &a| n * 26 + usize::from(a));
-			if !seen[key] {
-				seen[key] = true;
-				next.push(v);
-			}
-		};
-		for v in frontier {
-			for i in 0..4 {
-				for &n in &reach[i][v[i] as usize] {
-					let mut w = v;
-					w[i] = n;
-					visit(w);
-				}
-				if i != 0 && v[0] != 25 && g.board().neighbors(v[0]).contains(&v[i]) {
-					let mut w = v;
-					w.swap(0, i);
-					visit(w);
-				}
-			}
-		}
-		frontier = next;
-	}
-	Ok(())
-}
-
 #[test]
 fn all_deal_bounds() -> Result<(), String> {
 	for (i, (level, minimum)) in [
 		("grove", 32),
-		("grove", 34),
-		("grove", 38),
+		("grove", 36),
+		("grove", 39),
 		("delta", 16),
 		("plume", 18),
-		("bridge", 13),
-		("loop", 14),
+		("bridge", 12),
+		("loop", 13),
 	]
 	.into_iter()
 	.enumerate()
@@ -169,11 +110,7 @@ fn all_deal_bounds() -> Result<(), String> {
 			costs.len(),
 			costs.iter().filter(|&&c| c == bound).count()
 		);
-		if level == "delta" {
-			assert_eq!(costs, vec![14]);
-		} else {
-			assert_eq!(bound, minimum);
-		}
+		assert_eq!(bound, minimum);
 		assert_eq!(spec.par, Some(minimum as u32));
 	}
 	Ok(())

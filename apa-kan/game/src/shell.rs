@@ -260,7 +260,16 @@ fn rebuild_if_needed(
 	}
 	if shell.learn.screen != Screen::Closed {
 		library.prepare(shell.practice.as_ref(), prefs.characters, &mut images);
-		lesson::build(&mut commands, &shell, &font, prefs.characters, size, offset, &library);
+		lesson::build(
+			&mut commands,
+			&shell,
+			&font,
+			prefs.characters,
+			size,
+			offset,
+			&library,
+			&mut images,
+		);
 		return;
 	}
 	if matches!(shell.page, ShellPage::HeadToHead | ShellPage::Tiles) {
@@ -381,8 +390,40 @@ fn handle_clicks(
 		offset -= ev.y * if ev.unit == MouseScrollUnit::Line { 38.0 } else { 1.0 };
 	}
 	let mut tap = None;
+	let mut slide = None;
 	for touch in touches.read() {
+		if touch.phase == TouchPhase::Ended {
+			if let Some((id, origin)) = swipe.start {
+				let delta = origin - touch.position;
+				if id == touch.id && delta.x.abs() > 36. && delta.x.abs() > delta.y.abs() {
+					slide = Some((origin, delta.x > 0.));
+				}
+			}
+		}
 		tap = swipe.update(touch, &mut offset);
+	}
+	// The page buttons and a horizontal drag on a visible card dispatch the
+	// same action. Keep the shell at the same vertical offset across pages.
+	if let Some((origin, forward)) = slide {
+		let end = page::MOBILE_HEADER + bounds.size().y * bounds.inverse_scale_factor();
+		if (page::MOBILE_HEADER..end).contains(&origin.y)
+			&& buttons.iter().any(|(btn, _, node, xf)| {
+				matches!(btn, ShellBtn::Browse(collection::Action::Inspect(_)))
+					&& node.contains_point(*xf, origin / node.inverse_scale_factor())
+			}) {
+			for (btn, ..) in &buttons {
+				if let ShellBtn::Browse(
+					action @ collection::Action::Page { forward: direction, .. },
+				) = *btn
+				{
+					if direction == forward {
+						shell.collection.apply(action);
+						return;
+					}
+				}
+			}
+			return;
+		}
 	}
 	let limit = (bounds.content_size().y - bounds.size().y) * bounds.inverse_scale_factor();
 	let offset = offset.clamp(0.0, limit.max(0.0));
@@ -527,6 +568,9 @@ fn handle_clicks(
 			}
 			ShellBtn::Browse(action) => {
 				shell.collection.apply(action);
+				if matches!(action, collection::Action::Page { .. }) {
+					return;
+				}
 				if !matches!(action, collection::Action::Inspect(_))
 					|| (!shell.review
 						&& shell.collection.in_catalog()

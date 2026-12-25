@@ -403,11 +403,14 @@ fn on_board_free(game: &Game) -> Vec<(NodeId, Tile)> {
 }
 
 /// Search for a sequence of legal actions that fills every crown slot.
-/// Prefers delivering one tile all the way onto a matching empty leaf before
-/// placing the next, so the shipped Grove hand stays in a small search tree.
+/// Schedule the shipped climbs together. Fall back to independent delivery
+/// for custom puzzles and positions already in progress.
 pub fn solve_crown(game: &Game) -> Option<Vec<Action>> {
 	if game.puzzle_goal() != Goal::Crown {
 		return None;
+	}
+	if let Some(plan) = crown::coordinated_ascent(game) {
+		return Some(plan);
 	}
 	let mut g = game.clone();
 	let mut plan = Vec::new();

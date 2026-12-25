@@ -187,6 +187,75 @@ fn begin_intro(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout) {
 	cam.intro = Intro::Hold { elapsed: 0.0, full, spawn };
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Target {
+	Fit,
+	Last,
+	Selection,
+}
+
+fn frame_sites(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout, target: Target) {
+	use super::Selection;
+	let game = super::desk::shown(play);
+	let mut nodes = Vec::new();
+	match target {
+		Target::Fit => {}
+		Target::Last if play.history.is_live() => nodes.extend(play.last_board_node),
+		Target::Last => {}
+		Target::Selection => match play.selection {
+			Selection::Piece(n) => {
+				nodes.push(n);
+				nodes.extend(game.legal_destinations(n));
+				nodes.extend(game.legal_swap_partners(n));
+			}
+			Selection::Bench(i) => nodes.extend(game.add_target_nodes_for(i)),
+			Selection::Spawn(n) => nodes.push(n),
+			Selection::None => {
+				if let Some(hold) = game.pattern_hold() {
+					for mask in &hold.masks {
+						nodes.extend(mask.nodes());
+					}
+				} else {
+					nodes.extend(game.add_target_nodes());
+				}
+			}
+		},
+	}
+	let pts = nodes
+		.into_iter()
+		.map(|n| layout.board_to_world(game.board().position(n)))
+		.collect::<Vec<_>>();
+	let l = super::desk::Layout::new(layout.width, layout.height);
+	let v = l.viewport();
+	cam.view = if let Some(bounds) = Aabb::from_points(&pts) {
+		let mut fit = fit_view(
+			bounds,
+			v.size().to_array(),
+			layout.tile_radius + 6.,
+			1.,
+			cam.cfg.zoom_max.min(2.1),
+		);
+		let center = l.world(v.center());
+		fit.pan[0] += center.x;
+		fit.pan[1] += center.y;
+		fit
+	} else {
+		CameraView::identity()
+	};
+}
+
+// H2H starts fitted in a subrectangle. Keep the slot center fixed instead
+// of pulling the board underneath the side panel or the lower bench.
+fn clamp_match(view: &mut CameraView, l: super::desk::Layout) {
+	let rect = l.viewport();
+	let center = l.world(rect.center());
+	let zoom = view.zoom.max(1.);
+	let travel = (zoom - 1.) * rect.size() / 2.;
+	let origin = (1. - zoom) * center;
+	view.pan = Vec2::from_array(view.pan).clamp(origin - travel, origin + travel).to_array();
+	view.zoom = zoom;
+}
+
 fn clamp_now(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout) {
 	let bounds = board_aabb(play, layout);
 	let slot = slot_size(play, layout);
@@ -205,22 +274,39 @@ pub(super) fn camera_input(
 	play: Res<PlayState>,
 	layout: Res<UiLayout>,
 	touches: Res<Touches>,
-	desk: Res<super::Desk>,
+	mut desk: ResMut<super::Desk>,
 ) {
-	if !play.game.rules().solo || desk.covered() {
+	if play.setup.is_some() || desk.covered() {
+		cam.pinch = None;
+		cam.last_cursor = None;
+		cam.dragging = false;
 		wheel.clear();
 		return;
 	}
 	let vs = window_size(&windows);
 	let puzzle = play.game.rules().solo;
-	if cam.fit_pending {
+	let l = super::desk::Layout::new(layout.width, layout.height);
+	let in_board =
+		|p: Vec2| if puzzle { p.y > 54. && p.y < vs[1] - 90. } else { l.viewport().contains(p) };
+	if !puzzle {
+		if layout.is_changed() {
+			cam.view = CameraView::identity();
+		}
+		if let Some(target) = desk.zoom.take() {
+			frame_sites(&mut cam, &play, &layout, target);
+		}
+	} else if cam.fit_pending {
 		begin_intro(&mut cam, &play, &layout);
 	} else if layout.is_changed() {
 		fit_now(&mut cam, &play, &layout, vs);
 	}
 	tick_intro(&mut cam, time.delta_secs());
 	if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
-		fit_now(&mut cam, &play, &layout, vs);
+		if puzzle {
+			fit_now(&mut cam, &play, &layout, vs);
+		} else {
+			cam.view = CameraView::identity();
+		}
 	}
 	if cam.intro_active() && skip_intro_requested(&keys, &mouse, &mut wheel, &touches) {
 		cam.finish_intro(false);
@@ -261,7 +347,7 @@ pub(super) fn camera_input(
 	}
 
 	let cursor = windows.iter().next().and_then(|w| w.cursor_position());
-	if let Some(c) = cursor.filter(|c| c.y > 54. && c.y < vs[1] - 90.) {
+	if let Some(c) = cursor.filter(|c| puzzle && in_board(*c)) {
 		let edge = cam.cfg.edge_pan_px;
 		let mut edge_dir = Vec2::ZERO;
 		if c.x <= edge {
@@ -286,7 +372,7 @@ pub(super) fn camera_input(
 
 	if let Some(t) = touches.iter().next().filter(|_| touches.iter().count() == 1) {
 		let start = t.start_position();
-		if start.y > 54. && start.y < vs[1] - 90. && t.position().distance(start) > 10. {
+		if in_board(start) && t.position().distance(start) > 10. {
 			let delta = t.delta();
 			cam.view.pan[0] += delta.x;
 			cam.view.pan[1] -= delta.y;
@@ -294,7 +380,7 @@ pub(super) fn camera_input(
 		}
 	}
 	let drag_btn = mouse.pressed(MouseButton::Right) || mouse.pressed(MouseButton::Middle);
-	if drag_btn {
+	if drag_btn && cursor.is_some_and(in_board) {
 		if let Some(c) = cursor {
 			if let Some(prev) = cam.last_cursor {
 				let delta = c - prev;
@@ -311,6 +397,9 @@ pub(super) fn camera_input(
 	}
 
 	for ev in wheel.read() {
+		if !cursor.is_some_and(in_board) {
+			continue;
+		}
 		let factor = match ev.unit {
 			MouseScrollUnit::Line => {
 				if ev.y > 0.0 {
@@ -329,23 +418,24 @@ pub(super) fn camera_input(
 		}
 	}
 
-	let active: Vec<Vec2> = touches.iter().map(|t| t.position()).collect();
-	if active.len() >= 2 {
-		let d = active[0].distance(active[1]).max(1.0);
-		if let Some(prev) = cam.pinch {
-			let factor = (d / prev).powf(cam.cfg.pinch_sensitivity);
-			zoom_at_cursor(&mut cam, factor, Some((active[0] + active[1]) * 0.5), vs);
-			cam.follow = None;
-		}
+	let mut active = touches.iter().filter(|t| in_board(t.start_position()));
+	if let (Some(a), Some(b)) = (active.next(), active.next()) {
+		let d = a.position().distance(b.position()).max(1.);
+		// Both fingers may already have moved by the first rendered frame.
+		let prev = cam
+			.pinch
+			.unwrap_or_else(|| a.start_position().distance(b.start_position()).max(1.));
+		let factor = (d / prev).powf(cam.cfg.pinch_sensitivity);
+		zoom_at_cursor(&mut cam, factor, Some((a.position() + b.position()) * 0.5), vs);
+		cam.follow = None;
 		cam.pinch = Some(d);
 	} else {
 		cam.pinch = None;
 	}
 
-	let identity = cam.view.pan[0].abs() < 0.01
-		&& cam.view.pan[1].abs() < 0.01
-		&& (cam.view.zoom - 1.0).abs() < 0.01;
-	if !cam.intro_active() && (puzzle || !identity) {
+	if !puzzle {
+		clamp_match(&mut cam.view, l);
+	} else if !cam.intro_active() {
 		clamp_now(&mut cam, &play, &layout);
 	}
 }
@@ -421,8 +511,10 @@ fn zoom_at_cursor(cam: &mut BoardCamera, factor: f32, cursor: Option<Vec2>, view
 pub(super) fn apply_board_root(
 	mut q: Query<&mut Transform, With<BoardRoot>>,
 	cam: Res<BoardCamera>,
+	play: Res<PlayState>,
 ) {
 	for mut tf in &mut q {
+		tf.translation.z = if play.game.rules().solo { 0. } else { -100. };
 		tf.translation.x = cam.view.pan[0];
 		tf.translation.y = cam.view.pan[1];
 		tf.scale = Vec3::new(cam.view.zoom, cam.view.zoom, 1.);
@@ -452,5 +544,28 @@ pub(super) fn follow_placed(
 pub fn note_placed(cam: &mut BoardCamera, layout: &crate::visual::ViewLayout, board_pos: [f64; 2]) {
 	if cam.cfg.follow_placed {
 		cam.follow = Some(layout.board_to_world(board_pos));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn match_zoom_preserves_the_site_under_the_fingers_and_fit_restores_identity() {
+		for (w, h) in [(320., 568.), (390., 844.), (1280., 800.)] {
+			let l = super::super::desk::Layout::new(w, h);
+			let focus = l.viewport().center() + Vec2::new(38., -24.);
+			let mut cam = BoardCamera::from_config(&GameConfig::default());
+			zoom_at_cursor(&mut cam, 1.9, Some(focus), [w, h]);
+			clamp_match(&mut cam.view, l);
+			let p = l.world(focus);
+			assert!(cam.to_board(p).distance(p) < 0.001);
+			assert!(cam.to_world(p).distance(p) < 0.001);
+			cam.view.pan = [-500., 1200.];
+			cam.view.zoom = 0.9;
+			clamp_match(&mut cam.view, l);
+			assert_eq!(cam.view.zoom, 1.);
+			assert_eq!(cam.view.pan, [0., 0.]);
+		}
 	}
 }

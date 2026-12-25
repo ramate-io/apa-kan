@@ -278,81 +278,66 @@ mod tests {
 		puzzle::{is_puzzle_win, PuzzleSpec},
 	};
 
-	// Each line spends one tile. List only actual stops, omitting the
-	// intermediate nodes a multi-dot tile crosses in the same move.
-	fn play_to_par(level: &str, lines: &[(usize, &[u8])]) -> Result<(), String> {
+	// ADD uses the current bench index. Routes deliberately interleave
+	// moves so helpers can accompany double and triple rings.
+	fn add(bench_index: usize, node: u8) -> Action {
+		Action::Add { bench_index, node }
+	}
+	fn step(from: u8, to: u8) -> Action {
+		Action::Move { from, to }
+	}
+
+	fn play_to_par(level: &str, actions: &[Action]) -> Result<(), String> {
 		let puzzle = PuzzleSpec::load(level)?;
 		let mut game = puzzle.build_game()?;
-		let mut turns = 0;
-		for &(bench_index, stops) in lines {
-			for (i, &node) in stops.iter().enumerate() {
-				let action = if i == 0 {
-					Action::Add { bench_index, node }
-				} else {
-					Action::Move { from: stops[i - 1], to: node }
-				};
-				game.apply(action)
-					.map_err(|e| format!("{level} turn {} {action:?}: {e}", turns + 1))?;
-				turns += 1;
-				if level == "plume" && !game.status().is_over() {
-					assert_eq!(game.last_bot_moves().len(), 1);
-				}
+		for (i, &action) in actions.iter().enumerate() {
+			game.apply(action)
+				.map_err(|e| format!("{level} turn {} {action:?}: {e}", i + 1))?;
+			if level == "plume" && !game.status().is_over() {
+				assert_eq!(game.last_bot_moves().len(), 1);
 			}
 		}
 		assert!(is_puzzle_win(game.status()));
-		assert_eq!(puzzle.par, Some(turns));
+		assert_eq!(puzzle.par, Some(actions.len() as u32));
 		Ok(())
 	}
 
 	#[test]
-	fn moon_bridge_reaches_both_lanterns_at_par() -> Result<(), String> {
-		play_to_par(
-			"bridge",
-			&[(1, &[12, 1]), (1, &[11, 8, 3, 0]), (0, &[11, 3]), (0, &[11, 5]), (0, &[12, 10, 7])],
-		)
-	}
-	#[test]
-	fn firefly_ring_closes_around_the_light_at_par() -> Result<(), String> {
-		play_to_par(
-			"loop",
-			&[
-				(5, &[15, 3, 2]),
-				(3, &[15, 3]),
-				(1, &[15, 8]),
-				(0, &[17, 6, 1]),
-				(1, &[15, 5]),
-				(0, &[17, 6]),
-			],
-		)
-	}
-	#[test]
-	fn lily_delta_western_guard_only_admits_the_lighter_two_step_tile() -> Result<(), String> {
+	fn lily_delta_guardians_admit_different_single_rings() -> Result<(), String> {
 		let puzzle = PuzzleSpec::load("delta")?;
-		for index in [1, 2] {
+		for (i, source, from, through, to) in [(1, 0, 5, 9, 14), (2, 1, 8, 13, 17)] {
 			let mut game = puzzle.build_game()?;
-			game.apply(Action::Add { bench_index: index, node: 0 })?;
-			game.apply(Action::Move { from: 0, to: 5 })?;
-			let mover = game.tile_at(5).ok_or("missing mover")?;
-			let guard = game.tile_at(9).ok_or("missing guardian")?;
-			assert_eq!(mover.dots, 2);
-			assert!(mover.shares_normal(guard));
-			assert_eq!(guard.n_rings, 2);
-			assert_eq!(mover.n_rings, index as u8 + 1);
-			assert_eq!(game.legal_destinations(5).contains(&14), index == 1);
+			game.apply(add(i, source))?;
+			game.apply(step(source, from))?;
+			assert!(game.legal_destinations(from).contains(&to));
+			assert!(!game.legal_swap_partners(from).contains(&through));
+			game.apply(step(from, to))?;
+			assert!(game.opponent_kind(through).is_some());
 		}
 		Ok(())
 	}
 
 	#[test]
-	fn lily_delta_passes_through_both_matching_guardians() -> Result<(), String> {
+	fn lily_delta_crosses_the_western_guardian() -> Result<(), String> {
 		play_to_par(
 			"delta",
 			&[
-				// Use the western guardian as a bridge.
-				(1, &[0, 5, 14, 22]),
-				(0, &[0, 2, 15, 21]),
-				(0, &[1, 8, 17, 23]),
-				(0, &[1, 4, 16, 24]),
+				add(3, 3),
+				add(1, 0),
+				step(3, 12),
+				step(0, 5),
+				step(5, 14),
+				step(14, 22),
+				add(0, 3),
+				step(3, 10),
+				step(10, 18),
+				step(18, 21),
+				add(0, 0),
+				step(0, 7),
+				step(12, 20),
+				step(7, 16),
+				step(20, 24),
+				step(16, 23),
 			],
 		)
 	}
@@ -362,11 +347,67 @@ mod tests {
 		play_to_par(
 			"plume",
 			&[
-				(1, &[0, 13, 24]),
-				(0, &[0, 6, 23]),
-				(0, &[1, 3, 10, 17, 20, 25]),
-				(0, &[1, 19, 26]),
-				(0, &[1, 12, 27]),
+				add(1, 0),
+				add(2, 1),
+				add(0, 2),
+				step(0, 13),
+				step(2, 6),
+				step(13, 24),
+				step(6, 23),
+				add(0, 2),
+				step(2, 8),
+				step(8, 15),
+				step(15, 20),
+				step(20, 25),
+				add(0, 5),
+				step(1, 11),
+				step(11, 26),
+				step(5, 12),
+				step(12, 19),
+				step(19, 27),
+			],
+		)
+	}
+
+	#[test]
+	fn moon_bridge_reaches_both_lanterns_at_par() -> Result<(), String> {
+		play_to_par(
+			"bridge",
+			&[
+				add(0, 9),
+				add(1, 11),
+				step(11, 8),
+				step(8, 3),
+				step(3, 0),
+				add(2, 12),
+				add(1, 11),
+				step(9, 2),
+				add(0, 9),
+				step(12, 7),
+				step(11, 5),
+				step(9, 1),
+			],
+		)
+	}
+
+	#[test]
+	fn firefly_ring_closes_around_the_light_at_par() -> Result<(), String> {
+		play_to_par(
+			"loop",
+			&[
+				add(3, 11),
+				add(0, 8),
+				add(3, 16),
+				step(8, 3),
+				add(0, 8),
+				step(8, 5),
+				step(11, 6),
+				add(0, 8),
+				step(3, 2),
+				step(8, 3),
+				add(0, 8),
+				step(16, 17),
+				step(17, 1),
 			],
 		)
 	}

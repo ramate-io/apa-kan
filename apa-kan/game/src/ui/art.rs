@@ -88,38 +88,24 @@ impl TileArt {
 
 pub(super) fn owner(player: Player) -> Color {
 	match player {
-		Player::One => Color::srgb_u8(255, 253, 243),
-		Player::Two => Color::srgb_u8(28, 51, 51),
+		Player::One => Color::WHITE,
+		Player::Two => Color::srgb_u8(23, 47, 43),
 	}
 }
 
 pub(super) fn rim(player: Player) -> Color {
 	match player {
-		Player::One => Color::srgb_u8(160, 178, 166),
+		Player::One => Color::srgb_u8(22, 47, 43),
 		Player::Two => Color::srgb_u8(23, 44, 44),
 	}
 }
 
-fn pigment(color: TileColor, dark: bool) -> Color {
+pub(crate) fn pigment(color: TileColor, dark: bool) -> Color {
 	let [r, g, b] = pigment_rgb(color, dark);
 	Color::srgb_u8(r, g, b)
 }
 
-pub(crate) fn pigment_rgb(color: TileColor, dark: bool) -> [u8; 3] {
-	let [light, deep] = match color {
-		TileColor::Blue => [[43, 103, 182], [126, 177, 255]],
-		TileColor::Green => [[33, 128, 84], [110, 208, 151]],
-		TileColor::Orange => [[202, 89, 26], [255, 171, 101]],
-		TileColor::LavenderPink => [[178, 62, 138], [255, 158, 207]],
-		TileColor::Teal => [[0, 134, 128], [88, 216, 210]],
-		TileColor::Maroon => [[133, 34, 52], [255, 121, 122]],
-	};
-	if dark {
-		deep
-	} else {
-		light
-	}
-}
+pub(crate) use crate::visual::ring_rgb as pigment_rgb;
 
 #[derive(Clone, Copy)]
 pub(super) struct ArcInk {
@@ -132,7 +118,17 @@ impl ArcInk {
 		if self.solo {
 			return super::rgb(visual::tile_rgb(color));
 		}
-		let ink = pigment(color, false).to_srgba();
+		// A bright ring has a dark separator. A line on bare paper
+		// needs a deeper shade of the same hue to stay legible.
+		let [r, g, b] = match color {
+			TileColor::Green => [57, 107, 0],
+			TileColor::Blue => [34, 60, 193],
+			TileColor::Orange => [178, 71, 0],
+			TileColor::LavenderPink => [161, 11, 138],
+			TileColor::Teal => [0, 109, 122],
+			TileColor::Maroon => [120, 14, 43],
+		};
+		let ink = Srgba::rgb_u8(r, g, b);
 		// Keep the depth pass opaque. Lighten open-ended paths toward the
 		// paper without making overlapping strokes show through one another.
 		if self.one_ended {

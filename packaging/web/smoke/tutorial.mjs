@@ -122,6 +122,9 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await tap("Next");
 		await practice("Basics", 2);
 		await capture("05-match");
+		await select("Hand(0)");
+		await capture("05-mismatch");
+		await wrong("Site(1)");
 		await select("Hand(1)");
 		await capture("06-selected");
 		if (name === "desktop") {
@@ -225,8 +228,10 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
                 await solve("Site(" + pick + ")");
             } else {
                 await select("Hand(" + (1 - pick) + ")");
+                await capture(labels[i] + "-mismatch");
                 await wrong("Site(0)");
                 await select("Hand(" + pick + ")");
+                await capture(labels[i] + "-selected");
                 await solve("Site(0)");
             }
             await tap("Next");

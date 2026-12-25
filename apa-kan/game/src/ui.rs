@@ -18,6 +18,7 @@ use rand::SeedableRng;
 
 pub(crate) mod art;
 mod camera;
+pub(crate) mod contact;
 mod desk;
 mod feedback;
 mod preferences;
@@ -38,7 +39,7 @@ use crate::play_log;
 use crate::remote;
 use crate::route::{DeepLink, Route};
 use crate::shell::{self, AppScreen, LeaveMatch, StartMatch};
-use crate::visual::{self, ArcBody, BraidLane, ViewLayout};
+use crate::visual::{self, ViewLayout};
 
 #[derive(Resource, Clone)]
 pub(crate) struct UiFont(pub Handle<Font>, Handle<Font>);
@@ -288,6 +289,7 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		hosted_seq: None,
 		stamp_board: false,
 		last_board_node: None,
+		rack_page: [0; 2],
 		notice: None,
 	};
 	if play.setup.is_none() {
@@ -368,6 +370,7 @@ struct PlayState {
 	stamp_board: bool,
 	/// Last ADD/MOVE landing, for camera follow.
 	last_board_node: Option<crate::board::NodeId>,
+	rack_page: [usize; 2],
 	notice: Option<(String, f32)>,
 }
 
@@ -390,6 +393,7 @@ enum SetupStage {
 
 #[derive(Clone)]
 struct SetupSession {
+	phone: desk::PhoneDraft,
 	rules: crate::game::RuleSet,
 	seed: u64,
 	cfg: SetupConfig,
@@ -443,6 +447,7 @@ impl SetupSession {
 			decks
 		};
 		*current = Some(Self {
+			phone: Default::default(),
 			rules,
 			seed,
 			cfg,
@@ -485,6 +490,7 @@ impl SetupSession {
 			&mut next_id,
 		);
 		Ok(Self {
+			phone: Default::default(),
 			rules,
 			seed: cfg.seed,
 			cfg: cfg.setup,
@@ -633,6 +639,7 @@ impl SetupSession {
 				);
 				self.pick7[p.index()] = indices_of(&self.decks[p.index()], &tiles);
 				self.selected.clear();
+				self.phone = Default::default();
 				self.stage = next_after_opening(p);
 			}
 			SetupStage::Extend(cur) if cur == p => {
@@ -654,6 +661,7 @@ impl SetupSession {
 				);
 				self.extend[p.index()] = indices_of(&self.decks[p.index()], &tiles);
 				self.selected.clear();
+				self.phone = Default::default();
 				self.stage = next_after_extend(p);
 			}
 			_ => {}
@@ -665,6 +673,7 @@ impl SetupSession {
 			SetupStage::Reveal => {
 				self.stage = SetupStage::Extend(Player::One);
 				self.selected.clear();
+				self.phone = Default::default();
 				return Ok(());
 			}
 			SetupStage::Done => return Ok(()),
@@ -678,6 +687,7 @@ impl SetupSession {
 			SetupStage::Opening(_) => {
 				self.pick7[p.index()] = self.selected.clone();
 				self.selected.clear();
+				self.phone = Default::default();
 				self.stage = next_after_opening(p);
 			}
 			SetupStage::Extend(_) => {
@@ -686,6 +696,7 @@ impl SetupSession {
 					self.selected.iter().filter_map(|&i| reserves.get(i).copied()).collect();
 				self.extend[p.index()] = indices_of(&self.decks[p.index()], &chosen);
 				self.selected.clear();
+				self.phone = Default::default();
 				self.stage = next_after_extend(p);
 			}
 			SetupStage::Reveal | SetupStage::Done => {}
@@ -1024,10 +1035,16 @@ fn try_click_setup(play: &mut PlayState, layout: &ViewLayout, pos: Vec2) {
 	let Some(session) = play.setup.as_mut() else {
 		return;
 	};
-	let pool_len = session.pool_tiles().len();
-	if let Some(i) = hit_setup_grid(pool_len, layout, pos) {
+	let l = desk::Layout::new(layout.width, layout.height);
+	let hit = if l.phone {
+		session.draft_hit(l, pos)
+	} else {
+		hit_setup_grid(session.pool_tiles().len(), layout, pos)
+	};
+	if let Some(i) = hit {
 		match session.toggle(i) {
 			Ok(()) => {
+				session.follow_pick();
 				play.warning.clear();
 				if play.remote.is_none() {
 					play.log = session.prompt();
@@ -1075,7 +1092,7 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos: Vec2) {
 	let current = play.game.current_player();
 	let pos = hud_pos;
-	if let Some(idx) = hit_bench(&play.game, layout, current, pos) {
+	if let Some(idx) = hit_bench(play, layout, current, pos) {
 		match play.selection {
 			Selection::Spawn(node) => {
 				attempt_add(play, idx, node);
@@ -1086,6 +1103,13 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 				update_add_warning(play);
 			}
 		}
+		return;
+	}
+	if !play.game.rules().solo
+		&& !desk::Layout::new(layout.width, layout.height)
+			.viewport()
+			.contains(Vec2::new(hud_pos.x + layout.width / 2., layout.height / 2. - hud_pos.y))
+	{
 		return;
 	}
 	if let Some(node) = hit_node(&play.game, layout, board_pos) {
@@ -1111,7 +1135,7 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 					apply_action(play, Action::Swap { from, to: node });
 					return;
 				}
-				if play.game.rules().is_pattern()
+				if play.game.rules().developed_movement()
 					&& play
 						.game
 						.tile_at(from)
@@ -1444,11 +1468,16 @@ fn hit_node(game: &Game, layout: &ViewLayout, pos: Vec2) -> Option<NodeId> {
 	best
 }
 
-fn hit_bench(game: &Game, layout: &ViewLayout, player: Player, pos: Vec2) -> Option<usize> {
+fn hit_bench(play: &PlayState, layout: &ViewLayout, player: Player, pos: Vec2) -> Option<usize> {
+	let game = &play.game;
 	let l = desk::Layout::new(layout.width, layout.height);
 	let bench = game.bench(player);
 	(0..bench.len()).find(|&i| {
-		let (p, r) = l.rack(player, i, bench.len(), game.rules().solo);
+		let Some((p, r)) =
+			l.rack_slot(player, i, bench.len(), game.rules().solo, play.rack_page[player.index()])
+		else {
+			return false;
+		};
 		pos.distance(p) <= r + 2.
 	})
 }
@@ -2038,6 +2067,9 @@ fn refresh_view(
 	let l = desk::Layout::new(layout.width, layout.height);
 	let pieces = desk.pieces(play, l, layout);
 	camera::set_board_parent(None);
+	if play.setup.is_none() && desk.show_board() && !game.rules().solo {
+		l.mask_board(&mut commands);
+	}
 	for (i, item) in pieces.iter().enumerate().filter(|(_, t)| !t.board) {
 		let flash =
 			live && !desk.covered() && play.flash.highlights_tile(item.tile.id, CaptureDest::Bench);
@@ -2452,9 +2484,7 @@ fn spawn_arc(
 			[f64::from(w[0]), f64::from(w[1])]
 		})
 		.collect();
-	let ink = art::ArcInk { solo: rules.solo, one_ended: from.is_some() != to.is_some() };
-	let width = if rules.solo { layout.arc_width } else { (layout.tile_radius * 0.082).max(1.8) };
-	let paint = visual::arc_paint_for_rules(from, to, rules);
+	let width = if rules.solo { layout.arc_width } else { (layout.tile_radius * 0.078).max(1.65) };
 	let stripe_off = if visual::arc_touches_center(arc, center) {
 		f64::from(layout.stripe_off_center)
 	} else {
@@ -2475,433 +2505,29 @@ fn spawn_arc(
 	} else {
 		f64::from(layout.zag_amp)
 	};
-	let lanes = paint.lane_offsets(visual::channel_lane_pitch(stripe_off));
-	let normal_pts = visual::offset_polyline(&pts, lanes[0].unwrap_or(0.0));
-	match paint.body {
-		ArcBody::Neutral => {
-			spawn_stroke(
-				commands,
-				meshes,
-				materials,
-				&pts,
-				if rules.solo { width } else { width * 0.85 },
-				if rules.solo {
-					rgb(visual::board_arc_rgb(palette))
-				} else {
-					Color::srgb_u8(178, 198, 187)
-				},
-				visual::Z_ARC,
-			);
-		}
-		ArcBody::Solid { color, thick } => {
-			let w = if thick { width * visual::ARC_SAME_COLOR_WIDTH_SCALE } else { width };
-			spawn_stroke(
-				commands,
-				meshes,
-				materials,
-				&normal_pts,
-				w,
-				ink.color(color),
-				visual::Z_ARC,
-			);
-		}
-		ArcBody::Hitch { from, to } => {
-			spawn_hitch_diamond(
-				ink,
-				commands,
-				meshes,
-				materials,
-				&normal_pts,
-				from,
-				to,
-				[None; 3],
-				[None; 3],
-				hitch_r,
-				stripe_off,
-				f64::from(width),
-				braid_amp,
-				layout.scale,
-			);
-		}
-		ArcBody::Stripes { a, b, zag_a, zag_b } => {
-			let strand_w = width * visual::STRIPE_STRAND_WIDTH_SCALE;
-			let zag_w = width * visual::ZAG_STRAND_WIDTH_SCALE;
-			let teeth = visual::zag_teeth(arc);
-			spawn_stripe_strand(
-				ink,
-				commands,
-				meshes,
-				materials,
-				&normal_pts,
-				stripe_off,
-				zag_a,
-				a,
-				strand_w,
-				zag_w,
-				zag_amp,
-				teeth,
-			);
-			spawn_stripe_strand(
-				ink,
-				commands,
-				meshes,
-				materials,
-				&normal_pts,
-				-stripe_off,
-				zag_b,
-				b,
-				strand_w,
-				zag_w,
-				zag_amp,
-				teeth,
-			);
-		}
-		ArcBody::Hidden => {}
-	}
-	if let Some(lane) = paint.braid {
-		let braid_pts = visual::offset_polyline(&pts, lanes[2].unwrap_or(0.0));
-		let strand_w = width * visual::BRAID_STRAND_WIDTH_SCALE;
-		match lane {
-			BraidLane::Weave { colors } => {
-				for thread in
-					visual::braid_threads(&braid_pts, braid_amp, visual::braid_turns(arc), colors)
-				{
-					spawn_braid_strand(
-						commands,
-						meshes,
-						materials,
-						&thread.pts,
-						&thread.phase,
-						strand_w,
-						ink.color(thread.color),
-						visual::Z_ARC,
-						visual::Z_ARC_OVER,
-					);
-				}
-			}
-			BraidLane::Failed { from, to } => {
-				spawn_hitch_diamond(
-					ink,
-					commands,
-					meshes,
-					materials,
-					&braid_pts,
-					[None; 3],
-					[None; 3],
-					from,
-					to,
-					hitch_r,
-					stripe_off,
-					f64::from(width),
-					braid_amp,
-					layout.scale,
-				);
-			}
-		}
-	}
-	let zag_w = width * visual::ZAG_STRAND_WIDTH_SCALE;
-	let teeth = visual::zag_teeth(arc);
-	let spacing = visual::zag_lane_spacing(stripe_off);
-	let zag_lane = lanes[1].unwrap_or(0.0);
-	let inner = visual::zag_lane_inner(paint.body, stripe_off, hitch_r);
-	for (i, zag) in paint.zags_from.iter().enumerate() {
-		let Some(color) = *zag else {
-			continue;
-		};
-		let side = zag_lane + visual::zag_fan_offset(i, 1.0, inner, spacing);
-		let zig = visual::zigzag_alongside(&pts, side, zag_amp, teeth);
-		spawn_stroke(
-			commands,
-			meshes,
-			materials,
-			&zig,
-			zag_w,
-			ink.color(color),
-			visual::Z_ARC_OVER + 0.02 * i as f32,
-		);
-	}
-	for (i, zag) in paint.zags_to.iter().enumerate() {
-		let Some(color) = *zag else {
-			continue;
-		};
-		let side = zag_lane + visual::zag_fan_offset(i, -1.0, inner, spacing);
-		let zig = visual::zigzag_alongside(&pts, side, zag_amp, teeth);
-		spawn_stroke(
-			commands,
-			meshes,
-			materials,
-			&zig,
-			zag_w,
-			ink.color(color),
-			visual::Z_ARC_OVER + 0.02 * (i + visual::MAX_TILE_ZAGS) as f32,
-		);
-	}
-	let mid_n = paint.zag_mid_count();
-	let mid_off = visual::zag_center_offsets(mid_n, spacing);
-	for (i, zag) in paint.zags_mid.iter().enumerate() {
-		let Some(color) = *zag else {
-			continue;
-		};
-		let zig = visual::zigzag_alongside(&pts, zag_lane + mid_off[i], zag_amp, teeth);
-		spawn_stroke(
-			commands,
-			meshes,
-			materials,
-			&zig,
-			zag_w,
-			ink.color(color),
-			visual::Z_ARC_OVER + 0.03 * i as f32,
-		);
-	}
-	spawn_bead_lane(
-		ink,
-		commands,
-		meshes,
-		materials,
+	contact::draw(
+		&mut contact::World(commands, meshes, materials),
 		&pts,
-		&paint,
-		lanes[3].unwrap_or(0.0),
-		layout.scale,
-		width,
-	);
-}
-
-fn spawn_bead_lane(
-	ink: art::ArcInk,
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	pts: &[[f64; 2]],
-	paint: &visual::ArcPaint,
-	lane: f64,
-	scale: f32,
-	arc_width: f32,
-) {
-	if !paint.has_bead_lane() {
-		return;
-	}
-	let spacing = visual::ARC_BEAD_SPACING_UNITS * f64::from(scale);
-	let bead_r = visual::arc_bead_radius(arc_width);
-	let pinch = f64::from(visual::bead_pinch(bead_r));
-	let mut z = visual::Z_ARC_OVER + 0.04;
-	let push = |commands: &mut Commands,
-	            meshes: &mut Assets<Mesh>,
-	            materials: &mut Assets<ColorMaterial>,
-	            color: crate::game::TileColor,
-	            off: f64,
-	            z: f32| {
-		let line = visual::offset_polyline(pts, lane + off);
-		let tris = visual::bead_chain_triangles(&line, spacing, f64::from(bead_r), pinch);
-		spawn_filled_tris(commands, meshes, materials, &tris, ink.color(color), z);
-	};
-	if let Some(color) = paint.bead_match {
-		push(commands, meshes, materials, color, 0.0, z);
-		z += 0.01;
-	}
-	let n = paint.bead_from_count() + paint.bead_to_count() + paint.bead_mid_count();
-	let fan = visual::zag_center_offsets(n.max(1), spacing.max(1.0));
-	let mut i = 0usize;
-	for color in paint
-		.beads_from
-		.iter()
-		.chain(paint.beads_to.iter())
-		.chain(paint.beads_mid.iter())
-	{
-		let Some(color) = *color else {
-			continue;
-		};
-		push(commands, meshes, materials, color, fan.get(i).copied().unwrap_or(0.0), z);
-		z += 0.01;
-		i += 1;
-	}
-}
-
-fn spawn_hitch_diamond(
-	ink: art::ArcInk,
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	pts: &[[f64; 2]],
-	from: [Option<crate::game::TileColor>; visual::MAX_HITCH_COLORS],
-	to: [Option<crate::game::TileColor>; visual::MAX_HITCH_COLORS],
-	from_braid: [Option<crate::game::TileColor>; 3],
-	to_braid: [Option<crate::game::TileColor>; 3],
-	hitch_r: f64,
-	stripe_off: f64,
-	width: f64,
-	braid_amp: f64,
-	scale: f32,
-) {
-	let frame = visual::midpoint_frame(pts);
-	if frame.index >= pts.len() {
-		return;
-	}
-	let clearance = visual::hitch_clearance(hitch_r);
-	let diamond = visual::conflict_diamond(frame.mid, frame.tangent, frame.normal, hitch_r);
-	let from_pts = visual::shorten_polyline_end(&pts[..=frame.index], clearance);
-	let to_pts = visual::shorten_polyline_start(&pts[frame.index..], clearance);
-	let from_path = visual::diamond_from_path(&from_pts, &diamond);
-	let to_path = visual::diamond_to_path(&to_pts, &diamond);
-	let amp = visual::hitch_braid_amp(braid_amp, hitch_r);
-	let braid_w = width as f32 * visual::BRAID_STRAND_WIDTH_SCALE;
-	let from_weave = visual::braid_strand_count(from_braid) >= 2;
-	let to_weave = visual::braid_strand_count(to_braid) >= 2;
-	if from_weave {
-		spawn_hitch_braid(
-			ink,
-			commands,
-			meshes,
-			materials,
-			&from_path,
-			from_braid,
-			amp,
-			visual::braid_turns_along(&from_path, scale),
-			braid_w,
-		);
-	}
-	if to_weave {
-		spawn_hitch_braid(
-			ink,
-			commands,
-			meshes,
-			materials,
-			&to_path,
-			to_braid,
-			amp,
-			visual::braid_turns_along(&to_path, scale),
-			braid_w,
-		);
-	}
-	let mix = from_weave || to_weave;
-	spawn_hitch_half(
-		ink,
-		commands,
-		meshes,
-		materials,
-		&from_path,
 		from,
-		stripe_off,
-		width,
-		1.0,
-		mix,
-		amp,
-		f64::from(braid_w),
-	);
-	spawn_hitch_half(
-		ink,
-		commands,
-		meshes,
-		materials,
-		&to_path,
 		to,
-		stripe_off,
-		width,
-		-1.0,
-		mix,
-		amp,
-		f64::from(braid_w),
+		rules,
+		contact::Style {
+			width,
+			neutral_width: if rules.solo { width } else { width * 0.85 },
+			neutral: if rules.solo {
+				rgb(visual::board_arc_rgb(palette))
+			} else {
+				Color::srgb_u8(178, 198, 187)
+			},
+			stripe_off,
+			hitch_r,
+			braid_amp,
+			zag_amp,
+			scale: layout.scale,
+			teeth: visual::zag_teeth(arc),
+			turns: visual::braid_turns(arc),
+		},
 	);
-}
-
-fn spawn_stripe_strand(
-	ink: art::ArcInk,
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	centerline: &[[f64; 2]],
-	offset: f64,
-	is_zag: bool,
-	color: crate::game::TileColor,
-	strand_w: f32,
-	zag_w: f32,
-	zag_amp: f64,
-	teeth: f64,
-) {
-	if is_zag {
-		let zig = visual::zigzag_alongside(centerline, offset, zag_amp, teeth);
-		spawn_stroke(
-			commands,
-			meshes,
-			materials,
-			&zig,
-			zag_w,
-			ink.color(color),
-			visual::Z_ARC_OVER,
-		);
-	} else {
-		let pts = visual::offset_polyline(centerline, offset);
-		spawn_stroke(commands, meshes, materials, &pts, strand_w, ink.color(color), visual::Z_ARC);
-	}
-}
-
-fn spawn_hitch_half(
-	ink: art::ArcInk,
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	pts: &[[f64; 2]],
-	colors: [Option<crate::game::TileColor>; visual::MAX_HITCH_COLORS],
-	stripe_off: f64,
-	arc_width: f64,
-	outside: f64,
-	beside_braid: bool,
-	braid_amp: f64,
-	braid_w: f64,
-) {
-	let n = visual::packed_color_count(colors);
-	if n == 0 || pts.len() < 2 {
-		return;
-	}
-	let strand_w = if beside_braid {
-		visual::highway_strand_width(n, arc_width)
-	} else {
-		visual::diamond_strand_width(arc_width)
-	};
-	let offsets = if beside_braid {
-		let lane = visual::hitch_leftover_lane(stripe_off, braid_amp, braid_w, strand_w);
-		visual::diamond_leftover_offsets(n, lane, outside)
-	} else {
-		visual::diamond_bundle_offsets(n, stripe_off, outside)
-	};
-	let strand_w = strand_w as f32;
-	let mut k = 0usize;
-	for color in colors {
-		let Some(c) = color else {
-			continue;
-		};
-		let line = visual::offset_polyline(pts, offsets[k]);
-		spawn_stroke(commands, meshes, materials, &line, strand_w, ink.color(c), visual::Z_ARC);
-		k += 1;
-	}
-}
-
-fn spawn_hitch_braid(
-	ink: art::ArcInk,
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	pts: &[[f64; 2]],
-	colors: [Option<crate::game::TileColor>; 3],
-	amp: f64,
-	turns: f64,
-	strand_w: f32,
-) {
-	if visual::braid_strand_count(colors) < 2 || pts.len() < 2 {
-		return;
-	}
-	for thread in visual::braid_threads(pts, amp, turns, colors) {
-		spawn_braid_strand(
-			commands,
-			meshes,
-			materials,
-			&thread.pts,
-			&thread.phase,
-			strand_w,
-			ink.color(thread.color),
-			visual::Z_ARC,
-			visual::Z_ARC_OVER,
-		);
-	}
 }
 
 fn spawn_braid_strand(
@@ -3183,13 +2809,9 @@ fn spawn_tile(
 			art::rim(tile.owner),
 			z + 0.01,
 		);
-		// Leave a paper gap between the rim and the outermost stroke. At
-		// bench scale the default pixel floors would merge adjacent rings.
-		draw.stroke = radius * 0.10;
-		draw.zag_stroke = radius * 0.066;
-		draw.bead_r = radius * 0.068;
+		draw = visual::TileRingDraw::medallion(radius, tile.owner == Player::Two);
 	}
-	let ring_half = draw.stroke * 0.5;
+	let track_adjust = if art.solo { draw.stroke * 0.25 } else { 0. };
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_BEVY;
 	let notches = if art.solo {
@@ -3197,9 +2819,21 @@ fn spawn_tile(
 	} else {
 		art::notches(tile, art.characters)
 	};
+	if !art.solo && tile.owner == Player::One {
+		let separator =
+			draw.separator([f64::from(pos.x), f64::from(pos.y)], radius, tile, &notches);
+		spawn_filled_tris(
+			commands,
+			meshes,
+			materials,
+			&separator,
+			art::owner(Player::Two),
+			z + 0.05,
+		);
+	}
 	if art.characters {
 		// Keep portraits inside every ring, including beads and zag peaks.
-		let fit = draw.character_fit_radius(tile, radius) - ring_half * 0.5;
+		let fit = draw.character_fit_radius(tile, radius) - track_adjust;
 		art.portrait(commands, pos, tile, fit.min(radius * 0.67).max(0.0));
 	}
 	let strokes = tile.ring_strokes();
@@ -3215,7 +2849,7 @@ fn spawn_tile(
 			if tile.stroke_is_zag(k) {
 				for zig in visual::zigzag_notched(
 					center,
-					f64::from(r - ring_half * 0.5),
+					f64::from(r - track_adjust),
 					f64::from(draw.zag_amp),
 					draw.zag_teeth,
 					&notches,
@@ -3237,7 +2871,7 @@ fn spawn_tile(
 				} else {
 					bead_r * 0.48
 				};
-				let rr = f64::from(r - ring_half * 0.5);
+				let rr = f64::from(r - track_adjust);
 				let color = art.ring(tile.owner, color);
 				let tris = visual::bead_chain_notched(
 					center,
@@ -3270,7 +2904,7 @@ fn spawn_tile(
 			} else {
 				for rim in visual::tile_ring_notched(
 					center,
-					f64::from(r - ring_half * 0.5),
+					f64::from(r - track_adjust),
 					&notches,
 					visual::TILE_RING_ARC_SAMPLES,
 				) {
@@ -3290,7 +2924,7 @@ fn spawn_tile(
 	// A 1-slot braid (`allow_single_braids`) is one strand; `>= 2` left
 	// those singles ringless on the board and bench.
 	if tile.braid_ring_count() >= 1 {
-		let r = f64::from(draw.ring_radius(radius, 0) - ring_half * 0.5);
+		let r = f64::from(draw.ring_radius(radius, 0) - track_adjust);
 		if r > 6.0 * f64::from(draw.scale) {
 			let center = [f64::from(pos.x), f64::from(pos.y)];
 			let amp = f64::from(draw.braid_amp);
@@ -3330,8 +2964,7 @@ fn spawn_tile(
 			}
 		}
 	}
-	let mark_ink =
-		if art.solo || art.characters { primary } else { art::owner(tile.owner.other()) };
+	let mark_ink = if art.solo { primary } else { art::owner(tile.owner.other()) };
 	for i in 0..marks {
 		let poly = if art.solo {
 			draw.capture_mark_poly(
@@ -3352,10 +2985,10 @@ fn spawn_tile(
 	for fill in glyph.fills {
 		match fill {
 			visual::EmblemFill::Tris(tris) => {
-				spawn_filled_tris(commands, meshes, materials, &tris, primary, visual::Z_TILE_DOT);
+				spawn_filled_tris(commands, meshes, materials, &tris, mark_ink, visual::Z_TILE_DOT);
 			}
 			visual::EmblemFill::Poly(poly) => {
-				spawn_filled_poly(commands, meshes, materials, &poly, primary, visual::Z_TILE_DOT);
+				spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
 			}
 		}
 	}
@@ -3368,7 +3001,7 @@ fn spawn_tile(
 			materials,
 			&pts,
 			stroke.width.max(0.7),
-			primary,
+			mark_ink,
 			visual::Z_TILE_DOT,
 		);
 	}
@@ -3458,6 +3091,7 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 	play.game.extra_convert_active().hash(&mut h);
 	play.game.extra_swap_active().hash(&mut h);
 	play.selection.hash(&mut h);
+	play.rack_page.hash(&mut h);
 	((layout.width * 10.0) as i32).hash(&mut h);
 	((layout.height * 10.0) as i32).hash(&mut h);
 	((layout.scale * 100.0) as i32).hash(&mut h);
@@ -3484,6 +3118,7 @@ fn view_fingerprint(play: &PlayState, layout: &ViewLayout) -> u64 {
 		1u8.hash(&mut h);
 		session.stage.hash(&mut h);
 		session.selected.hash(&mut h);
+		session.phone.hash(&mut h);
 		session.pick7.hash(&mut h);
 		session.extend.hash(&mut h);
 	} else {

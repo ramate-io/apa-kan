@@ -22,17 +22,25 @@ Choose **Explore all placements** in the lobby, or open **Patterns** during the 
 
 Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
 
+### Playing on a phone
+
+Swipe left or right across the draft gallery, picks, collection or either hand to see more tiles. The arrows do the same thing. The bar under **Choose seven** tracks picks. Each small color meter tracks rings of that color, including rings on multicolor tiles. Open **Limits** for exact counts and the special ring limits. A faded tile with a cross would exceed a limit.
+
+During a match, pinch the board to zoom and drag to pan. **Fit** restores the whole board. **Last move** finds the latest play. **Focus tile** shows the selected tile and its options, or available starting sites for a tile in your hand. When a pattern is at stake, clear your selection and tap **Focus Hold** to see it.
+
 ## Solo puzzles
 
-Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. On the first three boards, any ring can match the colored center of a goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Placements and moves both count toward par, and you can keep playing past it.
+Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. On the first three boards, any ring can match the colored center of a goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Each placement, move or swap counts toward par. You can keep playing past it.
+
+Each extra ring needs a different friendly neighbor at the starting site. The contact must match or tie from the moving tile’s side. A single plain ring can start a swap with an adjacent friendly tile. After a move or swap, each displaced tile must wait two more actions before returning to its previous site.
 
 | Board | Challenge | Par |
 | --- | --- | --- |
-| Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 34, 38 |
-| Lily Delta | Reach four lilies. A matching two-ring tile can pass through either guardian. A matching three-ring tile can only pass through the one on the right. | 16 |
+| Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 36, 39 |
+| Lily Delta | Reach four lilies. Use teal to pass the left guardian and blue to pass the right. Give the orange and blue tile a helper at each stop. | 16 |
 | Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
-| Moon Bridge | Join the two lanterns with one unbranched chain of five tiles. | 13 |
-| Firefly Ring | Close one six-tile loop around the firefly. A loop off to one side leaves the firefly outside. | 14 |
+| Moon Bridge | Join the two lanterns with one unbranched chain of five tiles. | 12 |
+| Firefly Ring | Close one six-tile loop around the firefly. A loop off to one side leaves the firefly outside. | 13 |
 
 On **Crown Ascent**, **Lily Delta** and **Peacock Court**, fill every colored goal at once. On **Moon Bridge** and **Firefly Ring**, build the pattern using your whole hand. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
 
@@ -47,7 +55,7 @@ Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A 
 
 Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. Replace `bridge` with `loop`, `crown`, `delta` or `plume` for the other boards. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
 
-[Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use coverage scoring for braids and count all matching channels. Omit crown slots when using either pattern.
+[Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use the same Developed C contacts as Head-to-Head. Omit crown slots when using either pattern.
 
 To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock Court](apa-kan/core/puzzles/plume.toml). Each optional `[[opponents]]` entry specifies a starting `node`, a `colors` list of one to three rings and a `kind` of `"fixed"` or `"bot"`. Single-ring files can still use `color`. Set `capture` to `"dot"` or `"triangle"` for the mark shape. A fixed tile can have one to three marks (`dots`), and a bot has one. A bot's optional `patrol` lists allowed nodes including its start. Without a patrol it can use any adjacent empty non-goal node. Bots resolve in file order. Set the optional top-level `par` to a verified action count.
 

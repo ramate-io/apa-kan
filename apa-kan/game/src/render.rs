@@ -969,7 +969,7 @@ fn draw_tile_preview(
 
 /// Reuse the PNG renderer's actual ring, mark and emblem geometry, including
 /// every special ring, with the live match's palette and embedded portraits.
-#[cfg(feature = "desktop")]
+#[cfg(any(test, feature = "desktop"))]
 pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool) -> RgbaImage {
 	let portrait = atlas.filter(|_| characters).and_then(|atlas| {
 		let index = tile.character.index()?.checked_sub(1)? as u32;
@@ -977,10 +977,10 @@ pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool)
 			image::imageops::crop_imm(atlas, index % 5 * 160, index / 5 * 160, 160, 160).to_image(),
 		)
 	});
-	// The headless painter blends only RGB. Give the rim a smooth alpha mask.
+	// Give the rim a smooth alpha mask.
 	let mut img = RgbaImage::from_fn(192, 192, |x, y| {
 		let d = (x as f32 - 95.5).hypot(y as f32 - 95.5);
-		Rgba([149, 171, 160, ((96. - d).clamp(0., 1.) * 255.) as u8])
+		Rgba([22, 47, 43, ((96. - d).clamp(0., 1.) * 255.) as u8])
 	});
 	let center = (96., 96.);
 
@@ -992,12 +992,12 @@ pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool)
 		portrait.as_ref(),
 		Some(characters),
 		if tile.owner == Player::Two {
-			Rgba([27, 55, 52, 255])
+			Rgba([23, 47, 43, 255])
 		} else {
-			Rgba([255, 253, 243, 255])
+			Rgba([255, 255, 255, 255])
 		},
 		|color| {
-			let [r, g, b] = crate::ui::art::pigment_rgb(color, tile.owner == Player::Two);
+			let [r, g, b] = visual::ring_rgb(color, tile.owner == Player::Two);
 			Rgba([r, g, b, 255])
 		},
 	);
@@ -1016,16 +1016,24 @@ fn draw_face(
 	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
 ) {
 	fill_circle(img, c, r, paper);
+	let draw = if menu.is_some() {
+		visual::TileRingDraw::medallion(r as f32, tile.owner == Player::Two)
+	} else {
+		visual::TileRingDraw::for_radius(r as f32)
+	};
 	if let Some(art) = character {
-		blit_character_medallion(img, c, r, tile, art);
+		blit_character_medallion(img, c, r, tile, art, draw);
 	}
 	let primary = ink(tile.primary());
-	let draw = visual::TileRingDraw::for_radius(r as f32);
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
 	let mut notches = visual::tile_notches(tile, down);
 	if menu == Some(false) {
-		notches.clear();
+		notches.retain(|(angle, _)| *angle < 0.);
+	}
+	if menu.is_some() && tile.owner == Player::One {
+		let [r0, g, b] = visual::SEPARATOR;
+		fill_tris(img, &draw.separator([c.0, c.1], r as f32, tile, &notches), rgba(r0, g, b, 255));
 	}
 	let strokes = tile.ring_strokes();
 	for k in 0..strokes {
@@ -1114,7 +1122,7 @@ fn draw_face(
 	let ink = match (menu, tile.owner) {
 		(None, _) => primary,
 		(_, Player::One) => Rgba([20, 46, 43, 255]),
-		(_, Player::Two) => Rgba([255, 253, 243, 255]),
+		(_, Player::Two) => Rgba([255, 255, 255, 255]),
 	};
 	for i in 0..marks {
 		let triangle = matches!(tile.capture, crate::game::CaptureMark::Triangle);
@@ -1148,14 +1156,14 @@ fn draw_face(
 		draw.emblem_glyph(tile.emblem, [c.0 as f32, c.1 as f32], r as f32, [-down[0], -down[1]]);
 	for fill in glyph.fills {
 		match fill {
-			visual::EmblemFill::Tris(tris) => fill_tris(img, &tris, primary),
-			visual::EmblemFill::Poly(poly) => fill_polygon(img, &poly, primary),
+			visual::EmblemFill::Tris(tris) => fill_tris(img, &tris, ink),
+			visual::EmblemFill::Poly(poly) => fill_polygon(img, &poly, ink),
 		}
 	}
 	for stroke in glyph.strokes {
 		let pts: Vec<[f64; 2]> =
 			stroke.pts.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-		stroke_polyline(img, &pts, primary, f64::from(stroke.width).max(1.4));
+		stroke_polyline(img, &pts, ink, f64::from(stroke.width).max(1.4));
 	}
 }
 
@@ -1173,7 +1181,7 @@ fn rgb_of(rgb: [f32; 3]) -> Rgba<u8> {
 	rgba(c[0], c[1], c[2], 255)
 }
 
-fn stroke_polyline(img: &mut RgbaImage, pts: &[[f64; 2]], color: Rgba<u8>, width: f64) {
+pub(crate) fn stroke_polyline(img: &mut RgbaImage, pts: &[[f64; 2]], color: Rgba<u8>, width: f64) {
 	for w in pts.windows(2) {
 		draw_line(img, (w[0][0], w[0][1]), (w[1][0], w[1][1]), color, width);
 	}
@@ -1188,6 +1196,15 @@ fn blend(dst: &mut Rgba<u8>, src: Rgba<u8>, a: f64) {
 		return;
 	}
 	let a = a.min(1.0);
+	// Lesson strokes are composited over a transparent layer so the tree,
+	// highlighted paths and Fan mask remain visible underneath.
+	let a = if dst[3] == 255 {
+		a
+	} else {
+		let alpha = a + (1. - a) * f64::from(dst[3]) / 255.;
+		dst[3] = (alpha * 255.).round() as u8;
+		a / alpha
+	};
 	let ia = 1.0 - a;
 	for i in 0..3 {
 		dst.0[i] = (f64::from(dst.0[i]) * ia + f64::from(src.0[i]) * a) as u8;
@@ -1209,7 +1226,7 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[[f32; 2]], color: Rgba<u8>) {
 	fill_tris(img, &visual::polygon_triangles(pts), color);
 }
 
-fn fill_tris(img: &mut RgbaImage, tris: &[[[f32; 2]; 3]], color: Rgba<u8>) {
+pub(crate) fn fill_tris(img: &mut RgbaImage, tris: &[[[f32; 2]; 3]], color: Rgba<u8>) {
 	for tri in tris {
 		fill_triangle(
 			img,
@@ -1265,8 +1282,8 @@ fn blit_character_medallion(
 	tile_r: f64,
 	tile: Tile,
 	art: &RgbaImage,
+	draw: visual::TileRingDraw,
 ) {
-	let draw = visual::TileRingDraw::for_radius(tile_r as f32);
 	let fit = f64::from(draw.character_fit_radius(tile, tile_r as f32));
 	if fit < 2.0 {
 		return;
@@ -1473,6 +1490,80 @@ mod tests {
 
 	use super::*;
 	use crate::game::{CaptureMark, Emblem, Game, Player, RingType, RuleSet, TileColor};
+
+	#[test]
+	fn all_fifteen_color_pairs_keep_distinct_rings_on_both_backings() {
+		for owner in [Player::One, Player::Two] {
+			let dark = owner == Player::Two;
+			let draw = visual::TileRingDraw::medallion(91., dark);
+			let mut pairs = 0;
+			for (i, a) in TileColor::ALL.into_iter().enumerate() {
+				for &b in &TileColor::ALL[i + 1..] {
+					let tile = Tile::with_rings(3, owner, &[a, b], 2, 2);
+					let face = menu_face(tile, None, true);
+					let on_right = |d: f32| {
+						let pixel = face.get_pixel(96 + d.round() as u32, 96).0;
+						[pixel[0], pixel[1], pixel[2]]
+					};
+					let r = draw.ring_radius(91., 0);
+					assert_eq!(on_right(r), visual::ring_rgb(a, dark));
+					assert_eq!(on_right(r - draw.gap), visual::ring_rgb(b, dark));
+					assert_ne!(on_right(r), on_right(r - draw.gap));
+					assert_eq!(on_right(r - draw.gap * 0.5), visual::SEPARATOR);
+					pairs += 1;
+				}
+			}
+			assert_eq!(pairs, 15);
+		}
+	}
+
+	#[test]
+	fn special_rings_have_no_ink_flooding_the_gaps() {
+		use RingType::*;
+		use TileColor::*;
+		for kind in [Zag, Braid, Bead] {
+			let tile =
+				Tile::with_typed_rings(1, Player::One, &[(Blue, kind), (Orange, Normal)], 2, 1);
+			let face = menu_face(tile, None, true);
+			let ink = visual::SEPARATOR;
+			assert!(!face.enumerate_pixels().any(|(x, y, p)| {
+				let radius = (x as f32 - 96.).hypot(y as f32 - 96.);
+				(52.0..82.).contains(&radius) && p.0[..3] == ink
+			}));
+		}
+	}
+
+	#[test]
+	#[ignore = "writes a contact sheet for art review"]
+	fn ring_review() {
+		use RingType::*;
+		use TileColor::*;
+		let atlas = image::open("assets/character-atlas.png").unwrap().to_rgba8();
+		let mut sheet = RgbaImage::from_pixel(1096, 448, Rgba([250, 248, 239, 255]));
+		for (j, owner) in [Player::One, Player::Two].into_iter().enumerate() {
+			for (i, (character, parts)) in [
+				("captain", [(Blue, Zag), (Orange, Normal)]),
+				("harteld", [(Green, Normal), (Blue, Zag)]),
+				("cadredl", [(Maroon, Bead), (Orange, Normal)]),
+				("hartish", [(Teal, Braid), (Maroon, Braid)]),
+				("cosam", [(Orange, Normal), (LavenderPink, Normal)]),
+			]
+			.into_iter()
+			.enumerate()
+			{
+				let mut tile = Tile::with_typed_rings(1, owner, &parts, 2, 1);
+				tile.character = CharacterId::parse(character).unwrap();
+				let face = menu_face(tile, Some(&atlas), true);
+				image::imageops::overlay(
+					&mut sheet,
+					&face,
+					20 + 216 * i as i64,
+					20 + 216 * j as i64,
+				);
+			}
+		}
+		sheet.save("screenshots/ring-review.png").unwrap();
+	}
 
 	fn px_near(img: &RgbaImage, c: [f32; 2], want: [f32; 3], r: i32) -> usize {
 		let w = visual::rgb8(want);

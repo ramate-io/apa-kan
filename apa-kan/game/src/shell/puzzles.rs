@@ -34,13 +34,13 @@ const PUZZLES: [Puzzle; 5] = [
 	Puzzle {
 		key: "bridge",
 		name: "Moon Bridge",
-		hint: "Tricky · Par 13",
+		hint: "Tricky · Par 12",
 		goal: "Connect the lanterns with a path of five tiles. A braid needs both colors.",
 	},
 	Puzzle {
 		key: "loop",
 		name: "Firefly Ring",
-		hint: "Hard · Par 14",
+		hint: "Hard · Par 13",
 		goal: "Link six tiles around the firefly. Match beads and avoid matching zags.",
 	},
 ];
