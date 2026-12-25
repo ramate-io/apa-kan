@@ -48,10 +48,13 @@ def configure(add, env, project, hosts, release, api_member):
                     {"secret": secrets[secret], "version": "1"}}))
                 dependencies.append("google_secret_manager_secret_iam_member." + secret)
             dependencies.extend(["google_sql_database.app", "google_project_iam_member.sql"])
-            template["volumes"] = [{"name": "cloudsql", "cloud_sql_instance":
-                {"instances": [ref("google_sql_database_instance.db.connection_name")]}}]
-            container["volume_mounts"] = [{"name": "cloudsql", "mount_path": "/cloudsql"}]
+            # Cloud Run normalizes the special Cloud SQL volume to the end.
+            # Match that order so a second plan leaves the revision untouched.
+            template["volumes"], container["volume_mounts"] = [], []
             mount(template, container, dependencies, versions)
+            template["volumes"].append({"name": "cloudsql", "cloud_sql_instance":
+                {"instances": [ref("google_sql_database_instance.db.connection_name")]}})
+            container["volume_mounts"].append({"name": "cloudsql", "mount_path": "/cloudsql"})
             container["startup_probe"] = dict(http_get={"path": "/health", "port": 8080},
                                               failure_threshold=20, period_seconds=5, timeout_seconds=3)
         add("cloud_run_v2_service", key, name="ododo-" + key, location=REGION,

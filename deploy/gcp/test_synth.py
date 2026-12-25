@@ -65,6 +65,10 @@ class IsolationTests(unittest.TestCase):
                 self.assertIn("template[0].containers[0].image", ignored)
                 self.assertIn("traffic", ignored)
                 self.assertNotIn("template", ignored)
+            server = resources["google_cloud_run_v2_service"]["server"]["template"]
+            volumes = [v["name"] for v in server["volumes"]]
+            self.assertEqual(volumes[-1], "cloudsql")
+            self.assertEqual(volumes, [v["name"] for v in server["containers"][0]["volume_mounts"]])
             job = resources["google_cloud_run_v2_job"]["migration"]
             self.assertNotIn("operator-seed", json.dumps(job))
             self.assertNotIn("admin-seed", json.dumps(job))
