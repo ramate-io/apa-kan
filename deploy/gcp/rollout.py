@@ -50,6 +50,13 @@ ACCESS_V1 = dict(LEGACY, admin_access=1, bench_draft=1)
 DEVELOPED = dict(ACCESS_V1, rules=3, projection=4, bench_draft=2)
 
 
+OWNED = dict(DEVELOPED, projection=5, bench_draft=3)
+
+
+def transition(old, new):
+    return (old, new) in ((ACCESS_V1, DEVELOPED), (ACCESS_V1, OWNED), (DEVELOPED, OWNED))
+
+
 def select(current, source, selection, floor, *, developed=False):
     env = current["environment"]
     checked(current, env)
@@ -68,8 +75,8 @@ def select(current, source, selection, floor, *, developed=False):
                 "Upgrade the server before enabling manual benches")
     require(new["epoch"] >= floor, "Cannot roll back across a contract migration")
     if developed:
-        require(selection == "all" and old == ACCESS_V1 and new == DEVELOPED,
-                "Only a complete Access v1 to Developed transition is supported")
+        require(selection == "all" and transition(old, new),
+                "Expected a complete, supported Developed transition")
         require(all(source.get("sources", {}).get(k, source)["sha"] == source["sha"] for k in SERVICES),
                 "Mixed source in Developed transition")
         old = new
@@ -327,7 +334,7 @@ def activate_access(run, archive, current, target, *, developed=False):
 
 
 def deploy_selection(run, archive, current, target, keys, rollback=False):
-    if current.get("compatibility") == ACCESS_V1 and target.get("compatibility") == DEVELOPED:
+    if transition(current.get("compatibility"), target.get("compatibility")):
         require(keys == ORDER and not rollback, "Developed requires all services")
         return activate_access(run, archive, current, target, developed=True)
     if access_format(target) > access_format(current):
@@ -381,7 +388,7 @@ def main():
     else:
         require(mode == "rollback" and re.fullmatch(r"[0-9]{20}-[0-9]+", ref), "Expected history ID")
         source = archive.get("history/" + ref + ".json")
-    changing = current.get("compatibility") == ACCESS_V1 and source.get("compatibility") == DEVELOPED
+    changing = transition(current.get("compatibility"), source.get("compatibility"))
     if changing:
         # Only a manual, SHA-bound staging run can authorize a first transition.
         # Production also needs the corresponding verified record and environment review.

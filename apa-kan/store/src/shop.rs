@@ -224,6 +224,10 @@ pub struct Order {
 	pub payment: String,
 	pub fulfillment: String,
 	pub instances: Vec<u64>,
+	/// Older sandbox receipts contain demo numbers, even for unmarked offers.
+	/// Never reinterpret them as permanent inventory.
+	#[serde(default)]
+	pub staging_inventory: bool,
 }
 
 // Fail closed at the inventory boundary even if a caller supplies a
@@ -247,6 +251,42 @@ fn live_scope(scope: &str) -> Result<bool> {
 }
 
 impl Order {
+	/// A staging exercise is only useful on the staging chain. Local, preview,
+	/// mock and marked demo purchases remain isolated receipt entries.
+	pub fn playable(&self, scope: &str) -> bool {
+		!self.offer.demo
+			&& self.fulfillment == "delivered"
+			&& self.payment == "paid"
+			&& self.payment_id.is_some()
+			&& self.session.is_some()
+			&& live_scope(scope).is_ok()
+			&& (scope.starts_with("production:live:")
+				|| (self.staging_inventory && scope.starts_with("staging:sandbox:")))
+	}
+
+	pub(crate) fn grant_at(
+		&self,
+		scope: &str,
+		buyer: AccountId,
+		instance: u64,
+		index: usize,
+	) -> Option<TileGrant> {
+		if !self.playable(scope)
+			|| self.buyer != buyer
+			|| self.instances.get(index) != Some(&instance)
+		{
+			return None;
+		}
+		let mut ordinal = index;
+		for item in &self.offer.items {
+			if ordinal < item.quantity as usize {
+				return Some(item.grant.clone());
+			}
+			ordinal -= item.quantity as usize;
+		}
+		None
+	}
+
 	pub(crate) fn new(
 		scope: &str,
 		buyer: AccountId,
@@ -270,6 +310,7 @@ impl Order {
 			payment: "pending".into(),
 			fulfillment: "pending".into(),
 			instances: vec![],
+			staging_inventory: false,
 		})
 	}
 	pub(crate) fn same(self, sku: &str, revision: u64) -> Result<Self> {
@@ -328,10 +369,11 @@ impl Order {
 				self.payment = "paid".into();
 				self.checkout_url = None;
 				self.fulfillment = "delivered".into();
+				self.staging_inventory = !self.offer.demo && scope.starts_with("staging:sandbox:");
 				let mut grants = Vec::new();
 				for line in &self.offer.items {
 					let mut grant = line.grant.clone();
-					grant.origin = "purchase".into();
+					grant.origin = if live { "purchase" } else { "sandbox-purchase" }.into();
 					grants.extend(std::iter::repeat_n(grant, line.quantity as usize));
 				}
 				return Ok(grants);
@@ -355,6 +397,14 @@ impl Order {
 
 #[async_trait]
 pub trait ShopRepo: Send + Sync {
+	/// Resolve a permanent, paid binding for admission, including its exact
+	/// frozen terms. A tile ID or a receipt alone confers no permission.
+	async fn paid_grant(
+		&self,
+		scope: &str,
+		buyer: AccountId,
+		instance: u64,
+	) -> Result<Option<TileGrant>>;
 	async fn packs(&self, scope: &str) -> Result<Vec<Pack>>;
 	/// Public catalog reads should not scan the entire private audit log.
 	async fn offers(&self, scope: &str) -> Result<Vec<Offer>> {

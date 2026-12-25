@@ -75,6 +75,24 @@ pub enum TxPayload {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		preview_pk: Option<String>,
 	},
+	/// Developed C personal starter with signed, server-authorized replacements.
+	#[serde(rename = "game.create_owned_v1")]
+	GameCreateOwnedV1 {
+		seat: Seat,
+		label: String,
+		seed_commit: String,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		preview_pk: Option<String>,
+		owned: Vec<apa_kan_view::OwnedSlot>,
+	},
+	/// The other seat supplies its own independent replacements.
+	#[serde(rename = "game.join_owned_v1")]
+	GameJoinOwnedV1 {
+		label: String,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		preview_pk: Option<String>,
+		owned: Vec<apa_kan_view::OwnedSlot>,
+	},
 	/// Take the open seat. The game then waits for the creator's reveal.
 	/// `preview_pk` as in `game.create`.
 	#[serde(rename = "game.join")]
@@ -224,6 +242,8 @@ impl TxPayload {
 	pub fn kind(&self) -> &'static str {
 		match self {
 			TxPayload::GameCreateV3 { .. } => "game.create_v3",
+			TxPayload::GameCreateOwnedV1 { .. } => "game.create_owned_v1",
+			TxPayload::GameJoinOwnedV1 { .. } => "game.join_owned_v1",
 			TxPayload::GameCreateStarterV1 { .. } => "game.create_starter_v1",
 			TxPayload::GameCreate { .. } => "game.create",
 			TxPayload::GameCreateDraft { .. } => "game.create_draft",

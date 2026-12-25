@@ -55,7 +55,7 @@ pub fn starter_seeds(
 	version: u32,
 	seats: &[Option<SeatClaim>; 2],
 ) -> Result<Option<[u64; 2]>, String> {
-	if version != STARTER_GAME_SCHEMA {
+	if !matches!(version, STARTER_GAME_SCHEMA | apa_kan_view::OWNED_GAME_SCHEMA) {
 		return Ok(None);
 	}
 	let seed = |i: usize| {
@@ -116,6 +116,7 @@ pub(crate) fn apply(
 	rules: &RuleSet,
 	draft: &mut BenchDraft,
 	starter_seeds: Option<[u64; 2]>,
+	owned: Option<&[Vec<crate::OwnedSlot>; 2]>,
 	stream: &str,
 	seat: Seat,
 	payload: &TxPayload,
@@ -141,7 +142,16 @@ pub(crate) fn apply(
 	if draft.commitments[i].as_ref() != Some(&commitment) {
 		return Err(invalid("bench commitment mismatch"));
 	}
-	let decks = deck::collections_for_setup(rules, starter_seeds, seed, &mut 1);
+	let decks = if let Some(owned) = owned {
+		crate::owned_decks(
+			rules,
+			starter_seeds.ok_or_else(|| invalid("owned draft missing starters"))?,
+			owned,
+		)
+		.map_err(|reason| TxError::Illegal { reason })?
+	} else {
+		deck::collections_for_setup(rules, starter_seeds, seed, &mut 1)
+	};
 	validate_bench_pick(rules, &decks[i], &draft.opening[i], draft.round, indices)?;
 	draft.picks[i] = Some(indices.clone());
 	let [Some(a), Some(b)] = &draft.picks else { return Ok(None) };

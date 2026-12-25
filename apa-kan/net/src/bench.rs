@@ -2,7 +2,8 @@
 //! module until both seats have committed to their choices in the same round.
 use crate::Session;
 use apa_kan_tx::{
-	bench_commitment, bench_decks, starter_decks, starter_seeds, validate_bench_pick, TxPayload,
+	bench_commitment, bench_decks, owned_decks, starter_decks, starter_seeds, validate_bench_pick,
+	TxPayload,
 };
 use apa_kan_view::{BenchDraft, DraftRound, GamePhase};
 
@@ -49,6 +50,9 @@ impl Session {
 		let v = self.view().ok_or("No game")?;
 		let rules = v.rule_set()?;
 		let decks = match starter_seeds(v.v, &v.seats)? {
+			Some(seeds) if v.v == apa_kan_view::OWNED_GAME_SCHEMA => {
+				owned_decks(&rules, seeds, &v.owned)?
+			}
 			Some(seeds) => starter_decks(&rules, seeds),
 			None => bench_decks(&rules, seed),
 		};

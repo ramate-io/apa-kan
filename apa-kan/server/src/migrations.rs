@@ -15,6 +15,7 @@ const PRE: &[Step] = &[
 	("002_ledger", include_str!("../../ledger/migrations/postgres/001_ledger.sql")),
 	("003_game_audit", include_str!("../migrations/003_game_audit.sql")),
 	("004_shop", include_str!("../../store/migrations/004_shop.sql")),
+	("005_private_mail", include_str!("../migrations/005_private_mail.sql")),
 ];
 const POST: &[Step] = &[];
 // Append only after all live versions tolerate the removal. Advance the deployment epoch.
@@ -224,6 +225,7 @@ mod tests {
 			run(&url, "test", phase).await?;
 		}
 		check(&url).await?;
+		Box::pin(crate::email::tests::postgres_roundtrip(&url)).await;
 		assert_eq!(
 			sqlx::query_scalar::<_, String>("SELECT head_hash FROM ododo_game_audit_v1")
 				.fetch_one(&mut db)

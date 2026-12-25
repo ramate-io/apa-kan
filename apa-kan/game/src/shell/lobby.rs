@@ -360,7 +360,7 @@ pub(super) fn build(
 	let face = lib.face(c, 0, 44.);
 	let description = c
 		.spawn((
-			Text::new("Starter deck"),
+			Text::new(lib.deck_name()),
 			crate::ui::ui_text_font(font, if width < 380. { 14. } else { 16. }),
 			TextColor(INK),
 			Node { flex_grow: 1., ..default() },
