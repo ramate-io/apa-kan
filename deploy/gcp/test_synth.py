@@ -12,6 +12,23 @@ class IsolationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 project_for(name)
 
+    def test_revision_names(self):
+        from services import fresh_revisions
+        kind = "google_cloud_run_v2_service"
+        def service():
+            return {"lifecycle": {"ignore_changes": [
+                "template[0].revision", "template[0].containers[0].image", "traffic"]}}
+        config = {"resource": {kind: {key: service() for key in SERVICES}}}
+        changes = {"resource_changes": [
+            dict(type=kind, name=key, change=dict(actions=["update"], before=dict(template=[1]),
+                 after=dict(template=[2 if key == "server" else 1]))) for key in SERVICES]}
+        self.assertEqual(fresh_revisions(config, changes), ["server"])
+        for key, resource in config["resource"][kind].items():
+            ignored = resource["lifecycle"]["ignore_changes"]
+            self.assertEqual("template[0].revision" in ignored, key != "server")
+            self.assertIn("template[0].containers[0].image", ignored)
+            self.assertIn("traffic", ignored)
+
     def test_isolation(self):
         for env in ["staging", "production", "preview"]:
             project = project_for(env)

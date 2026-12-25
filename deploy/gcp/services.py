@@ -67,3 +67,24 @@ def configure(add, env, project, hosts, release, api_member):
         ref("data.google_project.current.number") + "@gcp-sa-iap.iam.gserviceaccount.com")
     add("iap_web_cloud_run_service_iam_member", "owner", location=REGION,
         cloud_run_service_name=admin, role="roles/iap.httpsResourceAccessor", member="user:" + OWNER)
+
+
+def fresh_revisions(config, changes):
+    """Release only revision names whose underlying templates must change.
+
+    An ignored name prevents drift after GitHub deploys an image. Reusing it
+    for different settings would mutate an immutable Cloud Run revision.
+    """
+    updated = []
+    for item in changes.get("resource_changes", []):
+        if item["type"] != "google_cloud_run_v2_service":
+            continue
+        change = item["change"]
+        if change["actions"] != ["update"] or change["before"]["template"] == change["after"]["template"]:
+            continue
+        service = config["resource"][item["type"]][item["name"]]
+        ignored = service.get("lifecycle", {}).get("ignore_changes", [])
+        if "template[0].revision" in ignored:
+            ignored.remove("template[0].revision")
+            updated.append(item["name"])
+    return updated

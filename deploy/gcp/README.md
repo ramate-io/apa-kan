@@ -108,7 +108,7 @@ python deploy.py apply
 unset GITHUB_TOKEN
 ```
 
-Use a fresh plan for production. The wrapper checks organization, bucket ownership, versioning, public access prevention, backend identity and workspace. It rejects deletions and binds apply to the saved plan. OpenTofu owns service settings, identities, job configuration and access. It ignores image and traffic changes managed by delivery. Coordinate infrastructure changes with releases and never force-unlock an active deployment. Apply an infrastructure expansion before merging dependent application changes.
+Use a fresh plan for production. The wrapper checks organization, bucket ownership, versioning, public access prevention, backend identity and workspace. It rejects deletions and binds apply to the saved plan. OpenTofu owns service settings, identities, job configuration and access. It ignores image and traffic changes managed by delivery. If a service template changes, the wrapper generates a final plan with a fresh Cloud Run revision name only for the affected service. Review the final plan after the replanning notice. Confirm the serving digest and traffic before deploying a candidate. Coordinate infrastructure changes with releases and never force-unlock an active deployment. Apply an infrastructure expansion before merging dependent application changes.
 
 ## Availability
 

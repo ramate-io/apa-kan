@@ -6,6 +6,7 @@ import subprocess as sp
 import sys
 
 from synth import project_for, ROOT, synth
+from services import fresh_revisions
 
 env = os.environ.get("ODODO_ENV")
 project = project_for(env)
@@ -55,8 +56,24 @@ stamp = directory / "review.sha256"
 if sys.argv[1] == "plan":
     stamp.unlink(missing_ok=True)
     tofu("validate", "-no-color")
-    tofu("plan", "-lock-timeout=60s", "-input=false", "-no-color", "-out=release.plan")
-    changes = json.loads(tofu("show", "-json", "release.plan", capture=True))
+    def plan():
+        tofu("plan", "-lock-timeout=60s", "-input=false", "-no-color", "-out=release.plan")
+        return json.loads(tofu("show", "-json", "release.plan", capture=True))
+
+    changes = plan()
+    path = directory / "cdk.tf.json"
+    original = path.read_bytes()
+    config = json.loads(original)
+    changed = fresh_revisions(config, changes)
+    if changed:
+        print("Replanning with fresh Cloud Run names for", ", ".join(changed), flush=True)
+        try:
+            path.write_text(json.dumps(config))
+            changes = plan()
+        finally:
+            path.write_bytes(original)
+    # Review and apply the saved final plan only. The checksum binds both the
+    # original stack definition and the final executable plan.
     for change in changes.get("resource_changes", []):
         actions = change["change"]["actions"]
         if "delete" in actions:
