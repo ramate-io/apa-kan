@@ -141,6 +141,9 @@ struct Shop {
 // revision from an older server may reference collection-only designs.
 pub(crate) fn validate_items(offer: &Offer) -> Result<(), ApiError> {
 	let tiles = definitions()?;
+	if offer.draw_count.is_some() && offer.pool != tiles {
+		return Err(invalid("The eligible designs changed. Review a fresh draft."));
+	}
 	for item in &offer.items {
 		if !tiles.iter().any(|line| {
 			line.grant == item.grant
@@ -161,6 +164,7 @@ async fn offers(State(state): State<AppState>) -> Result<Json<Shop>, ApiError> {
 		.await
 		.map_err(store_error)?
 		.into_iter()
+		.filter(|o| cfg.mode() == "mock" || o.draw_count.is_some())
 		.filter(|o| o.publishable(cfg.live()).is_ok() && validate_items(o).is_ok())
 		.collect::<Vec<_>>();
 	offers.sort_by(|a, b| (a.position, &a.sku).cmp(&(b.position, &b.sku)));
@@ -235,6 +239,7 @@ struct Draft {
 	position: i32,
 	price: String,
 	items: Vec<Item>,
+	draw_count: Option<u32>,
 	demo: bool,
 }
 
@@ -269,6 +274,8 @@ impl Draft {
 			position: self.position,
 			cents: usd_cents(&self.price).map_err(store_error)?,
 			items,
+			draw_count: self.draw_count,
+			pool: if self.draw_count.is_some() { definitions.to_vec() } else { vec![] },
 			demo: self.demo,
 		};
 		offer.validate(live).map_err(store_error)?;
@@ -286,6 +293,9 @@ async fn save(
 	let prior = state.store.pack(scope, &body.sku).await.map_err(store_error)?;
 	let expected = body.expected;
 	let rev = prior.as_ref().map_or(1, |p| p.draft.revision + 1);
+	if state.shop.mode() != "mock" && body.draw_count.is_none() {
+		return Err(invalid("Set the number of random draws before saving."));
+	}
 	let draft = body.resolve(rev, state.shop.live())?;
 	let mut pack = prior.unwrap_or_else(|| Pack::new(draft.clone()));
 	if pack.version != expected {
@@ -348,6 +358,9 @@ async fn publish(
 	}
 	if cfg.live() != body.confirm_live {
 		return Err(invalid("Review and confirm the current payment mode"));
+	}
+	if cfg.mode() != "mock" && pack.draft.draw_count.is_none() {
+		return Err(invalid("Convert this draft to random draws before publishing."));
 	}
 	pack.draft.publishable(cfg.live()).map_err(store_error)?;
 	validate_items(&pack.draft)?;

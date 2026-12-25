@@ -705,6 +705,62 @@ async fn administrator_packs_are_reviewed_immutable_and_isolated() {
 	assert_eq!(retired["history"][6]["actor"], admin.account().to_hex());
 	assert_eq!(ok(offers()).await["offers"], json!([]));
 	status(decide("publish", 7, 2), 409).await;
+	// Only the server supplies the eligible pool. A stale or fixed-only
+	// buyer must not get a Checkout Session for this revision.
+	draft["expected"] = json!(7);
+	draft["draw_count"] = json!(3);
+	status(save(&draft), 400).await;
+	draft["items"] = json!([]);
+	for bad in [json!(0), json!(28)] {
+		draft["draw_count"] = bad;
+		status(save(&draft), 400).await;
+	}
+	draft["draw_count"] = json!(16);
+	let mut forged = draft.clone();
+	forged["pool"] = json!([tiles[0]]);
+	status(save(&forged), 422).await;
+	let random = ok(save(&draft)).await;
+	assert_eq!(random["draft"]["pool"], catalog["tiles"]);
+	assert_eq!(random["draft"]["items"], json!([]));
+	assert_eq!(ok(decide("publish", 8, 3)).await["active"], random["draft"]);
+	let mut purchase = json!({"sku":"spring","revision":3,"intent":"randomized_purchase_1"});
+	let buy = |body: &Value| {
+		client.post(format!("{root}/v1/shop/checkout")).bearer_auth(&other).json(body)
+	};
+	status(buy(&purchase), 409).await;
+	purchase["draw_count"] = json!(15);
+	status(buy(&purchase), 409).await;
+	purchase["draw_count"] = json!(16);
+	let pending = ok(buy(&purchase)).await;
+	assert_eq!(pending["offer"], random["draft"]);
+	assert_eq!(pending["instances"], json!([]));
+	assert!(pending.get("drawn").is_none());
+	assert_eq!(ok(decide("retire", 10, 3)).await["status"], "retired");
+	let id = pending["id"].as_str().unwrap();
+	let pay = reqwest::Client::builder()
+		.redirect(reqwest::redirect::Policy::none())
+		.build()
+		.unwrap();
+	// The first submission consumes the mock capability.
+	for code in [303, 403] {
+		status(
+			pay.post(format!("{root}/v1/shop/mock/{id}/pay"))
+				.header("Origin", "http://127.0.0.1:9000"),
+			code,
+		)
+		.await;
+	}
+	let receipt = || client.get(format!("{root}/v1/shop/orders/{id}")).bearer_auth(&other);
+	let paid = ok(receipt()).await;
+	assert_eq!(paid["fulfillment"], "delivered");
+	assert_eq!(paid["instances"].as_array().unwrap().len(), 16);
+	let draws = paid["offer"]["items"].as_array().unwrap();
+	assert_eq!(draws.len(), 16);
+	assert!(draws.iter().all(|line| tiles.contains(line)));
+	assert_eq!(paid, ok(receipt()).await);
+	assert_eq!(paid, ok(buy(&purchase)).await);
+	assert_eq!(ok(offers()).await["offers"], json!([]));
+	status(client.get(format!("{root}/v1/shop/orders/{id}")).bearer_auth(&token), 404).await;
 	assert_eq!(state.store.list_tiles(&admin.account()).await.unwrap(), inventory);
 	handle.abort();
 }

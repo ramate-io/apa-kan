@@ -20,6 +20,7 @@ apa-kan-account = { workspace = true }
 apa-kan-core = { workspace = true }
 async-trait = { workspace = true }
 hex = { workspace = true }
+rand = { workspace = true }
 pgvector = { version = "0.4", optional = true, default-features = false, features = ["sqlx"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

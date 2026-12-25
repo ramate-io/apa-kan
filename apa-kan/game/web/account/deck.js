@@ -15,12 +15,26 @@ export function eligible(order) {
 			|| (order.mode === "sandbox" && order.environment === "staging"));
 }
 
+// The catalog pool lists possibilities. Only delivered results represent
+// awarded copies. Never collapse repeated designs into a single grant.
+export function receiptLines(order) {
+	const {offer} = order;
+	if (offer.draw_count == null) return offer.items;
+	if (order.fulfillment !== "delivered" || offer.items?.length !== offer.draw_count
+		|| order.instances.length !== offer.draw_count
+		|| new Set(order.instances).size !== offer.draw_count
+		|| !offer.items.every(item => item.quantity === 1 && offer.pool.some(line =>
+			line.grant.core_tile_id === item.grant.core_tile_id
+			&& line.grant.generation_id === item.grant.generation_id))) return [];
+	return offer.items;
+}
+
 // Instance order follows the immutable, expanded purchase lines. A mismatch
 // must not expose another line's grant or let a partial delivery be used.
 export function copies(order) {
 	if (!eligible(order)) return [];
 	const result = [];
-	for (const item of order.offer.items) {
+	for (const item of receiptLines(order)) {
 		const { generation_id } = item.grant;
 		if (!Number.isSafeInteger(generation_id) || generation_id < 1) return [];
 		for (let i = 0; i < item.quantity; i++) {

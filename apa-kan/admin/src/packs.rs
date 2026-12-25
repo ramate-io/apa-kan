@@ -67,6 +67,23 @@ fn ticket(data: &Value, sku: &str, action: &'static str) -> Review {
 	}
 }
 
+// The review form and the one-use ticket use the same gate. Pre-draw
+// revisions remain visible, but can only be retired or copied into a draft.
+pub(crate) fn can_publish(data: &Value) -> bool {
+	let pack = &data["selected"];
+	let offer = &pack["draft"];
+	let Some(tiles) = data["tiles"].as_array() else { return false };
+	data["enabled"] == true
+		&& pack["status"] != "retired"
+		&& offer["draw_count"].as_u64().is_some_and(|d| (1..=27).contains(&d))
+		&& offer["items"].as_array().is_some_and(Vec::is_empty)
+		&& !tiles.is_empty()
+		&& offer["pool"] == data["tiles"]
+		&& tiles.iter().all(|tile| tile["quantity"] == 1)
+		&& !(data["mode"] == "live" && offer["demo"] == true)
+		&& matches!(data["mode"].as_str(), Some("live" | "sandbox" | "mock"))
+}
+
 pub async fn panel(
 	State(state): State<AppState>,
 	headers: HeaderMap,
@@ -107,7 +124,7 @@ pub async fn panel(
 			}
 			data["selected"]["draft"] = entry["offer"].clone();
 		}
-		if matches!(view, "review" | "retire") {
+		if view == "retire" || (view == "review" && can_publish(&data)) {
 			let review = ticket(&data, &sku, if view == "review" { "publish" } else { "retire" });
 			data["review"] = json!(review.id);
 			*session.pack_review.lock().expect("pack review") = Some(review);
@@ -134,23 +151,17 @@ fn draft(fields: &Fields) -> Result<Value, &'static str> {
 	if !valid_sku(sku) {
 		return Err("Use a lowercase SKU starting with a letter.");
 	}
-	let mut items = vec![];
-	for (name, input) in fields {
-		if let Some(id) = name.strip_prefix("quantity.") {
-			if input.is_empty() || input == "0" {
-				continue;
-			}
-			let quantity = input.parse::<u32>().map_err(|_| "Use whole quantities.")?;
-			items.push(json!({"core_tile_id":id,"quantity":quantity}));
-		}
-	}
-	items.sort_by_key(|i| i["core_tile_id"].to_string());
+	let draw_count = get("draw_count")
+		.parse::<u32>()
+		.ok()
+		.filter(|n| (1..=27).contains(n))
+		.ok_or("Enter a whole number of draws from 1 to 27.")?;
 	Ok(json!({
 		"sku":sku,
 		"expected":get("expected").parse::<u64>().map_err(|_|"Reload the draft.")?,
 		"name":get("name"),"description":get("description"),"art":get("art"),
 		"position":get("position").parse::<i32>().map_err(|_|"Enter a whole position.")?,
-		"price":get("price"),"items":items,"demo":get("demo")=="true",
+		"price":get("price"),"items":[],"draw_count":draw_count,"demo":get("demo")=="true",
 	}))
 }
 
@@ -241,6 +252,8 @@ mod tests {
 			("expected", "7"),
 			("price", "23.01"),
 			("position", "-2"),
+			("draw_count", "27"),
+			("pool", "forged"),
 			("quantity.c", "0"),
 			("quantity.b", "2"),
 			("quantity.a", "1"),
@@ -252,10 +265,14 @@ mod tests {
 		.into_iter()
 		.collect::<Fields>();
 		let body = draft(&fields).unwrap();
-		assert_eq!(
-			body["items"],
-			json!([{"core_tile_id":"a","quantity":1},{"core_tile_id":"b","quantity":2}])
-		);
+		assert_eq!(body["items"], json!([]));
+		assert_eq!(body["draw_count"], 27);
+		assert!(body.get("pool").is_none());
+		for invalid in ["", "0", "-1", "28", "1.5", "2500"] {
+			let mut input = fields.clone();
+			input.insert("draw_count".into(), invalid.into());
+			assert!(draft(&input).is_err());
+		}
 		assert_eq!(body["price"], "23.01");
 		assert_eq!(body["expected"], 7);
 		assert!(body.get("confirm_live").is_none());

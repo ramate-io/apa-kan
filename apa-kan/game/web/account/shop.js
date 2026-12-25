@@ -1,7 +1,7 @@
 // The host owns navigation and the private session. A receipt always comes
 // from an authenticated read, even on the return path from hosted Checkout.
 import { base, request } from "./api.js";
-import { copies, editor } from "./deck.js";
+import { copies, editor, receiptLines } from "./deck.js";
 
 function node(tag, style, ...children) {
 	const el = document.createElement(tag);
@@ -20,8 +20,10 @@ function button(text, click, style = "") {
 const p = text => node("p", "", text);
 const note = text => node("p", "shop-note", text);
 const price = offer => "$" + String(offer.cents).padStart(3, "0").replace(/(\d{2})$/, ".$1");
-const count = offer => offer.items.reduce((n, i) => n + i.quantity, 0);
-const total = offer => count(offer) + (count(offer) === 1 ? " tile" : " tiles");
+function total(offer) {
+	const n = offer.draw_count ?? offer.items.reduce((sum, item) => sum + item.quantity, 0);
+	return n + (offer.draw_count ? " random" : "") + (n === 1 ? " tile" : " tiles");
+}
 const title = order => ({
 	pending: "Payment pending",
 	paid: order.fulfillment === "delivered" ? "Delivered" : "Paid · delivery pending",
@@ -31,7 +33,7 @@ const title = order => ({
 	disputed: "Dispute under review",
 })[order.payment] || "Order under review";
 const date = order => new Date(order.created_at * 1000).toLocaleDateString(undefined, {dateStyle:"medium"});
-const use = "Swap owned copies into your 27-tile deck for new online Head-to-Head challenges. Your starter stays intact. Trading is unavailable.";
+const use = "Use owned copies in your 27-tile deck for new online matches. Each copy fits one slot. Your starter stays intact.";
 const staging = "Sandbox purchases stay on staging. Playable copies can only enter staging games. Demo copies are for preview only.";
 const demo = "Demo tiles are for preview only. They stay in the sandbox and cannot enter a match.";
 
@@ -50,25 +52,54 @@ function art(id, bundled = false) {
 	return img;
 }
 
-function contents(offer, issued = [], actions) {
+function contents(offer, order, actions) {
 	let offset = 0;
-	return node("ul", "shop-lines", offer.items.map(item => {
-		const copies = issued.slice(offset, offset + item.quantity);
+	const items = order ? receiptLines(order) : offer.items;
+	if (offer.draw_count && !items.length) return order?.fulfillment === "delivered"
+		? p("Draw details are unavailable. Check this receipt again before using these tiles.") : null;
+	return node("ul", "shop-lines", items.map((item, index) => {
+		const issued = order?.instances.slice(offset, offset + item.quantity) ?? [];
 		offset += item.quantity;
 		return node("li", "", art(item.grant.character_id),
-			node("div", "", node("strong", "", item.label), note(item.attributes),
-				copies.length > 0 && node("details", "", node("summary", "", "Issued copies"),
-					note(copies.map(id => "#" + id).join(" · "))),
-				actions && copies.map(id => actions(item, id))),
+			node("div", "",
+				offer.draw_count && note("Draw " + (index + 1) + " · Copy #" + issued[0]),
+				node("strong", "", item.label), note(item.attributes),
+				!offer.draw_count && issued.length > 0 && node("details", "", node("summary", "", "Issued copies"),
+					note(issued.map(id => "#" + id).join(" · "))),
+				actions && issued.map(id => actions(item, id))),
 			node("strong", "shop-qty", "×" + item.quantity));
 	}));
 }
 
-function card(offer, actions, issued = []) {
+function odds(offer, review) {
+	const n = offer.pool.length;
+	const designs = node("details", "shop-pool",
+		node("summary", "", "All " + n + " possible designs"),
+		node("ul", "", offer.pool.map(line => node("li", "", art(line.grant.character_id),
+			node("div", "", node("strong", "", line.label), note(line.attributes))))));
+	designs.open = review;
+	return node("section", "shop-odds",
+		node("strong", "", "1 in " + n + " chance per design on every draw"),
+		note("Draws are independent. Designs can repeat within a pack. No specific design is guaranteed."),
+		note("Tiles are bound to your Ododo account. No trading or cash value."),
+		designs);
+}
+
+function card(offer, actions, order) {
+	if (offer.draw_count != null && (!Number.isInteger(offer.draw_count) || offer.draw_count < 1
+		|| !offer.pool?.length || offer.pool.some(line => line.quantity !== 1)
+		|| new Set(offer.pool.map(line => line.grant.core_tile_id)).size !== offer.pool.length)) {
+		throw Error("Invalid pack odds.");
+	}
+	const delivered = order?.fulfillment === "delivered";
 	const card = node("article", "shop-card", art(offer.art),
 		node("h2", "", offer.name), offer.description && p(offer.description),
 		node("div", "shop-price", node("span", "", total(offer)), node("strong", "", price(offer) + " USD")),
-		contents(offer, issued), actions);
+		node("div", "shop-contents",
+			delivered && offer.draw_count && node("h3", "", "Your draws"),
+			contents(offer, order),
+			offer.draw_count && odds(offer, !actions && !order)),
+		actions && node("div", "shop-actions", actions));
 	card.dataset.sku = offer.sku;
 	return card;
 }
@@ -203,7 +234,8 @@ export function openShop({account, client, close, myTiles}) {
 					note("Revision " + offer.revision + " · " + price(offer) + " USD for the whole pack"),
 					p(mode === "live" ? use : mode === "sandbox" && !offer.demo ? staging + " " + use : demo),
 					previous ? p("You have an unfinished order for this revision.")
-						: owned && p("You already own this pack. This purchase adds another copy."),
+						: owned && p(offer.draw_count ? "You’ve bought this pack before. New draws may repeat designs you own."
+							: "You already own this pack. This purchase adds another copy."),
 					client && !previous && enabled && note(mode === "live" ? "You’ll pay on Stripe Checkout."
 						: mode === "sandbox" && !offer.demo ? "Stripe test checkout. No real charge will be made."
 						: "This is a demo. No real charge will be made."),
@@ -216,10 +248,14 @@ export function openShop({account, client, close, myTiles}) {
 		try {
 			const intent = existing || await purchaseIntent(account, mode, offer);
 			if (!active(id)) return;
-			const order = await client("/v1/shop/checkout", {sku:offer.sku, revision:offer.revision, intent});
+			const request = {sku:offer.sku, revision:offer.revision, intent};
+			if (offer.draw_count) request.draw_count = offer.draw_count;
+			const order = await client("/v1/shop/checkout", request);
 			if (!active(id)) return;
 			if (order.mode !== mode || order.offer.sku !== offer.sku || order.offer.revision !== offer.revision ||
-				order.offer.cents !== offer.cents) throw Error("Order changed.");
+				order.offer.cents !== offer.cents || order.offer.draw_count !== offer.draw_count ||
+				offer.draw_count && (order.offer.pool?.length !== offer.pool.length || offer.pool.some((line, i) =>
+					line.grant.core_tile_id !== order.offer.pool[i].grant.core_tile_id))) throw Error("Order changed.");
 			if (order.payment !== "pending" || !order.checkout_url) return receipt(order.id);
 			location.assign(destination(order));
 		} catch (error) {
@@ -254,7 +290,7 @@ export function openShop({account, client, close, myTiles}) {
 			const name = cancelled && payment === "pending" ? "Checkout cancelled" : title(order);
 			// Avoid replacing controls under keyboard focus on each poll.
 			if (!attempts || !waiting || heading.textContent !== name) {
-				show(name, "Receipts", node("div", "shop-detail", card(offer, null, order.instances),
+				show(name, "Receipts", node("div", "shop-detail", card(offer, null, order),
 					node("section", "shop-aside", node("h2", "", "Order summary"),
 						note(date(order) + " · Revision " + offer.revision), node("p", "shop-note order-id", "Order " + order.id),
 						p(explanation || "Check Receipts for updates."),
@@ -299,12 +335,12 @@ export function openShop({account, client, close, myTiles}) {
 							note(date(order) + " · v" + order.offer.revision + " · " + price(order.offer) + " USD"),
 							p(title(order))),
 						button("View receipt", () => receipt(order.id))),
-					owned && contents(order.offer, order.instances, deck ? action : null)));
+					owned && contents(order.offer, order, deck ? action : null)));
 			show(page, page, node("section", "shop-history",
 				owned && rows.length > 0 && note(mode === "live" ? use : mode === "sandbox" ? staging : demo),
 				deck && node("section", "shop-notice",
 					node("h2", "", "Online deck"),
-					p("Owned tiles in use on this browser · " + deck.slots.length + " of 27. Changes apply to new challenges only."),
+					p("Owned tiles in use on this browser · " + deck.slots.length + " of 27. Changes apply to new online matches."),
 					button("View online deck", () => chooseSlot(deck))),
 				rows.length ? rows : p(owned ? "You have no delivered packs yet." : "No orders yet."),
 				button("Refresh", () => history(owned), "shop-link")), status);
@@ -342,7 +378,7 @@ export function openShop({account, client, close, myTiles}) {
 				copy && node("div", "shop-slot-head", art(item.grant.character_id),
 					node("div", "", node("strong", "", item.label + " #" + copy.instance_id), note(item.attributes))),
 				p("Changes save to this browser for new online games. Your original starter and any replaced copies stay yours."),
-				note("Each copy can appear once. Challenges you create or join include selected copy IDs and slots in the public signed record. Receipts stay private."),
+				note("Each copy can appear once. Online matches include selected copy IDs and slots in the public signed record. Receipts stay private."),
 				node("div", "shop-slots", slots)));
 	}
 

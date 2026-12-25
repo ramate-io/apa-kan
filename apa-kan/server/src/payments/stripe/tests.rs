@@ -47,6 +47,7 @@ fn order() -> Order {
 	let product = format!("prod_ododo_{}", reference(SCOPE, &offer));
 	Order {
 		staging_inventory: false,
+		drawn: vec![],
 		id: ORDER.into(),
 		buyer: AccountId::from_bytes([1; 32]),
 		offer,
@@ -380,4 +381,24 @@ async fn checkout_uses_frozen_terms_pinned_origins_and_read_only_recovery() {
 		form["payment_intent_data[metadata][ododo_revision]"],
 		reference(SCOPE, &order.offer)
 	);
+}
+
+#[test]
+fn stripe_discloses_the_frozen_draw_terms() {
+	let mut offer = order().offer;
+	offer.description = "Illustrated sleeve".into();
+	assert_eq!(product_description(&offer), offer.description);
+	offer.items.clear();
+	offer.pool = crate::admin::packs::definitions().unwrap().to_vec();
+	offer.draw_count = Some(6);
+	let terms = product_description(&offer);
+	for phrase in [
+		"6 random tiles",
+		"1 in 15 chance per draw",
+		"Repeats possible",
+		"No trading or cash value",
+		"Illustrated sleeve",
+	] {
+		assert!(terms.contains(phrase));
+	}
 }

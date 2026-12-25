@@ -4,10 +4,14 @@ Use [staging Admin](https://admin.staging.ododo.org/packs) for Stripe sandbox an
 
 ## Catalog
 
-1. Open **Packs**. Choose **New pack**, **Duplicate** or **Edit draft**. Set the full USD pack price, display name, artwork and quantities. Inspect the expanded count and individual designs. Saving the draft makes no Stripe request. The three presets start with no contents.
-2. Select **Review**. Verify environment, old and new price, contents, artwork, quantities and intended use. Each paid copy is permanently bound to its buyer. It can replace a starter slot in new online games. Staging sandbox copies work only on staging. Explicit demo receipts have no playable copies. Never describe an advantage in matches. Confirm the exact revision and publish. Only the production confirmation permits real charges.
-3. Reprice by editing the draft and publishing the change. Previous Checkout Sessions keep their original contents. **Retire** with confirmation to stop new purchases immediately. Existing paid orders still settle.
-4. If publication fails, check the mode, permissions and provider status. Retry the same revision after restoring connectivity. The server reconciles deterministic Products and Prices before activation. Save a new revision after an out-of-band product change. Never substitute a Price in a pending order.
+1. Open **Packs**. Choose **New pack**, **Duplicate** or **Edit draft**. Set the USD price, name, artwork and number of random draws (1–27). The server freezes all 15 playable designs with equal odds. Players can draw repeats, including within one purchase. No illustration promises a particular design. Update old descriptions before saving a fixed pack as a new randomized revision. Saving makes no Stripe request.
+2. Select **Review**. Verify the environment, old and new prices, draw count, 1 in 15 odds, repeat rule, artwork and list of possible designs. Each copy is permanently bound, cannot be traded and has no cash value. It can replace a starter slot in new online games. Sandbox copies work only on staging. Explicit demos cannot enter matches. Confirm the exact revision and publish. Only production allows real charges.
+3. Reprice by editing the draft and publishing the change. Existing Checkout Sessions keep the original price, count and pool. Retire to stop new purchases. The first verified payment draws the results and commits them with the receipt. Webhook retries and receipt reads must return the same ordered copies. Older paid fixed receipts retain their original items.
+4. If publication fails, check mode, permissions and provider status. Retry the same revision after restoring connectivity. The server reconciles deterministic Products and Prices before activation. Save a new revision after an out-of-band product change. Never substitute a Price in a pending order.
+
+### Random pack cutover
+
+Deploy all three services with `random_packs: 1` before publication. The API hides legacy fixed offers and rejects new checkouts from clients that omit the draw count. Refresh a stale browser before reviewing the new pack. Test one Stripe sandbox purchase through verified delivery, reload and deck selection. Check receipt privacy and inspect the webhook destination before enabling live sales. After upgrading, use only builds that preserve both the frozen pool and actual draws, including for refunds and dispute review. The deployment workflow rejects older readers.
 
 ## Provider setup
 

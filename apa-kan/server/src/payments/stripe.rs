@@ -20,6 +20,17 @@ pub(super) struct StripePaymentProvider {
 	endpoint: Option<String>,
 }
 
+fn product_description(offer: &Offer) -> String {
+	let Some(count) = offer.draw_count else { return offer.description.clone() };
+	let unit = if count == 1 { "tile" } else { "tiles" };
+	let terms = format!(
+		"{count} random {unit}. Each design has a 1 in {} chance per draw. \
+         Repeats possible. Bound to your account. No trading or cash value.",
+		offer.pool.len()
+	);
+	format!("{terms} {}", offer.description).trim_end().to_owned()
+}
+
 fn require(ok: bool) -> Result<()> {
 	if ok {
 		Ok(())
@@ -132,7 +143,7 @@ impl StripePaymentProvider {
 		if product["object"] != "product"
 			|| product["id"] != format!("prod_ododo_{op}")
 			|| product["name"] != offer.name
-			|| product["description"].as_str().unwrap_or_default() != offer.description
+			|| product["description"].as_str().unwrap_or_default() != product_description(offer)
 			|| product["active"] != true
 			|| product["livemode"] != self.live
 			|| product["metadata"]["ododo_revision"] != op
@@ -175,8 +186,9 @@ impl StripePaymentProvider {
 					("name", &offer.name),
 					("metadata[ododo_revision]", op),
 				];
-				if !offer.description.is_empty() {
-					form.push(("description", &offer.description));
+				let description = product_description(offer);
+				if !description.is_empty() {
+					form.push(("description", &description));
 				}
 				match self.create_object("products", op, &form).await {
 					Ok(created) => created,
