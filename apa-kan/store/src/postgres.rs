@@ -28,7 +28,7 @@ use crate::repos::*;
 const MIGRATION: &str = include_str!("../migrations/postgres/001_platform.sql");
 
 pub struct PostgresStore {
-	pool: PgPool,
+	pub(crate) pool: PgPool,
 }
 
 impl PostgresStore {
@@ -51,6 +51,10 @@ impl PostgresStore {
 			.map_err(|e| StoreError::Storage(e.to_string()))?;
 		if initialize {
 			sqlx::raw_sql(MIGRATION)
+				.execute(&pool)
+				.await
+				.map_err(|e| StoreError::Storage(e.to_string()))?;
+			sqlx::raw_sql(crate::shop::MIGRATION)
 				.execute(&pool)
 				.await
 				.map_err(|e| StoreError::Storage(e.to_string()))?;

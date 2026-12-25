@@ -62,6 +62,27 @@ for url in (game, game + "/health", api + "/health"):
             check(health["status"] == "ok", "API healthy")
             if "compatibility" in release:
                 check(health.get("compatibility") == release["compatibility"], "API compatibility")
+if release.get("compatibility", {}).get("projection") == 4:
+    from payments import ENROLLMENT
+    with get(api + "/v1/shop/offers") as response:
+        catalog = json.load(response)
+        expected = "live" if env == "production" else "sandbox"
+        if env in ENROLLMENT:
+            check(catalog["environment"] == env and catalog["mode"] == expected, "Stripe environment and mode")
+            check(catalog["enabled"] == ENROLLMENT[env][3], "purchase switch")
+        else:
+            check(not catalog["enabled"] and not catalog["offers"], "payments disabled pending enrollment")
+        check(all(offer["items"] and (env != "production" or not offer["demo"])
+                  for offer in catalog["offers"]), "disclosed catalog and demo isolation")
+    for path in ("/v1/shop/orders", "/v1/admin/packs"):
+        with get(api + path) as response:
+            check(response.status in (401, 403), "private " + path)
+    try:
+        urllib.request.urlopen(urllib.request.Request(api + "/v1/payments/stripe/webhook", data=b"{}"), timeout=15)
+    except urllib.error.HTTPError as exc:
+        check(exc.code in ((400,) if env in ENROLLMENT else (503,)), "unsigned webhook rejected")
+    else:
+        raise SystemExit("Unsigned webhook accepted")
 with get(game + "/apa-kan_bg.wasm", {"Accept-Encoding": "gzip"}) as response:
     check(response.status == 200 and response.headers.get("Content-Encoding") == "gzip"
           and response.read(2) == b"\x1f\x8b", "compressed WASM")

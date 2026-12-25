@@ -60,7 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	tracing::info!(backend = ledger.backend(), %chain, "ledger ready");
 	let operator = operator_from_env()?;
 	tracing::info!(operator = %operator.account().to_hex(), "operator account");
-	let state = AppState::with_ledger(
+	let mut state = AppState::with_ledger(
 		store,
 		Arc::new(SystemClock),
 		mailer::configured().await?,
@@ -71,6 +71,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	);
 	admin::seed_if_needed(&state).await?;
 
+	if let Some(config) = apa_kan_server::shop_config::Config::load().await {
+		state.shop = Arc::new(apa_kan_server::payments::Payments::from_config(config).await);
+		let worker = state.clone();
+		tokio::spawn(async move {
+			loop {
+				apa_kan_server::payments::reconcile(&worker).await;
+				tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+			}
+		});
+	} else {
+		tracing::warn!("Payments disabled: missing or inconsistent configuration");
+	}
 	email::start_notifications(state.clone());
 	let app = api::router(state);
 

@@ -337,6 +337,7 @@ async fn delegated_character_edits_expiry_revocation_and_play() {
 	status(post(&curator_grant), 409).await;
 	ok(create(&c)).await;
 	status(get("roles", &c), 403).await;
+	status(get("packs", &c), 403).await;
 	let head2 = ok(get("access", &c)).await;
 	assert_eq!(head2["grants"].as_array().unwrap().len(), 1);
 	let curator_id = curator_grant.id_hex().unwrap();
@@ -427,6 +428,15 @@ async fn delegated_character_edits_expiry_revocation_and_play() {
 	status(get("access", &c), 403).await;
 	ok(get("tiles", &e)).await;
 	ok(publish()).await;
+	status(get("packs", &e), 403).await;
+	status(
+		client
+			.post(format!("{root}/v1/admin/packs/small/publish"))
+			.bearer_auth(&e)
+			.json(&json!({"expected":1,"revision":1})),
+		403,
+	)
+	.await;
 	clock.advance_secs(60);
 	status(get("characters", &e), 403).await;
 	status(publish(), 403).await;
@@ -489,6 +499,7 @@ async fn legacy_and_pinned_admins_migrate_once_and_revoked_keys_lose_sessions() 
 	);
 	ok(post(&revoke)).await;
 	status(access(&old), 403).await;
+	status(client.get(format!("{root}/v1/admin/packs")).bearer_auth(&old), 403).await;
 	state.accounts.clear_cache().await;
 	login(&client, &root, &former, [6; 32], false).await;
 	assert_eq!(ok(access(&pinned_token)).await["seq"], 3);
@@ -526,6 +537,7 @@ async fn legacy_and_pinned_admins_migrate_once_and_revoked_keys_lose_sessions() 
 	);
 	ok(post(&revoke)).await;
 	status(access(&token), 401).await;
+	status(client.get(format!("{root}/v1/admin/packs")).bearer_auth(&token), 401).await;
 	status(client.get(format!("{root}/v1/auth/me")).bearer_auth(&token), 401).await;
 	status(client.post(format!("{root}/v1/admin/pass/publish")).bearer_auth(&token), 401).await;
 	let current = ok(access(&pinned_token)).await;
@@ -599,5 +611,100 @@ async fn first_login_race_and_operator_recovery() {
 	);
 	ok(post(&recover)).await;
 	assert_eq!(ok(access(token)).await["seq"], 3);
+	handle.abort();
+}
+
+#[tokio::test]
+async fn administrator_packs_are_reviewed_immutable_and_isolated() {
+	use apa_kan_server::{payments::Payments, shop_config::Config};
+	let store = Arc::new(SqliteStore::connect_in_memory().await.unwrap());
+	let mut state = AppState::new(store, Arc::new(FakeClock::new(NOW)), Arc::new(NoopMailer));
+	state.bootstrap_admin = None;
+	state.allow_first_admin = true;
+	state.shop = Arc::new(
+		Payments::from_config(Config {
+			environment: "ci".into(),
+			mode: "mock".into(),
+			account: "mock".into(),
+			api_key: String::new(),
+			webhook_secret: String::new(),
+			origin: "http://127.0.0.1:8000".into(),
+			api_origin: "http://127.0.0.1:9000".into(),
+			enabled: true,
+		})
+		.await,
+	);
+	admin::seed_if_needed(&state).await.unwrap();
+	let (addr, handle) = testutil::serve(state.clone()).await.unwrap();
+	let root = base_url(addr);
+	let client = reqwest::Client::new();
+	let admin = register(&client, &root, [31; 32]).await;
+	let user = register(&client, &root, [32; 32]).await;
+	let token = login(&client, &root, &admin, [31; 32], true).await;
+	let other = login(&client, &root, &user, [32; 32], false).await;
+	let inventory = state.store.list_tiles(&admin.account()).await.unwrap();
+	let path = format!("{root}/v1/admin/packs");
+	let offers = || client.get(format!("{root}/v1/shop/offers"));
+	let get = || client.get(&path).bearer_auth(&token);
+	let save = |body: &Value| client.post(&path).bearer_auth(&token).json(body);
+	let decide = |action: &str, v: u64, r: u64| {
+		client
+			.post(format!("{path}/spring/{action}"))
+			.bearer_auth(&token)
+			.json(&json!({"expected":v,"revision":r}))
+	};
+	status(client.get(&path), 401).await;
+	status(client.get(&path).bearer_auth(&other), 403).await;
+	let catalog = ok(get()).await;
+	assert_eq!(ok(get()).await, catalog);
+	assert_eq!(catalog["mode"], "mock");
+	let packs = catalog["packs"].as_array().unwrap();
+	assert_eq!(
+		packs.iter().map(|p| p["draft"]["cents"].as_u64().unwrap()).collect::<Vec<_>>(),
+		[299, 499, 999]
+	);
+	let tiles = catalog["tiles"].as_array().unwrap();
+	let art = tiles.iter().find(|t| t["grant"]["character_id"] != "faceless").unwrap()["grant"]
+		["character_id"]
+		.as_str()
+		.unwrap();
+	status(client.get(format!("{root}/v1/shop/art/{art}")), 200).await;
+	let item = json!({"core_tile_id":tiles[0]["grant"]["core_tile_id"],"quantity":2});
+	let mut draft = json!({"sku":"spring","name":"Spring","description":"Display pack","expected":0,"demo":true,
+        "price":"2.999","art":art,"position":0,"items":[item]});
+	status(client.post(&path).bearer_auth(&other).json(&draft), 403).await;
+	status(save(&draft), 400).await;
+	draft["price"] = json!("7.01");
+	for bad in [json!([item, item]), json!([{"core_tile_id":"unknown","quantity":1}])] {
+		let mut invalid = draft.clone();
+		invalid["items"] = bad;
+		status(save(&invalid), 400).await;
+	}
+	let first = ok(save(&draft)).await;
+	assert_eq!(ok(save(&draft)).await, first);
+	assert_eq!(first["draft"]["cents"], 701);
+	assert_eq!(ok(offers()).await["offers"], json!([]));
+	assert_eq!(ok(decide("publish", 1, 1)).await["version"], 3);
+	status(decide("publish", 1, 1), 409).await;
+	let visible = ok(offers()).await;
+	assert_eq!(visible["offers"][0], first["draft"]);
+	assert!(!visible.to_string().contains("price_"));
+	draft["price"] = json!("9.99");
+	draft["items"][0]["quantity"] = json!(3);
+	status(save(&draft), 409).await;
+	draft["expected"] = json!(3);
+	let second = ok(save(&draft)).await;
+	assert_eq!(second["draft"]["revision"], 2);
+	assert_eq!(visible, ok(offers()).await);
+	status(decide("publish", 4, 1), 409).await;
+	let published = ok(decide("publish", 4, 2)).await;
+	assert_eq!(published["active"], second["draft"]);
+	assert_eq!(ok(offers()).await["offers"][0]["cents"], 999);
+	let retired = ok(decide("retire", 6, 2)).await;
+	assert_eq!(retired["history"][0]["offer"], first["draft"]);
+	assert_eq!(retired["history"][6]["actor"], admin.account().to_hex());
+	assert_eq!(ok(offers()).await["offers"], json!([]));
+	status(decide("publish", 7, 2), 409).await;
+	assert_eq!(state.store.list_tiles(&admin.account()).await.unwrap(), inventory);
 	handle.abort();
 }

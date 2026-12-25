@@ -160,6 +160,7 @@ pub trait Store:
 	+ AnnLookup
 	+ RoleRepo
 	+ IssuedTileRepo
+	+ crate::shop::ShopRepo
 	+ Send
 	+ Sync
 {

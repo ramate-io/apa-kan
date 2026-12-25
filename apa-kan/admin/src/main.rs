@@ -1,5 +1,6 @@
 mod access;
 mod client;
+mod packs;
 mod style;
 mod ui;
 
@@ -34,6 +35,7 @@ struct UserSession {
 	csrf: String,
 	message: Arc<Mutex<Option<String>>>,
 	pending: Arc<Mutex<Option<access::Pending>>>,
+	pack_review: Arc<Mutex<Option<packs::Review>>>,
 }
 
 impl UserSession {
@@ -45,6 +47,7 @@ impl UserSession {
 			csrf: uuid::Uuid::new_v4().to_string(),
 			message: Default::default(),
 			pending: Default::default(),
+			pack_review: Default::default(),
 		}
 	}
 }
@@ -68,6 +71,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.route("/access/review", post(access::review))
 		.route("/access/sign", post(access::sign))
 		.route("/tiles", get(tiles))
+		.route("/packs", get(packs::panel).post(packs::save))
+		.route("/packs/confirm", post(packs::confirm))
 		.route("/pass", get(pass))
 		.route("/pass/config", post(save_tau))
 		.route("/pass/publish", post(publish))

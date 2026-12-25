@@ -69,6 +69,7 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/accounts/{account_id}/keys", get(get_account_keys))
 		.route("/v1/accounts/{account_id}/passkeys/{credential_id}", post(get_passkey_backup))
 		.merge(crate::admin::router())
+		.merge(crate::payments::router())
 		.merge(crate::email::router())
 		.merge(crate::link::router())
 		.layer(cors_layer())
@@ -198,6 +199,8 @@ async fn get_account(
 		account,
 		tiles: tiles
 			.into_iter()
+			// Purchase history and collection belong to the authenticated buyer.
+			.filter(|t| t.origin != "purchase")
 			.map(|t| TileView {
 				instance_id: t.instance_id,
 				tile_kind_id: t.tile_kind_id,

@@ -17,6 +17,9 @@ use crate::repos::*;
 use apa_kan_core::character_pass::{CoreKey, SnapshotCharacterTables, SparseCharacterRow};
 use std::collections::BTreeMap;
 
+#[path = "shop/memory.rs"]
+mod shop;
+
 #[derive(Default)]
 pub struct MemoryStore {
 	inner: Mutex<MemoryState>,
@@ -24,6 +27,7 @@ pub struct MemoryStore {
 
 #[derive(Default)]
 struct MemoryState {
+	shop: shop::Database,
 	accounts: HashMap<[u8; 32], AccountRow>,
 	keys: Vec<AuthorizedKeyRow>,
 	link_requests: HashMap<[u8; 32], StoredLinkRequest>,
@@ -171,6 +175,36 @@ impl KeyRepo for MemoryStore {
 	}
 }
 
+fn issue(
+	st: &mut MemoryState,
+	account_id: &AccountId,
+	tiles: &[TileGrant],
+	granted_at_unix: i64,
+	purchased: bool,
+) -> Vec<TileInstanceRow> {
+	let mut out = Vec::new();
+	for grant in tiles {
+		st.next_tile_id += 1;
+		let row = TileInstanceRow {
+			instance_id: st.next_tile_id,
+			account_id: *account_id,
+			tile_kind_id: grant.tile_kind_id,
+			origin: grant.origin.clone(),
+			frozen: purchased,
+			trade_bind_until_unix: (!purchased)
+				.then_some(granted_at_unix.saturating_add(crate::model::TRADE_BIND_SECS)),
+			generation_id: grant.generation_id,
+			core_tile_id: grant.core_tile_id.clone(),
+			tile_type_id: grant.tile_type_id.clone(),
+			character_id: grant.character_id.clone(),
+			pass_version: grant.pass_version,
+		};
+		st.tiles.push(row.clone());
+		out.push(row);
+	}
+	out
+}
+
 #[async_trait]
 impl InventoryRepo for MemoryStore {
 	async fn grant_tiles(
@@ -180,26 +214,7 @@ impl InventoryRepo for MemoryStore {
 		granted_at_unix: i64,
 	) -> Result<Vec<TileInstanceRow>, StoreError> {
 		let mut st = self.inner.lock().unwrap();
-		let trade_bind = granted_at_unix + crate::model::TRADE_BIND_SECS;
-		let mut out = Vec::new();
-		for grant in tiles {
-			st.next_tile_id += 1;
-			let row = TileInstanceRow {
-				instance_id: st.next_tile_id,
-				account_id: *account_id,
-				tile_kind_id: grant.tile_kind_id,
-				origin: grant.origin.clone(),
-				frozen: false,
-				trade_bind_until_unix: Some(trade_bind),
-				generation_id: grant.generation_id,
-				core_tile_id: grant.core_tile_id.clone(),
-				tile_type_id: grant.tile_type_id.clone(),
-				character_id: grant.character_id.clone(),
-				pass_version: grant.pass_version,
-			};
-			st.tiles.push(row.clone());
-			out.push(row);
-		}
+		let out = issue(&mut st, account_id, tiles, granted_at_unix, false);
 		Ok(out)
 	}
 

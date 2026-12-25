@@ -6,6 +6,7 @@ use access::AccessPanel;
 mod catalog;
 mod editor;
 mod ledger;
+mod packs;
 mod pass;
 
 use catalog::Characters;
@@ -30,6 +31,7 @@ pub enum Body {
 	Character { id: String, detail: Value, vocab: Value, preview: Value },
 	Tiles { rows: Value, character: String, core: String, tile_type: String },
 	Pass { pass: Value },
+	Packs { data: Value },
 }
 
 fn app(page: Page) -> Element {
@@ -42,6 +44,9 @@ fn app(page: Page) -> Element {
 		sections.push(("tiles", "Issued tiles"))
 	}
 	sections.push(("pass", "Pass version"));
+	if permissions.admin {
+		sections.push(("packs", "Packs"))
+	}
 	if permissions.manage {
 		sections.push(("access", "Access"))
 	}
@@ -50,6 +55,7 @@ fn app(page: Page) -> Element {
 		Body::Characters { .. } => Some(("catalog", include_str!("ui/catalog.css"))),
 		Body::Character { .. } => Some(("editor", include_str!("ui/editor.css"))),
 		Body::Tiles { .. } => Some(("ledger", include_str!("ui/ledger.css"))),
+		Body::Packs { .. } => Some(("packs", include_str!("ui/packs.css"))),
 		Body::Pass { .. } => Some(("pass", include_str!("ui/pass.css"))),
 		Body::Login { .. } => None,
 	};
@@ -105,6 +111,7 @@ fn app(page: Page) -> Element {
 				Body::Characters { rows } => rsx! { Characters { rows,can_create:permissions.create } },
 				Body::Character { id, detail, vocab, preview } => rsx! { CharacterEdit { can_edit: permissions.edit_all || permissions.edit.contains(&id),id, detail, vocab, preview } },
 				Body::Tiles { rows, character, core, tile_type } => rsx! { Tiles { rows, character, core, tile_type } },
+				Body::Packs { data } => rsx! { packs::Packs { data } },
 				Body::Pass { pass } => rsx! { PassPanel { pass,can_publish:permissions.publish } },
 			}
 			div { id: "notice", role: "status" }
