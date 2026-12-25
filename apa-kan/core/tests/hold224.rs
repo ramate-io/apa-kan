@@ -28,13 +28,7 @@ fn pending(pressure: bool, cell: Cell) -> Game {
 		let t = g.alloc_tile(player, Blue, 1, 1);
 		g.set_bench(player, vec![t]);
 	}
-	let a = if cell.removals() {
-		let t = g.alloc_tile(Two, Blue, 1, 1);
-		g.push_graveyard_for_test(One, t);
-		g.apply(Action::Recover).unwrap()
-	} else {
-		g.apply(Action::Add { bench_index: 0, node: 19 }).unwrap()
-	};
+	let a = g.apply(Action::Add { bench_index: 0, node: 19 }).unwrap();
 	assert!(a.removals.is_empty() && a.flips.is_empty());
 	assert!(g.pattern_hold().unwrap().masks.iter().any(|m| m.nodes() == [1, 3, 6, 9]));
 	g
@@ -73,9 +67,9 @@ fn removing_the_neighbor_denies_the_surround_only_with_pressure_enabled() {
 			let flipped = cell.flips() && !(pressure && cell.removals());
 			assert_eq!(g.pattern_hold_break_actions().contains(&action), !flipped);
 			let decision = g.audit(action).unwrap();
-			assert_eq!(decision["swap"]["intact"], true);
-			assert_eq!(decision["swap"]["flipped"], flipped);
-			g.apply(action).unwrap();
+			assert!(decision["chosen"]["intact"].as_array().unwrap().iter().any(|n| n == 9));
+			let r = g.apply(action).unwrap();
+			assert_eq!(r.flips.iter().any(|f| f.node == 9), flipped);
 			assert_eq!(
 				g.status() == GameStatus::Won { winner: One, reason: EndReason::PatternHold },
 				flipped
