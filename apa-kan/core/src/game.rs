@@ -1,5 +1,8 @@
 //! Game model, RuleSet, overwhelm, movement, and win detection.
 
+pub mod study;
+use study::{Cell, Reduction};
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -2492,25 +2495,23 @@ impl EdgeChannels {
 	}
 	/// Per-type candidates as received by `tile`, before winner selection.
 	pub fn between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
-		let mut ch = Self::between_without_zs(tile, other, rules);
+		Reduction::Matches.channels(tile, other, rules)
+	}
+
+	fn with_zs(mut self, tile: Tile, other: Tile, rules: &RuleSet) -> Self {
 		// Every endpoint evaluates its own score. In legacy records only the
 		// bearer gets the bonus. Developed checks both emblems once per arc.
-		if ch.zag_mismatch > 0
+		if self.zag_mismatch > 0
 			&& (tile.emblem.is_two_zag_zs() || (rules.is_pattern() && other.emblem.is_two_zag_zs()))
 		{
-			ch.zag_mismatch += 1;
+			self.zag_mismatch += 1;
 		}
-		ch
+		self
 	}
 
 	/// The same candidates without Two Zag Zs, for measuring its effect.
 	pub fn between_without_zs(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
-		let mut ch = Self::raw_between(tile, other, rules);
-		if rules.is_pattern() {
-			ch.normal_mismatch = 0;
-			ch.braid_mismatch = 0;
-		}
-		ch
+		Reduction::Matches.without_zs(tile, other, rules)
 	}
 
 	/// Ring predicates before emblems and reduction. For Developed a 1 in
@@ -3241,6 +3242,7 @@ pub struct ActionOutcome {
 
 #[derive(Clone, Debug)]
 pub struct Game {
+	study: Cell,
 	board: Arc<Board>,
 	rules: RuleSet,
 	tiles: Vec<Option<Tile>>,
@@ -3438,6 +3440,7 @@ impl Game {
 		Self {
 			board,
 			rules,
+			study: Cell::C,
 			tiles: vec![None; n],
 			benches: [Vec::new(), Vec::new()],
 			bags: [Vec::new(), Vec::new()],
@@ -4744,7 +4747,7 @@ impl Game {
 
 	/// Channels received by `tile` from `other`.
 	pub fn edge_channels(&self, tile: Tile, other: Tile) -> EdgeChannels {
-		EdgeChannels::between(tile, other, &self.rules)
+		self.pair_reduction(tile, other).channels(tile, other, &self.rules)
 	}
 
 	/// Match and mismatch received by `tile` over one scoring arc.
@@ -4798,8 +4801,16 @@ impl Game {
 		tile: Tile,
 		extra: Option<(NodeId, Tile)>,
 	) -> i32 {
-		let (m, x) = self.contact_totals(node, tile, extra);
+		let (m, x) =
+			self.contact_totals(node, tile, extra, self.receiver_reduction(node, tile, extra));
 		self.pressure(m, x, tile.n_rings)
+	}
+
+	fn tile_with_extra(&self, node: NodeId, extra: Option<(NodeId, Tile)>) -> Option<Tile> {
+		match extra {
+			Some((n, t)) if n == node => Some(t),
+			_ => self.tile_at(node),
+		}
 	}
 
 	fn contact_totals(
@@ -4807,17 +4818,14 @@ impl Game {
 		node: NodeId,
 		tile: Tile,
 		extra: Option<(NodeId, Tile)>,
+		reduction: Reduction,
 	) -> (i32, i32) {
-		let at = |nb: NodeId| match extra {
-			Some((n, t)) if n == nb => Some(t),
-			_ => self.tile_at(nb),
-		};
-
 		let mut m = 0;
 		let mut x = 0;
 		for nb in self.scoring_neighbors(node) {
-			if let Some(other) = at(nb) {
-				let (em, ex) = self.edge_score(tile, other);
+			if let Some(other) = self.tile_with_extra(nb, extra) {
+				let (em, ex) =
+					reduction.channels(tile, other, &self.rules).score_for_rules(&self.rules);
 				m += em;
 				x += ex;
 			}
@@ -4931,6 +4939,7 @@ impl Game {
 	fn zs_triggers(&self, node: NodeId, tile: Tile, include: impl Fn(NodeId) -> bool) -> (u8, u8) {
 		let mut raw = 0u8;
 		let mut changed = 0u8;
+		let reduction = self.receiver_reduction(node, tile, None);
 		for nb in self.scoring_neighbors(node) {
 			if !include(nb) {
 				continue;
@@ -4941,8 +4950,8 @@ impl Game {
 			if !tile.emblem.is_two_zag_zs() && !other.emblem.is_two_zag_zs() {
 				continue;
 			}
-			let before = EdgeChannels::between_without_zs(tile, other, &self.rules);
-			let after = self.edge_channels(tile, other);
+			let before = reduction.without_zs(tile, other, &self.rules);
+			let after = before.with_zs(tile, other, &self.rules);
 			if after.zag_mismatch > before.zag_mismatch {
 				raw = raw.saturating_add(1);
 				if self.rules.is_pattern() && before.extremum_score() != after.extremum_score() {
@@ -4974,7 +4983,8 @@ impl Game {
 	/// is a floor for defense. The legacy rules add it to emitted matches.
 	pub fn tile_score(&self, node: NodeId) -> Option<(i32, i32)> {
 		let tile = self.tile_at(node)?;
-		let (m, x) = self.contact_totals(node, tile, None);
+		let (m, x) =
+			self.contact_totals(node, tile, None, self.receiver_reduction(node, tile, None));
 		Some((self.defense(m, tile.n_rings), x))
 	}
 
@@ -5019,11 +5029,12 @@ impl Game {
 
 		let (mut with_m, mut with_x, mut without_m, mut without_x) = (0i32, 0i32, 0i32, 0i32);
 		let mut single_bead_neighbor = false;
+		let reduction = self.receiver_reduction(node, tile, None);
 		for nb in self.scoring_neighbors(node) {
 			let Some(other) = self.tile_at(nb) else {
 				continue;
 			};
-			let ch = self.edge_channels(tile, other);
+			let ch = reduction.channels(tile, other, &self.rules);
 			if ch.bead_match > 0 || ch.bead_mismatch > 0 {
 				contrib = true;
 			}
@@ -6142,6 +6153,9 @@ impl Game {
 	/// age of a ban affect play, never the absolute turn or diagnostic counts.
 	pub fn repetition_hash(&self) -> u64 {
 		let mut h = DefaultHasher::new();
+		if self.study != Cell::C {
+			self.study.hash(&mut h);
+		}
 		self.rules.pattern_book.hash(&mut h);
 		self.current.hash(&mut h);
 		self.tiles.hash(&mut h);

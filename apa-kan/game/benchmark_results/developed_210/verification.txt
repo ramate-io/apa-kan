@@ -1,0 +1,2 @@
+smoke 8 replays and 2 regenerated drafts, 875 actions verified
+scored 800 replays and 200 regenerated drafts, 64499 actions verified
