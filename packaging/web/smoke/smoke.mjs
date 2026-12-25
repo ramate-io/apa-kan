@@ -53,11 +53,33 @@ function smokeUrl(raw) {
 // Both seats may sign against the same head. The losing commit or reveal
 // must be signed again on the new head. Never read either player's picks.
 const draftConflicts = new WeakMap();
+function beginDraft(page) {
+	draftConflicts.set(page, { replies: [], messages: 0 });
+}
+
+async function checkDraft(page) {
+	const draft = draftConflicts.get(page);
+	draftConflicts.delete(page);
+	if (draft.messages > draft.replies.length || !(await Promise.all(draft.replies)).every(Boolean)) {
+		throw Error("unexplained transaction conflict in signed draft");
+	}
+	if (draft.replies.length) log("signed draft recovered from " + draft.replies.length + " stale ledger head(s)");
+}
+
 function watch(page, name) {
+	// A WebSocket update can finish the draft before the final HTTP response.
+	// Check only the request kind and the error, never the picks or salt.
 	page.on("response", response => {
 		const draft = draftConflicts.get(page);
 		if (!draft || response.status() !== 409 || !response.url().endsWith("/v1/tx")) return;
+		const request = response.request();
+		const kind = request.postDataJSON()?.body?.payload?.type;
+		if (request.method() !== "POST" || !["game.bench_commit", "game.bench_reveal"].includes(kind)) {
+			failures.push(name + ": conflict outside the signed draft");
+			return;
+		}
 		draft.replies.push(response.json().then(error => {
+			if (["prev_mismatch", "stale_seq"].includes(error.error)) log("Draft contention: " + error.error);
 			if (error.error === "prev_mismatch") return true;
 			return error.error === "stale_seq" && error.current > error.got;
 		}).catch(() => false));
@@ -66,7 +88,8 @@ function watch(page, name) {
 		const text = m.text();
 		if (text.includes("404") && /\/v1\/accounts\/[a-f0-9]{64}$/.test(m.location().url)) return;
 		const draft = draftConflicts.get(page);
-		if (draft && m.location().url.endsWith("/v1/tx") && text.includes("409 (Conflict)")) {
+		// HTTP/2 has no reason phrase. Validate the matching JSON response in both cases.
+		if (draft && m.location().url.endsWith("/v1/tx") && /409 \((?:Conflict)?\)$/.test(text)) {
 			draft.messages++;
 			return;
 		}
@@ -579,17 +602,9 @@ async function hostedJoin(browser) {
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
 	if (!legacy) {
-		for (const p of [pa, pb]) draftConflicts.set(p, { replies: [], messages: 0 });
+		for (const p of [pa, pb]) beginDraft(p);
 		for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
 		await Promise.all([pa, pb].map(p => waitSnap(p, s => s.match && !s.match.setup, "signed draft finished")));
-		for (const p of [pa, pb]) {
-			const { replies, messages } = draftConflicts.get(p);
-			draftConflicts.delete(p);
-			if (messages > replies.length || !(await Promise.all(replies)).every(Boolean)) {
-				throw new Error("unexplained transaction conflict in signed draft");
-			}
-			if (replies.length) log("signed draft recovered from " + replies.length + " stale ledger head(s)");
-		}
 	}
 	// Whoever has clicks moves; the other side must see the turn advance.
 	const movers = new Set();
@@ -611,6 +626,7 @@ async function hostedJoin(browser) {
 		log(`hosted: ${mover === pa ? "host" : "guest"} moved and the other side saw it`);
 	}
 	if (moved < 4 || movers.size < 2) throw new Error(`hosted: ${moved} moves from ${movers.size} seats`);
+	if (!legacy) await Promise.all([pa, pb].map(checkDraft));
 	// The reader checkpoint may still serve a pre-WebSocket client.
 	if (!legacy || (await snap(pa)).match.network != null) {
 		for (const player of [pa, pb]) {
@@ -829,7 +845,7 @@ async function rankedMatch(browser) {
 	await clickButton(a, "Cancel search");
 	await waitSnap(a, s => s.buttons.some(b => b.label === "Find match"), "cancel");
 	await Promise.all(pages.map(async p => {
-		draftConflicts.set(p, {replies: [], messages: 0});
+		beginDraft(p);
 		await clickButton(p, "Find match");
 		await waitSnap(p, s => s.match?.setup, "matched draft", 90000);
 		await p.setViewportSize(hostedViewport);
@@ -856,11 +872,6 @@ async function rankedMatch(browser) {
 	await a.setViewportSize(hostedViewport);
 	await waitSnap(a, s => s.viewport[0] === hostedViewport.width, "ranked match resize");
 	await Promise.all(pages.map(p => waitSnap(p, s => s.match && !s.match.setup, "rated match")));
-	for (const p of pages) {
-		const {replies, messages} = draftConflicts.get(p);
-		draftConflicts.delete(p);
-		if (messages > replies.length || !(await Promise.all(replies)).every(Boolean)) throw Error("unexpected ranked draft conflict");
-	}
 	// A player can finish picking before the opponent reveals. Neither
 	// context has a legal move until the signed draft is complete.
 	const movers = new Set();
@@ -893,6 +904,7 @@ async function rankedMatch(browser) {
 		movers.add(mover);
 	}
 	if (movers.size !== 2) throw new Error("Both rated seats must make a move");
+	await Promise.all(pages.map(checkDraft));
 	await shot(a, "ranked-play");
 	const current = await score();
 	if (!current.active || current.ms.some(t => t <= 0 || t > 121000)) throw Error("Invalid authoritative clock");
