@@ -829,14 +829,24 @@ async function rankedMatch(browser) {
 		draftConflicts.delete(p);
 		if (messages > replies.length || !(await Promise.all(replies)).every(Boolean)) throw Error("unexpected ranked draft conflict");
 	}
-	for (let i = 0; i < 2; i++) {
+	// A player can finish picking before the opponent reveals. Neither
+	// context has a legal move until the signed draft is complete.
+	const movers = new Set();
+	const deadline = Date.now() + 120_000;
+	while (movers.size < 2 && Date.now() < deadline) {
 		const [left, right] = await Promise.all(pages.map(snap));
-		const mover = left.match.clicks.length ? a : b;
+		const mover = left.match.clicks.length ? a : right.match.clicks.length ? b : null;
+		if (!mover) {
+			await a.waitForTimeout(200);
+			continue;
+		}
 		const other = mover === a ? b : a;
 		const before = (other === a ? left : right).match.turn;
 		await humanAction(mover, "rated move");
 		await waitSnap(other, s => s.match.turn !== before, "opponent received rated move");
+		movers.add(mover);
 	}
+	if (movers.size !== 2) throw new Error("Both rated seats must make a move");
 	await shot(a, "ranked-play");
 	await Promise.all(pages.map(p => p.close()));
 }
