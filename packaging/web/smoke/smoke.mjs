@@ -403,13 +403,20 @@ async function offlineBotGame(browser) {
 	await waitSnap(page, (s) => s.characters, "character tiles");
 	await shot(page, "04d-phone-characters");
 	await page.setViewportSize({ width: 1280, height: 800 });
-	await waitSnap(page, (s) => s.viewport?.[0] === 1280, "desktop layout");
-	// Leave (Esc returns to the shell when the match came from it), then Settings.
-	await page.keyboard.press("Escape");
-	await page.waitForTimeout(150);
-	await page.keyboard.press("Escape");
-	await waitSnap(page, (s) => s.screen === "shell", "back to shell", 20_000);
-	const home = await waitSnap(page, (s) => s.buttons.some((b) => b.label === "Settings" || b.label.startsWith("Home") || b.label.startsWith("Back")), "shell nav");
+	let desktop = await waitSnap(page, (s) => s.viewport?.[0] === 1280, "desktop layout");
+	// Escape can clear a selection before it leaves a match. Sending a second
+	// press on a timer can instead navigate the newly opened shell. Wait for
+	// the game to publish a fresh match snapshot or finish leaving first.
+	for (let i = 0; i < 2 && desktop.screen === "match"; i++) {
+		await page.keyboard.press("Escape");
+		desktop = await waitSnap(page,
+			s => s.screen === "shell" || s.frame > desktop.frame + 4,
+			"match response to Escape", 20_000);
+	}
+	const shell = await waitSnap(page, s => s.screen === "shell", "back to shell", 20_000);
+	// Let the new menu process its first layout before targeting navigation.
+	const home = await waitSnap(page, s => s.screen === "shell" && s.frame > shell.frame &&
+		s.buttons.some(b => b.label === "Settings" || b.label.startsWith("Home") || b.label.startsWith("Back")), "shell nav");
 	if (!home.buttons.some((b) => b.label === "Settings")) {
 		await clickButton(page, home.buttons.find((b) => b.label.startsWith("Home") || b.label.startsWith("Back")).label);
 	}
