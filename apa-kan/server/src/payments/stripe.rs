@@ -226,7 +226,10 @@ impl StripePaymentProvider {
 					&& target.port().is_none()
 					&& target.username().is_empty()
 					&& target.password().is_none()
-					&& target.path() == format!("/c/pay/{sid}"),
+					// Stripe also returns /g/pay/ for hosted sessions. The last
+					// component must still identify this exact session.
+					&& (target.path() == format!("/c/pay/{sid}")
+						|| target.path() == format!("/g/pay/{sid}")),
 			)?;
 		}
 		Ok(Checkout { id: sid, url: url.into() })

@@ -344,7 +344,16 @@ async fn checkout_uses_frozen_terms_pinned_origins_and_read_only_recovery() {
 	let recovered = provider.recover(&order).await.unwrap().unwrap();
 	assert_eq!(recovered.id, one.id);
 	assert_eq!(recovered.url, one.url);
+	open["url"] = "https://checkout.stripe.com/g/pay/cs_test_a#fixture".into();
+	let alternate = provider.checkout(&order, &open).unwrap();
+	assert_eq!(alternate.id, one.id);
+	assert_eq!(alternate.url, open["url"]);
 	for bad in [
+		"https://checkout.stripe.com/g/pay/cs_other",
+		"https://checkout.stripe.com/g/pay/cs_test_a/extra",
+		"https://checkout.stripe.com/unknown/pay/cs_test_a",
+		"https://checkout.stripe.com@evil.invalid/g/pay/cs_test_a",
+		"https://checkout.stripe.com:8080/g/pay/cs_test_a",
 		"https://checkout.stripe.com.evil.invalid/c/pay/cs_test_a",
 		"https://checkout.stripe.com/c/pay/cs_other",
 		"http://checkout.stripe.com/c/pay/cs_test_a",

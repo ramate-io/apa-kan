@@ -205,6 +205,7 @@ export function openShop({account, client, close, myTiles}) {
 					previous ? p("You have an unfinished order for this revision.")
 						: owned && p("You already own this pack. This purchase adds another copy."),
 					client && !previous && enabled && note(mode === "live" ? "You’ll pay on Stripe Checkout."
+						: mode === "sandbox" && !offer.demo ? "Stripe test checkout. No real charge will be made."
 						: "This is a demo. No real charge will be made."),
 					action, button("Back to packs", () => packs(), "shop-link"))));
 		} catch (error) { if (active(id)) trouble(error, () => review(offer)); }
