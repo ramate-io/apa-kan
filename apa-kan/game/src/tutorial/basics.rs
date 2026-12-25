@@ -127,7 +127,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 }
 
 #[allow(clippy::expect_used)]
-fn setup(l: &Lesson, step: usize) -> Game {
+pub(super) fn setup(l: &Lesson, step: usize) -> Game {
 	let xy = l.sites.iter().map(|&(x, y)| [f64::from(x), f64::from(y)]).collect::<Vec<_>>();
 	let edges = l.edges.iter().map(|&(a, b)| [a, b]).collect::<Vec<_>>();
 	let board = Board::from_graph("Lesson", &xy, &edges, 0)

@@ -2318,7 +2318,7 @@ fn refresh_view(
 	let pending = viewed.and_then(|e| e.pending.as_ref());
 	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
 	// A half position shows the tiles about to be captured, lit, and the cause.
-	if game.rules().is_pattern() {
+	if game.rules().developed_contacts() {
 		let active = light.map(|(l, _)| l).or(pending);
 		for arc in board.arcs() {
 			feedback::contact(&mut commands, &font, layout, game, arc, play.selection, active);

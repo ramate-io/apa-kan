@@ -16,31 +16,31 @@ const PUZZLES: [Puzzle; 5] = [
 	Puzzle {
 		key: "crown",
 		name: "Crown Ascent",
-		hint: "Three deals",
+		hint: "Expert · 3 deals",
 		goal: "Match all eight leaves by color as you climb the tree.",
 	},
 	Puzzle {
 		key: "delta",
 		name: "Lily Delta",
-		hint: "Two guardians",
+		hint: "Tricky · Par 16",
 		goal: "Reach all four lilies around two fixed guardians.",
 	},
 	Puzzle {
 		key: "plume",
 		name: "Peacock Court",
-		hint: "Moving rival",
+		hint: "Hard · Par 18",
 		goal: "Fill the five feathers while the red rival moves.",
 	},
 	Puzzle {
 		key: "bridge",
 		name: "Moon Bridge",
-		hint: "Five in a path",
+		hint: "Tricky · Par 13",
 		goal: "Connect the lanterns with a path of five tiles. A braid needs both colors.",
 	},
 	Puzzle {
 		key: "loop",
 		name: "Firefly Ring",
-		hint: "Closed loop",
+		hint: "Hard · Par 14",
 		goal: "Link six tiles around the firefly. Match beads and avoid matching zags.",
 	},
 ];

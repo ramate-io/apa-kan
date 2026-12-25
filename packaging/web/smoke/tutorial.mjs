@@ -213,7 +213,28 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await tap("Next");
 		await menu("View deck");
 	}
-	async function both() {
+	async function tactics() {
+        await tap("Choose");
+        await tap("Start(Tactics)");
+        const labels = ["draft", "recover", "braid", "bead", "emblem"];
+        for (const [i, pick] of [1, 0, 1, 0, 1].entries()) {
+            await practice("Tactics", i + 1);
+            await capture(labels[i]);
+            if (i < 2) {
+                await wrong("Site(" + (1 - pick) + ")");
+                await solve("Site(" + pick + ")");
+            } else {
+                await select("Hand(" + (1 - pick) + ")");
+                await wrong("Site(0)");
+                await select("Hand(" + pick + ")");
+                await solve("Site(0)");
+            }
+            await tap("Next");
+        }
+        await button("Start(Tactics)");
+        assert.equal((await progress()).tactics, "completed");
+    }
+    async function both() {
 		await button("Start(Basics)");
 		// Keep account and other saved values in the browser, never in the log.
 		const unchanged = await page.evaluateHandle(k => {
@@ -327,7 +348,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await load(page, url, name);
         // Hosted profiles first register a disposable account in the host page.
         writes.length = 0;
-		await ({ both, skip, routes, blocked, play })[test]();
+		await ({ both, skip, routes, blocked, play, tactics })[test]();
 		assert.deepEqual(writes, [], "unexpected practice network activity");
 		log("tutorial " + name + " passed");
 	} catch (error) {
@@ -378,6 +399,7 @@ img {display:block; width:100%; height:250px; object-fit:contain; margin-bottom:
 export async function tutorial(browser, helpers) {
 	const group = process.env.SMOKE_TUTORIAL || "all";
 	const cases = [
+		["tactics", narrow, "/", "tactics"],
 		["desktop", desktop, "/", "both"],
 		["phone", phone, "/", "both"],
 		["narrow", narrow, "/", "both"],

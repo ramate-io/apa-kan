@@ -157,7 +157,7 @@ pub(super) fn build(
 	let stage = if let Some(p) = &shell.practice {
 		let shape = match (p.course, p.step) {
 			(Course::Duel, _) => 1.,
-			(Course::Basics, 1) => 0.45,
+			(Course::Basics, 1) | (Course::Tactics, _) => 0.45,
 			(Course::Basics, 0) => 0.85,
 			_ => 0.8,
 		};
@@ -259,6 +259,7 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 		(Course::Basics, "Learn the basics", "Six short lessons"),
 		(Course::Puzzle, "Puzzles", "Fill the last leaf"),
 		(Course::Duel, "Head-to-Head", "Break a Fan and hold your own"),
+		(Course::Tactics, "Tactics", "Draft, recover, rings and emblems"),
 	] {
 		if (course == Course::Basics && !welcome && !help) || (course != Course::Basics && welcome)
 		{
@@ -317,6 +318,7 @@ fn instructions(
 		Course::Basics => "Basics",
 		Course::Puzzle => "Puzzles",
 		Course::Duel => "Head-to-Head",
+		Course::Tactics => "Tactics",
 	};
 	let n = p.course.len();
 	let section = caption(c, f, &format!("{name}   /   {} of {n}", p.step + 1));
@@ -521,7 +523,9 @@ fn instructions(
 				.id();
 			c.entity(choice).add_children(&[face, letter]);
 			if !single {
-				let colors = if p.step == 2 {
+				let colors = if p.course == Course::Tactics {
+					tile.ring_colors().iter().map(|c| c.name()).collect::<Vec<_>>().join(" / ")
+				} else if p.step == 2 {
 					format!(
 						"{} {}",
 						tile.rings[1].name(),
@@ -997,6 +1001,32 @@ fn board(
 				GOLD,
 				label_size.min((size.y * 0.055).max(11.)),
 			);
+		}
+		if p.course == Course::Tactics {
+			let msg = match (p.step, i) {
+				(0, 0) => "Plain",
+				(0, 1) => "Rosette",
+				(1, 0) if p.solved => "Your bench",
+				(1, 0) => "Oldest",
+				(1, 1) => "Newest",
+				(2, 1) => "Blue + green braid",
+				(3, 1) => "Blue bead",
+				(4, 1) if p.solved => "Removed",
+				(4, 1) => "Two Zag Zs",
+				(_, 0) if p.solved => "Your tile",
+				_ => "",
+			};
+			if !msg.is_empty() {
+				note(
+					c,
+					f,
+					stage,
+					center + Vec2::Y * (diameter * 0.55 + label_size),
+					msg,
+					MUTED,
+					label_size.min(15.),
+				);
+			}
 		}
 		if p.course == Course::Basics {
 			let message = match (p.step, i) {

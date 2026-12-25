@@ -867,7 +867,7 @@ pub enum Emblem {
 	/// exactly one occupied neighbor. Strictly greater still overwhelms.
 	CrescentMoon = 1,
 	/// A positive zag mismatch gains one on both endpoints, once per arc.
-	/// Legacy games and puzzles apply this only to the emblem bearer.
+	/// Legacy games apply this only to the emblem bearer.
 	TwoZagZs = 2,
 	/// Other tiles cannot traverse this tile as a MOVE intermediate
 	/// (counted pass-through and hop flood). See [`BlockerBlocks`].
@@ -2480,7 +2480,7 @@ impl EdgeChannels {
 	}
 
 	pub fn score_for_rules(self, rules: &RuleSet) -> (i32, i32) {
-		if rules.is_pattern() {
+		if rules.developed_contacts() {
 			return self.extremum_score();
 		}
 		let (m, x) = self.score_for(rules.bead_scoring);
@@ -2496,7 +2496,8 @@ impl EdgeChannels {
 		// Every endpoint evaluates its own score. In legacy records only the
 		// bearer gets the bonus. Developed checks both emblems once per arc.
 		if ch.zag_mismatch > 0
-			&& (tile.emblem.is_two_zag_zs() || (rules.is_pattern() && other.emblem.is_two_zag_zs()))
+			&& (tile.emblem.is_two_zag_zs()
+				|| (rules.developed_contacts() && other.emblem.is_two_zag_zs()))
 		{
 			ch.zag_mismatch += 1;
 		}
@@ -2506,7 +2507,7 @@ impl EdgeChannels {
 	/// The same candidates without Two Zag Zs, for measuring its effect.
 	pub fn between_without_zs(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
 		let mut ch = Self::raw_between(tile, other, rules);
-		if rules.is_pattern() {
+		if rules.developed_contacts() {
 			ch.normal_mismatch = 0;
 			ch.braid_mismatch = 0;
 		}
@@ -2518,7 +2519,7 @@ impl EdgeChannels {
 	/// inactive channel has neither a match nor a failure. Use [`Self::between`]
 	/// for scoring and MOVE support.
 	pub fn raw_between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
-		let developed = rules.is_pattern();
+		let developed = rules.developed_contacts();
 		let mut ch = Self::default();
 		if tile.normal_ring_count() > 0 || other.normal_ring_count() > 0 {
 			if tile.normal_channel_matches(other) {
@@ -3108,6 +3109,11 @@ impl RuleSet {
 	}
 	pub fn folds_beads_into_normal(self) -> bool {
 		self.bead_scoring == BeadScoring::SharedChannel
+	}
+	/// Solo boards share contact and emblem resolution, while keeping their
+	/// own turn sequence, movement, opponent immunity and win conditions.
+	pub fn developed_contacts(self) -> bool {
+		self.solo || self.is_pattern()
 	}
 	pub fn is_pattern(self) -> bool {
 		self.pattern_book.is_some()
@@ -4782,7 +4788,7 @@ impl Game {
 	/// petal counts. Unique-neighbor: [`Board::neighbors`] so an edge between
 	/// two nodes contributes once.
 	fn scoring_neighbors(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-		let unique = !self.rules.is_pattern() && self.rules.score_unique_neighbors;
+		let unique = !self.rules.developed_contacts() && self.rules.score_unique_neighbors;
 		let neighbors = unique.then(|| self.board.neighbors(node).iter().copied());
 		let arcs = (!unique).then(|| self.board.incident_others(node));
 		neighbors.into_iter().flatten().chain(arcs.into_iter().flatten())
@@ -4827,7 +4833,7 @@ impl Game {
 	}
 
 	fn defense(&self, matches: i32, rings: u8) -> i32 {
-		if self.rules.is_pattern() {
+		if self.rules.developed_contacts() {
 			matches.max(i32::from(rings))
 		} else {
 			matches + i32::from(rings)
@@ -4946,7 +4952,9 @@ impl Game {
 			let after = self.edge_channels(tile, other);
 			if after.zag_mismatch > before.zag_mismatch {
 				raw = raw.saturating_add(1);
-				if self.rules.is_pattern() && before.extremum_score() != after.extremum_score() {
+				if self.rules.developed_contacts()
+					&& before.extremum_score() != after.extremum_score()
+				{
 					changed = changed.saturating_add(1);
 				}
 			}
@@ -5171,7 +5179,7 @@ impl Game {
 			}
 			let (raw, changed) = self.zs_triggers(node, tile, |nb| {
 				// An arc crossing the boundary still affects its local endpoint.
-				!self.rules.is_pattern() || nb > node || !in_scope(nb)
+				!self.rules.developed_contacts() || nb > node || !in_scope(nb)
 			});
 			trigger.zs_bonuses = trigger.zs_bonuses.saturating_add(raw);
 			trigger.zs_score_changes = trigger.zs_score_changes.saturating_add(changed);

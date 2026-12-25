@@ -139,6 +139,7 @@ capture = "triangle"
 node = 9
 kind = "bot"
 colors = ["blue", "orange"]
+zags = ["orange"]
 dots = 1
 capture = "dot"
 patrol = [8, 9, 10, 15, 16, 17]

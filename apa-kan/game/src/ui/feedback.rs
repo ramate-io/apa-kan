@@ -30,6 +30,9 @@ pub(super) fn effects(game: &Game, outcome: &ActionOutcome) -> Option<(String, f
 pub(super) fn tile_summary(game: &Game, tile: Tile) -> Option<String> {
 	let (node, _) = game.tiles().find(|(_, t)| t.id == tile.id)?;
 	let (defense, pressure) = game.tile_score(node)?;
+	if game.rules().solo {
+		return Some(format!("Site {node}  ·  Defense {defense}  ·  Pressure {pressure}"));
+	}
 	let support = game.support_count(node);
 	let required = tile.n_rings.saturating_sub(1);
 	Some(format!("Site {node}  ·  Defense {defense}  ·  Pressure {pressure}  ·  Support {support}/{required}"))

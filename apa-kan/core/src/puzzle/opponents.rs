@@ -25,6 +25,9 @@ pub struct Opponent {
 	#[serde(alias = "color", deserialize_with = "ring_list")]
 	pub colors: Vec<String>,
 	pub capture: Option<String>,
+	#[serde(default)]
+	pub zags: Vec<String>,
+	pub emblem: Option<String>,
 	#[serde(default = "one")]
 	pub dots: u8,
 	/// Allowed positions, including the starting node. Empty means unrestricted.
@@ -92,11 +95,24 @@ pub(super) fn install(game: &mut Game, pieces: &[Opponent]) -> Result<(), String
 		if !(1..=MAX_COLOR_RINGS as usize).contains(&piece.colors.len()) {
 			return Err(err("expected 1–3 ring colors"));
 		}
-		let parts = piece
+		let mut parts = piece
 			.colors
 			.iter()
 			.map(|c| TileColor::parse(c).map(|color| (color, RingType::Normal)))
 			.collect::<Result<Vec<_>, _>>()
+			.map_err(|msg| err(&msg))?;
+		for name in &piece.zags {
+			let color = TileColor::parse(name).map_err(|msg| err(&msg))?;
+			if !parts.iter().any(|&(c, _)| c == color) {
+				return Err(err("zag color missing from tile"));
+			}
+			for (c, kind) in &mut parts {
+				if *c == color {
+					*kind = RingType::Zag;
+				}
+			}
+		}
+		let emblem = crate::game::Emblem::parse(piece.emblem.as_deref().unwrap_or("none"))
 			.map_err(|msg| err(&msg))?;
 		let capture = piece
 			.capture
@@ -107,7 +123,8 @@ pub(super) fn install(game: &mut Game, pieces: &[Opponent]) -> Result<(), String
 			.unwrap_or_default();
 		let tile = game
 			.alloc_typed_rings(Player::Two, &parts, parts.len() as u8, piece.dots)
-			.with_capture(capture);
+			.with_capture(capture)
+			.with_emblem(emblem);
 		game.place_tile(node, tile);
 		state.guards.push(Guard {
 			tile_id: tile.id,
@@ -246,7 +263,8 @@ dots = 1
 			r#"
 [[opponents]]
 kind = "fixed"
-color = "green"
+colors = ["green", "orange"]
+zags = ["orange"]
 node = 1
 "#,
 		)
@@ -288,7 +306,8 @@ node = 1
 			r#"
 [[opponents]]
 kind = "bot"
-color = "orange"
+color = "green"
+zags = ["green"]
 node = 3
 patrol = [3, 4, 5]
 "#,
@@ -385,6 +404,8 @@ patrol = [3, 5]
 	fn invalid_ring_lists_and_marks_are_rejected() {
 		for spec in [
 			"colors = []",
+			"color = 'green'\nzags = ['orange']",
+			"color = 'green'\nemblem = 'unknown'",
 			"colors = ['blue', 'green', 'blue', 'teal']",
 			"colors = ['blue', 'unknown']",
 			"colors = ['green']\ncapture = 'key'",
