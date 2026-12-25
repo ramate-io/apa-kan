@@ -64,6 +64,10 @@ async fn migrate(pool: &SqlitePool) -> Result<(), StoreError> {
 		.execute(pool)
 		.await
 		.map_err(|e| StoreError::Storage(e.to_string()))?;
+	sqlx::raw_sql(include_str!("../migrations/006_ranked.sql"))
+		.execute(pool)
+		.await
+		.map_err(|e| StoreError::Storage(e.to_string()))?;
 	sqlx::raw_sql(crate::shop::MIGRATION)
 		.execute(pool)
 		.await
@@ -511,6 +515,52 @@ impl InventoryRepo for SqliteStore {
 
 #[async_trait]
 impl RatingRepo for SqliteStore {
+	async fn ranked_read(&self) -> Result<(i64, String), StoreError> {
+		sqlx::query_as("SELECT version,snapshot FROM ranked_pool WHERE id=1")
+			.fetch_one(&self.pool)
+			.await
+			.map_err(|e| StoreError::Storage(e.to_string()))
+	}
+	async fn ranked_write(
+		&self,
+		version: i64,
+		state: &str,
+		changes: &[(AccountId, i32)],
+	) -> Result<bool, StoreError> {
+		let err = |e: sqlx::Error| StoreError::Storage(e.to_string());
+		let mut tx = self.pool.begin().await.map_err(err)?;
+		if sqlx::query(
+			"UPDATE ranked_pool SET version=version+1,snapshot=$1 WHERE id=1 AND version=$2",
+		)
+		.bind(state)
+		.bind(version)
+		.execute(&mut *tx)
+		.await
+		.map_err(err)?
+		.rows_affected()
+			!= 1
+		{
+			return Ok(false);
+		}
+		for (a, d) in changes {
+			if sqlx::query(
+				"UPDATE ratings SET elo_milli=elo_milli+$1,games=games+1 WHERE account_id=$2",
+			)
+			.bind(d)
+			.bind(a.as_bytes().as_slice())
+			.execute(&mut *tx)
+			.await
+			.map_err(err)?
+			.rows_affected()
+				!= 1
+			{
+				return Err(StoreError::NotFound);
+			}
+		}
+		tx.commit().await.map_err(err)?;
+		Ok(true)
+	}
+
 	async fn upsert_default_rating(
 		&self,
 		account_id: &AccountId,
@@ -518,14 +568,14 @@ impl RatingRepo for SqliteStore {
 	) -> Result<RatingRow, StoreError> {
 		sqlx::query(
 			r#"INSERT INTO ratings (account_id, elo_milli, games) VALUES (?, ?, 0)
-               ON CONFLICT(account_id) DO UPDATE SET elo_milli = excluded.elo_milli"#,
+               ON CONFLICT(account_id) DO NOTHING"#,
 		)
 		.bind(account_id.as_bytes().as_slice())
 		.bind(elo_milli)
 		.execute(&self.pool)
 		.await
 		.map_err(|e| StoreError::Storage(e.to_string()))?;
-		Ok(RatingRow { account_id: *account_id, elo_milli, games: 0 })
+		self.get_rating(account_id).await?.ok_or(StoreError::NotFound)
 	}
 
 	async fn get_rating(&self, account_id: &AccountId) -> Result<Option<RatingRow>, StoreError> {

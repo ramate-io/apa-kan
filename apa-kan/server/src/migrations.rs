@@ -15,6 +15,7 @@ const PRE: &[Step] = &[
 	("002_ledger", include_str!("../../ledger/migrations/postgres/001_ledger.sql")),
 	("003_game_audit", include_str!("../migrations/003_game_audit.sql")),
 	("004_shop", include_str!("../../store/migrations/004_shop.sql")),
+	("006_ranked", include_str!("../../store/migrations/006_ranked.sql")),
 ];
 const POST: &[Step] = &[];
 // Append only after all live versions tolerate the removal. Advance the deployment epoch.

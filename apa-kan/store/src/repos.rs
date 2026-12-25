@@ -65,6 +65,16 @@ pub trait InventoryRepo: Send + Sync {
 
 #[async_trait]
 pub trait RatingRepo: Send + Sync {
+	/// A launch-sized matchmaking pool. Version checks serialize cross-host
+	/// queue changes and make the result marker atomic with both Elo updates.
+	async fn ranked_read(&self) -> Result<(i64, String), StoreError>;
+	async fn ranked_write(
+		&self,
+		version: i64,
+		state: &str,
+		changes: &[(AccountId, i32)],
+	) -> Result<bool, StoreError>;
+
 	async fn upsert_default_rating(
 		&self,
 		account_id: &AccountId,

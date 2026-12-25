@@ -237,10 +237,19 @@ fn opponents(
 ) -> Entity {
 	let group = c.spawn(column(9.)).id();
 	let title = heading(c, font, "Opponent", if width >= 810. { 25. } else { 22. });
-	let row = c.spawn(Node { column_gap: px(8), width: percent(100), ..default() }).id();
+	let row = c
+		.spawn(Node {
+			column_gap: px(8),
+			row_gap: px(8),
+			flex_wrap: FlexWrap::Wrap,
+			width: percent(100),
+			..default()
+		})
+		.id();
 	for (i, (name, hint, kind)) in [
 		("Local", "Hand-off", OpponentKind::Local),
 		("Bot", "Practice", OpponentKind::Bot),
+		("Online", "Rated", OpponentKind::Ranked),
 		("Challenge", "Invite a friend", OpponentKind::Online),
 	]
 	.into_iter()
@@ -251,13 +260,13 @@ fn opponents(
 		let glyph = icon(
 			c,
 			assets,
-			4 + i,
+			[4, 5, 6, 6][i],
 			if width >= 810. { 30. } else { 24. },
 			if on { TEAL } else { INK },
 		);
 		c.entity(item)
 			.insert(Node {
-				flex_basis: px(0),
+				flex_basis: if width < 810. { percent(46) } else { px(0) },
 				flex_grow: 1.,
 				min_width: px(0),
 				min_height: px(if width >= 810. { 118. } else { 78. }),
@@ -313,6 +322,12 @@ pub(super) fn build(
 					],
 				));
 			}
+			OpponentKind::Ranked => controls.push(copy(
+				c,
+				font,
+				"Find a player near your Elo. Your clock starts after the draft.",
+				MUTED,
+			)),
 			OpponentKind::Local => controls.push(copy(
 				c,
 				font,
@@ -329,6 +344,7 @@ pub(super) fn build(
 	}
 	if s.opponent != OpponentKind::Online || division {
 		let clock = |name, kind| (name, ShellBtn::Clock(kind), s.clock == kind);
+		let n = if s.opponent == OpponentKind::Ranked { 2 } else { 3 };
 		controls.push(choices(
 			c,
 			font,
@@ -337,7 +353,7 @@ pub(super) fn build(
 				clock("5 minutes", ClockKind::FiveMin),
 				clock("2 + 1", ClockKind::TwoPlusOne),
 				clock("Untimed", ClockKind::Unclocked),
-			],
+			][..n],
 		));
 		if s.clock == ClockKind::TwoPlusOne {
 			controls.push(copy(c, font, "Two minutes each, plus one second per move.", MUTED));

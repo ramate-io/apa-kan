@@ -1657,7 +1657,9 @@ fn remote_sync(
 	while let Some(created) = remote::created() {
 		match created {
 			Ok(id) => {
-				share_invite(&remote::game_link(&host.0, &id));
+				if !id.starts_with("rank-v1-") {
+					share_invite(&remote::game_link(&host.0, &id));
+				}
 				crate::platform::push_incoming_url(format!("/game/{id}"));
 			}
 			Err(message) => lobby.set_notice(format!("Could not create a hosted game: {message}")),

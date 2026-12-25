@@ -573,7 +573,7 @@ impl Paint<'_, '_, '_> {
 			self.draft(play, s);
 		}
 	}
-	fn player(&mut self, p: Player, g: &Game, label: &str) {
+	fn player(&mut self, p: Player, g: &Game, label: &str, hosted: Option<u64>) {
 		let l = self.l;
 		let x = l.x;
 		let y = l.player_y(p);
@@ -600,7 +600,7 @@ impl Paint<'_, '_, '_> {
 			true,
 			Justify::Left,
 		);
-		if let Some(ms) = g.remaining_ms(p) {
+		if let Some(ms) = hosted.or_else(|| g.remaining_ms(p)) {
 			let s = if l.phone { 16. } else { (22. * u).max(15.) };
 			self.text(
 				l.right - 78.,
@@ -706,7 +706,7 @@ impl Paint<'_, '_, '_> {
 		let open = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Open);
 		let drafting = remote.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting);
 		let hold = status::hold_summary(g).filter(|_| result.is_none());
-		let title = if remote.is_some_and(|r| !r.loaded) {
+		let mut title = if remote.is_some_and(|r| !r.loaded) {
 			"Connecting…".into()
 		} else if drafting {
 			"Bench selection".into()
@@ -767,7 +767,12 @@ impl Paint<'_, '_, '_> {
 			}
 		}
 		if open && local.is_some() {
-			msg = "Share the invite with your opponent.".into();
+			msg = if remote.is_some_and(|r| r.ranked.is_some()) {
+				"Your opponent is connecting…"
+			} else {
+				"Share the invite with your opponent."
+			}
+			.into();
 		} else if queued && play.selection == Selection::None {
 			msg = "Private until confirmed. Play again to edit.".into();
 		} else if incoming && g.status().is_over() {
@@ -805,6 +810,27 @@ impl Paint<'_, '_, '_> {
 			} else {
 				summary.clone()
 			};
+		}
+		if let Some(score) =
+			remote.and_then(|r| r.ranked.as_ref()?.score()).filter(|s| s.outcome.is_some())
+		{
+			let reason = score.outcome.as_deref().unwrap_or_default();
+			if matches!(reason, "setup_expired" | "cancelled") {
+				title = "Match cancelled".into();
+				msg = "No rating change.".into();
+			} else {
+				let d = if local == Some(Player::Two) { -score.delta } else { score.delta };
+				title = score.winner.map_or_else(|| "Draw".into(), |w| format!("P{w} wins!"));
+				msg = format!(
+					"{}  ·  {:+.1} Elo",
+					match reason {
+						"timeout" => "Time expired",
+						"resign" => "Resignation",
+						_ => "Rated match",
+					},
+					f64::from(d) / 1000.
+				);
+			}
 		}
 		let (y, size, align) = if l.phone {
 			(l.h - 254. * u, 30. * u, Justify::Center)
@@ -882,7 +908,7 @@ impl Paint<'_, '_, '_> {
 			} else {
 				label(side).into()
 			};
-			self.player(side, g, &name);
+			self.player(side, g, &name, remote.and_then(|r| r.ranked.as_ref()?.time(side)));
 		}
 		if drafting {
 			return;
@@ -1404,6 +1430,12 @@ pub(super) fn update_hud(
 		r.session.queued().is_some().hash(&mut key);
 		r.seat.hash(&mut key);
 		r.invite.is_some().hash(&mut key);
+		if let Some(clock) = &r.ranked {
+			for p in [Player::One, Player::Two] {
+				clock.time(p).map(|v| v / 1000).hash(&mut key);
+			}
+			clock.score().and_then(|s| s.outcome).hash(&mut key);
+		}
 		(r.phase as u8).hash(&mut key);
 		if r.player() == Some(g.current_player()) {
 			r.inflight.hash(&mut key);

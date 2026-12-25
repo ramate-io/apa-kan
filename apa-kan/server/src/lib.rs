@@ -9,6 +9,7 @@ pub mod mailer;
 #[cfg(feature = "postgres")]
 pub mod migrations;
 pub mod payments;
+mod ranked;
 pub mod service;
 pub mod session;
 pub mod shop_config;

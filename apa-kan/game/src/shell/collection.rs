@@ -301,10 +301,21 @@ pub(super) fn review(
 	items.push(button(
 		c,
 		font,
-		if online { "Create challenge" } else { "Lock in deck" },
+		if crate::remote::ranked::searching() {
+			"Cancel search"
+		} else if s.opponent == OpponentKind::Ranked {
+			"Find match"
+		} else if online {
+			"Create challenge"
+		} else {
+			"Lock in deck"
+		},
 		ShellBtn::Play,
 		Style::Primary,
 	));
+	if let Some(label) = crate::remote::ranked::label() {
+		items.push(copy(c, font, &label, TEAL));
+	}
 	if online {
 		items.push(copy(c, font, "The invite link is copied when your game is ready.", MUTED));
 	}

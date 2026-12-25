@@ -27,6 +27,7 @@ pub struct MemoryStore {
 
 #[derive(Default)]
 struct MemoryState {
+	ranked: (i64, String),
 	shop: shop::Database,
 	accounts: HashMap<[u8; 32], AccountRow>,
 	keys: Vec<AuthorizedKeyRow>,
@@ -226,6 +227,32 @@ impl InventoryRepo for MemoryStore {
 
 #[async_trait]
 impl RatingRepo for MemoryStore {
+	async fn ranked_read(&self) -> Result<(i64, String), StoreError> {
+		Ok(self.inner.lock().unwrap().ranked.clone())
+	}
+	async fn ranked_write(
+		&self,
+		version: i64,
+		state: &str,
+		changes: &[(AccountId, i32)],
+	) -> Result<bool, StoreError> {
+		let mut db = self.inner.lock().unwrap();
+		if db.ranked.0 != version {
+			return Ok(false);
+		}
+		if changes.iter().any(|(a, _)| !db.ratings.contains_key(a.as_bytes())) {
+			return Err(StoreError::NotFound);
+		}
+		for (a, d) in changes {
+			if let Some(r) = db.ratings.get_mut(a.as_bytes()) {
+				r.elo_milli += d;
+				r.games += 1;
+			}
+		}
+		db.ranked = (version + 1, state.to_owned());
+		Ok(true)
+	}
+
 	async fn upsert_default_rating(
 		&self,
 		account_id: &AccountId,
@@ -233,8 +260,7 @@ impl RatingRepo for MemoryStore {
 	) -> Result<RatingRow, StoreError> {
 		let mut st = self.inner.lock().unwrap();
 		let row = RatingRow { account_id: *account_id, elo_milli, games: 0 };
-		st.ratings.insert(*account_id.as_bytes(), row.clone());
-		Ok(row)
+		Ok(st.ratings.entry(*account_id.as_bytes()).or_insert(row).clone())
 	}
 
 	async fn get_rating(&self, account_id: &AccountId) -> Result<Option<RatingRow>, StoreError> {

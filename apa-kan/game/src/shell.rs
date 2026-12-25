@@ -73,6 +73,7 @@ enum OpponentKind {
 	#[default]
 	Local,
 	Bot,
+	Ranked,
 	Online,
 }
 
@@ -287,6 +288,7 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	(shell.reward as u8).hash(&mut h);
 	(shell.clock as u8).hash(&mut h);
 	crate::remote::direct_enabled().hash(&mut h);
+	crate::remote::ranked::label().hash(&mut h);
 	shell.review.hash(&mut h);
 	shell.notice.hash(&mut h);
 	shell.ladder.elo.hash(&mut h);
@@ -466,6 +468,11 @@ fn handle_clicks(
 		None
 	};
 	if let Some(btn) = action {
+		if crate::remote::ranked::searching() {
+			crate::remote::ranked::cancel();
+			shell.notice.clear();
+			return;
+		}
 		match btn {
 			ShellBtn::Lesson(a) => {
 				let old = shell.learn.screen;
@@ -515,8 +522,11 @@ fn handle_clicks(
 				shell.enter_lesson(&page_route(page));
 				replace_browser_route(&page_route(page));
 			}
-			ShellBtn::Opponent(OpponentKind::Online) => {
-				shell.opponent = OpponentKind::Online;
+			ShellBtn::Opponent(kind @ (OpponentKind::Ranked | OpponentKind::Online)) => {
+				shell.opponent = kind;
+				if kind == OpponentKind::Ranked && shell.clock == ClockKind::Unclocked {
+					shell.clock = ClockKind::FiveMin;
+				}
 				shell.reward = RewardKind::Casual;
 				if online_available(&host.0) {
 					shell.notice.clear();
@@ -554,11 +564,21 @@ fn handle_clicks(
 				shell.notice = crate::keyguard::show_phrase();
 			}
 			ShellBtn::Play
-				if shell.opponent == OpponentKind::Online
+				if matches!(shell.opponent, OpponentKind::Online | OpponentKind::Ranked)
 					&& shell.reward == RewardKind::Casual
 					&& crate::identity::is_locked() =>
 			{
 				shell.notice = "Open Account settings to resume online play.".into();
+			}
+			ShellBtn::Play
+				if shell.opponent == OpponentKind::Ranked && shell.reward == RewardKind::Casual =>
+			{
+				if crate::remote::ranked::start(&host.0, shell.clock == ClockKind::TwoPlusOne) {
+					division.pending = None;
+					shell.notice.clear();
+				} else {
+					shell.notice = OFFLINE_NOTICE.into();
+				}
 			}
 			ShellBtn::Play
 				if shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual =>
@@ -612,7 +632,7 @@ fn handle_clicks(
 }
 
 const OFFLINE_NOTICE: &str =
-	"Online invitations need a connected server. Choose Local or Bot to play offline.";
+	"Online play needs a connected server. Choose Local or Bot to play offline.";
 
 fn focus_outline(
 	mut commands: Commands,
@@ -750,7 +770,7 @@ fn start_cfg(
 	base: &GameConfig,
 ) -> Result<(GameConfig, Option<Division>), String> {
 	let division = (shell.reward == RewardKind::Divisions).then(|| shell.ladder.division());
-	if division.is_none() && shell.opponent == OpponentKind::Online {
+	if division.is_none() && matches!(shell.opponent, OpponentKind::Online | OpponentKind::Ranked) {
 		return Err(OFFLINE_NOTICE.into());
 	}
 	let mut cfg = base.clone();
@@ -758,7 +778,7 @@ fn start_cfg(
 	cfg.bot1 = Actor::Human;
 	cfg.bot2 = match (division, shell.opponent) {
 		(Some(d), _) => d.bot,
-		(None, OpponentKind::Local | OpponentKind::Online) => Actor::Human,
+		(None, OpponentKind::Local | OpponentKind::Online | OpponentKind::Ranked) => Actor::Human,
 		(None, OpponentKind::Bot) => shell.bot,
 	};
 	if let Some(d) = division {
@@ -814,7 +834,8 @@ pub fn apply_link_to_shell(shell: &mut ShellState, link: &DeepLink) {
 					"local" => shell.opponent = OpponentKind::Local,
 					"bot" => shell.opponent = OpponentKind::Bot,
 					"online" | "challenge" => {
-						shell.opponent = OpponentKind::Online;
+						shell.opponent =
+							if v == "online" { OpponentKind::Ranked } else { OpponentKind::Online };
 						shell.reward = RewardKind::Casual;
 					}
 					_ => {}

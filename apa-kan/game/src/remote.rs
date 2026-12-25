@@ -1,6 +1,7 @@
 //! Adapter from the Bevy schedule to a single hosted client. Setup transactions
 //! and deliberate leave use the existing signed HTTP path. Gameplay signing is
 //! dispatched only after the position and optional preview are available.
+pub mod ranked;
 mod sign;
 
 pub use crate::identity;
@@ -72,6 +73,7 @@ pub(crate) fn creating() -> bool {
 }
 
 pub fn created() -> Option<Result<String, String>> {
+	ranked::poll();
 	let mut lobby = LOBBY.lock().ok()?;
 	if !matches!(*lobby, Creation::Ready(..)) {
 		return None;
@@ -167,6 +169,7 @@ pub fn request_starter_challenge(host: &HostConfig) -> bool {
 type Live = Client<HttpWebSocketHost, WebRtcPeer>;
 
 pub struct RemoteSession {
+	pub ranked: Option<ranked::Timer>,
 	pub id: String,
 	pub invite: Option<String>,
 	pub phase: GamePhase,
@@ -210,7 +213,8 @@ impl RemoteSession {
 		Self {
 			id: id.into(),
 			account,
-			invite: Some(game_link(host, id)),
+			invite: (!id.starts_with("rank-v1-")).then(|| game_link(host, id)),
+			ranked: ranked::Timer::new(host, id),
 			live,
 			phase: GamePhase::Open,
 			seat: None,
@@ -259,6 +263,14 @@ impl RemoteSession {
 		identity::signer().filter(|s| s.account().to_hex() == self.account)
 	}
 	pub fn can_act(&self, game: &Game) -> Result<(), &'static str> {
+		if self
+			.ranked
+			.as_ref()
+			.and_then(|t| t.score())
+			.is_some_and(|s| s.outcome.is_some())
+		{
+			return Err("Match over");
+		}
 		if !self.online {
 			return Err("Waiting for the host…");
 		}
@@ -379,6 +391,9 @@ impl RemoteSession {
 		}
 	}
 	pub fn tick(&mut self, now: u64) -> Update {
+		if let Some(t) = self.ranked.as_mut() {
+			t.tick();
+		}
 		let key = self.signer();
 		let incoming = self.session.incoming();
 		let mut out = self.live.tick(now, key.as_deref());
