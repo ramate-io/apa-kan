@@ -47,10 +47,26 @@ function smokeUrl(raw) {
 	return u.toString();
 }
 
+// Both seats may sign against the same head. The losing commit or reveal
+// must be signed again on the new head. Never read either player's picks.
+const draftConflicts = new WeakMap();
 function watch(page, name) {
+	page.on("response", response => {
+		const draft = draftConflicts.get(page);
+		if (!draft || response.status() !== 409 || !response.url().endsWith("/v1/tx")) return;
+		draft.replies.push(response.json().then(error => {
+			if (error.error === "prev_mismatch") return true;
+			return error.error === "stale_seq" && error.current > error.got;
+		}).catch(() => false));
+	});
 	page.on("console", (m) => {
 		const text = m.text();
 		if (text.includes("404") && /\/v1\/accounts\/[a-f0-9]{64}$/.test(m.location().url)) return;
+		const draft = draftConflicts.get(page);
+		if (draft && m.location().url.endsWith("/v1/tx") && text.includes("409 (Conflict)")) {
+			draft.messages++;
+			return;
+		}
 		if (/invite/i.test(text)) return;
 		logLines.push(`[${name}] console.${m.type()}: ${text}`);
 		if (IGNORED.some((re) => re.test(text))) return;
@@ -493,8 +509,17 @@ async function hostedJoin(browser) {
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
 	if (!legacy) {
+		for (const p of [pa, pb]) draftConflicts.set(p, { replies: [], messages: 0 });
 		for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
 		await Promise.all([pa, pb].map(p => waitSnap(p, s => s.match && !s.match.setup, "signed draft finished")));
+		for (const p of [pa, pb]) {
+			const { replies, messages } = draftConflicts.get(p);
+			draftConflicts.delete(p);
+			if (messages > replies.length || !(await Promise.all(replies)).every(Boolean)) {
+				throw new Error("unexplained transaction conflict in signed draft");
+			}
+			if (replies.length) log("signed draft recovered from " + replies.length + " stale ledger head(s)");
+		}
 	}
 	// Whoever has clicks moves; the other side must see the turn advance.
 	const movers = new Set();
