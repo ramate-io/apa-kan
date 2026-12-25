@@ -1,4 +1,4 @@
-//! Signed tickets are precommitted starter-deck game offers. The second
+//! Signed tickets are precommitted owned-deck game offers. The second
 //! arrival creates the game. Both seats remain bound to the reservation.
 //! Only ranked streams pass through this admission gate. The signed game
 //! record stays replayable without consulting wall time or changing v4.

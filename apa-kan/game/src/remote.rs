@@ -284,13 +284,14 @@ impl RemoteSession {
 	fn signer(&self) -> Option<std::sync::Arc<apa_kan_tx::TxSigner>> {
 		identity::signer().filter(|s| s.account().to_hex() == self.account)
 	}
-	pub fn can_act(&self, game: &Game) -> Result<(), &'static str> {
-		if self
-			.ranked
+	fn ranked_over(&self) -> bool {
+		self.ranked
 			.as_ref()
 			.and_then(|t| t.score())
 			.is_some_and(|s| s.outcome.is_some())
-		{
+	}
+	pub fn can_act(&self, game: &Game) -> Result<(), &'static str> {
+		if self.ranked_over() {
 			return Err("Match over");
 		}
 		if !self.online {
@@ -350,6 +351,9 @@ impl RemoteSession {
 	}
 
 	pub fn bench_prompt(&self) -> Option<(u64, DraftRound, [Vec<u8>; 2])> {
+		if self.ranked_over() {
+			return None;
+		}
 		self.session.bench_prompt()
 	}
 
@@ -371,6 +375,9 @@ impl RemoteSession {
 	}
 
 	pub fn leave(&mut self) {
+		if self.ranked_over() {
+			return;
+		}
 		if self.seat.is_some() && matches!(self.phase, GamePhase::Playing | GamePhase::Drafting) {
 			self.setup_or_leave(TxPayload::GameResign);
 		}
@@ -381,6 +388,9 @@ impl RemoteSession {
 		self.reset_board |= self.live.network_changed().present;
 	}
 	fn setup(&mut self) {
+		if self.ranked_over() {
+			return;
+		}
 		let Some(view) = self.session.view() else { return };
 		let h = &view.ledger;
 		if self.setup_attempt.as_ref() == Some(&h.head)
