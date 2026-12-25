@@ -1,7 +1,7 @@
 //! One connection owns the session lock across commits. Each schema step commits
 //! with its checksum. Each game is a resumable unit of post-release work.
 mod access;
-pub use access::check_access;
+pub use access::{check_access, check_developed};
 
 use apa_kan_tx::{game::replay, game_stream, SignedTx};
 use sha3::{Digest, Sha3_256};
@@ -14,6 +14,7 @@ const PRE: &[Step] = &[
 	("001_platform", include_str!("../../store/migrations/postgres/001_platform.sql")),
 	("002_ledger", include_str!("../../ledger/migrations/postgres/001_ledger.sql")),
 	("003_game_audit", include_str!("../migrations/003_game_audit.sql")),
+	("004_shop", include_str!("../../store/migrations/004_shop.sql")),
 ];
 const POST: &[Step] = &[];
 // Append only after all live versions tolerate the removal. Advance the deployment epoch.
@@ -242,7 +243,7 @@ mod tests {
 			sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ododo_migrations")
 				.fetch_one(&mut db)
 				.await?,
-			3
+			PRE.len() as i64
 		);
 		sqlx::query("UPDATE ododo_migrations SET checksum='edited' WHERE ordinal=0")
 			.execute(&mut db)
