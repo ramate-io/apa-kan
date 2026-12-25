@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock, patch
-from rollout import ACCESS_V1, DEVELOPED, ORDER, deploy_selection, image, select
+from rollout import ACCESS_V1, DEVELOPED, OWNED, ORDER, deploy_selection, image, select
 
 
 def release(env, version, digit):
@@ -26,6 +26,20 @@ class Transition(unittest.TestCase):
         upgraded, _ = select(self.old, self.new, "all", 0, developed=True)
         with self.assertRaises(ValueError):
             select(upgraded, self.old, "all", 0)
+
+    def test_owned(self):
+        for baseline in (ACCESS_V1, DEVELOPED):
+            old = dict(self.old, compatibility=baseline)
+            new = dict(self.new, compatibility=OWNED)
+            with self.assertRaises(ValueError):
+                select(old, new, "all", 0)
+            with self.assertRaises(ValueError):
+                select(old, new, "server", 0, developed=True)
+            upgraded, _ = select(old, new, "all", 0, developed=True)
+            self.assertEqual(upgraded["compatibility"], OWNED)
+            for mode in (True, False):
+                with self.assertRaises(ValueError):
+                    select(upgraded, old, "all", 0, developed=mode)
 
     @patch("rollout.verify")
     def test_forward_recovery(self, verify):

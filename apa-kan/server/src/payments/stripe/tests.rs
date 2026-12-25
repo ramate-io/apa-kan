@@ -46,6 +46,7 @@ fn order() -> Order {
 	};
 	let product = format!("prod_ododo_{}", reference(SCOPE, &offer));
 	Order {
+		staging_inventory: false,
 		id: ORDER.into(),
 		buyer: AccountId::from_bytes([1; 32]),
 		offer,

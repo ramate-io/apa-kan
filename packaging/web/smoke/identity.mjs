@@ -13,7 +13,8 @@ import { hostedMove } from "./move.mjs";
 const origin = new URL(process.env.SMOKE_URL || "http://localhost:3198").origin;
 const local = url => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
 if (new URL(origin).hostname !== "localhost") throw Error("WebAuthn tests need http://localhost:<port>.");
-const browser = await chromium.launch();
+const launchOptions = {executablePath: process.env.CHROMIUM_PATH || undefined};
+const browser = await chromium.launch(launchOptions);
 let leak = false;
 const screen = (page, name) => page.waitForSelector('#accounts[data-screen="' + name + '"]');
 const press = (page, action) => page.locator('[data-action="' + action + '"]').click();
@@ -180,13 +181,13 @@ async function browserRestart() {
 	const directory = await mkdtemp(join(tmpdir(), "registration-"));
 	let context;
 	try {
-		context = await chromium.launchPersistentContext(directory);
+		context = await chromium.launchPersistentContext(directory, launchOptions);
 		const first = await fixture(context);
 		await first.page.goto(origin);
 		await create(first.page);
 		const saved = await first.page.evaluate(hostedMove);
 		await context.close();
-		context = await chromium.launchPersistentContext(directory);
+		context = await chromium.launchPersistentContext(directory, launchOptions);
 		const next = await fixture(context);
 		await next.page.goto(origin);
 		same(saved, await returned(next.page));

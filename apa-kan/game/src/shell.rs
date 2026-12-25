@@ -174,6 +174,8 @@ enum AccountAction {
 	Settings,
 	#[cfg(target_arch = "wasm32")]
 	Shop,
+	#[cfg(target_arch = "wasm32")]
+	MyTiles,
 	#[cfg(not(target_arch = "wasm32"))]
 	ShowPhrase,
 }
@@ -185,6 +187,10 @@ extern "C" {
 	fn open_account_settings();
 	#[wasm_bindgen(js_name = apakanShop)]
 	fn open_shop();
+	#[wasm_bindgen(js_name = apakanMyTiles)]
+	fn open_my_tiles();
+	#[wasm_bindgen(catch, js_name = apakanDeckVersion)]
+	fn deck_version() -> Result<u32, wasm_bindgen::JsValue>;
 }
 
 pub fn plugin(app: &mut App) {
@@ -257,7 +263,12 @@ fn rebuild_if_needed(
 		return;
 	}
 	if matches!(shell.page, ShellPage::HeadToHead | ShellPage::Tiles) {
-		library.refresh(&base.0.rules, &mut images);
+		let personal = if shell.page == ShellPage::Tiles {
+			shell.collection.in_decks()
+		} else {
+			shell.opponent == OpponentKind::Online && shell.reward == RewardKind::Casual
+		};
+		library.refresh(&base.0.rules, &mut images, personal);
 	}
 	page::build(
 		&mut commands,
@@ -282,6 +293,10 @@ fn shell_fingerprint(shell: &ShellState) -> u64 {
 	shell.bot.name().hash(&mut h);
 	shell.puzzles.hash(&mut h);
 	shell.collection.hash(&mut h);
+	#[cfg(target_arch = "wasm32")]
+	if matches!(shell.page, ShellPage::Tiles | ShellPage::HeadToHead) {
+		deck_version().unwrap_or_default().hash(&mut h);
+	}
 	shell.patterns.hash(&mut h);
 	crate::identity::account().hash(&mut h);
 	(shell.reward as u8).hash(&mut h);
@@ -500,6 +515,10 @@ fn handle_clicks(
 				}
 			}
 			ShellBtn::UseStarter => {
+				if !crate::remote::owned_slots().is_empty() {
+					shell.opponent = OpponentKind::Online;
+					shell.reward = RewardKind::Casual;
+				}
 				shell.review = false;
 				shell.page = ShellPage::HeadToHead;
 				shell.notice.clear();
@@ -549,6 +568,8 @@ fn handle_clicks(
 			ShellBtn::Account(AccountAction::Settings) => open_account_settings(),
 			#[cfg(target_arch = "wasm32")]
 			ShellBtn::Account(AccountAction::Shop) => open_shop(),
+			#[cfg(target_arch = "wasm32")]
+			ShellBtn::Account(AccountAction::MyTiles) => open_my_tiles(),
 			#[cfg(not(target_arch = "wasm32"))]
 			ShellBtn::Account(AccountAction::ShowPhrase) => {
 				shell.notice = crate::keyguard::show_phrase();

@@ -34,6 +34,7 @@ pub mod core_pass;
 pub mod deck;
 pub mod game;
 pub mod grove_tree;
+pub mod owned;
 pub mod pattern;
 pub mod pattern_catalog;
 pub mod puzzle;

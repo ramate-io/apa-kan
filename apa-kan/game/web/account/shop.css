@@ -151,3 +151,25 @@
 	#shop .shop-lines li { gap: .7rem; }
 	#shop h2 { font-size: 1.65rem; }
 }
+
+#shop .shop-copy, #shop .shop-slot-head {
+	display: flex;
+	align-items: center;
+	gap: .7rem;
+}
+#shop .shop-copy { margin-top: .6rem; flex-wrap: wrap; }
+#shop .shop-copy button { padding-inline: .7rem; }
+#shop .shop-slots {
+	display: grid;
+	gap: .85rem;
+	grid-template-columns: repeat(auto-fill,minmax(min(100%,15rem),1fr));
+}
+#shop .shop-slot {
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	gap: .85rem;
+	padding: 1.1rem;
+	border-radius: 1rem;
+	border: 1px solid var(--rule);
+	background: var(--sheet);
+}

@@ -1,6 +1,7 @@
 // One browser session, one immutable game signer. Pending keys and unverified
 // imports stay outside the game. Only public state is passed to the renderer.
 import * as api from "./api.js";
+import { restoreDeck } from "./deck.js";
 import * as store from "./store.js";
 import * as keys from "./passkey.js";
 import * as email from "./email.js";
@@ -42,12 +43,13 @@ function confirm(title, message, operation) {
 
 let shopRoute = new URLSearchParams(location.search).get("shop");
 
-async function shop() {
+async function shop(myTiles = false) {
 	const { openShop } = await import("./shop.js");
 	const prior = screen;
 	const account = identity && !pending && running !== "offline" && api.active(profile, identity) ? identity : null;
 	screen = "shop";
 	openShop({
+		myTiles,
 		account: account?.account,
 		client: account && api.shopClient(account),
 		close: signIn => {
@@ -61,13 +63,14 @@ async function shop() {
 	});
 }
 
-function play(online = true) {
+async function play(online = true) {
 	if (token && online) return approval();
 	const signer = online ? identity : undefined;
 	const id = signer ? signer.account + "/" + signer.vk : "offline";
 	if (running) {
 		if (running !== id) return location.reload();
 	} else {
+		if (signer) await restoreDeck(signer.account, api.shopClient(signer));
 		running = id;
 		globalThis.__apakanTakeIdentity = () => {
 			delete globalThis.__apakanTakeIdentity;
@@ -294,7 +297,7 @@ async function dispatch(name, value) {
 	case "play": return play();
 	case "offline": return play(false);
 	case "settings": return settings();
-	case "shop": return shop();
+	case "shop": return shop(value);
 	case "create": return register(value);
 	case "register": return register();
 	case "confirm": return confirmAction();
@@ -392,6 +395,7 @@ export async function enter() {
 	store.channel?.addEventListener("message", () => location.reload());
 	window.apakanSettings = () => act("settings");
 	window.apakanShop = () => screen === "game" && act("shop");
+	window.apakanMyTiles = () => screen === "game" && act("shop", true);
 	await api.ready();
 	try { await initialize(); }
 	catch (error) { show("error", {message:error.message}); }

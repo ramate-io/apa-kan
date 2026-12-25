@@ -320,7 +320,7 @@ The only write route is `POST /v1/tx`; it routes by stream prefix (`game/`,
 
 ## Signed bench selection
 
-The creator signs the setup mode before the other seat joins. Both modes
+The creator signs the setup mode before the other seat joins. All modes
 use the same deal commitment and seed.
 
 In projection 4 the starter v1 seed for each seat is the first eight bytes
@@ -334,11 +334,22 @@ check the record against those accounts. This grants no economic assets.
 Any future change to the starter generator needs a new signed mode so
 existing users and records retain their original decks.
 
+Projection 5 adds `game.create_owned_v1` and `game.join_owned_v1`.
+Each seat signs its own array of zero-based starter slot, permanent instance
+ID and [frozen v1 design ID](../core/src/owned.rs). The creator may leave slots
+unchanged, and the other seat can send a plain join to keep its original deck.
+The server checks the [paid account binding](../store/SHOP.md) at admission.
+The fold rejects duplicate slots, duplicate copies and decks with no legal
+eleven-tile bench. It regenerates the starter, then replaces the matching
+pieces while retaining their match-local IDs. Replays require no inventory
+lookups. They verify what the seats signed and the resulting game.
+Only the admitting server attests to ownership at the time of play.
+
 Each player privately orders seven
 indices from their own full collection. The transaction [fold](../tx/src/draft.rs) binds a salted commitment
 to stream, deal seed, seat, round and ordered indices. Both commitments must
 land before either seat can reveal. The host verifies the opening, including
-a joint legal extension to eleven. In v3 and v4 the limits are 17 points including
+a joint legal extension to eleven. In v3 through v5 the limits are 17 points including
 emblems, five physical rings of each color and six each of zag, braid and bead.
 Both sets of seven become available before either player chooses four
 reserves. The same process repeats with four indices into the original

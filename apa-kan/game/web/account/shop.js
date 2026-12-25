@@ -1,6 +1,7 @@
 // The host owns navigation and the private session. A receipt always comes
 // from an authenticated read, even on the return path from hosted Checkout.
 import { base, request } from "./api.js";
+import { copies, editor } from "./deck.js";
 
 function node(tag, style, ...children) {
 	const el = document.createElement(tag);
@@ -30,10 +31,11 @@ const title = order => ({
 	disputed: "Dispute under review",
 })[order.payment] || "Order under review";
 const date = order => new Date(order.created_at * 1000).toLocaleDateString(undefined, {dateStyle:"medium"});
-const use = "These tiles stay on your account for collection and inspection. They cannot be traded or drafted.";
+const use = "Swap owned copies into your 27-tile deck for new online Head-to-Head challenges. Your starter stays intact. Trading is unavailable.";
+const staging = "Sandbox purchases stay on staging. Playable copies can only enter staging games. Demo copies are for preview only.";
 const demo = "Demo tiles are for preview only. They stay in the sandbox and cannot enter a match.";
 
-function art(id) {
+function art(id, bundled = false) {
 	const img = node("img", "shop-art");
 	img.alt = "";
 	img.referrerPolicy = "no-referrer";
@@ -42,11 +44,13 @@ function art(id) {
 		img.onerror = () => { img.onerror = null; img.src = mark; };
 		img.src = "/assets/characters/" + encodeURIComponent(id) + ".png";
 	};
-	img.src = id && id !== "faceless" ? base + "/v1/shop/art/" + encodeURIComponent(id) : mark;
+	img.src = !id || id === "faceless" ? mark : bundled
+		? "/assets/characters/" + encodeURIComponent(id) + ".png"
+		: base + "/v1/shop/art/" + encodeURIComponent(id);
 	return img;
 }
 
-function contents(offer, issued = []) {
+function contents(offer, issued = [], actions) {
 	let offset = 0;
 	return node("ul", "shop-lines", offer.items.map(item => {
 		const copies = issued.slice(offset, offset + item.quantity);
@@ -54,16 +58,17 @@ function contents(offer, issued = []) {
 		return node("li", "", art(item.grant.character_id),
 			node("div", "", node("strong", "", item.label), note(item.attributes),
 				copies.length > 0 && node("details", "", node("summary", "", "Issued copies"),
-					note(copies.map(id => "#" + id).join(" · ")))),
+					note(copies.map(id => "#" + id).join(" · "))),
+				actions && copies.map(id => actions(item, id))),
 			node("strong", "shop-qty", "×" + item.quantity));
 	}));
 }
 
-function card(offer, ...actions) {
+function card(offer, actions, issued = []) {
 	const card = node("article", "shop-card", art(offer.art),
 		node("h2", "", offer.name), offer.description && p(offer.description),
 		node("div", "shop-price", node("span", "", total(offer)), node("strong", "", price(offer) + " USD")),
-		contents(offer), ...actions);
+		contents(offer, issued), actions);
 	card.dataset.sku = offer.sku;
 	return card;
 }
@@ -96,7 +101,7 @@ async function purchaseIntent(account, mode, offer) {
 	});
 }
 
-export function openShop({account, client, close}) {
+export function openShop({account, client, close, myTiles}) {
 	const dialog = node("dialog", "");
 	dialog.id = "shop";
 	dialog.setAttribute("aria-labelledby", "shop-heading");
@@ -131,7 +136,7 @@ export function openShop({account, client, close}) {
 		banner.classList.toggle("shop-live", value === "live");
 		banner.textContent = value === "live" ? "Live · Real charges"
 			: value === "mock" ? "Sandbox · Local demo"
-				: value === "sandbox" ? "Sandbox · Demo purchases" : "Payments unavailable";
+				: value === "sandbox" ? "Sandbox · Test payments" : "Payments unavailable";
 		if (environment && value !== "mock") banner.textContent += " · " + environment;
 	}
 
@@ -170,10 +175,11 @@ export function openShop({account, client, close}) {
 			if (!active(id)) return;
 			label(data.mode, data.environment);
 			enabled = data.enabled && ["mock","sandbox","live"].includes(mode);
-			const items = data.offers.map(offer => card(offer,
-				button("Review pack", () => review(offer), "shop-primary")));
+			const items = data.offers.map(offer => card(offer, [
+				mode === "sandbox" && note(offer.demo ? "Preview only" : "Playable on staging"),
+				button("Review pack", () => review(offer), "shop-primary")]));
 			show("Shop", "Packs", node("div", "shop-shelf",
-				note(mode === "live" ? use : demo),
+				note(mode === "live" ? use : mode === "sandbox" ? staging : demo),
 				!enabled && p("New purchases are paused."),
 				items.length ? node("div", "shop-grid", items) : p("No packs are available right now."),
 				button("Refresh packs", () => packs(), "shop-link")), status);
@@ -195,7 +201,7 @@ export function openShop({account, client, close}) {
 			show("Review pack", "Packs", node("div", "shop-detail", card(offer),
 				node("section", "shop-aside", node("h2", "", "One-time purchase"),
 					note("Revision " + offer.revision + " · " + price(offer) + " USD for the whole pack"),
-					p(mode === "live" ? use : demo),
+					p(mode === "live" ? use : mode === "sandbox" && !offer.demo ? staging + " " + use : demo),
 					previous ? p("You have an unfinished order for this revision.")
 						: owned && p("You already own this pack. This purchase adds another copy."),
 					client && !previous && enabled && note(mode === "live" ? "You’ll pay on Stripe Checkout."
@@ -227,7 +233,7 @@ export function openShop({account, client, close}) {
 		try {
 			const order = await client("/v1/shop/orders/" + orderId);
 			if (!active(id)) return;
-			label(order.mode);
+			label(order.mode, order.environment);
 			const {offer,payment,fulfillment} = order;
 			if (payment !== "pending") {
 				const key = intentKey(account, order.mode, offer);
@@ -237,7 +243,7 @@ export function openShop({account, client, close}) {
 			const delivered = fulfillment === "delivered";
 			const explanation = {
 				pending: "We’re waiting for payment confirmation. Check this order again before starting another purchase.",
-				paid: delivered ? total(offer) + " added to your " + (mode === "live" ? "collection." : "demo collection.")
+				paid: delivered ? total(offer) + " added to your " + (mode === "live" ? "collection." : order.playable ? "staging collection." : "demo collection.")
 					: "Payment confirmed. Your tiles will appear here when delivery completes. No further payment is needed.",
 				expired: "This session expired. Review the current price and contents to try again.",
 				failed: "Payment was unsuccessful. You can review this pack and try again.",
@@ -247,7 +253,7 @@ export function openShop({account, client, close}) {
 			const name = cancelled && payment === "pending" ? "Checkout cancelled" : title(order);
 			// Avoid replacing controls under keyboard focus on each poll.
 			if (!attempts || !waiting || heading.textContent !== name) {
-				show(name, "Receipts", node("div", "shop-detail", card(offer),
+				show(name, "Receipts", node("div", "shop-detail", card(offer, null, order.instances),
 					node("section", "shop-aside", node("h2", "", "Order summary"),
 						note(date(order) + " · Revision " + offer.revision), node("p", "shop-note order-id", "Order " + order.id),
 						p(explanation || "Check Receipts for updates."),
@@ -262,13 +268,28 @@ export function openShop({account, client, close}) {
 		} catch (error) { if (active(id)) trouble(error, () => receipt(orderId)); }
 	}
 
-	async function history(owned) {
+	async function history(owned, status = "") {
 		const page = owned ? "My tiles" : "Receipts";
 		const id = show(page, page, p("Loading orders…"));
 		try {
 			const {orders} = await client("/v1/shop/orders");
 			if (!active(id)) return;
-			if (orders.length) label(orders[0].mode);
+			if (orders.length) label(orders[0].mode, orders[0].environment);
+			const deck = owned ? editor(account, orders) : null;
+			const playable = deck && new Map(orders.flatMap(copies).map(t => [t.instance_id,t]));
+			const action = (item, instance) => {
+				const copy = playable.get(instance);
+				if (!copy) return null;
+				const current = deck.slots.find(t => t.instance_id === instance);
+				const name = current ? "Restore starter in slot " + (current.slot + 1) : "Use in deck";
+				const choose = () => {
+					if (!current) return chooseSlot(deck, item, copy);
+					try { deck.save(current.slot, null); }
+					catch (error) { message.textContent = error.message; return; }
+					history(true, "Starter tile restored. You still own this copy.");
+				};
+				return node("div", "shop-copy", node("span", "", "#" + instance), button(name, choose));
+			};
 			const rows = orders.filter(order => !owned || order.fulfillment === "delivered")
 				.sort((a,b) => b.created_at - a.created_at)
 				.map(order => node("article", "shop-record",
@@ -277,19 +298,59 @@ export function openShop({account, client, close}) {
 							note(date(order) + " · v" + order.offer.revision + " · " + price(order.offer) + " USD"),
 							p(title(order))),
 						button("View receipt", () => receipt(order.id))),
-					owned && contents(order.offer, order.instances)));
+					owned && contents(order.offer, order.instances, deck ? action : null)));
 			show(page, page, node("section", "shop-history",
-				owned && note(mode === "live" ? use : demo),
+				owned && rows.length > 0 && note(mode === "live" ? use : mode === "sandbox" ? staging : demo),
+				deck && node("section", "shop-notice",
+					node("h2", "", "Online deck"),
+					p("Owned tiles in use on this browser · " + deck.slots.length + " of 27. Changes apply to new challenges only."),
+					button("View online deck", () => chooseSlot(deck))),
 				rows.length ? rows : p(owned ? "You have no delivered packs yet." : "No orders yet."),
-				button("Refresh", () => history(owned), "shop-link")));
+				button("Refresh", () => history(owned), "shop-link")), status);
 		} catch (error) { if (active(id)) trouble(error, () => history(owned)); }
+	}
+
+	function chooseSlot(deck, item, copy) {
+		const slots = deck.tiles.map((tile, slot) => {
+			const previous = deck.slots.find(t => t.slot === slot);
+			const name = tile.character.replaceAll("-", " ").replace(/(^| )\w/g, c => c.toUpperCase());
+			const number = slot + 1;
+			const swap = () => {
+				try { deck.save(slot, copy); }
+				catch (error) { message.textContent = error.message; message.scrollIntoView(); return; }
+				history(true, copy ? item.label + " added to slot " + number + " for new online games."
+					: "Starter tile restored. You still own this copy.");
+			};
+			const row = node("article", "shop-slot",
+				node("div", "shop-slot-head", art(tile.character, true),
+					node("div", "", node("strong", "", number + ". " + name),
+						note((previous ? "Owned #" + previous.instance_id : "Starter") + " · Cost " + tile.cost))),
+				note(tile.rings + "\n" + tile.mark),
+				copy ? button("Replace slot " + number, swap) : previous && button("Restore slot " + number, swap));
+			row.dataset.slot = number;
+			return row;
+		});
+		show(copy ? "Choose a slot" : "Online deck", "My tiles",
+			node("div", "shop-shelf",
+				button("Back to my tiles", () => history(true), "shop-link"),
+				!copy && deck.slots.length > 0 && button("Restore all starter tiles", () => {
+					try { deck.reset(); }
+					catch (error) { message.textContent = error.message; return; }
+					history(true, "All starter tiles restored. Your owned copies are still available.");
+				}),
+				copy && node("div", "shop-slot-head", art(item.grant.character_id),
+					node("div", "", node("strong", "", item.label + " #" + copy.instance_id), note(item.attributes))),
+				p("Changes save to this browser for new online games. Your original starter and any replaced copies stay yours."),
+				note("Each copy can appear once. Challenges you create or join include selected copy IDs and slots in the public signed record. Receipts stay private."),
+				node("div", "shop-slots", slots)));
 	}
 
 	const query = new URLSearchParams(location.search);
 	const orderId = query.get("order");
 	if (client && /^(return|cancel)$/.test(query.get("shop")) && /^[a-f0-9]{32}$/.test(orderId)) {
 		receipt(orderId, query.get("shop") === "cancel");
-	} else packs();
+	} else if (client && myTiles) history(true);
+	else packs();
 }
 
 // Re-read authoritative status when the player uses Back from Stripe.
