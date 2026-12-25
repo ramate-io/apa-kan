@@ -24,7 +24,7 @@ const MIGRATION_001: &str = include_str!("../migrations/001_platform_v1.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_catalog_ids.sql");
 
 pub struct SqliteStore {
-	pool: SqlitePool,
+	pub(crate) pool: SqlitePool,
 }
 
 impl SqliteStore {
@@ -61,6 +61,10 @@ async fn migrate(pool: &SqlitePool) -> Result<(), StoreError> {
 		.map_err(|e| StoreError::Storage(e.to_string()))?;
 	ensure_tile_instance_columns(pool).await?;
 	sqlx::raw_sql(MIGRATION_002)
+		.execute(pool)
+		.await
+		.map_err(|e| StoreError::Storage(e.to_string()))?;
+	sqlx::raw_sql(crate::shop::MIGRATION)
 		.execute(pool)
 		.await
 		.map_err(|e| StoreError::Storage(e.to_string()))?;

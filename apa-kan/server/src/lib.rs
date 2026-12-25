@@ -8,8 +8,10 @@ mod live;
 pub mod mailer;
 #[cfg(feature = "postgres")]
 pub mod migrations;
+pub mod payments;
 pub mod service;
 pub mod session;
+pub mod shop_config;
 pub mod starter;
 pub mod state;
 pub mod streams;

@@ -1,5 +1,7 @@
 //! Admin HTTP API: catalog, sparse attributes, draft/publish, issued tiles.
 
+mod packs;
+
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::routing::{get, post, put};
@@ -159,6 +161,7 @@ pub struct VocabView {
 
 pub fn router() -> Router<AppState> {
 	Router::new()
+		.merge(packs::router())
 		.route("/v1/auth/challenge", post(challenge))
 		.route("/v1/auth/session", post(session))
 		.route("/v1/auth/me", get(me))
@@ -241,6 +244,17 @@ async fn require(
 		return Err((StatusCode::FORBIDDEN, "insufficient privileges".into()));
 	}
 	Ok(auth)
+}
+
+/// Shop uses the same short-lived challenge session and active account key.
+pub(crate) async fn shopper(
+	state: &AppState,
+	headers: &HeaderMap,
+) -> Result<AccountId, StatusCode> {
+	require(state, headers, |_| true)
+		.await
+		.map(|auth| auth.account)
+		.map_err(|e| e.0)
 }
 
 async fn require_edit(state: &AppState, headers: &HeaderMap, id: &str) -> Result<(), ApiError> {

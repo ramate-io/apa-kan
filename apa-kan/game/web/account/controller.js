@@ -40,6 +40,27 @@ function confirm(title, message, operation) {
 	show("confirm", {title, message}, true);
 }
 
+let shopRoute = new URLSearchParams(location.search).get("shop");
+
+async function shop() {
+	const { openShop } = await import("./shop.js");
+	const prior = screen;
+	const account = identity && !pending && running !== "offline" && api.active(profile, identity) ? identity : null;
+	screen = "shop";
+	openShop({
+		account: account?.account,
+		client: account && api.shopClient(account),
+		close: signIn => {
+			shopRoute = signIn ? "offers" : null;
+			const url = new URL(location.href);
+			url.searchParams.delete("shop");
+			url.searchParams.delete("order");
+			history.replaceState(history.state, "", url);
+			screen = prior;
+		},
+	});
+}
+
 function play(online = true) {
 	if (token && online) return approval();
 	const signer = online ? identity : undefined;
@@ -55,6 +76,10 @@ function play(online = true) {
 		launch();
 	}
 	show("game");
+	if (online && shopRoute) {
+		shopRoute = null;
+		shop().catch(() => show("error", {message:"Shop could not load. Return to play or retry."}));
+	}
 }
 
 function revoked() {
@@ -69,7 +94,7 @@ async function settings(message, background = false) {
 	const current = await api.view(identity.account);
 	if (background && (busy || fields !== previous || identity !== key)) return;
 	if (!api.active(current, identity)) return revoked();
-	if (background && (screen === "game" || current.ledger.head === profile?.ledger.head)) return;
+	if (background && (screen === "shop" || screen === "game" || current.ledger.head === profile?.ledger.head)) return;
 	const status = await email.commit(identity, "status").catch(() => ({enabled:false}));
 	if (background && (busy || fields !== previous || identity !== key)) return;
 	profile = current;
@@ -269,6 +294,7 @@ async function dispatch(name, value) {
 	case "play": return play();
 	case "offline": return play(false);
 	case "settings": return settings();
+	case "shop": return shop();
 	case "create": return register(value);
 	case "register": return register();
 	case "confirm": return confirmAction();
@@ -365,6 +391,7 @@ export async function enter() {
 	const started = new Promise(resolve => { launch = resolve; });
 	store.channel?.addEventListener("message", () => location.reload());
 	window.apakanSettings = () => act("settings");
+	window.apakanShop = () => screen === "game" && act("shop");
 	await api.ready();
 	try { await initialize(); }
 	catch (error) { show("error", {message:error.message}); }

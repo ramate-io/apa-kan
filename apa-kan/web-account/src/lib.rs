@@ -42,6 +42,26 @@ pub fn sign(
 	Ok(serde_json::to_string(&tx)?)
 }
 
+/// Sign only the server's account challenge for this key. The full signing
+/// material stays in the account module, outside the Shop UI.
+#[wasm_bindgen]
+pub fn challenge(seed: &str, account: &str, issued: &str) -> Result<String> {
+	use apa_kan_account::auth::{AuthChallengePayload, AuthChallengeResponse};
+	use apa_kan_account::crypto::{generate_keypair, sign_bytes};
+	use apa_kan_account::envelope::DOMAIN_AUTH_CHALLENGE;
+
+	let payload: AuthChallengePayload = serde_json::from_str(issued)?;
+	let (sk, vk) = generate_keypair(&Seed::from_bytes(bytes(seed)?));
+	if payload.account_id != AccountId::from_hex(account)?
+		|| payload.vk != vk
+		|| payload.domain != DOMAIN_AUTH_CHALLENGE
+	{
+		return Err(JsError::new("Check the account and signing key."));
+	}
+	let signature = sign_bytes(&sk, &payload.message_id()?);
+	Ok(serde_json::to_string(&AuthChallengeResponse { payload, signature })?)
+}
+
 #[wasm_bindgen]
 pub fn proof(seed: &str, account: &str, chain: &str) -> Result<String> {
 	let signer = key(seed, account)?;

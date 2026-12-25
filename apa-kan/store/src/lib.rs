@@ -9,6 +9,7 @@ pub mod model;
 pub mod pass;
 pub mod repos;
 pub mod seed;
+pub mod shop;
 pub mod time;
 
 #[cfg(feature = "memory")]

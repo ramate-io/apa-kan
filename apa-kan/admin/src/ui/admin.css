@@ -17,7 +17,7 @@ header,.inline,.row,.account,.brand,header nav,.btn,.exit,.env,.state,.pheading,
 header{height:89px;justify-content:space-between;border-bottom:1px solid var(--rule);padding:0 5.1%;position:relative}
 .brand{gap:13px;font:36px/1 SerifDisplay;letter-spacing:-1.4px}
 .brand span{font:17px/24px Text;color:var(--muted);padding-left:21px;border-left:1px solid var(--rule);margin-left:9px;letter-spacing:0}
-header nav{position:absolute;left:50%;top:0;height:100%;transform:translateX(-50%);gap:42px;color:var(--muted);font-weight:600}
+header nav{position:absolute;left:50%;top:0;height:100%;transform:translateX(-50%);gap:clamp(18px,2.35vw,42px);color:var(--muted);font-weight:600}
 header nav a{height:100%;display:flex;align-items:center;position:relative}
 .active{color:var(--teal);font-weight:650}
 .active:after{content:'';height:3px;border-radius:6px;position:absolute;bottom:-1px;background:var(--teal);left:0;right:0}
@@ -101,7 +101,7 @@ dialog h2{font-size:32px;margin-bottom:18px}
   .account{gap:10px;font-size:14px}
   main{width:91%}
 }
-@media(max-width:980px){
+@media(max-width:1060px){
   #menu{display:inline-grid}
   .exit,header nav{display:none}
   header nav.expanded{position:absolute;inset:100% 0 auto auto;width:min(290px,100vw);background:var(--paper);height:auto;display:block;border:1px solid var(--rule);border-radius:0 0 0 12px;padding:10px 24px;box-shadow:0 12px 32px #10272414}

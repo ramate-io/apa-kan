@@ -1,0 +1,153 @@
+/* A browser-native companion to Tiles, using the same paper, teal and type. */
+#shop {
+	--teal: #076f62;
+	--wash: #e2ede3;
+	--rule: #b7cbc2;
+	--title: "Apa Serif", var(--display);
+	--sheet: #fffdf6;
+	position: fixed;
+	inset: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	background: var(--bg);
+	font: 1rem/1.5 "Apa Sans", var(--body);
+	color: var(--ink);
+	overflow-wrap: anywhere;
+}
+#shop * { box-sizing: border-box; min-width: 0; }
+#shop .shop-shell {
+	width: min(100%, 75rem);
+	margin: 0 auto;
+	padding: max(1rem, env(safe-area-inset-top)) max(4vw, env(safe-area-inset-right))
+		max(4rem, env(safe-area-inset-bottom)) max(4vw, env(safe-area-inset-left));
+}
+#shop :is(header, .shop-price, .shop-head, .shop-tabs, .shop-lines li, .shop-summary) {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+}
+#shop header { padding-bottom: 1rem; border-bottom: 1px solid var(--rule); }
+#shop .shop-logo {
+	background: url("../assets/ododo.svg") left center / 2.2rem no-repeat;
+	font: bold 1.9rem/1.4 var(--title);
+	padding-left: 2.75rem;
+}
+#shop .shop-head { margin: 2rem 0 1rem; flex-wrap: wrap; }
+#shop :is(h1, h2, p, ul) { margin: 0; }
+#shop h1 {
+	font: bold clamp(2.5rem, 5vw, 3.8rem)/1.06 var(--title);
+	letter-spacing: -0.035em;
+	outline: none;
+}
+#shop h2 { font: bold 1.85rem/1.12 var(--title); letter-spacing: -0.02em; }
+#shop p { color: var(--muted); white-space: pre-line; }
+#shop .shop-note { font-size: .91rem; }
+#shop .shop-banner, #shop .shop-status {
+	padding: .6rem .9rem;
+	border-left: 3px solid var(--teal);
+	background: var(--wash);
+	font-size: .92rem;
+	color: var(--teal);
+}
+#shop .shop-live, #shop .shop-status { background: #f9ecd9; color: #783911; border-color: currentColor; }
+#shop :is(.shop-banner, .shop-status):empty { display: none; }
+#shop .shop-status { margin: 1rem 0; }
+#shop button, #shop summary {
+	min-height: 44px;
+	border: 1px solid var(--teal);
+	border-radius: .5rem;
+	padding: .6rem 1.15rem;
+	color: var(--teal);
+	background: transparent;
+	font: 600 1rem "Apa Sans", var(--body);
+	touch-action: manipulation;
+	cursor: pointer;
+}
+#shop :is(button, summary):focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+#shop .shop-primary { color: white; background: var(--teal); min-height: 50px; }
+#shop :is(.shop-link, summary) { border: 0; text-decoration: underline; text-underline-offset: .2rem; }
+#shop summary { padding-inline: 0; font-size: .91rem; }
+#shop .shop-tabs { justify-content: flex-start; margin-bottom: 1.35rem; border-bottom: 1px solid var(--rule); }
+#shop .shop-tabs button {
+	border: none;
+	border-bottom: 3px solid transparent;
+	border-radius: 0;
+	padding: .7rem .5rem;
+	color: var(--muted);
+}
+#shop .shop-tabs [aria-current] { color: var(--teal); border-color: var(--teal); }
+@media (hover:hover) {
+	#shop button:hover { background: var(--wash); }
+	#shop .shop-primary:hover { background: var(--ink); }
+}
+
+#shop :is(.shop-grid, .shop-card, .shop-shelf, .shop-detail, .shop-aside, .shop-notice, .shop-history) {
+	display: grid;
+	gap: 1rem;
+}
+#shop .shop-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 19.8rem), 1fr)); }
+#shop :is(.shop-card, .shop-record) {
+	background: var(--sheet);
+	border: 1px solid var(--rule);
+	border-radius: 1.2rem;
+	padding: clamp(1rem,2.5vw,1.6rem);
+	box-shadow: 0 10px 30px #142f2c08;
+}
+#shop .shop-card { grid-template-rows: auto auto auto auto 1fr auto; align-items: start; text-align: center; }
+#shop .shop-card > button { align-self: end; grid-row: 6; }
+#shop .shop-price { font-size: 1.15rem; color: var(--teal); grid-row: 4; }
+#shop .shop-lines { padding: 0; list-style: none; text-align: left; grid-row: 5; }
+#shop .shop-lines li { border-top: 1px solid var(--rule); padding: .8rem .3rem; }
+#shop :is(.shop-lines li, .shop-summary) > div { flex: 1; }
+#shop .shop-art {
+	flex: none;
+	width: 45px;
+	aspect-ratio: 1;
+	object-fit: cover;
+	border-radius: 50%;
+	outline: 1px solid var(--rule);
+	outline-offset: 3px;
+}
+#shop .shop-card > .shop-art {
+	width: 112px;
+	justify-self: center;
+	margin: .65rem auto .45rem;
+	outline-offset: 6px;
+	border: 3px solid var(--sheet);
+	box-shadow: 0 0 0 1px var(--teal);
+}
+#shop .shop-summary { padding: .25rem; }
+#shop .shop-record .shop-lines { margin-top: 1rem; }
+#shop .shop-summary .shop-art { width: 65px; }
+#shop .shop-history { max-width: 46rem; margin-inline: auto; }
+#shop .shop-aside { align-content: start; margin-block: 1rem; }
+#shop .shop-detail {
+	grid-template-columns: 1fr .95fr;
+	align-items: start;
+	max-width: 55rem;
+	margin-inline: auto;
+	gap: clamp(1.25rem,5vw,5rem);
+}
+#shop .shop-shelf > .shop-link { justify-self: start; }
+@media(max-width: 45rem) {
+	#shop .shop-detail { grid-template-columns: minmax(0, 1fr); }
+	#shop .shop-aside { margin-top: 0; }
+	#shop .shop-head { margin: 1.2rem 0 .65rem; gap: .6rem; }
+	#shop .shop-tabs { gap: .8rem; margin-bottom: 1rem; }
+	#shop .shop-tabs button { padding-inline: .25rem; }
+	#shop .shop-summary { flex-wrap: wrap; }
+	#shop .shop-summary .shop-art { width: 45px; }
+	#shop .shop-summary button { flex: 100%; }
+	#shop .shop-card { gap: .7rem; }
+	#shop .shop-card > .shop-art { width: 85px; }
+	#shop .shop-lines li { gap: .7rem; }
+	#shop h2 { font-size: 1.65rem; }
+}

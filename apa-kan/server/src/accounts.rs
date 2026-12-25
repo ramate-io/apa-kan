@@ -225,6 +225,13 @@ impl AccountHost {
 
 	/// Commit one `account/<id>` transaction, then run its side effects.
 	pub async fn submit(&self, tx: SignedTx) -> Result<TxResponse<AccountView>, TxError> {
+		// Hosted enrollment awaits physical provider validation. Replay and
+		// removal of a historical backup remain available.
+		if std::env::var("K_SERVICE").as_deref() == Ok("ododo-server")
+			&& matches!(tx.body.payload, TxPayload::AccountSetPasskeyBackup { .. })
+		{
+			return Err(TxError::Rejected { reason: "passkey enrollment is unavailable".into() });
+		}
 		let account = account_id_of(&tx.body.stream)
 			.ok_or_else(|| TxError::UnsupportedStream { stream: tx.body.stream.clone() })?;
 		if matches!(

@@ -16,6 +16,7 @@ use crate::session::SessionStore;
 #[derive(Clone)]
 pub struct AppState {
 	pub store: Arc<dyn Store>,
+	pub shop: Arc<crate::payments::Payments>,
 	pub clock: Arc<dyn Clock>,
 	pub mailer: Arc<dyn Mailer>,
 	pub sessions: Arc<SessionStore>,
@@ -60,6 +61,7 @@ impl AppState {
 		let games =
 			GameHost::new(ledger, Arc::new(AccountKeys(accounts.clone())), chain, max_games);
 		Self {
+			shop: Arc::new(crate::payments::Payments::disabled()),
 			store,
 			clock,
 			mailer,

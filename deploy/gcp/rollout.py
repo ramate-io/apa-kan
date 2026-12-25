@@ -46,7 +46,11 @@ def access_format(manifest):
     return manifest.get("compatibility", {}).get("admin_access", 0)
 
 
-def select(current, source, selection, floor):
+ACCESS_V1 = dict(LEGACY, admin_access=1, bench_draft=1)
+DEVELOPED = dict(ACCESS_V1, rules=3, projection=4, bench_draft=2)
+
+
+def select(current, source, selection, floor, *, developed=False):
     env = current["environment"]
     checked(current, env)
     checked(source, source["environment"])
@@ -63,6 +67,12 @@ def select(current, source, selection, floor):
         require(new.get("bench_draft", 0) <= old.get("bench_draft", 0),
                 "Upgrade the server before enabling manual benches")
     require(new["epoch"] >= floor, "Cannot roll back across a contract migration")
+    if developed:
+        require(selection == "all" and old == ACCESS_V1 and new == DEVELOPED,
+                "Only a complete Access v1 to Developed transition is supported")
+        require(all(source.get("sources", {}).get(k, source)["sha"] == source["sha"] for k in SERVICES),
+                "Mixed source in Developed transition")
+        old = new
     for key in ("transaction", "rules", "api"):
         require(old[key] == new[key], f"Explicit {key} transition required")
     require(old["projection"] == new["projection"], "Explicit projection transition required")
@@ -269,12 +279,12 @@ def rollout(run, archive, current, target, keys, rollback=False):
         raise
 
 
-def activate_access(run, archive, current, target):
+def activate_access(run, archive, current, target, *, developed=False):
     """The first owner login may append a grant as soon as the API receives traffic.
     Once routing starts, finish forward instead of restoring an incompatible reader.
     An interrupted attempt may resume only the recorded digests on the same base.
     """
-    key = "access/" + target["sha"] + ".json"
+    key = ("developed/" if developed else "access/") + target["sha"] + ".json"
     retry = key in archive.names
     if retry:
         saved = archive.get(key)
@@ -296,7 +306,11 @@ def activate_access(run, archive, current, target):
                 "Unexpected live image during Access rollout")
         pending[service] = revision
     run.migrate(target, "pre")
-    run.migrate(target, "access-check", owner, operator)
+    if developed:
+        run.migrate(target, "developed-check", owner, operator)
+        run.migrate(target, "audit")
+    else:
+        run.migrate(target, "access-check", owner, operator)
     candidates = {k: run.prepare(k, target["images"][k]) for k in pending}
     for k, revision in pending.items():
         require(run.serving(k, current["images"][k]) == revision, "Traffic changed during preparation")
@@ -313,6 +327,9 @@ def activate_access(run, archive, current, target):
 
 
 def deploy_selection(run, archive, current, target, keys, rollback=False):
+    if current.get("compatibility") == ACCESS_V1 and target.get("compatibility") == DEVELOPED:
+        require(keys == ORDER and not rollback, "Developed requires all services")
+        return activate_access(run, archive, current, target, developed=True)
     if access_format(target) > access_format(current):
         require(keys == ORDER and not rollback, "First Access deployment requires a complete release")
         return activate_access(run, archive, current, target)
@@ -364,8 +381,22 @@ def main():
     else:
         require(mode == "rollback" and re.fullmatch(r"[0-9]{20}-[0-9]+", ref), "Expected history ID")
         source = archive.get("history/" + ref + ".json")
-    target, keys = select(current, source, selection, archive.floor())
+    changing = current.get("compatibility") == ACCESS_V1 and source.get("compatibility") == DEVELOPED
+    if changing:
+        # Only a manual, SHA-bound staging run can authorize a first transition.
+        # Production also needs the corresponding verified record and environment review.
+        if env == "staging":
+            require(mode == "stage" and os.environ.get("ODODO_CUTOVER") == "developed"
+                    and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+                    and command("git", "rev-parse", "HEAD") == ref == source["sha"],
+                    "Explicit Developed staging review required")
+        else:
+            require(mode == "promote" and source.get("delivery", {}).get("transition") == "developed",
+                    "Missing reviewed staging transition")
+    target, keys = select(current, source, selection, archive.floor(), developed=changing)
     target["delivery"] = dict(operation=mode, service=selection, run=os.environ.get("GITHUB_RUN_ID"))
+    if changing:
+        target["delivery"]["transition"] = "developed"
     if mode == "promote":
         copy_images(source, keys)
     deploy_selection(run, archive, current, target, keys, rollback=mode == "rollback")

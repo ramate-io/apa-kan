@@ -102,3 +102,59 @@ pub async fn check_access(url: &str, chain: &str, owner: &str, operator: &str) -
 	println!("Access preflight passed for the pinned owner and signed history");
 	Ok(())
 }
+
+/// Rehearse the new account reader against each historical stream. This only
+/// reads signed data and compares it with the independent platform projection.
+pub async fn check_developed(url: &str, chain: &str, owner: &str, operator: &str) -> Result<()> {
+	check_access(url, chain, owner, operator).await?;
+	let op = AccountId::from_hex(operator).map_err(|_| "invalid operator")?;
+	let rules = crate::accounts::rules_from_env(Some(op));
+	let mut db = PgConnection::connect(url).await?;
+	let mut tx = db.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+		.execute(&mut *tx)
+		.await?;
+	let streams = sqlx::query_scalar::<_, String>(
+		"SELECT stream_id FROM ledger_streams WHERE stream_id LIKE 'account/%' ORDER BY stream_id",
+	)
+	.fetch_all(&mut *tx)
+	.await?;
+	let mut legacy = 0;
+	for name in &streams {
+		let entries = stream(&mut tx, name).await?;
+		let a = account::replay(&rules, chain, &entries)
+			.map_err(|_| "account replay failed")?
+			.ok_or("empty account stream")?;
+		if account_stream(&a.id) != *name
+			|| a.recovery.is_some()
+			|| !a.keys.iter().any(|k| k.status == AuthorizedKeyStatus::Active)
+		{
+			return Err(
+				"resolve pending recoveries or invalid account history before transition".into()
+			);
+		}
+		let projected =
+			sqlx::query_scalar::<_, Vec<u8>>("SELECT genesis_vk FROM accounts WHERE account_id=$1")
+				.bind(a.id.as_bytes().as_slice())
+				.fetch_optional(&mut *tx)
+				.await?;
+		if projected.as_deref() != Some(a.genesis_vk.as_slice()) {
+			return Err("reconcile account projection before transition".into());
+		}
+		if a.email.is_some() {
+			legacy += 1;
+		}
+	}
+	let orphans = sqlx::query_scalar::<_, i64>(
+		"SELECT count(*) FROM accounts a WHERE NOT EXISTS (SELECT 1 FROM ledger_streams l WHERE l.stream_id='account/' || encode(a.account_id,'hex'))"
+	).fetch_one(&mut *tx).await?;
+	tx.commit().await?;
+	println!(
+		"Verified {} accounts, {legacy} legacy addresses, {orphans} unclaimed projections",
+		streams.len()
+	);
+	if orphans != 0 || legacy != 0 {
+		return Err("review unclaimed accounts and arrange legacy address re-verification".into());
+	}
+	Ok(())
+}
