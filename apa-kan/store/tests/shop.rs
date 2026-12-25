@@ -101,13 +101,16 @@ async fn conformance(store: &dyn Store, namespace: &str) {
 	let other = AccountId::from_bytes([18; 32]);
 	let prior = store.list_tiles(&buyer).await.unwrap().len();
 	let mut a = pack();
+	let mut marked = pack();
+	marked.draft.demo = true;
 	store.save_pack(scope, &a).await.unwrap();
-	store.save_pack(demo, &a).await.unwrap();
+	store.save_pack(demo, &marked).await.unwrap();
 	assert!(store.save_pack(scope, &a).await.is_err());
 	assert!(store.begin_order(scope, buyer, "small", 1, "a", "1", 2).await.is_err());
 	publish(&mut a);
+	publish(&mut marked);
 	store.save_pack(scope, &a).await.unwrap();
-	store.save_pack(demo, &a).await.unwrap();
+	store.save_pack(demo, &marked).await.unwrap();
 	assert_eq!(store.offers(scope).await.unwrap(), vec![a.draft.clone()]);
 	for wrong in [
 		"production:sandbox:acct_test",
@@ -174,6 +177,13 @@ async fn conformance(store: &dyn Store, namespace: &str) {
 	assert_eq!(receipt.offer.cents, 299);
 	assert_eq!(receipt.instances.len(), 2);
 	assert_ne!(receipt.instances[0], receipt.instances[1]);
+	let instance = receipt.instances[0];
+	assert_eq!(
+		store.paid_grant(scope, buyer, instance).await.unwrap(),
+		Some(receipt.offer.items[0].grant.clone())
+	);
+	assert!(store.paid_grant(scope, other, instance).await.unwrap().is_none());
+	assert!(store.paid_grant(demo, buyer, instance).await.unwrap().is_none());
 	assert_eq!(receipt, store.settle_order(scope, id, None, "expired", true, 8).await.unwrap());
 	assert_eq!(receipt, store.find_order(scope, "pi_1").await.unwrap().unwrap());
 	assert_eq!(receipt, store.find_order(scope, "cs_1").await.unwrap().unwrap());
@@ -194,6 +204,7 @@ async fn conformance(store: &dyn Store, namespace: &str) {
 	assert_eq!(second.instances.len(), 3);
 	let reviewed = store.settle_order(scope, id, Some("pi_1"), "refunded", true, 10).await.unwrap();
 	assert_eq!(reviewed.fulfillment, "review");
+	assert!(store.paid_grant(scope, buyer, instance).await.unwrap().is_none());
 	assert_eq!(reviewed.instances, receipt.instances);
 	assert_eq!(pay().await.unwrap(), reviewed);
 	assert!(store.pending_orders(scope).await.unwrap().is_empty());
@@ -227,6 +238,29 @@ async fn conformance(store: &dyn Store, namespace: &str) {
 		vec![3, 4]
 	);
 	assert_eq!(store.list_tiles(&buyer).await.unwrap(), tiles);
+	let staging = &format!("staging:sandbox:acct_staging{namespace}");
+	let mut training = pack();
+	store.save_pack(staging, &training).await.unwrap();
+	publish(&mut training);
+	store.save_pack(staging, &training).await.unwrap();
+	store
+		.begin_order(staging, buyer, "small", 1, "practice", "practice", 13)
+		.await
+		.unwrap();
+	store.bind_session(staging, "practice", "staging_session", "").await.unwrap();
+	let paid = store
+		.settle_order(staging, "practice", Some("staging_payment"), "paid", false, 13)
+		.await
+		.unwrap();
+	let copy = paid.instances[0];
+	assert!(paid.playable(staging));
+	let mut legacy = serde_json::to_value(&paid).unwrap();
+	legacy.as_object_mut().unwrap().remove("staging_inventory");
+	let legacy: apa_kan_store::shop::Order = serde_json::from_value(legacy).unwrap();
+	assert!(!legacy.playable(staging));
+	assert!(store.paid_grant(staging, buyer, copy).await.unwrap().is_some());
+	assert!(store.paid_grant(scope, buyer, copy).await.unwrap().is_none());
+	assert!(store.paid_grant(demo, buyer, copy).await.unwrap().is_none());
 	store.mark_drift(demo, "small", 1).await.unwrap();
 	assert!(store.begin_order(demo, buyer, "small", 1, "later", "other", 12).await.is_err());
 }

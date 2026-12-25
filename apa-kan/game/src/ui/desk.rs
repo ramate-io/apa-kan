@@ -1043,7 +1043,7 @@ impl Paint<'_, '_, '_> {
 					tile.n_rings
 				);
 				self.text(x, h * 0.615, w, 14., cost, TEAL, false, Justify::Center);
-			} else if g.rules().is_pattern() {
+			} else if g.rules().developed_contacts() {
 				if let Some(summary) = feedback::tile_summary(g, tile) {
 					self.text(
 						x,

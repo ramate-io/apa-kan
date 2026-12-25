@@ -203,6 +203,12 @@ impl PreviewKey {
 			.then_some(id)
 		};
 		let (creator, a, seed_commit, version) = match &create.tx.body.payload {
+			GameCreateOwnedV1 { seat, preview_pk: Some(pk), seed_commit, owned, .. } => {
+				if view.owned.get(seat.checked_sub(1)? as usize)? != owned {
+					return None;
+				}
+				(seat, pk, seed_commit, apa_kan_view::OWNED_GAME_SCHEMA)
+			}
 			GameCreateStarterV1 { seat, preview_pk: Some(pk), seed_commit, .. } => {
 				(seat, pk, seed_commit, apa_kan_view::STARTER_GAME_SCHEMA)
 			}
@@ -215,7 +221,16 @@ impl PreviewKey {
 			}
 			_ => return None,
 		};
-		let GameJoin { preview_pk: Some(b), .. } = &join.tx.body.payload else { return None };
+		let peer_owned = view.owned.get(2u8.checked_sub(*creator)? as usize)?;
+		let b = match &join.tx.body.payload {
+			GameJoin { preview_pk: Some(b), .. } if peer_owned.is_empty() => b,
+			GameJoinOwnedV1 { preview_pk: Some(b), owned, .. }
+				if version == apa_kan_view::OWNED_GAME_SCHEMA && owned == peer_owned =>
+			{
+				b
+			}
+			_ => return None,
+		};
 		if !matches!(seat, 1 | 2)
 			|| !matches!(creator, 1 | 2)
 			|| version != view.v

@@ -36,11 +36,17 @@ pub const GAME_SCHEMA: u32 = 3;
 /// Developed C with a per-account starter v1 draft. Older clients must
 /// reject this at join time instead of displaying a different collection.
 pub const STARTER_GAME_SCHEMA: u32 = 4;
+/// Signed starter replacements with per-account inventory admission.
+pub const OWNED_GAME_SCHEMA: u32 = 5;
+pub use apa_kan_core::owned::{owned_decks, OwnedSlot};
+fn no_swaps(changes: &[Vec<OwnedSlot>; 2]) -> bool {
+	changes.iter().all(Vec::is_empty)
+}
 
 pub fn hosted_rules(version: u32) -> Result<RuleSet, String> {
 	match version {
 		LEGACY_GAME_SCHEMA => Ok(RuleSet::legacy_control()),
-		GAME_SCHEMA | STARTER_GAME_SCHEMA => Ok(RuleSet::pattern_maker()),
+		GAME_SCHEMA | STARTER_GAME_SCHEMA | OWNED_GAME_SCHEMA => Ok(RuleSet::pattern_maker()),
 		_ => Err(format!("unsupported hosted game version {version}")),
 	}
 }
@@ -122,6 +128,8 @@ impl From<ActionWire> for Action {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameRecord {
 	pub v: u32,
+	#[serde(default, skip_serializing_if = "no_swaps")]
+	pub owned: [Vec<OwnedSlot>; 2],
 	pub id: String,
 	pub seed: u64,
 	pub rules: RulesLog,
@@ -159,6 +167,7 @@ impl GameRecord {
 		}
 		Ok(Self {
 			v,
+			owned: Default::default(),
 			id: id.into(),
 			seed: game.seed(),
 			rules: RulesLog::from_rules(*game.rules()),
@@ -176,7 +185,12 @@ impl GameRecord {
 
 	pub fn rule_set(&self) -> Result<RuleSet, String> {
 		let rules = hosted_rules(self.v)?;
-		if (self.v == STARTER_GAME_SCHEMA) != self.setup.starter_seeds.is_some() {
+		if self.v != OWNED_GAME_SCHEMA && !no_swaps(&self.owned) {
+			return Err("unexpected inventory in earlier game".into());
+		}
+		if matches!(self.v, STARTER_GAME_SCHEMA | OWNED_GAME_SCHEMA)
+			!= self.setup.starter_seeds.is_some()
+		{
 			return Err("starter deck mode does not match game version".into());
 		}
 		if self.rules.to_rules()? != rules {
@@ -191,7 +205,10 @@ impl GameRecord {
 		if self.setup.deck_seed != self.seed {
 			return Err("hosted deal and record seeds differ".into());
 		}
-		let setup = self.setup.to_validated_record(&rules)?;
+		let setup = self.setup.to_validated_record_with_owned(
+			&rules,
+			(self.v == OWNED_GAME_SCHEMA).then_some(&self.owned),
+		)?;
 		let game = Game::from_setup_record(rules, self.seed, setup);
 		if game.budget_token_count(Player::One) != self.p1_tokens
 			|| game.budget_token_count(Player::Two) != self.p2_tokens
@@ -472,6 +489,8 @@ pub enum GamePhase {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostedGameView {
 	pub v: u32,
+	#[serde(default, skip_serializing_if = "no_swaps")]
+	pub owned: [Vec<OwnedSlot>; 2],
 	pub id: String,
 	pub phase: GamePhase,
 	pub ledger: LedgerHead,
@@ -496,11 +515,26 @@ impl HostedGameView {
 	/// Resolve the signed game version even while the deal is still sealed.
 	pub fn rule_set(&self) -> Result<RuleSet, String> {
 		let rules = hosted_rules(self.v)?;
-		if self.v == STARTER_GAME_SCHEMA && self.draft.is_some() == self.game.is_some() {
+		if self.v != OWNED_GAME_SCHEMA && !no_swaps(&self.owned)
+			|| self
+				.owned
+				.iter()
+				.zip(&self.seats)
+				.any(|(slots, seat)| !slots.is_empty() && seat.is_none())
+		{
+			return Err("unexpected owned tiles".into());
+		}
+		if matches!(self.v, STARTER_GAME_SCHEMA | OWNED_GAME_SCHEMA)
+			&& self.draft.is_some() == self.game.is_some()
+		{
 			return Err("expected a personal draft or its completed record".into());
 		}
 		if let Some(g) = &self.game {
-			if g.v != self.v || g.record.v != self.v || g.record.rule_set()? != rules {
+			if g.v != self.v
+				|| g.record.v != self.v
+				|| g.record.owned != self.owned
+				|| g.record.rule_set()? != rules
+			{
 				return Err("inconsistent hosted game version".into());
 			}
 		}

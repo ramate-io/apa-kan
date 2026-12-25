@@ -100,6 +100,27 @@ struct Info {
 	chain: String,
 }
 
+// Only this account's active replacement list crosses the web handoff.
+// The server checks the paid, delivered instance at seat admission.
+pub(crate) fn owned_slots() -> Vec<apa_kan_view::OwnedSlot> {
+	#[cfg(target_arch = "wasm32")]
+	{
+		use wasm_bindgen::prelude::*;
+		#[wasm_bindgen]
+		extern "C" {
+			#[wasm_bindgen(catch, js_namespace = globalThis, js_name = apakanDeck)]
+			fn deck(account: &str) -> Result<String, JsValue>;
+		}
+		if !identity::is_locked() {
+			return deck(&identity::account_hex())
+				.ok()
+				.and_then(|s| serde_json::from_str(&s).ok())
+				.unwrap_or_default();
+		}
+	}
+	Vec::new()
+}
+
 pub fn request_starter_challenge(host: &HostConfig) -> bool {
 	let (Some(info), Some(post), Some(signer)) =
 		(host.api("/v1/ledger"), host.api("/v1/tx"), identity::signer())
@@ -131,7 +152,8 @@ pub fn request_starter_challenge(host: &HostConfig) -> bool {
 				return None;
 			}
 			let seed_commit = seed_commitment(&stream, &identity::deal_salt(&stream)?);
-			let payload = TxPayload::GameCreateStarterV1 {
+			let payload = TxPayload::GameCreateOwnedV1 {
+				owned: owned_slots(),
 				seat: 1,
 				label: String::new(),
 				seed_commit,
@@ -153,7 +175,7 @@ pub fn request_starter_challenge(host: &HostConfig) -> bool {
 				.filter(|r| r.ok)
 				.and_then(|r| serde_json::from_slice::<TxResponse>(&r.bytes).ok())
 				.filter(|r| {
-					r.view.v == apa_kan_view::STARTER_GAME_SCHEMA
+					r.view.v == apa_kan_view::OWNED_GAME_SCHEMA
 						&& r.view.id == id && Some(r.receipt.tx_id.clone()) == tx.id_hex().ok()
 				})
 				.map(|_| id)
@@ -360,6 +382,13 @@ impl RemoteSession {
 			(GamePhase::Drafting, Some(_)) => {
 				let Some(payload) = self.session.bench_transaction() else { return };
 				payload
+			}
+			(GamePhase::Open, None) if view.v == apa_kan_view::OWNED_GAME_SCHEMA => {
+				TxPayload::GameJoinOwnedV1 {
+					label: String::new(),
+					preview_pk: self.live.preview_public(),
+					owned: owned_slots(),
+				}
 			}
 			(GamePhase::Open, None) => {
 				TxPayload::GameJoin { label: String::new(), preview_pk: self.live.preview_public() }

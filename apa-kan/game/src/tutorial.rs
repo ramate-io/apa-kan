@@ -6,6 +6,7 @@ pub(crate) enum Course {
 	Basics,
 	Puzzle,
 	Duel,
+	Tactics,
 }
 impl Course {
 	pub(crate) fn len(self) -> usize {
@@ -13,6 +14,7 @@ impl Course {
 			Self::Basics => 6,
 			Self::Puzzle => 2,
 			Self::Duel => 3,
+			Self::Tactics => 5,
 		}
 	}
 }
@@ -64,12 +66,14 @@ pub(crate) struct Practice {
 mod basics;
 mod duel;
 mod puzzle;
+mod tactics;
 
 impl Practice {
 	pub fn new(course: Course, step: usize) -> Self {
 		let lesson = match course {
 			Course::Basics => basics::lesson(step),
 			Course::Puzzle => puzzle::lesson(step),
+			Course::Tactics => tactics::lesson(step),
 			Course::Duel => duel::lesson(step),
 		};
 		Self {
@@ -121,6 +125,7 @@ impl Practice {
 		match self.course {
 			Course::Basics => basics::play(self, a),
 			Course::Puzzle => puzzle::play(self, a),
+			Course::Tactics => tactics::play(self, a),
 			Course::Duel => duel::play(self, a),
 		}
 	}

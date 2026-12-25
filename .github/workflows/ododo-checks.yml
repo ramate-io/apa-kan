@@ -104,5 +104,5 @@ jobs:
             echo "auto_stage=true" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             echo "### Automatic staging held for rules v$rules" >> "$GITHUB_STEP_SUMMARY"
-            echo "The live environments use rules v1. Review the account cutover in packaging/web/ACCOUNTS.md before enabling a transition." >> "$GITHUB_STEP_SUMMARY"
+            echo "Automatic staging is held during the owned deck transition. Review the account cutover in packaging/web/ACCOUNTS.md before enabling a transition." >> "$GITHUB_STEP_SUMMARY"
           fi

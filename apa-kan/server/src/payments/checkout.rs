@@ -40,6 +40,8 @@ pub(super) struct Receipt {
 	intent: String,
 	offer: Offer,
 	mode: String,
+	environment: String,
+	playable: bool,
 	payment: String,
 	fulfillment: String,
 	created_at: i64,
@@ -50,6 +52,9 @@ pub(super) struct Receipt {
 
 fn view(shop: &Payments, order: Order, redirect: bool) -> Receipt {
 	Receipt {
+		playable: order.playable(shop.scope())
+			&& crate::admin::packs::validate_items(&order.offer).is_ok(),
+		environment: shop.environment().into(),
 		id: order.id,
 		intent: order.intent,
 		offer: order.offer,
@@ -102,6 +107,9 @@ pub(super) async fn buy(
 		.map_err(error)?;
 	if order.session.is_some() || order.payment != "pending" {
 		return Ok(Json(view(shop, order, true)));
+	}
+	if !order.offer.demo && crate::admin::packs::validate_items(&order.offer).is_err() {
+		return Err(StatusCode::CONFLICT);
 	}
 	if !(0..CREATE_WINDOW).contains(&(now - order.created_at)) {
 		// Don't allow a stale intent to create another hosted session.

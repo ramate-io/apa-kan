@@ -410,8 +410,9 @@ impl SetupSession {
 		seed: u64,
 		round: apa_kan_view::DraftRound,
 		public: [Vec<u8>; 2],
-		starter_seeds: Option<[u64; 2]>,
+		pool: (Option<[u64; 2]>, &[Vec<apa_kan_view::OwnedSlot>; 2]),
 	) -> bool {
+		let (starter_seeds, owned) = pool;
 		use apa_kan_view::DraftRound;
 		let stage = match round {
 			DraftRound::Opening => SetupStage::Opening(player),
@@ -434,11 +435,18 @@ impl SetupSession {
 			DraftRound::Opening => [Vec::new(), Vec::new()],
 		};
 		let cfg = SetupConfig { starter_seeds, ..SetupConfig::for_seed(seed) };
+		let decks = if owned.iter().all(Vec::is_empty) {
+			deck::collections_for_setup(&rules, starter_seeds, seed, &mut 1)
+		} else {
+			let Some(seeds) = starter_seeds else { return false };
+			let Ok(decks) = apa_kan_tx::owned_decks(&rules, seeds, owned) else { return false };
+			decks
+		};
 		*current = Some(Self {
 			rules,
 			seed,
 			cfg,
-			decks: deck::collections_for_setup(&rules, starter_seeds, seed, &mut 1),
+			decks,
 			pick7,
 			extend: [Vec::new(), Vec::new()],
 			selected: Vec::new(),
@@ -1680,7 +1688,15 @@ fn remote_sync(
 				play.warning = "Incompatible hosted deck".into();
 				return;
 			};
-			SetupSession::hosted_prompt(&mut play.setup, rules, player, seed, round, public, seeds)
+			SetupSession::hosted_prompt(
+				&mut play.setup,
+				rules,
+				player,
+				seed,
+				round,
+				public,
+				(seeds, &v.owned),
+			)
 		}
 		_ => play.setup.take().is_some(),
 	};
@@ -2318,7 +2334,7 @@ fn refresh_view(
 	let pending = viewed.and_then(|e| e.pending.as_ref());
 	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
 	// A half position shows the tiles about to be captured, lit, and the cause.
-	if game.rules().is_pattern() {
+	if game.rules().developed_contacts() {
 		let active = light.map(|(l, _)| l).or(pending);
 		for arc in board.arcs() {
 			feedback::contact(&mut commands, &font, layout, game, arc, play.selection, active);
@@ -3487,6 +3503,30 @@ mod hosted_tests {
 		check_hosted_indices(Some([53, 89]));
 	}
 
+	#[test]
+	fn signed_picker_uses_owned_tile_at_original_index() {
+		let rules = RuleSet::default();
+		let seeds = [53, 89];
+		let starter = deck::starter_decks(&rules, seeds);
+		let owned =
+			[vec![], vec![apa_kan_view::OwnedSlot { slot: 0, instance_id: 42, generation_id: 4 }]];
+		let mut picker = None;
+		assert!(SetupSession::hosted_prompt(
+			&mut picker,
+			rules,
+			Player::Two,
+			19,
+			apa_kan_view::DraftRound::Opening,
+			[vec![], vec![]],
+			(Some(seeds), &owned)
+		));
+		let s = picker.expect("hosted draft");
+		assert_eq!(s.decks[0], starter[0]);
+		assert_eq!(s.decks[1][1..], starter[1][1..]);
+		assert_eq!(s.decks[1][0].id, starter[1][0].id);
+		assert_eq!(s.pool_tiles()[0].character.as_str(), "merenmarch");
+	}
+
 	fn check_hosted_indices(starter_seeds: Option<[u64; 2]>) {
 		use apa_kan_view::DraftRound::{Extend, Opening};
 		let rules = RuleSet::default();
@@ -3501,7 +3541,7 @@ mod hosted_tests {
 			seed,
 			Opening,
 			empty(),
-			starter_seeds
+			(starter_seeds, &[vec![], vec![]])
 		));
 		let Some(s) = picker.as_mut() else { panic!("missing opening prompt") };
 		if let Some(seeds) = starter_seeds {
@@ -3529,7 +3569,7 @@ mod hosted_tests {
 			seed,
 			Opening,
 			empty(),
-			starter_seeds
+			(starter_seeds, &[vec![], vec![]])
 		));
 		let Some(s) = picker.as_ref() else { panic!("opening lost") };
 		assert_eq!(s.bench_indices(), Ok(opening.clone()));
@@ -3542,7 +3582,7 @@ mod hosted_tests {
 			seed,
 			Extend,
 			public.clone(),
-			starter_seeds
+			(starter_seeds, &[vec![], vec![]])
 		));
 		let Some(s) = picker.as_mut() else { panic!("missing reserve prompt") };
 		assert!(s.selected.is_empty());
@@ -3566,7 +3606,7 @@ mod hosted_tests {
 			seed,
 			Extend,
 			public,
-			starter_seeds
+			(starter_seeds, &[vec![], vec![]])
 		));
 		let Some(s) = picker.as_ref() else { panic!("reserve lost") };
 		assert_eq!(s.bench_indices(), Ok(reserve));

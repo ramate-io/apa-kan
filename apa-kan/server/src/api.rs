@@ -200,7 +200,7 @@ async fn get_account(
 		tiles: tiles
 			.into_iter()
 			// Purchase history and collection belong to the authenticated buyer.
-			.filter(|t| t.origin != "purchase")
+			.filter(|t| !matches!(t.origin.as_str(), "purchase" | "sandbox-purchase"))
 			.map(|t| TileView {
 				instance_id: t.instance_id,
 				tile_kind_id: t.tile_kind_id,
@@ -260,8 +260,8 @@ async fn health() -> Json<HealthResponse> {
 		version: env!("CARGO_PKG_VERSION"),
 		compatibility: serde_json::json!({
 			"api": 1, "transaction": apa_kan_tx::TX_DOMAIN,
-			"rules": apa_kan_view::GAME_SCHEMA, "projection": apa_kan_view::STARTER_GAME_SCHEMA,
-			"epoch": epoch, "bench_draft": 2, "admin_access": 1
+			"rules": apa_kan_view::GAME_SCHEMA, "projection": apa_kan_view::OWNED_GAME_SCHEMA,
+			"epoch": epoch, "bench_draft": 3, "admin_access": 1
 		}),
 	})
 }

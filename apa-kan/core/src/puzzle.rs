@@ -289,10 +289,6 @@ impl Game {
 		let board = Arc::new(spec.build_board()?);
 		let n = spec.hand.len().max(1) as u8;
 		let mut rules = RuleSet::puzzle();
-		// Pattern links give credit to every matching channel, including plain rings.
-		if spec.goal != Goal::Crown {
-			rules.braid_scoring = crate::game::BraidScoring::Current;
-		}
 		rules.bag_size = n;
 		rules.deck_size = n;
 		rules.starting_bench_size = n;
@@ -783,3 +779,6 @@ dots = 2
 		assert_eq!(game.crown_progress(), (8, 8));
 	}
 }
+
+#[cfg(test)]
+mod minimum;

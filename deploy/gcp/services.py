@@ -48,10 +48,13 @@ def configure(add, env, project, hosts, release, api_member):
                     {"secret": secrets[secret], "version": "1"}}))
                 dependencies.append("google_secret_manager_secret_iam_member." + secret)
             dependencies.extend(["google_sql_database.app", "google_project_iam_member.sql"])
-            template["volumes"] = [{"name": "cloudsql", "cloud_sql_instance":
-                {"instances": [ref("google_sql_database_instance.db.connection_name")]}}]
-            container["volume_mounts"] = [{"name": "cloudsql", "mount_path": "/cloudsql"}]
+            # Cloud Run normalizes the special Cloud SQL volume to the end.
+            # Match that order so a second plan leaves the revision untouched.
+            template["volumes"], container["volume_mounts"] = [], []
             mount(template, container, dependencies, versions)
+            template["volumes"].append({"name": "cloudsql", "cloud_sql_instance":
+                {"instances": [ref("google_sql_database_instance.db.connection_name")]}})
+            container["volume_mounts"].append({"name": "cloudsql", "mount_path": "/cloudsql"})
             container["startup_probe"] = dict(http_get={"path": "/health", "port": 8080},
                                               failure_threshold=20, period_seconds=5, timeout_seconds=3)
         add("cloud_run_v2_service", key, name="ododo-" + key, location=REGION,
@@ -67,3 +70,24 @@ def configure(add, env, project, hosts, release, api_member):
         ref("data.google_project.current.number") + "@gcp-sa-iap.iam.gserviceaccount.com")
     add("iap_web_cloud_run_service_iam_member", "owner", location=REGION,
         cloud_run_service_name=admin, role="roles/iap.httpsResourceAccessor", member="user:" + OWNER)
+
+
+def fresh_revisions(config, changes):
+    """Release only revision names whose underlying templates must change.
+
+    An ignored name prevents drift after GitHub deploys an image. Reusing it
+    for different settings would mutate an immutable Cloud Run revision.
+    """
+    updated = []
+    for item in changes.get("resource_changes", []):
+        if item["type"] != "google_cloud_run_v2_service":
+            continue
+        change = item["change"]
+        if change["actions"] != ["update"] or change["before"]["template"] == change["after"]["template"]:
+            continue
+        service = config["resource"][item["type"]][item["name"]]
+        ignored = service.get("lifecycle", {}).get("ignore_changes", [])
+        if "template[0].revision" in ignored:
+            ignored.remove("template[0].revision")
+            updated.append(item["name"])
+    return updated

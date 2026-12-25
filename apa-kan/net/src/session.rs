@@ -277,12 +277,9 @@ impl Session {
 				return Ok(Change::default());
 			}
 			if old.seed_commit != v.seed_commit
-				|| old
-					.seats
-					.iter()
-					.zip(&v.seats)
-					.any(|(before, after)| before.is_some() && before != after)
-				|| matches!(old.phase, GamePhase::Finished | GamePhase::Cancelled)
+				|| old.seats.iter().zip(&v.seats).enumerate().any(|(i, (before, after))| {
+					before.is_some() && (before != after || old.owned[i] != v.owned[i])
+				}) || matches!(old.phase, GamePhase::Finished | GamePhase::Cancelled)
 			{
 				return Err("Changed game identity".into());
 			}

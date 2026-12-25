@@ -20,6 +20,45 @@ fn decode<T: serde::de::DeserializeOwned>(body: String) -> Result<T> {
 }
 #[async_trait]
 impl ShopRepo for Backend {
+	async fn paid_grant(
+		&self,
+		scope: &str,
+		buyer: AccountId,
+		instance: u64,
+	) -> Result<Option<TileGrant>> {
+		let Some(row) = sqlx::query(
+			"SELECT o.body,b.ordinal,t.generation_id,t.core_tile_id,t.tile_kind_id,
+                    t.tile_type_id,t.character_id,t.pass_version
+               FROM shop_bindings b
+               JOIN shop_orders o ON o.scope=b.scope AND o.id=b.order_id
+               JOIN tile_instances t ON t.instance_id=b.instance_id
+              WHERE b.scope=$1 AND b.instance_id=$2 AND o.buyer=$3 AND t.account_id=$4
+                AND t.frozen=TRUE AND t.trade_bind_until_unix IS NULL AND t.origin=$5",
+		)
+		.bind(scope)
+		.bind(i64::try_from(instance).map_err(|_| StoreError::Forbidden)?)
+		.bind(buyer.to_hex())
+		.bind(buyer.as_bytes().as_slice())
+		.bind(if scope.starts_with("production:live:") { "purchase" } else { "sandbox-purchase" })
+		.fetch_optional(&self.pool)
+		.await
+		.map_err(db)?
+		else {
+			return Ok(None);
+		};
+		let order: Order = decode(row.get(0))?;
+		Ok(order
+			.grant_at(scope, buyer, instance, row.get::<i32, _>(1) as usize)
+			.filter(|g| {
+				i64::from(g.generation_id) == row.get::<i64, _>(2)
+					&& g.core_tile_id == row.get::<String, _>(3)
+					&& i64::from(g.tile_kind_id) == row.get::<i64, _>(4)
+					&& g.tile_type_id == row.get::<String, _>(5)
+					&& g.character_id == row.get::<String, _>(6)
+					&& i32::from(g.pass_version) == row.get::<i32, _>(7)
+			}))
+	}
+
 	async fn offers(&self, scope: &str) -> Result<Vec<Offer>> {
 		sqlx::query_scalar("SELECT visible FROM shop_packs WHERE scope=$1 AND visible IS NOT NULL")
 			.bind(scope)
@@ -265,7 +304,7 @@ impl ShopRepo for Backend {
 		)?;
 		let grants = order.settle(scope, payment_id, payment, live)?;
 		if !grants.is_empty() {
-			if live {
+			if order.playable(scope) {
 				for (ordinal, g) in grants.iter().enumerate() {
 					let instance: i64 = sqlx::query_scalar(
 						"INSERT INTO tile_instances (

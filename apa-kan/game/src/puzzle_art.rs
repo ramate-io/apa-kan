@@ -348,7 +348,7 @@ mod tests {
 		play_to_par(
 			"delta",
 			&[
-				// Cross first. Filling 21 before stepping onto 14 dislodges the pink tile.
+				// Use the western guardian as a bridge.
 				(1, &[0, 5, 14, 22]),
 				(0, &[0, 2, 15, 21]),
 				(0, &[1, 8, 17, 23]),

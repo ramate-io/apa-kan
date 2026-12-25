@@ -23,6 +23,7 @@ struct Progress {
 	basics: Status,
 	puzzle: Status,
 	duel: Status,
+	tactics: Status,
 }
 
 impl Progress {
@@ -31,6 +32,7 @@ impl Progress {
 			Course::Basics => self.basics,
 			Course::Puzzle => self.puzzle,
 			Course::Duel => self.duel,
+			Course::Tactics => self.tactics,
 		}
 	}
 
@@ -97,6 +99,7 @@ impl Flow {
 			Course::Basics => &mut self.progress.basics,
 			Course::Puzzle => &mut self.progress.puzzle,
 			Course::Duel => &mut self.progress.duel,
+			Course::Tactics => &mut self.progress.tactics,
 		};
 		if *slot != Status::Completed && *slot != status {
 			*slot = status;
@@ -195,7 +198,7 @@ impl Flow {
 	fn leave(&mut self, course: Course) -> Option<Route> {
 		self.exit();
 		match course {
-			Course::Basics => {
+			Course::Basics | Course::Tactics => {
 				self.choose();
 				None
 			}

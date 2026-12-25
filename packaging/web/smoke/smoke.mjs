@@ -8,6 +8,7 @@
 //   SMOKE_TUTORIAL  run all or one tutorial profile, optionally with SMOKE_TUTORIAL_ONLY=1
 //   SMOKE_HOLD    "1" adds local hand-off and placement guide verification
 //   SMOKE_URL     base URL of the served bundle (required)
+//   SMOKE_OWNED   "1" with SMOKE_HOSTED on the disposable loopback owned_fixture
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
 //   SMOKE_HOSTED  "1" to also run the hosted create/join/move flow (needs the
 //                 bundle configured with APAKAN_API_URL and the server up)
@@ -23,6 +24,7 @@ import path from "node:path";
 
 const BASE = process.env.SMOKE_URL;
 const OUT = path.resolve(process.env.SMOKE_OUT || "smoke-out");
+const OWNED = process.env.SMOKE_OWNED === "1";
 const HOSTED = process.env.SMOKE_HOSTED === "1";
 if (!BASE) {
 	console.error("SMOKE_URL is required");
@@ -475,6 +477,52 @@ async function legacyWeb(page) {
 	return shell.buttons.every(b => !("action" in b));
 }
 
+// This test exercises existing paid grants without initiating any checkout.
+async function equipOwned(page, seat) {
+	const api = await page.locator('meta[name="apakan:api-url"]').getAttribute("content");
+	if (![api,BASE].every(url => new URL(url).hostname === "127.0.0.1")) throw Error("Disposable fixture only");
+	await clickButton(page, "Tiles");
+	await clickButton(page, "Decks");
+	await clickButton(page, "Manage owned tiles");
+	const shop = page.locator("#shop");
+	const press = name => shop.getByRole("button", {name, exact:true}).first().click();
+	const copies = shop.locator(".shop-copy");
+	await copies.nth(2).waitFor();
+	const first = await copies.first().locator("span").innerText();
+	await press("Use in deck");
+	const slots = shop.locator(".shop-slot");
+	await slots.nth(26).waitFor();
+	const starter = await slots.allInnerTexts();
+	if (starter.length !== 27) throw Error("Incomplete personal deck");
+	if (seat === 1) {
+		await shot(page, "owned-choose");
+		await page.setViewportSize({width:390,height:844});
+		await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		if (!await shop.evaluate(s=>s.scrollWidth <= s.clientWidth + 1)) throw Error("Mobile deck overflow");
+		await shot(page, "owned-mobile");
+		await page.setViewportSize(hostedViewport);
+	}
+	await press("Replace slot 1");
+	await shop.getByText(/added to slot 1/).waitFor();
+	if (await shop.getByRole("button", {name:"Use in deck"}).count() !== 2) throw Error("Duplicate copy available");
+	if (seat === 1) {
+		await press("Restore starter in slot 1");
+		await shop.getByText(/Starter tile restored/).waitFor();
+		await press("Use in deck");
+		await slots.nth(26).waitFor();
+		if (JSON.stringify(starter) !== JSON.stringify(await slots.allInnerTexts())) throw Error("Changed starter");
+		await press("Replace slot 1");
+		await shop.getByText(/added to slot 1/).waitFor();
+		await shot(page,"owned-saved");
+	}
+	await press("View online deck");
+	await slots.first().getByText("1. Merenmarch").waitFor();
+	if (!(await slots.first().innerText()).includes(first)) throw Error("Wrong purchased copy");
+	await press("Close shop");
+	await shop.waitFor({state:"detached"});
+	return Number(first.slice(1));
+}
+
 async function hostedJoin(browser) {
 	const a = await browser.newContext({ viewport: hostedViewport, permissions: ["clipboard-read", "clipboard-write"] });
 	const b = await browser.newContext({ viewport: hostedViewport });
@@ -499,6 +547,14 @@ async function hostedJoin(browser) {
 	} else {
 		await dismiss(pa);
 	}
+	const owned = [];
+	if (OWNED) {
+		owned.push(await equipOwned(pa, 1));
+		await load(pb, "/", "guest");
+		await dismiss(pb);
+		owned.push(await equipOwned(pb, 2));
+		await pa.bringToFront();
+	}
 	await clickButton(pa, "Head-to-Head");
 	if (!legacy) await dismiss(pa, "Duel");
 	await clickButton(pa, legacy ? "Online" : "Challenge");
@@ -512,7 +568,7 @@ async function hostedJoin(browser) {
 	log("received game invite");
 	await waitSnap(pa, (s) => s.screen === "match", "host match screen");
 	await shot(pa, "11-host-waiting");
-	await load(pb, invite, "guest");
+	await load(pb, invite, OWNED ? "reconnect" : "guest");
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
 	if (!legacy) {
@@ -569,7 +625,27 @@ async function hostedJoin(browser) {
 		return response.json();
 	};
 	const saved = await view();
-	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1) : 4;
+	// A reader-only checkpoint can still serve a schema-4 web image.
+	const previousClient = allowLegacyWeb() && !await pa.evaluate(() => typeof window.apakanDeck === "function");
+	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1)
+		: previousClient || release?.compatibility?.projection === 4 ? 4 : 5;
+	if (OWNED) {
+		const {record} = saved.game;
+		if (version !== 5 || new Set(owned).size !== 2 || JSON.stringify(saved.owned) !== JSON.stringify(record.owned)) {
+			throw Error("Signed replacements missing or mixed between accounts");
+		}
+		for (const [i,instance] of owned.entries()) {
+			const [swap] = record.owned[i];
+			const deck = record.setup["p"+(i+1)+"_deck"];
+			const picks = record.setup["p"+(i+1)+"_pick7"];
+			if (record.owned[i].length !== 1 || swap.instance_id !== instance || swap.slot !== 0 ||
+				swap.generation_id !== 4 || deck.length !== 27 || deck[0].character !== "merenmarch" ||
+				!picks.some(t => t.id === deck[0].id && t.character === "merenmarch")) {
+				throw Error("Signed purchased tile was not drafted for seat "+(i+1));
+			}
+		}
+		log("both seats drafted their own issued Merenmarch in the opening seven");
+	}
 	if (saved.v !== version) throw new Error(`expected hosted game version ${version}, got ${saved.v}`);
 	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
 	await pb.close();

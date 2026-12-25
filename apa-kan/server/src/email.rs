@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use sqlx::{query, query_as, query_scalar};
 
-use crate::mailer::{random_id, PrivateMail};
+use crate::mailer::{mail_db, random_id, PrivateMail};
 use crate::AppState;
 
 const TTL: i64 = 600;
@@ -125,68 +125,89 @@ async fn start(
 	let id = random_id();
 	let code = format!("{:08}", rand::rngs::OsRng.gen_range(0..100_000_000u32));
 	let tag = code_mac(mail, &id, &code)?.finalize().into_bytes();
-	let mut tx = mail.db.begin().await.map_err(unavailable)?;
-	query("DELETE FROM requests WHERE created<=?")
-		.bind(now - 3600)
-		.execute(&mut *tx)
-		.await
-		.map_err(unavailable)?;
-	let limited: bool = query_scalar(
-		"SELECT (SELECT count(*) FROM requests WHERE peer=?)>=100
-		OR (SELECT count(*) FROM requests WHERE address=?)>=12
-		OR (SELECT count(*) FROM requests WHERE vk=?)>=24
-		OR EXISTS(SELECT 1 FROM requests WHERE address=? AND vk=? AND owner IS ? AND created>?)",
-	)
-	.bind(&network)
-	.bind(&address)
-	.bind(body.vk.as_slice())
-	.bind(&address)
-	.bind(body.vk.as_slice())
-	.bind(&account)
-	.bind(now - RESEND)
-	.fetch_one(&mut *tx)
-	.await
-	.map_err(unavailable)?;
-	if limited {
-		return Err(StatusCode::TOO_MANY_REQUESTS);
-	}
-	query("UPDATE requests SET spent=1 WHERE address=? AND vk=? AND owner IS ?")
-		.bind(&address)
-		.bind(body.vk.as_slice())
-		.bind(&account)
-		.execute(&mut *tx)
-		.await
-		.map_err(unavailable)?;
-	query(
-		"INSERT INTO requests(id,created,peer,address,vk,owner,head,mac) VALUES(?,?,?,?,?,?,?,?)",
-	)
-	.bind(&id)
-	.bind(now)
-	.bind(network)
-	.bind(&address)
-	.bind(body.vk.as_slice())
-	.bind(&account)
-	.bind(head)
-	.bind(tag.as_slice())
-	.execute(&mut *tx)
-	.await
-	.map_err(unavailable)?;
-	if account.is_none() {
-		// Snapshot opaque references. A later enrollment into this inbox
-		// must never become recoverable through a pre-existing challenge.
-		query("INSERT INTO candidates SELECT ?,reference FROM contacts WHERE address=?")
-			.bind(&id)
-			.bind(&address)
+	mail_db!(mail, |db| {
+		let mut tx = db.begin().await.map_err(unavailable)?;
+		// Serialize the rate-limit decision and replacement across PostgreSQL
+		// replicas. SQLite acquires its writer lock on the DELETE below.
+		if mail.shared() {
+			query("SELECT pg_advisory_xact_lock(21922049242748)")
+				.execute(&mut *tx)
+				.await
+				.map_err(unavailable)?;
+		}
+		query(&mail.sql("DELETE FROM public.ododo_private_requests WHERE created<=$1"))
+			.bind(now - 3600)
 			.execute(&mut *tx)
 			.await
 			.map_err(unavailable)?;
-	}
-	tx.commit().await.map_err(unavailable)?;
+		let limits = mail.sql(
+			"SELECT (SELECT count(*) FROM public.ododo_private_requests WHERE peer=$1)>=100
+                 OR (SELECT count(*) FROM public.ododo_private_requests WHERE address=$2)>=12
+                 OR (SELECT count(*) FROM public.ododo_private_requests WHERE vk=$3)>=24
+                 OR EXISTS(SELECT 1 FROM public.ododo_private_requests
+                     WHERE address=$2 AND vk=$3 AND owner IS NOT DISTINCT FROM $4 AND created>$5)",
+		);
+		let limited: bool = query_scalar(&limits)
+			.bind(&network)
+			.bind(&address)
+			.bind(body.vk.as_slice())
+			.bind(&account)
+			.bind(now - RESEND)
+			.fetch_one(&mut *tx)
+			.await
+			.map_err(unavailable)?;
+		if limited {
+			return Err(StatusCode::TOO_MANY_REQUESTS);
+		}
+		let invalidate = mail.sql(
+			"UPDATE public.ododo_private_requests SET spent=1
+             WHERE address=$1 AND vk=$2 AND owner IS NOT DISTINCT FROM $3",
+		);
+		query(&invalidate)
+			.bind(&address)
+			.bind(body.vk.as_slice())
+			.bind(&account)
+			.execute(&mut *tx)
+			.await
+			.map_err(unavailable)?;
+		let insert = mail.sql(
+			"INSERT INTO public.ododo_private_requests(id,created,peer,address,vk,owner,head,mac)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+		);
+		query(&insert)
+			.bind(&id)
+			.bind(now)
+			.bind(network)
+			.bind(&address)
+			.bind(body.vk.as_slice())
+			.bind(&account)
+			.bind(head)
+			.bind(tag.as_slice())
+			.execute(&mut *tx)
+			.await
+			.map_err(unavailable)?;
+		if account.is_none() {
+			// Snapshot opaque references. A later enrollment into this inbox
+			// must never become recoverable through a pre-existing challenge.
+			let snapshot = mail.sql(
+				"INSERT INTO public.ododo_private_candidates
+                 SELECT $1,reference FROM public.ododo_private_contacts WHERE address=$2",
+			);
+			query(&snapshot)
+				.bind(&id)
+				.bind(&address)
+				.execute(&mut *tx)
+				.await
+				.map_err(unavailable)?;
+		}
+		tx.commit().await.map_err(unavailable)?;
+	});
 	if account.is_some() {
 		deliver(mail, &id, &address, "enroll", &code).await?;
 	} else {
 		// Neither ledger lookup nor provider timing reaches the requesting browser.
 		let request = id.clone();
+		let shared = mail.shared();
 		tokio::spawn(async move {
 			if let Ok(mail) = service(&state) {
 				match candidates(&state, mail, &request).await {
@@ -198,6 +219,12 @@ async fn start(
 				}
 			}
 		});
+		// Cloud Run may suspend idle CPU immediately after the response. Give
+		// the first delivery attempt request time even for an unknown address.
+		// Keep this delay independent of the lookup and the provider response.
+		if shared {
+			tokio::time::sleep(Duration::from_secs(3)).await;
+		}
 	}
 	Ok(Json(json!({"id":id, "resend_at_unix": now + RESEND})))
 }
@@ -213,11 +240,14 @@ async fn deliver(
 		tracing::warn!(event, "verification email delivery failed");
 		UNAVAILABLE
 	})?;
-	query("UPDATE requests SET delivered=1 WHERE id=?")
-		.bind(id)
-		.execute(&mail.db)
-		.await
-		.map_err(unavailable)?;
+	mail_db!(mail, |db| query(
+		&mail.sql("UPDATE public.ododo_private_requests SET delivered=1 WHERE id=$1")
+	)
+	.bind(id)
+	.execute(db)
+	.await
+	.map(|_| ()))
+	.map_err(unavailable)?;
 	Ok(())
 }
 
@@ -226,13 +256,12 @@ async fn candidates(
 	mail: &PrivateMail,
 	id: &str,
 ) -> Result<Vec<(String, String)>, StatusCode> {
-	let rows: Vec<(String, String)> = query_as(
-		"SELECT account,reference FROM candidates JOIN contacts USING(reference) WHERE request=?",
-	)
-	.bind(id)
-	.fetch_all(&mail.db)
-	.await
-	.map_err(unavailable)?;
+	let lookup = mail.sql(
+		"SELECT account,reference FROM public.ododo_private_candidates
+         JOIN public.ododo_private_contacts USING(reference) WHERE request=$1",
+	);
+	let rows: Vec<(String, String)> =
+		mail_db!(mail, |db| query_as(&lookup).bind(id).fetch_all(db).await).map_err(unavailable)?;
 	let mut matches = Vec::new();
 	for (account, reference) in rows {
 		let target = AccountId::from_hex(&account).map_err(|_| UNAVAILABLE)?;
@@ -260,29 +289,34 @@ async fn verify(State(state): State<AppState>, Json(body): Json<Verify>) -> Repl
 		return Err(INVALID);
 	}
 	// Count failed attempts atomically, even across simultaneous guesses.
-	let mut tx = mail.db.begin().await.map_err(unavailable)?;
-	let (tag, account, delivered): (Vec<u8>, Option<String>, bool) = query_as(
-		"UPDATE requests SET attempts=attempts+1 WHERE id=? AND vk=? AND created>?
-		AND attempts<5 AND spent=0 AND verified=0 RETURNING mac,owner,delivered",
-	)
-	.bind(&body.id)
-	.bind(body.vk.as_slice())
-	.bind(state.clock.now_unix() - TTL)
-	.fetch_optional(&mut *tx)
-	.await
-	.map_err(unavailable)?
-	.ok_or(INVALID)?;
-	let valid = code_mac(mail, &body.id, &body.code)?.verify_slice(&tag).is_ok();
-	if !valid || !delivered {
+	let account = mail_db!(mail, |db| {
+		let mut tx = db.begin().await.map_err(unavailable)?;
+		let attempt = mail.sql(
+			"UPDATE public.ododo_private_requests SET attempts=attempts+1
+             WHERE id=$1 AND vk=$2 AND created>$3 AND attempts<5 AND spent=0 AND verified=0
+             RETURNING mac,owner,delivered<>0",
+		);
+		let (tag, account, delivered): (Vec<u8>, Option<String>, bool) = query_as(&attempt)
+			.bind(&body.id)
+			.bind(body.vk.as_slice())
+			.bind(state.clock.now_unix() - TTL)
+			.fetch_optional(&mut *tx)
+			.await
+			.map_err(unavailable)?
+			.ok_or(INVALID)?;
+		let valid = code_mac(mail, &body.id, &body.code)?.verify_slice(&tag).is_ok();
+		if !valid || !delivered {
+			tx.commit().await.map_err(unavailable)?;
+			return Err(INVALID);
+		}
+		query(&mail.sql("UPDATE public.ododo_private_requests SET verified=1 WHERE id=$1"))
+			.bind(&body.id)
+			.execute(&mut *tx)
+			.await
+			.map_err(unavailable)?;
 		tx.commit().await.map_err(unavailable)?;
-		return Err(INVALID);
-	}
-	query("UPDATE requests SET verified=1 WHERE id=?")
-		.bind(&body.id)
-		.execute(&mut *tx)
-		.await
-		.map_err(unavailable)?;
-	tx.commit().await.map_err(unavailable)?;
+		account
+	});
 	let accounts = match account {
 		Some(account) => vec![account],
 		None => candidates(&state, mail, &body.id).await?.into_iter().map(|r| r.0).collect(),
@@ -336,29 +370,37 @@ async fn commit(State(state): State<AppState>, Json(Commit { intent }): Json<Com
 	let previous = if enroll { owner(&state, &intent).await?.verified_email } else { None };
 	// Consume before committing. A host crash here requires a new code, and
 	// cannot create a reusable permission. A changed head fails closed.
-	let address: String = query_scalar(
-		"UPDATE requests SET spent=1 WHERE id=? AND verified=1 AND created>?
-		AND spent=0 AND vk=? AND owner IS ? AND head IS ? RETURNING address",
-	)
-	.bind(&id)
-	.bind(state.clock.now_unix() - TTL)
-	.bind(intent.body.signer_vk.as_slice())
-	.bind(enroll.then_some(&account))
-	.bind(enroll.then_some(&intent.body.prev))
-	.fetch_optional(&mail.db)
-	.await
+	let consume = mail.sql(
+		"UPDATE public.ododo_private_requests SET spent=1
+         WHERE id=$1 AND verified=1 AND created>$2 AND spent=0 AND vk=$3
+           AND owner IS NOT DISTINCT FROM $4 AND head IS NOT DISTINCT FROM $5
+         RETURNING address",
+	);
+	let address: String = mail_db!(mail, |db| {
+		query_scalar(&consume)
+			.bind(&id)
+			.bind(state.clock.now_unix() - TTL)
+			.bind(intent.body.signer_vk.as_slice())
+			.bind(enroll.then_some(&account))
+			.bind(enroll.then_some(&intent.body.prev))
+			.fetch_optional(db)
+			.await
+	})
 	.map_err(unavailable)?
 	.ok_or(INVALID)?;
 	if enroll {
 		// Write private data first. Only the ledger reference makes it live.
 		let reference = random_id();
-		query("INSERT INTO contacts(reference,account,address) VALUES(?,?,?)")
-			.bind(&reference)
-			.bind(&account)
-			.bind(address)
-			.execute(&mail.db)
-			.await
-			.map_err(unavailable)?;
+		mail_db!(mail, |db| query(&mail.sql(
+			"INSERT INTO public.ododo_private_contacts(reference,account,address) VALUES($1,$2,$3)"
+		))
+		.bind(&reference)
+		.bind(&account)
+		.bind(address)
+		.execute(db)
+		.await
+		.map(|_| ()))
+		.map_err(unavailable)?;
 		let view = state
 			.accounts
 			.verified_email(intent, Some(reference))
@@ -378,13 +420,18 @@ async fn commit(State(state): State<AppState>, Json(Commit { intent }): Json<Com
 		.await
 		.map_err(|_| CONFLICT)?;
 	if let Some(at) = view.recovery.as_ref().and_then(|r| r.usable_at_unix) {
-		if query("UPDATE contacts SET due=?,notice=? WHERE reference=?")
-			.bind(at)
-			.bind(random_id())
-			.bind(&reference)
-			.execute(&mail.db)
-			.await
-			.is_err()
+		if mail_db!(mail, |db| query(
+			&mail.sql(
+				"UPDATE public.ododo_private_contacts SET due=$1,notice=$2 WHERE reference=$3"
+			)
+		)
+		.bind(at)
+		.bind(random_id())
+		.bind(&reference)
+		.execute(db)
+		.await
+		.map(|_| ()))
+		.is_err()
 		{
 			tracing::warn!("failed to schedule recovery eligibility notice");
 		}
@@ -396,11 +443,14 @@ async fn commit(State(state): State<AppState>, Json(Commit { intent }): Json<Com
 async fn retire(state: &AppState, mail: &PrivateMail, previous: Option<String>, event: &str) {
 	if let Some(reference) = previous {
 		state.mailer.notify(&reference, event).await;
-		if query("DELETE FROM contacts WHERE reference=?")
-			.bind(reference)
-			.execute(&mail.db)
-			.await
-			.is_err()
+		if mail_db!(mail, |db| query(
+			&mail.sql("DELETE FROM public.ododo_private_contacts WHERE reference=$1")
+		)
+		.bind(reference)
+		.execute(db)
+		.await
+		.map(|_| ()))
+		.is_err()
 		{
 			tracing::warn!("private address cleanup failed");
 		}
@@ -427,17 +477,21 @@ pub fn start_notifications(state: AppState) {
 async fn notifications(state: &AppState) -> Result<(), StatusCode> {
 	let mail = service(state)?;
 	let now = state.clock.now_unix();
-	query("DELETE FROM requests WHERE created<=?")
-		.bind(now - 3600)
-		.execute(&mail.db)
-		.await
-		.map_err(unavailable)?;
-	let rows: Vec<(String, String, i64, String)> =
-		query_as("SELECT reference,account,due,notice FROM contacts WHERE due<=?")
-			.bind(now)
-			.fetch_all(&mail.db)
-			.await
-			.map_err(unavailable)?;
+	mail_db!(mail, |db| query(
+		&mail.sql("DELETE FROM public.ododo_private_requests WHERE created<=$1")
+	)
+	.bind(now - 3600)
+	.execute(db)
+	.await
+	.map(|_| ()))
+	.map_err(unavailable)?;
+	let rows: Vec<(String, String, i64, String)> = mail_db!(mail, |db| query_as(&mail.sql(
+		"SELECT reference,account,due,notice FROM public.ododo_private_contacts WHERE due<=$1"
+	))
+	.bind(now)
+	.fetch_all(db)
+	.await)
+	.map_err(unavailable)?;
 	for (reference, account, at, notice) in rows {
 		let id = AccountId::from_hex(&account).map_err(|_| UNAVAILABLE)?;
 		let current = state.accounts.state(&id).await.map_err(|_| UNAVAILABLE)?;
@@ -454,15 +508,20 @@ async fn notifications(state: &AppState) -> Result<(), StatusCode> {
 			tracing::warn!("eligibility notice failed; retrying");
 			continue;
 		}
-		query("UPDATE contacts SET due=NULL,notice=NULL WHERE notice=?")
-			.bind(notice)
-			.execute(&mail.db)
-			.await
-			.map_err(unavailable)?;
+		mail_db!(mail, |db| query(
+			&mail.sql(
+				"UPDATE public.ododo_private_contacts SET due=NULL,notice=NULL WHERE notice=$1"
+			)
+		)
+		.bind(notice)
+		.execute(db)
+		.await
+		.map(|_| ()))
+		.map_err(unavailable)?;
 	}
 	Ok(())
 }
 
 #[cfg(test)]
 #[path = "email_tests.rs"]
-mod tests;
+pub(crate) mod tests;
