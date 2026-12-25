@@ -34,12 +34,17 @@ The browser driver uses pointer, keyboard and touch input on the canvas. It chec
 
 ## Captures from the game
 
-![Two rows compare tile anatomy, pressure before removal and the two-action tree solution on desktop and phone](frames/tutorial-contact.png)
+The reference prototype and illustrated script guided the tile callouts, ownership key, tree and Fan markers. The game uses Ododo branding and keeps Help and the existing tile inspector. The prototype’s scene shortcuts stay out of the game.
+
+![Desktop and phone views of Harteld, capture pressure, mode choice, the two-leaf solution, the rival Fan and the surviving ivory Fan](frames/tutorial-contact.png)
 
 | Exercise | Desktop | Portrait phone |
 | --- | --- | --- |
 | Count the dots below Harteld | [Anatomy](frames/tutorial-desktop-01-anatomy.png) | [Anatomy](frames/tutorial-phone-01-anatomy.png) |
 | See one hit on each tile before the rival falls | [Pressure](frames/tutorial-desktop-09-pressure.png) | [Pressure](frames/tutorial-phone-09-pressure.png) |
 | Fill both leaves at par | [Crown Ascent](frames/tutorial-desktop-20-leaves.png) | [Crown Ascent](frames/tutorial-phone-20-leaves.png) |
+| Find the rival’s four linked sites | [Rival Fan](frames/tutorial-desktop-23-rival-fan.png) | [Rival Fan](frames/tutorial-phone-23-rival-fan.png) |
+| Compare the four sites after the swap | [Your Fan](frames/tutorial-desktop-25-ivory-fan.png) | [Your Fan](frames/tutorial-phone-25-ivory-fan.png) |
+| Verify that the same sites survived the reply | [Hold](frames/tutorial-desktop-27-hold.png) | [Hold](frames/tutorial-phone-27-hold.png) |
 
 The Web WASM workflow publishes the larger gallery, including the Fan reversal, narrow layout and phone rotation, in the web-smoke artifact.

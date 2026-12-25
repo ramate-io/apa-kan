@@ -165,7 +165,16 @@ pub(super) fn build(
 			// Reserve room for the hand and retry controls on short phones.
 			board_width.min((available - 271.).max(245.))
 		} else if mobile {
-			(board_width * shape).min(available * if small { 0.38 } else { 0.54 }).max(156.)
+			// The capture question has both an ownership key and three
+			// captioned choices. Leave space for the hint above the footer.
+			let share = if small && p.course == Course::Basics && p.step == 2 {
+				0.31
+			} else if small {
+				0.38
+			} else {
+				0.54
+			};
+			(board_width * shape).min(available * share).max(156.)
 		} else {
 			(board_width * shape).min((available - if landscape { 16. } else { 52. }).max(222.))
 		};

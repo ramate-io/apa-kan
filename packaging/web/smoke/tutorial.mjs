@@ -345,11 +345,11 @@ async function evidence(browser) {
 	const files = fs.readdirSync(out).filter(f =>
 		/^tutorial-(desktop|phone|narrow)-\d\d-[a-z-]+\.png$/.test(f)).sort();
 	if (!files.length) return;
-	const ids = ["01", "08", "17", "20", "23", "27"];
+	const ids = ["01", "09", "17", "20", "23", "27"];
 	const cards = summaryOnly => files.map(file => {
 		const [, size, id, ...words] = file.slice(0, -4).split("-");
 		const title = [size, ...words].join(" ");
-		if (summaryOnly && (size === "narrow" || !ids.includes(id))) return "";
+		if (summaryOnly && (size === "narrow" || !ids.includes(id) || file.endsWith("-selected.png"))) return "";
 		const src = summaryOnly ? "data:image/png;base64," + fs.readFileSync(path.join(out, file), "base64") : file;
 		return `<a href="${file}"><img alt="${title}" src="${src}">${title}</a>`;
 	}).join("\n");
