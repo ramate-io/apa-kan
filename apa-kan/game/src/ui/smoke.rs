@@ -47,10 +47,18 @@ fn enabled() -> bool {
 #[allow(clippy::too_many_arguments)]
 fn publish_snapshot(
 	mut frames: Local<u32>,
+	windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 	desk: Res<super::Desk>,
 	prefs: Res<super::Preferences>,
 	screen: Res<State<AppScreen>>,
-	buttons: Query<(&Interaction, &ComputedNode, &UiGlobalTransform, &Children)>,
+	shell: Res<crate::shell::ShellState>,
+	buttons: Query<(
+		&Interaction,
+		&ComputedNode,
+		&UiGlobalTransform,
+		Option<&Children>,
+		Option<&crate::shell::LessonControl>,
+	)>,
 	texts: Query<&Text>,
 	play: Res<PlayState>,
 	cfg: Res<ConfigRes>,
@@ -59,7 +67,7 @@ fn publish_snapshot(
 	cameras: Query<(&Camera, &GlobalTransform)>,
 ) {
 	*frames += 1;
-	if *frames % 4 != 0 {
+	if *screen.get() == AppScreen::Match && *frames % 4 != 0 {
 		return;
 	}
 	let mut out = serde_json::Map::new();
@@ -70,12 +78,15 @@ fn publish_snapshot(
 	out.insert("screen".into(), screen_name.into());
 	out.insert("characters".into(), prefs.characters.into());
 	out.insert("details".into(), desk.enlarged.is_some().into());
-	out.insert("viewport".into(), serde_json::json!([layout.width, layout.height]));
+	if let Ok(window) = windows.single() {
+		out.insert("viewport".into(), serde_json::json!([window.width(), window.height()]));
+	}
 	out.insert("frame".into(), (*frames).into());
 	let mut list = Vec::new();
-	for (_, node, xf, children) in &buttons {
+	for (_, node, xf, children, learn) in &buttons {
 		let label: String = children
-			.iter()
+			.into_iter()
+			.flat_map(|cs| cs.iter())
 			.filter_map(|c| texts.get(c).ok())
 			.map(|t| t.0.clone())
 			.collect::<Vec<_>>()
@@ -87,10 +98,19 @@ fn publish_snapshot(
 			continue;
 		}
 		list.push(
-			serde_json::json!({ "label": label, "x": c.x, "y": c.y, "w": size.x, "h": size.y }),
+			serde_json::json!({ "label": label, "action":learn.map(|a|format!("{:?}",a.0)), "x": c.x, "y": c.y, "w": size.x, "h": size.y }),
 		);
 	}
 	out.insert("buttons".into(), list.into());
+	if *screen.get() == AppScreen::Shell {
+		if let Some(p) = &shell.practice {
+			out.insert("tutorial".into(),serde_json::json!({
+				"lesson":format!("{:?}",p.course), "step":p.step+1, "solved":p.solved, "hint":p.hint,
+				"feedback":p.feedback, "selected":p.selected.map(|a|format!("{a:?}")), "focus":shell.lesson_focus().map(|a|format!("{a:?}")),
+				"actions":usize::from(p.solved||p.phase>0)+if p.course==crate::tutorial::Course::Puzzle{p.step}else{0}, "phase":p.phase
+			}));
+		}
+	}
 	if *screen.get() == AppScreen::Match {
 		out.insert("match".into(), match_snapshot(&play, &cfg, &layout, &cam, &cameras));
 	}

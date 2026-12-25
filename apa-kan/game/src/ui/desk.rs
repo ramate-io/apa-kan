@@ -218,6 +218,7 @@ pub(super) enum Panel {
 	Board,
 	Graveyard,
 	Patterns,
+	Placement(book::Placement),
 	Help,
 	Leave,
 }
@@ -401,6 +402,7 @@ struct Paint<'a, 'w, 's> {
 	c: &'a mut Commands<'w, 's>,
 	f: &'a UiFont,
 	desk: &'a mut Desk,
+	local: Option<Player>,
 	l: Layout,
 }
 fn area(x: f32, y: f32, w: f32, h: f32) -> Node {
@@ -451,7 +453,9 @@ impl Paint<'_, '_, '_> {
 	fn button(&mut self, x: f32, y: f32, w: f32, value: &str, cmd: Command, primary: bool) {
 		let h = if self.l.h < 550. { 34. } else { 44. };
 		self.desk.buttons.push((Rect::new(x, y - h / 2., x + w, y + h / 2.), cmd));
-		let size = if matches!(cmd, Command::Forward | Command::Back | Command::Page(_)) {
+		let size = if matches!(cmd, Command::Forward | Command::Back)
+			|| (matches!(cmd, Command::Page(_)) && self.desk.panel == Panel::Graveyard)
+		{
 			26.
 		} else if self.l.phone {
 			14.
@@ -503,7 +507,7 @@ impl Paint<'_, '_, '_> {
 				size + 6.
 			};
 			self.button(x, mid, 78., "Patterns", Command::Open(Panel::Patterns), false);
-			self.pattern_strip(book, shown(play));
+			self.pattern_strip(book, play);
 		} else if !l.phone && l.w > 850. {
 			self.line(m + 192., mid - 13., 1., 26., RULE);
 			self.text(
@@ -675,15 +679,7 @@ impl Paint<'_, '_, '_> {
 		let width = l.right - x;
 		let u = l.unit;
 		let p = g.current_player();
-		let local = if let Some(r) = &play.remote {
-			r.player()
-		} else {
-			match (cfg.bot1.is_human(), cfg.bot2.is_human()) {
-				(true, false) => Some(Player::One),
-				(false, true) => Some(Player::Two),
-				_ => None,
-			}
-		};
+		let local = self.local;
 		let label = |side: Player| {
 			if let Some(me) = local {
 				if side == me {
@@ -1109,8 +1105,12 @@ impl Paint<'_, '_, '_> {
 		let heading = match self.desk.panel {
 			Panel::Patterns => {
 				if let Some(book) = rules.pattern_book {
-					self.pattern_guide(book, x, w, top);
+					self.pattern_guide(book, play, x, w, top);
 				}
+				return;
+			}
+			Panel::Placement(placement) => {
+				self.pattern_detail(placement, x, w, top);
 				return;
 			}
 			Panel::Graveyard => "Graveyard",
@@ -1425,7 +1425,16 @@ pub(super) fn update_hud(
 	}
 	desk.buttons.clear();
 	let l = Layout::new(layout.width, layout.height);
-	let mut paint = Paint { c: &mut commands, f: &font, desk: &mut desk, l };
+	let local = if let Some(r) = &play.remote {
+		r.player()
+	} else {
+		match (cfg.bot1.is_human(), cfg.bot2.is_human()) {
+			(true, false) => Some(Player::One),
+			(false, true) => Some(Player::Two),
+			_ => None,
+		}
+	};
+	let mut paint = Paint { c: &mut commands, f: &font, desk: &mut desk, local, l };
 	if paint.desk.covered() {
 		paint.panel(&play, &cfg);
 	} else if g.rules().solo {
@@ -1519,6 +1528,10 @@ impl Desk {
 				leave.write(LeaveMatch);
 			}
 			Command::Page(fwd) => {
+				if let Panel::Placement(current) = self.panel {
+					self.panel = Panel::Placement(current.step(fwd));
+					return;
+				}
 				let max = visual::graveyard_sections(shown(play))
 					.iter()
 					.map(|g| g.tiles.len().saturating_sub(1) / 10)
@@ -1657,11 +1670,16 @@ pub(super) fn handle_click(
 			}
 		}
 	}
-	if !desk.covered() && play.setup.is_none() && !solo {
+	let browsing = matches!(desk.panel, Panel::Placement(_));
+	if browsing || (!desk.covered() && play.setup.is_none() && !solo) {
 		for (key, fwd) in [(KeyCode::ArrowLeft, false), (KeyCode::ArrowRight, true)] {
 			if keys.just_pressed(key) {
-				desk.pending = None;
-				step_history(&mut play, fwd);
+				if browsing {
+					desk.command(Command::Page(fwd), &mut play, &cfg, &mut prefs, &mut leave);
+				} else {
+					desk.pending = None;
+					step_history(&mut play, fwd);
+				}
 				return;
 			}
 		}
@@ -1709,11 +1727,8 @@ pub(super) fn handle_click(
 	}
 	let Some((start, when)) = desk.press else { return };
 	if start.distance(screen) > 10. {
-		if released
-			&& desk.panel == Panel::Graveyard
-			&& desk.enlarged.is_none()
-			&& (start - screen).x.abs() > 45.
-		{
+		let pageable = browsing || desk.panel == Panel::Graveyard;
+		if released && pageable && desk.enlarged.is_none() && (start - screen).x.abs() > 45. {
 			desk.command(
 				Command::Page(start.x > screen.x),
 				&mut play,
@@ -1722,7 +1737,7 @@ pub(super) fn handle_click(
 				&mut leave,
 			);
 		}
-		if released || desk.panel != Panel::Graveyard {
+		if released || !pageable {
 			desk.press = None;
 		}
 		return;

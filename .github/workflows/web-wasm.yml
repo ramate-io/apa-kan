@@ -117,6 +117,7 @@ jobs:
       - name: Browser smoke (Kestrel)
         env:
           SMOKE_SKIP_BROWSER_INSTALL: "1"
+          SMOKE_TUTORIAL: "all"
         run: cargo run --release --locked -p apa-kan-smoke -- --hosted --out smoke-out
 
       - uses: actions/upload-artifact@v4
@@ -125,6 +126,7 @@ jobs:
           name: web-smoke-${{ github.run_id }}
           path: |
             smoke-out/*.png
+            smoke-out/tutorial.html
             smoke-out/console.log
           if-no-files-found: warn
           retention-days: 14

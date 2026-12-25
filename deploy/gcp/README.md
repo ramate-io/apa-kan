@@ -38,7 +38,7 @@ The [Ododo delivery workflow](../../.github/workflows/ododo.yml) is the applicat
 | Run `audit` | Supply the live server source SHA and select all. Replay every signed game into the disposable audit projection. |
 | Run `contract` | Supply the live server SHA and select all. Available only after adding a versioned contract. Complete it in staging first. |
 
-The [account cutover](../../packaging/web/ACCOUNTS.md#cutover-decision) changes the rules to v2. While both environments use v1, main pushes with new rules run checks and skip deployment before cloud authentication or image builds. The checks summary records the hold. Manual jobs still enforce the live compatibility check in `rollout.py`. Update automatic eligibility in the checks workflow with the reviewed transition. A workflow edit alone cannot permit a new rules version.
+The [account cutover](../../packaging/web/ACCOUNTS.md#cutover-decision) is part of the transition to rules v3, which includes the v2 account changes and Developed play. While both environments use v1, main pushes with new rules run checks and skip deployment before cloud authentication or image builds. The checks summary records the hold. Manual jobs still enforce the live compatibility check in `rollout.py`. Update automatic eligibility in the checks workflow with the reviewed transition. A workflow edit alone cannot permit a new rules version.
 
 For a maintenance release while main is held, commit one reviewed full application SHA to [maintenance-revision](maintenance-revision) on main. This pin authorizes that exact revision's application and delivery scripts. Dispatch `stage` on main with that SHA and service `all`. Validation and deployment both check out the pinned commit, while workflow permissions and approvals still come from main. A tag or arbitrary dispatch input cannot select new executable code. Remove the pin when the release line retires. Existing verified manifests remain usable under the compatibility rules.
 
@@ -60,7 +60,9 @@ For other interruptions, inspect traffic and the last release record before retr
 
 ## Hosted play from v0.2.0
 
-The v0.2.0 API accepts both historic games and signed bench drafts. The first rollout checks the upgraded server with the old client and records that combination before switching web and admin. Once upgraded, keep a draft-aware reader even when rolling back the web client. A pre-draft API cannot read the new transactions. Direct previews stay opt-in.
+The current [manifest](compatibility.json) declares rules 3, game projection 4 and bench draft reader 2. Upgrade all readers before accepting personal starter games (`game.create_starter_v1`). The server retains signed replay for historical v1 and match-seeded v3 games. Direct previews stay opt-in.
+
+Within the same rules version, a bench reader upgrade checks the new server with the old client and records that combination before switching web and admin. The hosted smoke checks the older lobby at that checkpoint and both signed draft rounds on the new client. Keep the upgraded reader when rolling back the web client. An earlier server cannot replay the new signed games.
 
 ## Signed Access migration
 
@@ -78,7 +80,7 @@ The script builds the pinned release and the checkout. It uses a temporary Postg
 
 ### Activation and recovery
 
-The first `admin_access` transition requires a full release with matching game rules, projection, API, transaction domain and bench format. This checkout has game rules and projection v3. Live v0.2.0 uses v1. The rehearsal exercises the admin upgrade in isolation. A direct production promotion of this checkout remains blocked by the independent game and account cutovers.
+The first `admin_access` transition requires a full release with matching game rules, projection, API, transaction domain and bench format. This checkout has game rules v3, projection v4 and bench reader v2. The projection change requires its own explicit transition before rollout. Live v0.2.0 uses v1. The rehearsal exercises the admin upgrade in isolation. A direct production promotion of this checkout remains blocked by the independent game and account cutovers.
 
 1. Confirm a recoverable database backup and preservation of the chain and operator identity. Review all legacy administrators and keys. Keep first-login bootstrap off. Pause permission changes until verification completes.
 2. The existing migration job receives only public account and operator IDs for `access-check`. It replays the pinned account and roles in a read-only snapshot. Unexpected elevated users, non-genesis active keys on the pinned account, pending recovery or mismatched history stop the first activation. Investigate a refusal without deleting grants or ledger rows.

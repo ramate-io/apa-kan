@@ -33,11 +33,14 @@ pub const VIEW_SCHEMA: u32 = 1;
 /// Hosted schemas are pinned by the signed create, including before reveal.
 pub const LEGACY_GAME_SCHEMA: u32 = 1;
 pub const GAME_SCHEMA: u32 = 3;
+/// Developed C with a per-account starter v1 draft. Older clients must
+/// reject this at join time instead of displaying a different collection.
+pub const STARTER_GAME_SCHEMA: u32 = 4;
 
 pub fn hosted_rules(version: u32) -> Result<RuleSet, String> {
 	match version {
 		LEGACY_GAME_SCHEMA => Ok(RuleSet::legacy_control()),
-		GAME_SCHEMA => Ok(RuleSet::pattern_maker()),
+		GAME_SCHEMA | STARTER_GAME_SCHEMA => Ok(RuleSet::pattern_maker()),
 		_ => Err(format!("unsupported hosted game version {version}")),
 	}
 }
@@ -139,7 +142,13 @@ impl GameRecord {
 		if game.turn_count() != 0 {
 			return Err("GameRecord::begin needs an opening position".into());
 		}
-		let v = if game.rules().is_pattern() { GAME_SCHEMA } else { LEGACY_GAME_SCHEMA };
+		let v = if game.setup_record().is_some_and(|r| r.starter_seeds.is_some()) {
+			STARTER_GAME_SCHEMA
+		} else if game.rules().is_pattern() {
+			GAME_SCHEMA
+		} else {
+			LEGACY_GAME_SCHEMA
+		};
 		if game.rules() != &hosted_rules(v)? {
 			return Err("unsupported hosted rules".into());
 		}
@@ -167,6 +176,9 @@ impl GameRecord {
 
 	pub fn rule_set(&self) -> Result<RuleSet, String> {
 		let rules = hosted_rules(self.v)?;
+		if (self.v == STARTER_GAME_SCHEMA) != self.setup.starter_seeds.is_some() {
+			return Err("starter deck mode does not match game version".into());
+		}
 		if self.rules.to_rules()? != rules {
 			return Err(format!("rules do not match hosted game version {}", self.v));
 		}
@@ -484,6 +496,9 @@ impl HostedGameView {
 	/// Resolve the signed game version even while the deal is still sealed.
 	pub fn rule_set(&self) -> Result<RuleSet, String> {
 		let rules = hosted_rules(self.v)?;
+		if self.v == STARTER_GAME_SCHEMA && self.draft.is_some() == self.game.is_some() {
+			return Err("expected a personal draft or its completed record".into());
+		}
 		if let Some(g) = &self.game {
 			if g.v != self.v || g.record.v != self.v || g.record.rule_set()? != rules {
 				return Err("inconsistent hosted game version".into());

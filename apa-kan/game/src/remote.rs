@@ -67,6 +67,10 @@ enum Creation {
 }
 static LOBBY: Mutex<Creation> = Mutex::new(Creation::Idle);
 
+pub(crate) fn creating() -> bool {
+	LOBBY.lock().is_ok_and(|s| !matches!(*s, Creation::Idle))
+}
+
 pub fn created() -> Option<Result<String, String>> {
 	let mut lobby = LOBBY.lock().ok()?;
 	if !matches!(*lobby, Creation::Ready(..)) {
@@ -96,7 +100,7 @@ struct Info {
 	chain: String,
 }
 
-pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
+pub fn request_starter_challenge(host: &HostConfig) -> bool {
 	let (Some(info), Some(post), Some(signer)) =
 		(host.api("/v1/ledger"), host.api("/v1/tx"), identity::signer())
 	else {
@@ -127,8 +131,7 @@ pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
 				return None;
 			}
 			let seed_commit = seed_commitment(&stream, &identity::deal_salt(&stream)?);
-			let payload = TxPayload::GameCreateV3 {
-				manual_bench,
+			let payload = TxPayload::GameCreateStarterV1 {
 				seat: 1,
 				label: String::new(),
 				seed_commit,
@@ -150,7 +153,7 @@ pub fn request_create(host: &HostConfig, manual_bench: bool) -> bool {
 				.filter(|r| r.ok)
 				.and_then(|r| serde_json::from_slice::<TxResponse>(&r.bytes).ok())
 				.filter(|r| {
-					r.view.v == apa_kan_view::GAME_SCHEMA
+					r.view.v == apa_kan_view::STARTER_GAME_SCHEMA
 						&& r.view.id == id && Some(r.receipt.tx_id.clone()) == tx.id_hex().ok()
 				})
 				.map(|_| id)

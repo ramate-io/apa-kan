@@ -2,13 +2,21 @@
 
 A turn-based game of colors and adjacency on an 8-petal rosette, built with Rust and Bevy 0.19.1.
 
-The Bevy client uses `apa-kan-core` for rules, bots, replay and clocks. New head-to-head games use Developed Pattern Maker with corrected Reduced Extremum (C). Matches start unclocked unless you select Fischer 5+0 or 2+1.
+The Bevy client uses `apa-kan-core` for rules, bots, replay and clocks. New head-to-head games use Developed Pattern Maker with corrected Reduced Extremum (C). The local lobby defaults to five minutes per side.
 
 See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed bench selection, WebSocket delivery, optional direct previews and measurements.
 
 ## Playing in the app
 
-**Head-to-Head** opens the match options. Choose the players, clock and draft. Open **Patterns** during setup or play to see the six winning shapes. The graveyard shows the shared recovery queue. Use the arrows to review moves and **Live** to resume.
+**Learn by playing** offers six short exercises, a two-move Crown Ascent puzzle and a Head-to-Head Fan reversal. Skip any lesson or use **Help** to replay or resume it. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
+
+**Puzzles** opens on the featured board. Browse the playlists or revisit solved boards under Completed. Personal bests are stored on this device.
+
+**Head-to-Head** offers Local hand-off, Bot and private Challenge. Your account starts with a saved, personal deck. Every new match uses a saved deck. Use **Lock in and play** to go straight to the draft or **View deck** to review the tiles first. Pick seven tiles in secret and then four after the reveal. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
+
+Choose **Explore all placements** in the lobby, or open **Patterns** during the draft or a match. Select a family and step through its legal sites for either player. The graveyard shows the shared recovery queue. Use the arrows to review moves and **Live** to resume.
+
+**Tiles** shows the 27 tiles in your starter deck. Filter by ring count and select any tile to inspect its character, rings, marks, emblem and draft cost. The starter deck follows your account and is separate from tradeable tiles.
 
 **Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
 

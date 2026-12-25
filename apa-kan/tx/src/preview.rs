@@ -203,6 +203,9 @@ impl PreviewKey {
 			.then_some(id)
 		};
 		let (creator, a, seed_commit, version) = match &create.tx.body.payload {
+			GameCreateStarterV1 { seat, preview_pk: Some(pk), seed_commit, .. } => {
+				(seat, pk, seed_commit, apa_kan_view::STARTER_GAME_SCHEMA)
+			}
 			GameCreateV3 { seat, preview_pk: Some(pk), seed_commit, .. } => {
 				(seat, pk, seed_commit, apa_kan_view::GAME_SCHEMA)
 			}

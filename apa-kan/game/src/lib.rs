@@ -34,6 +34,9 @@ pub mod shell;
 #[cfg(feature = "desktop")]
 pub mod toast;
 pub mod tree_art;
+#[cfg(any(feature = "desktop", test))]
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+mod tutorial;
 #[cfg(feature = "desktop")]
 pub mod ui;
 pub mod visual;

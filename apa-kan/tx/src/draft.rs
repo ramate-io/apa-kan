@@ -1,9 +1,10 @@
 //! Signed 7+4 bench selection. Picks stay local until both commitments for
 //! their round are durable. The order of each player's picks is significant.
+use apa_kan_account::AccountId;
 use apa_kan_core::deck::{self, SetupRecord, BENCH_EXTEND, BENCH_OPENING};
 use apa_kan_core::game::Tile;
 use apa_kan_core::{Game, RuleSet};
-use apa_kan_view::{BenchDraft, DraftRound, Seat};
+use apa_kan_view::{BenchDraft, DraftRound, Seat, SeatClaim, STARTER_GAME_SCHEMA};
 use sha3::{Digest, Sha3_256};
 
 use crate::{game::parse_hash, TxError, TxPayload};
@@ -34,6 +35,38 @@ pub fn bench_commitment(
 	h.update(indices);
 	h.update(salt);
 	hex::encode(h.finalize())
+}
+
+/// Public deck identity, independent of signing keys, game ids, seats and
+/// balances. The account already persists across sign-in and recovery. A
+/// starter carries no economic ownership and grants no tradeable inventory.
+pub fn starter_seed(account: AccountId) -> u64 {
+	let mut h = Sha3_256::new();
+	h.update(b"ododo/starter/v1");
+	h.update(account.as_bytes());
+	let mut bytes = [0; 8];
+	bytes.copy_from_slice(&h.finalize()[..8]);
+	u64::from_le_bytes(bytes)
+}
+
+/// Derive the ordered pair only from the accounts bound to the signed
+/// create and join. No extra seed or tile data is accepted from either seat.
+pub fn starter_seeds(
+	version: u32,
+	seats: &[Option<SeatClaim>; 2],
+) -> Result<Option<[u64; 2]>, String> {
+	if version != STARTER_GAME_SCHEMA {
+		return Ok(None);
+	}
+	let seed = |i: usize| {
+		let claim = seats[i].as_ref().ok_or("missing starter account")?;
+		if usize::from(claim.seat) != i + 1 {
+			return Err("misplaced starter account");
+		}
+		let account = AccountId::from_hex(&claim.account).map_err(|_| "invalid starter account")?;
+		Ok(starter_seed(account))
+	};
+	Ok(Some([seed(0)?, seed(1)?]))
 }
 
 /// Core's unfiltered collections in absolute index order.
@@ -82,6 +115,7 @@ pub fn validate_bench_pick(
 pub(crate) fn apply(
 	rules: &RuleSet,
 	draft: &mut BenchDraft,
+	starter_seeds: Option<[u64; 2]>,
 	stream: &str,
 	seat: Seat,
 	payload: &TxPayload,
@@ -107,7 +141,7 @@ pub(crate) fn apply(
 	if draft.commitments[i].as_ref() != Some(&commitment) {
 		return Err(invalid("bench commitment mismatch"));
 	}
-	let decks = bench_decks(rules, seed);
+	let decks = deck::collections_for_setup(rules, starter_seeds, seed, &mut 1);
 	validate_bench_pick(rules, &decks[i], &draft.opening[i], draft.round, indices)?;
 	draft.picks[i] = Some(indices.clone());
 	let [Some(a), Some(b)] = &draft.picks else { return Ok(None) };
@@ -136,6 +170,7 @@ pub(crate) fn apply(
 		decks,
 		strategy: Default::default(),
 		deck_seed: seed,
+		starter_seeds,
 		diagnostics: Default::default(),
 	};
 	Ok(Some(Game::from_setup_record(*rules, seed, record)))
@@ -145,6 +180,38 @@ pub(crate) fn apply(
 mod tests {
 	use super::*;
 	use apa_kan_core::game::{Player, RingType, TileColor};
+
+	#[test]
+	fn starter_v1_is_stable_across_seats_and_independent_of_opponent() {
+		let rules = RuleSet::pattern_maker();
+		let [a, b, c] = [1, 2, 3].map(|n| starter_seed(AccountId::from_bytes([n; 32])));
+		assert_eq!(a, 4_545_154_807_103_343_138);
+		let [deck, rival] = deck::starter_decks(&rules, [a, b]);
+		assert_eq!(deck.len(), 27);
+		// Any generator or catalog change that alters existing starters must
+		// preserve the old generator under its signed version.
+		let tiles: Vec<_> =
+			deck.iter().copied().map(apa_kan_core::bench_log::TileLog::from_tile).collect();
+		let Ok(bytes) = serde_json::to_vec(&tiles) else { panic!("starter fixture") };
+		assert_eq!(
+			hex::encode(Sha3_256::digest(bytes)),
+			"8969be9f8b93bde967d22324fa2a734dc25294a2fdb183d485c15719e85c8dc8"
+		);
+		assert_eq!(deck, bench_decks(&rules, a)[0]);
+		assert_ne!(deck, deck::starter_decks(&rules, [b, c])[0]);
+		let [first, second] = deck::starter_decks(&rules, [b, a]);
+		let switch = |t: &Tile| Tile { owner: t.owner.other(), ..*t };
+		assert!(first.iter().copied().eq(rival.iter().map(switch)));
+		assert!(second.iter().copied().eq(deck.iter().map(switch)));
+		assert_eq!(deck, deck::starter_decks(&rules, [a, c])[0]);
+		// Even a coincident pair of seeds must not alias pieces during play.
+		let both = deck::starter_decks(&rules, [a, a]);
+		let ids: std::collections::HashSet<_> = both.iter().flatten().map(|t| t.id).collect();
+		assert_eq!(ids.len(), 54);
+		for pool in both {
+			assert!(deck::with_bench_caps(&rules, || deck::has_legal_subset(&pool, 11)));
+		}
+	}
 
 	#[test]
 	fn commitment_binds_each_field_and_index_order() {

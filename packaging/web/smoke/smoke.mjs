@@ -5,7 +5,8 @@
 // hosted), waits for readiness, runs this script, then tears everything down.
 //
 // Env:
-//   SMOKE_HOLD    "1" adds a deterministic hot-seat game through a confirmed Hold
+//   SMOKE_TUTORIAL  run all or one tutorial profile, optionally with SMOKE_TUTORIAL_ONLY=1
+//   SMOKE_HOLD    "1" adds local hand-off and placement guide verification
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OUT     directory for screenshots and console.log (default smoke-out)
 //   SMOKE_HOSTED  "1" to also run the hosted create/join/move flow (needs the
@@ -15,6 +16,7 @@
 // #bevy-canvas[data-apakan-smoke] when the URL has ?smoke (see
 // apa-kan/game/src/ui/smoke.rs). We read button rects and legal-move click
 // points from it and click with real mouse events.
+import { tutorial } from "./tutorial.mjs";
 import { chromium } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,10 +47,26 @@ function smokeUrl(raw) {
 	return u.toString();
 }
 
+// Both seats may sign against the same head. The losing commit or reveal
+// must be signed again on the new head. Never read either player's picks.
+const draftConflicts = new WeakMap();
 function watch(page, name) {
+	page.on("response", response => {
+		const draft = draftConflicts.get(page);
+		if (!draft || response.status() !== 409 || !response.url().endsWith("/v1/tx")) return;
+		draft.replies.push(response.json().then(error => {
+			if (error.error === "prev_mismatch") return true;
+			return error.error === "stale_seq" && error.current > error.got;
+		}).catch(() => false));
+	});
 	page.on("console", (m) => {
 		const text = m.text();
 		if (text.includes("404") && /\/v1\/accounts\/[a-f0-9]{64}$/.test(m.location().url)) return;
+		const draft = draftConflicts.get(page);
+		if (draft && m.location().url.endsWith("/v1/tx") && text.includes("409 (Conflict)")) {
+			draft.messages++;
+			return;
+		}
 		if (/invite/i.test(text)) return;
 		logLines.push(`[${name}] console.${m.type()}: ${text}`);
 		if (IGNORED.some((re) => re.test(text))) return;
@@ -167,7 +185,9 @@ async function clickButton(page, label) {
 	const b = s.buttons.find((b) => b.label.trim() === label) || s.buttons.find((b) => b.label.startsWith(label));
 	await page.mouse.click(b.x, b.y);
 	log(`clicked "${b.label}" at ${Math.round(b.x)},${Math.round(b.y)}`);
-	await page.waitForTimeout(250);
+	// SwiftShader can take longer than a fixed delay. Let Bevy process the press
+	// before another action targets a control that survived the transition.
+	await waitSnap(page, n => n.tick > s.tick + 1, "button press " + label);
 }
 
 // Click one legal human action (setup pick, confirm, or a board move).
@@ -206,8 +226,16 @@ async function humanAction(page, name, timeout = 90_000) {
 	return true;
 }
 
-// No injected positions. These canonical sites use the default seed and
-// the legal high-cost-first choices suggested by the offline smoke hook.
+// Use dismissal controls on new profiles. This keeps the real gameplay tests
+// independent of the tutorial cases and proves the return to each mode.
+async function dismiss(page, course) {
+	await waitSnap(page, s => course ? s.tutorial?.lesson === course : s.buttons.some(b=>b.action==="Start(Basics)"), "offer " + (course || "welcome"));
+	await clickButton(page,course ? "Skip" : "Skip tutorial");
+	await waitSnap(page,s=>!s.tutorial && s.buttons.some(b=>b.action==="Help"),"return to menu");
+}
+
+// The native smoke retains the fixed Crown route. Local matches now draw
+// from different saved pools. Verify the draft and opening with those pools.
 async function localHold(browser) {
 	const desktop = { width: 1280, height: 800 };
 	const phone = { width: 390, height: 844 };
@@ -227,18 +255,22 @@ async function localHold(browser) {
 		await resize(desktop);
 	};
 	await load(page, "/", "hold");
+	await dismiss(page);
 	await clickButton(page, "Head-to-Head");
+	await dismiss(page, "Duel");
 	await clickButton(page, "Local");
-	// At low frame rates, two presses in one frame can start a bot game.
-	const lobby = await waitSnap(page, s => s.buttons.some(b => b.label === "Play") &&
-		!s.buttons.some(b => b.label === "Greedy"), "local seats");
-	await clickButton(page, "Unclocked");
-	await waitSnap(page, s => s.frame > lobby.frame + 4, "clock selection");
-	await clickButton(page, "Play");
+	await clickButton(page, "Untimed");
+	await clickButton(page, "View deck");
+	await clickButton(page, "Lock in deck");
 	await waitSnap(page, s => s.match?.setup && s.match.clicks.length, "local draft");
 	await clickButton(page, "Patterns");
 	await waitSnap(page, s => s.buttons.some(b => b.label === "Close"), "guide open");
 	await pair("developed-guide");
+	await clickButton(page, "Crown");
+	await clickButton(page, "Next");
+	await clickButton(page, "P2");
+	await clickButton(page, "Previous");
+	await pair("developed-placement");
 	await clickButton(page, "Close");
 	await waitSnap(page, s => !s.buttons.some(b => b.label === "Close"), "guide closed");
 	// Two 7+4 drafts with four confirmations. Reveal also advances on a
@@ -250,30 +282,20 @@ async function localHold(browser) {
 		await humanAction(page, "hot seat draft " + step++);
 	}
 	if (step < 26) throw new Error("draft ended early at " + step);
-	const route = JSON.parse(fs.readFileSync(new URL("./crown.json", import.meta.url), "utf8"));
-	for (const [i, [kind, source, dest]] of route.entries()) {
-		log("local action " + (i + 1) + " " + kind);
-		const { match: m } = await waitSnap(page, s => s.match?.turn === i && !s.match.setup &&
-			!s.match.intro && s.match.selection === "None", "action " + i);
-		await page.mouse.click(...(kind === "ADD" ? m.hand[source] : m.nodes[source]));
-		const selected = await waitSnap(page, s => s.match?.selection?.startsWith(
-			kind === "ADD" ? "Bench" : "Piece"), "select source " + i);
-		await page.mouse.click(...selected.match.nodes[dest]);
-		const next = await waitSnap(page, s => s.match?.turn === i + 1 || s.match?.over, "apply action " + i);
-		if (i === 15) await pair("developed-play");
-		if (i === 21) {
-			const sites = next.match.hold?.[0]?.slice().sort((a, b) => a - b);
-			if (JSON.stringify(sites) !== "[10,12,13,15]" || next.match.player !== "P1") {
-				throw new Error("wrong Crown or responder: " + JSON.stringify(next.match));
-			}
-			await pair("developed-hold");
-		}
-	}
-	const final = await waitSnap(page, s => s.match?.over, "surviving Hold");
-	if (!final.match.status.includes("PatternHold") || !final.match.status.includes("Two")) throw new Error(final.match.status);
-	await pair("developed-result");
-	log("local P2 Crown survived P1 reply on action 23");
+	await waitSnap(page,s=>s.match && !s.match.setup,"local match after lock-in");
+	for (let i=0;i<2;i++) await humanAction(page, "local opening");
+	await waitSnap(page,s=>s.match.turn===2,"both human turns");
+	await pair("developed-play");
 	await ctx.close();
+}
+
+async function reload(page) {
+    await page.reload();
+    if (await page.locator('link[href="/account/ui.css"]').count() &&
+        await page.locator('meta[name="apakan:api-url"]').evaluate(m => m.content.startsWith("%"))) {
+        await page.locator('[data-action="offline"]').click();
+    }
+    await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
 }
 
 async function offlineBotGame(browser) {
@@ -281,12 +303,52 @@ async function offlineBotGame(browser) {
 	const page = await ctx.newPage();
 	watch(page, "offline");
 	await load(page, "/", "offline");
-	await shot(page, "01-home");
-	await clickButton(page, "Head-to-Head");
-	await waitSnap(page, (s) => s.buttons.some((b) => b.label.startsWith("Play")), "Head-to-Head page");
-	await clickButton(page, "Bot");
-	await shot(page, "02-head-to-head");
-	await clickButton(page, "Play");
+	if (await legacyWeb(page)) {
+        await shot(page, "01-home");
+        await clickButton(page, "Head-to-Head");
+        await clickButton(page, "Bot");
+        await shot(page, "02-head-to-head");
+        await clickButton(page, "Play");
+    } else {
+	await dismiss(page);
+		await shot(page, "01-home");
+		await clickButton(page, "Playlists");
+		await shot(page, "01-playlists");
+		await clickButton(page, "Completed");
+		await shot(page, "01-completed");
+		await clickButton(page, "Tiles");
+		const pool = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "starter collection");
+		// Only portrait cards are this tall at 1280×800. Compare in display
+		// order, since the ECS query can return entities in a different order.
+		const faces = s => s.buttons.filter(b => b.label && b.h > 100)
+			.sort((a, b) => a.y - b.y || a.x - b.x).map(b => b.label);
+		const initial = faces(pool);
+		if (initial.length !== 27) throw new Error("incomplete collection: "+initial.length);
+		await shot(page, "01-collection");
+		await clickButton(page, initial[1]);
+		await clickButton(page, "Decks");
+		await waitSnap(page, s => s.buttons.some(b => b.label === "Use in Head-to-Head"), "saved deck");
+		await shot(page, "01-decks");
+		await reload(page);
+		await clickButton(page, "Tiles");
+		const restored = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "collection after reload");
+		if (JSON.stringify(initial) !== JSON.stringify(faces(restored))) throw new Error("starter changed on reload");
+		await clickButton(page, "Head-to-Head");
+		await dismiss(page, "Duel");
+		await waitSnap(page, (s) => s.buttons.some((b) => b.label === "View deck"), "Head-to-Head page");
+		await clickButton(page, "Bot");
+		await shot(page, "02-head-to-head");
+		await clickButton(page, "Explore all");
+		await clickButton(page, "Next");
+		await clickButton(page, "Player 2");
+		await clickButton(page, "Previous");
+		await shot(page, "02-placements");
+		await clickButton(page, "View deck");
+		await waitSnap(page, s => s.buttons.some(b => b.label === "Lock in deck"), "preselected deck");
+		if ((await snap(page)).buttons.some(b => /Classic deal|Auto-deal/.test(b.label))) throw new Error("a random deal is selectable");
+		await shot(page, "02-lock-in");
+		await clickButton(page, "Lock in deck");
+	}
 	await waitSnap(page, (s) => s.screen === "match", "match screen");
 	await shot(page, "02b-draft");
 	const draft = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first draft tile");
@@ -341,13 +403,20 @@ async function offlineBotGame(browser) {
 	await waitSnap(page, (s) => s.characters, "character tiles");
 	await shot(page, "04d-phone-characters");
 	await page.setViewportSize({ width: 1280, height: 800 });
-	await waitSnap(page, (s) => s.viewport?.[0] === 1280, "desktop layout");
-	// Leave (Esc returns to the shell when the match came from it), then Settings.
-	await page.keyboard.press("Escape");
-	await page.waitForTimeout(150);
-	await page.keyboard.press("Escape");
-	await waitSnap(page, (s) => s.screen === "shell", "back to shell", 20_000);
-	const home = await waitSnap(page, (s) => s.buttons.some((b) => b.label === "Settings" || b.label.startsWith("Home") || b.label.startsWith("Back")), "shell nav");
+	let desktop = await waitSnap(page, (s) => s.viewport?.[0] === 1280, "desktop layout");
+	// Escape can clear a selection before it leaves a match. Sending a second
+	// press on a timer can instead navigate the newly opened shell. Wait for
+	// the game to publish a fresh match snapshot or finish leaving first.
+	for (let i = 0; i < 2 && desktop.screen === "match"; i++) {
+		await page.keyboard.press("Escape");
+		desktop = await waitSnap(page,
+			s => s.screen === "shell" || s.frame > desktop.frame + 4,
+			"match response to Escape", 20_000);
+	}
+	const shell = await waitSnap(page, s => s.screen === "shell", "back to shell", 20_000);
+	// Let the new menu process its first layout before targeting navigation.
+	const home = await waitSnap(page, s => s.screen === "shell" && s.frame > shell.frame &&
+		s.buttons.some(b => b.label === "Settings" || b.label.startsWith("Home") || b.label.startsWith("Back")), "shell nav");
 	if (!home.buttons.some((b) => b.label === "Settings")) {
 		await clickButton(page, home.buttons.find((b) => b.label.startsWith("Home") || b.label.startsWith("Back")).label);
 	}
@@ -359,19 +428,56 @@ async function offlineBotGame(browser) {
 	// The shell normalizes the URL when leaving a match. Restore the test
 	// flag before reload so the next page publishes frame snapshots.
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
-	await page.reload();
-	if (await page.locator('link[href="/account/ui.css"]').count() &&
-		await page.locator('meta[name="apakan:api-url"]').evaluate(m => m.content.startsWith("%"))) {
-		await page.locator('[data-action="offline"]').click();
-	}
-	await page.waitForSelector("#status.hidden", { state: "attached", timeout: 240_000 });
+	await reload(page);
 	await waitSnap(page, (s) => !s.characters, "saved tile preference after reload");
 	await ctx.close();
 }
 
+// The hosted smoke hook never exposes picks or suggested moves while drafting.
+// Visit each visible grid cell once until the client enables the lock button.
+// At these desktop dimensions the grid is width-limited with seven columns.
+const hostedViewport = { width: 960, height: 640 };
+async function signRound(page, n) {
+	const ready = s => s.buttons.some(b => b.label === "Lock in picks");
+	const { width, height } = hostedViewport;
+	const top = height * (0.105 + 0.15) + 12, bottom = height - 20;
+	const split = width * 0.62, step = (split - 32) / 7, rows = Math.ceil(n / 7);
+	let state = await waitSnap(page, s => s.match?.setup && !ready(s), "signed draft grid");
+	for (let i = 0; i < n && !ready(state); i++) {
+		const row = Math.floor(i / 7), cols = Math.min(7, n - 7 * row);
+		const x = split / 2 + (i % 7 - (cols - 1) / 2) * step;
+		const y = (top + bottom) / 2 + (row - (rows - 1) / 2) * step;
+		await page.mouse.click(x, y);
+		// Wait for a snapshot after the press has reached the game. On slow
+		// renderers the next snapshot can arrive well after the next tick.
+		const tick = (await snap(page)).tick;
+		state = await waitSnap(page, s => s.frame > tick, "pick resolved", 120_000);
+	}
+	await clickButton(page, "Lock in picks");
+	await waitSnap(page, s => !s.buttons.some(b => b.label === "Lock in picks"), "picks submitted");
+}
+
+// During a reader upgrade the manifest describes the new server, while the
+// old web image still serves traffic. Only deployment checks may use that UI.
+const release = process.env.ODODO_MANIFEST
+	? JSON.parse(fs.readFileSync(process.env.ODODO_MANIFEST, "utf8")) : null;
+
+function allowLegacyWeb() {
+	if (!release) return false;
+	const { web, server } = release.sources || {};
+	return (release.compatibility?.bench_draft ?? 0) < 2 ||
+		Boolean(web?.sha && server?.sha && web.sha !== server.sha);
+}
+
+async function legacyWeb(page) {
+	if (!allowLegacyWeb()) return false;
+	const shell = await waitSnap(page, s => s.screen === "shell" && s.buttons.length > 0, "web client version");
+	return shell.buttons.every(b => !("action" in b));
+}
+
 async function hostedJoin(browser) {
-	const a = await browser.newContext({ viewport: { width: 1100, height: 760 }, permissions: ["clipboard-read", "clipboard-write"] });
-	const b = await browser.newContext({ viewport: { width: 1100, height: 760 } });
+	const a = await browser.newContext({ viewport: hostedViewport, permissions: ["clipboard-read", "clipboard-write"] });
+	const b = await browser.newContext({ viewport: hostedViewport });
 	const pa = await a.newPage();
 	const pb = await b.newPage();
 	watch(pa, "host");
@@ -383,10 +489,21 @@ async function hostedJoin(browser) {
 		if (hit && !invite) invite = hit[0];
 	});
 	await load(pa, "/", "host");
+	const legacy = await legacyWeb(pa);
+	if (legacy) {
+		const viewport = { width: 1100, height: 760 };
+		const before = (await snap(pa)).frame;
+		await Promise.all([pa, pb].map(p => p.setViewportSize(viewport)));
+		// Legacy clients only publish viewport changes during a match.
+		await waitSnap(pa, s => s.frame > before + 4, "legacy lobby resize");
+	} else {
+		await dismiss(pa);
+	}
 	await clickButton(pa, "Head-to-Head");
-	await clickButton(pa, "Online");
+	if (!legacy) await dismiss(pa, "Duel");
+	await clickButton(pa, legacy ? "Online" : "Challenge");
 	await shot(pa, "10-host-online");
-	await clickButton(pa, "Play");
+	await clickButton(pa, legacy ? "Play" : "Create challenge");
 	const end = Date.now() + 30_000;
 	while (!invite && Date.now() < end) {
 		await pa.waitForTimeout(200);
@@ -398,10 +515,23 @@ async function hostedJoin(browser) {
 	await load(pb, invite, "guest");
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
+	if (!legacy) {
+		for (const p of [pa, pb]) draftConflicts.set(p, { replies: [], messages: 0 });
+		for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
+		await Promise.all([pa, pb].map(p => waitSnap(p, s => s.match && !s.match.setup, "signed draft finished")));
+		for (const p of [pa, pb]) {
+			const { replies, messages } = draftConflicts.get(p);
+			draftConflicts.delete(p);
+			if (messages > replies.length || !(await Promise.all(replies)).every(Boolean)) {
+				throw new Error("unexplained transaction conflict in signed draft");
+			}
+			if (replies.length) log("signed draft recovered from " + replies.length + " stale ledger head(s)");
+		}
+	}
 	// Whoever has clicks moves; the other side must see the turn advance.
 	const movers = new Set();
 	let moved = 0;
-	const deadline = Date.now() + 120_000;
+	const deadline = Date.now() + 240_000;
 	while ((moved < 4 || movers.size < 2) && Date.now() < deadline) {
 		const [sa, sb] = [await snap(pa), await snap(pb)];
 		const mover = sa?.match?.clicks?.length ? pa : sb?.match?.clicks?.length ? pb : null;
@@ -419,7 +549,7 @@ async function hostedJoin(browser) {
 	}
 	if (moved < 4 || movers.size < 2) throw new Error(`hosted: ${moved} moves from ${movers.size} seats`);
 	// The reader checkpoint may still serve a pre-WebSocket client.
-	if ((await snap(pa)).match.network != null) {
+	if (!legacy || (await snap(pa)).match.network != null) {
 		for (const player of [pa, pb]) {
 			await waitSnap(player, (s) => s.match?.network === "Server only" && !s.match.provisional,
 				"confirmed WebSocket delivery", 30_000);
@@ -439,6 +569,8 @@ async function hostedJoin(browser) {
 		return response.json();
 	};
 	const saved = await view();
+	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1) : 4;
+	if (saved.v !== version) throw new Error(`expected hosted game version ${version}, got ${saved.v}`);
 	if (!saved.game || !saved.seats.every(Boolean)) throw new Error("incomplete hosted game");
 	await pb.close();
 	const rejoined = await b.newPage();
@@ -474,7 +606,10 @@ async function puzzleGrove(browser) {
 	const page = await ctx.newPage();
 	watch(page, "puzzle");
 	await load(page, "/", "puzzle-home");
+    const legacy = await legacyWeb(page);
+    if (!legacy) await dismiss(page);
 	await clickButton(page, "Puzzles");
+    if (!legacy) await dismiss(page, "Puzzle");
 	await waitSnap(page, (s) => s.buttons.some((b) => /Crown/i.test(b.label)), "puzzles page");
 	await shot(page, "20-puzzles-menu");
 	await clickButton(page, "Crown Ascent");
@@ -566,7 +701,8 @@ const browser = await chromium.launch({
 let code = 0;
 try {
 	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
-	if (process.env.SMOKE_ONLY_HOSTED !== "1") {
+	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, {watch, load, reload, waitSnap, shot, log});
+	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
 	}

@@ -101,6 +101,11 @@ pub(super) fn rim(player: Player) -> Color {
 }
 
 fn pigment(color: TileColor, dark: bool) -> Color {
+	let [r, g, b] = pigment_rgb(color, dark);
+	Color::srgb_u8(r, g, b)
+}
+
+pub(crate) fn pigment_rgb(color: TileColor, dark: bool) -> [u8; 3] {
 	let [light, deep] = match color {
 		TileColor::Blue => [[43, 103, 182], [126, 177, 255]],
 		TileColor::Green => [[33, 128, 84], [110, 208, 151]],
@@ -109,8 +114,11 @@ fn pigment(color: TileColor, dark: bool) -> Color {
 		TileColor::Teal => [[0, 134, 128], [88, 216, 210]],
 		TileColor::Maroon => [[133, 34, 52], [255, 121, 122]],
 	};
-	let [r, g, b] = if dark { deep } else { light };
-	Color::srgb_u8(r, g, b)
+	if dark {
+		deep
+	} else {
+		light
+	}
 }
 
 #[derive(Clone, Copy)]

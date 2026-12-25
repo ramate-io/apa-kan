@@ -4,14 +4,21 @@ use super::*;
 use crate::ui::{ui_text_font, ui_title_font};
 use bevy::text::{LetterSpacing, LineBreak};
 
-const PAPER: Color = Color::srgb_u8(250, 248, 239);
-const INK: Color = Color::srgb_u8(20, 46, 43);
-const MUTED: Color = Color::srgb_u8(70, 95, 89);
-const TEAL: Color = Color::srgb_u8(7, 111, 98);
-const WASH: Color = Color::srgb_u8(226, 237, 227);
-const RULE: Color = Color::srgb_u8(193, 208, 199);
-const RUST: Color = Color::srgb_u8(147, 68, 26);
-const GOLD: Color = Color::srgb_u8(255, 207, 112);
+pub(super) const MOBILE_WIDTH: f32 = 740.;
+pub(super) const MOBILE_HEADER: f32 = 56.;
+pub(super) const HEADER: f32 = 80.;
+pub(super) fn content_width(w: f32) -> f32 {
+	(w * if w < MOBILE_WIDTH { 0.90 } else { 0.85 }).min(1220.)
+}
+
+pub(super) const PAPER: Color = Color::srgb_u8(250, 248, 239);
+pub(super) const INK: Color = Color::srgb_u8(20, 46, 43);
+pub(super) const MUTED: Color = Color::srgb_u8(70, 95, 89);
+pub(super) const TEAL: Color = Color::srgb_u8(7, 111, 98);
+pub(super) const WASH: Color = Color::srgb_u8(226, 237, 227);
+pub(super) const RULE: Color = Color::srgb_u8(193, 208, 199);
+pub(super) const RUST: Color = Color::srgb_u8(147, 68, 26);
+pub(super) const GOLD: Color = Color::srgb_u8(255, 207, 112);
 
 /// Eight circles meeting at the center. At illustration size include the
 /// intersections, with one emphasized petal to suggest the path of a move.
@@ -103,18 +110,17 @@ pub(crate) fn rosette(commands: &mut Commands, size: f32) -> Entity {
 }
 
 #[derive(Clone, Copy)]
-enum Style {
+pub(super) enum Style {
 	Primary,
 	Choice(bool),
 	Action,
 	Link,
-	Menu,
 }
 
 #[derive(Component)]
 pub(super) struct Paint {
-	normal: Color,
-	hover: Color,
+	pub(super) normal: Color,
+	pub(super) hover: Color,
 }
 
 pub(super) fn hover(
@@ -125,35 +131,36 @@ pub(super) fn hover(
 	}
 }
 
-fn button(
+pub(super) fn button(
 	commands: &mut Commands,
 	font: &UiFont,
 	label: &str,
 	action: ShellBtn,
 	style: Style,
 ) -> Entity {
-	let menu = matches!(style, Style::Menu);
 	let primary = matches!(style, Style::Primary);
 	let choice = matches!(style, Style::Choice(_));
 	let link = matches!(style, Style::Link);
 	let selected = matches!(style, Style::Choice(true));
-	let dark = primary || selected;
-	let paint =
-		Paint { normal: if dark { TEAL } else { PAPER }, hover: if dark { INK } else { WASH } };
-	let color = if dark {
+
+	let paint = Paint {
+		normal: if primary {
+			TEAL
+		} else if selected {
+			WASH
+		} else {
+			PAPER
+		},
+		hover: if primary { INK } else { WASH },
+	};
+	let color = if primary {
 		PAPER
-	} else if link {
+	} else if link || selected {
 		TEAL
 	} else {
 		INK
 	};
-	let border = if menu {
-		UiRect::bottom(px(1))
-	} else if link || dark {
-		UiRect::default()
-	} else {
-		UiRect::all(px(1))
-	};
+	let border = if link || primary { UiRect::default() } else { UiRect::all(px(1)) };
 	let row = commands
 		.spawn((
 			Button,
@@ -164,67 +171,31 @@ fn button(
 				flex_grow: if choice { 1.0 } else { 0.0 },
 				flex_shrink: 0.0,
 				min_width: px(0),
-				min_height: px(if menu {
-					64
-				} else if primary {
-					52
-				} else {
-					44
-				}),
-				padding: UiRect::axes(
-					px(if choice {
-						4
-					} else if menu {
-						2
-					} else {
-						12
-					}),
-					px(6),
-				),
+				min_height: px(if primary { 52 } else { 44 }),
+				padding: UiRect::axes(px(if choice { 4 } else { 12 }), px(6)),
 				align_items: AlignItems::Center,
-				justify_content: if menu {
-					JustifyContent::SpaceBetween
-				} else {
-					JustifyContent::Center
-				},
+				justify_content: JustifyContent::Center,
 				border,
-				border_radius: if menu { BorderRadius::ZERO } else { BorderRadius::all(px(8)) },
+				border_radius: BorderRadius::all(px(8)),
 				..default()
 			},
-			BorderColor::all(RULE),
+			BorderColor::all(if selected { TEAL } else { RULE }),
 			BackgroundColor(paint.normal),
 			paint,
 		))
 		.id();
 	let face = match style {
-		Style::Menu => ui_title_font(font, 27.0),
-		Style::Primary => ui_title_font(font, 22.0),
-		_ => ui_text_font(font, if choice { 15.0 } else { 16.0 }),
+		Style::Primary => ui_text_font(font, 17.0).with_font_weight(FontWeight::BOLD),
+		_ => ui_text_font(font, if choice { 14.0 } else { 16.0 }),
 	};
 	let text = commands
 		.spawn((Text::new(label), face, TextColor(color), TextLayout::justify(Justify::Center)))
 		.id();
 	commands.entity(row).add_child(text);
-	if menu {
-		let arrow = commands
-			.spawn((
-				Node {
-					width: px(10),
-					height: px(10),
-					margin: UiRect::right(px(8)),
-					border: UiRect { top: px(2), right: px(2), ..default() },
-					..default()
-				},
-				UiTransform::from_rotation(Rot2::degrees(45.0)),
-				BorderColor::all(TEAL),
-			))
-			.id();
-		commands.entity(row).add_child(arrow);
-	}
 	row
 }
 
-fn copy(commands: &mut Commands, font: &UiFont, text: &str, color: Color) -> Entity {
+pub(super) fn copy(commands: &mut Commands, font: &UiFont, text: &str, color: Color) -> Entity {
 	commands
 		.spawn((
 			Text::new(text),
@@ -236,7 +207,7 @@ fn copy(commands: &mut Commands, font: &UiFont, text: &str, color: Color) -> Ent
 		.id()
 }
 
-fn caption(commands: &mut Commands, font: &UiFont, text: &str) -> Entity {
+pub(super) fn caption(commands: &mut Commands, font: &UiFont, text: &str) -> Entity {
 	commands
 		.spawn((
 			Text::new(text.to_uppercase()),
@@ -247,7 +218,7 @@ fn caption(commands: &mut Commands, font: &UiFont, text: &str) -> Entity {
 		.id()
 }
 
-fn column(gap: f32) -> Node {
+pub(super) fn column(gap: f32) -> Node {
 	Node {
 		width: percent(100),
 		flex_shrink: 0.0,
@@ -257,7 +228,7 @@ fn column(gap: f32) -> Node {
 	}
 }
 
-fn choices(
+pub(super) fn choices(
 	commands: &mut Commands,
 	font: &UiFont,
 	label: &str,
@@ -276,379 +247,333 @@ fn choices(
 	group
 }
 
-fn lobby(commands: &mut Commands, font: &UiFont, shell: &ShellState, items: &mut Vec<Entity>) {
-	let casual = shell.reward == RewardKind::Casual;
-	items.push(choices(
-		commands,
-		font,
-		"Match",
-		&[
-			("Casual", ShellBtn::Reward(RewardKind::Casual), casual),
-			("Divisions (offline)", ShellBtn::Reward(RewardKind::Divisions), !casual),
-		],
-	));
-	if casual {
-		items.push(choices(
-			commands,
-			font,
-			"Opponent",
-			&[
-				(
-					"Local",
-					ShellBtn::Opponent(OpponentKind::Local),
-					shell.opponent == OpponentKind::Local,
-				),
-				("Bot", ShellBtn::Opponent(OpponentKind::Bot), shell.opponent == OpponentKind::Bot),
-				(
-					"Online",
-					ShellBtn::Opponent(OpponentKind::Online),
-					shell.opponent == OpponentKind::Online,
-				),
-			],
-		));
-		if shell.opponent == OpponentKind::Bot {
-			items.push(choices(
-				commands,
-				font,
-				"Bot strategy",
-				&[
-					("Greedy", ShellBtn::Bot(Actor::Greedy), shell.bot == Actor::Greedy),
-					("Minimax", ShellBtn::Bot(Actor::Minimax), shell.bot == Actor::Minimax),
-					("MCTS", ShellBtn::Bot(Actor::Mcts), shell.bot == Actor::Mcts),
-				],
-			));
-		}
-		if shell.opponent == OpponentKind::Online {
-			items.push(choices(
-				commands,
-				font,
-				"Benches",
-				&[
-					("Auto-deal", ShellBtn::ManualBench(false), !shell.manual_bench),
-					("Pick 7 + 4", ShellBtn::ManualBench(true), shell.manual_bench),
-				],
-			));
-			items.push(copy(
-				commands,
-				font,
-				"Play copies an invite link. Picks stay hidden until both players commit.",
-				MUTED,
-			));
-		}
-	} else {
-		items.push(copy(commands, font, &shell.ladder.summary(), INK));
-	}
-	if !casual || shell.opponent != OpponentKind::Online {
-		items.push(choices(
-			commands,
-			font,
-			"Time control",
-			&[
-				(
-					"Unclocked",
-					ShellBtn::Clock(ClockKind::Unclocked),
-					shell.clock == ClockKind::Unclocked,
-				),
-				(
-					"5-minute",
-					ShellBtn::Clock(ClockKind::FiveMin),
-					shell.clock == ClockKind::FiveMin,
-				),
-				(
-					"2 + 1",
-					ShellBtn::Clock(ClockKind::TwoPlusOne),
-					shell.clock == ClockKind::TwoPlusOne,
-				),
-			],
-		));
-	}
-	if !shell.notice.is_empty() {
-		items.push(copy(commands, font, &shell.notice, RUST));
-	}
-	items.push(button(commands, font, "Play", ShellBtn::Play, Style::Primary));
-	items.push(button(
-		commands,
-		font,
-		if shell.show_rules { "Hide match options" } else { "Iye tiles   ·   Part-hand   +" },
-		ShellBtn::Rules,
-		Style::Link,
-	));
-	if shell.show_rules {
-		items.push(choices(
-			commands,
-			font,
-			"Tiles",
-			&[
-				("Iye", ShellBtn::Tile(TileKind::Iye), true),
-				("Breakwalls — soon", ShellBtn::Tile(TileKind::Breakwalls), false),
-				("Fences — soon", ShellBtn::Tile(TileKind::Fences), false),
-			],
-		));
-		items.push(choices(
-			commands,
-			font,
-			"Deck",
-			&[
-				("Part-hand", ShellBtn::Deck(DeckKind::PartHand), true),
-				("Blind — soon", ShellBtn::Deck(DeckKind::Blind), false),
-				("Randoms — soon", ShellBtn::Deck(DeckKind::Randoms), false),
-			],
-		));
-		items.push(button(
-			commands,
-			font,
-			"Wagers — soon",
-			ShellBtn::Reward(RewardKind::Wagers),
-			Style::Action,
-		));
-	}
+pub(super) fn heading(c: &mut Commands, font: &UiFont, text: &str, size: f32) -> Entity {
+	c.spawn((Text::new(text), ui_title_font(font, size), TextColor(INK), LetterSpacing::Px(-0.6)))
+		.id()
 }
 
+pub(super) fn tabs(c: &mut Commands, font: &UiFont, options: &[(&str, ShellBtn, bool)]) -> Entity {
+	let row = c
+		.spawn((
+			Node {
+				width: percent(100),
+				flex_shrink: 0.,
+				flex_wrap: FlexWrap::Wrap,
+				column_gap: px(16),
+				border: UiRect::bottom(px(1)),
+				..default()
+			},
+			BorderColor::all(RULE),
+		))
+		.id();
+	for &(label, btn, active) in options {
+		let tab = nav_button(c, font, label, btn, active, 14., 48.);
+		c.entity(row).add_child(tab);
+	}
+	row
+}
+
+pub(super) fn icon(
+	c: &mut Commands,
+	assets: &AssetServer,
+	index: usize,
+	d: f32,
+	ink: Color,
+) -> Entity {
+	let origin = Vec2::new(72. * index as f32, 0.);
+	c.spawn((
+		ImageNode {
+			image: assets.load("embedded://menu-icons.png"),
+			rect: Some(Rect::from_corners(origin, origin + Vec2::splat(72.))),
+			color: ink,
+			..default()
+		},
+		Node { width: px(d), height: px(d), flex_shrink: 0., ..default() },
+	))
+	.id()
+}
+fn nav_button(
+	c: &mut Commands,
+	font: &UiFont,
+	label: &str,
+	btn: ShellBtn,
+	active: bool,
+	size: f32,
+	height: f32,
+) -> Entity {
+	let paint = Paint { normal: PAPER, hover: WASH };
+	let item = c
+		.spawn((
+			Button,
+			btn,
+			Node {
+				height: px(height),
+				align_items: AlignItems::Center,
+				justify_content: JustifyContent::Center,
+				padding: UiRect::horizontal(px(2)),
+				border: UiRect::bottom(px(3)),
+				..default()
+			},
+			BorderColor::all(if active { TEAL } else { PAPER }),
+			BackgroundColor(PAPER),
+			paint,
+		))
+		.id();
+	let text = c
+		.spawn((
+			Text::new(label),
+			ui_text_font(font, size).with_font_weight(if active {
+				FontWeight::BOLD
+			} else {
+				FontWeight::NORMAL
+			}),
+			TextColor(if active { TEAL } else { INK }),
+		))
+		.id();
+	c.entity(item).add_child(text);
+	item
+}
+
+pub(super) fn split(c: &mut Commands, width: f32, a: Entity, b: Entity) -> Entity {
+	let wide = width >= 810.;
+	let section = c
+		.spawn(Node {
+			flex_direction: if wide { FlexDirection::Row } else { FlexDirection::Column },
+			..column(0.)
+		})
+		.id();
+	for (i, content) in [a, b].into_iter().enumerate() {
+		let separator = if i == 0 {
+			UiRect::default()
+		} else if wide {
+			UiRect::left(px(1))
+		} else {
+			UiRect::top(px(1))
+		};
+		let padding = if wide && i == 0 {
+			UiRect::right(px(width * 0.047))
+		} else if wide {
+			UiRect::left(px(width * 0.047))
+		} else if i == 0 {
+			UiRect::bottom(px(24))
+		} else {
+			UiRect::top(px(20))
+		};
+		let side = c
+			.spawn((
+				Node {
+					width: if wide { percent(50) } else { percent(100) },
+					border: separator,
+					padding,
+					..column(0.)
+				},
+				BorderColor::all(RULE),
+			))
+			.id();
+		c.entity(side).add_child(content);
+		c.entity(section).add_child(side);
+	}
+	section
+}
+
+fn settings(
+	c: &mut Commands,
+	font: &UiFont,
+	shell: &ShellState,
+	host: &HostConfig,
+	characters: bool,
+	width: f32,
+) -> Entity {
+	let left = c.spawn(column(16.)).id();
+	let right = c.spawn(column(14.)).id();
+	let direct = crate::remote::direct_enabled();
+	let display="Minimal tiles show dots or triangles in the center. Hold or double-click a tile in play to inspect it.";
+	let privacy =
+		"Both players must opt in to direct previews. Your opponent may learn your IP address.";
+	let items = [
+		choices(
+			c,
+			font,
+			"Tile display",
+			&[
+				("Characters", ShellBtn::Characters(true), characters),
+				("Minimal", ShellBtn::Characters(false), !characters),
+			],
+		),
+		copy(c, font, display, MUTED),
+		choices(
+			c,
+			font,
+			"New online games",
+			&[
+				("Server only", ShellBtn::Direct(false), !direct),
+				("Direct previews", ShellBtn::Direct(true), direct),
+			],
+		),
+		copy(c, font, privacy, MUTED),
+		caption(c, font, "Divisions"),
+		copy(c, font, &shell.ladder.summary(), INK),
+		button(c, font, "Open license in a new tab", ShellBtn::OpenLegal, Style::Link),
+	];
+	c.entity(left).add_children(&items);
+	let mut account = vec![
+		heading(c, font, "Account", 32.),
+		copy(c, font, &crate::keyguard::status_line(), MUTED),
+	];
+	for (action, label) in account_buttons() {
+		account.push(button(c, font, label, action, Style::Action));
+	}
+	account.push(caption(c, font, "Connection"));
+	account.push(copy(c, font, &host.summary(), MUTED));
+	c.entity(right).add_children(&account);
+	let root = c.spawn(column(26.)).id();
+	let title = heading(c, font, "Settings", if width >= 810. { 56. } else { 39. });
+	let panels = split(c, width, left, right);
+	c.entity(root).add_children(&[title, panels]);
+	root
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build(
-	commands: &mut Commands,
+	c: &mut Commands,
 	shell: &ShellState,
 	host: &HostConfig,
 	font: &UiFont,
 	characters: bool,
 	size: Vec2,
 	offset: Vec2,
+	assets: &AssetServer,
+	library: &collection::Library,
 ) {
-	let home = shell.page == ShellPage::Home;
-	let wide = size.x >= 900.0;
-	let header = if home {
-		0.0
-	} else if wide {
-		78.0
-	} else {
-		56.0
-	};
-	let pad = if wide { 0.046 * size.x.min(1440.0) } else { 0.055 * size.x };
-	let root = commands
-		.spawn((
-			ShellRoot(shell.page),
-			ScrollPosition(offset),
-			BackgroundColor(PAPER),
-			Node { height: percent(100), overflow: Overflow::scroll_y(), ..column(0.0) },
-		))
+	let mobile = size.x < MOBILE_WIDTH;
+	let width = content_width(size.x);
+	let frame = c
+		.spawn((Frame, BackgroundColor(PAPER), Node { height: percent(100), ..column(0.) }))
 		.id();
-	if !home {
-		let nav = commands
-			.spawn((
-				Node {
-					width: percent(100),
-					height: px(header),
-					flex_shrink: 0.0,
-					align_items: AlignItems::Center,
-					column_gap: px(12),
-					padding: UiRect::horizontal(px(pad)),
-					border: UiRect::bottom(px(1)),
-					..default()
-				},
-				BorderColor::all(RULE),
-			))
-			.id();
-		let logo = rosette(commands, if wide { 42.0 } else { 31.0 });
-		let name = commands
-			.spawn((
-				Text::new("Ododo"),
-				ui_title_font(font, if wide { 35.0 } else { 27.0 }),
-				TextColor(INK),
-				Node { flex_grow: 1.0, ..default() },
-			))
-			.id();
-		let back = button(commands, font, "Back", ShellBtn::Page(ShellPage::Home), Style::Link);
-		commands.entity(nav).add_children(&[logo, name, back]);
-		commands.entity(root).add_child(nav);
-	}
-	let content = commands
-		.spawn(Node {
-			width: percent(100),
-			max_width: px(1440),
-			min_height: px((size.y - header).max(0.0)),
-			flex_shrink: 0.0,
-			align_self: AlignSelf::Center,
-			align_items: AlignItems::Center,
-			justify_content: JustifyContent::Center,
-			flex_direction: if wide { FlexDirection::Row } else { FlexDirection::Column },
-			padding: UiRect::axes(px(pad), px(24)),
-			row_gap: px(24),
-			..default()
-		})
-		.id();
-	commands.entity(root).add_child(content);
-	if home || wide {
-		let diam = if wide {
-			(size.x * 0.425).min((size.y - header - 110.0).max(240.0)).min(610.0)
-		} else {
-			(size.x * 0.63).min(size.y * 0.32).min(330.0)
-		};
-		let art = rosette(commands, diam);
-		if wide {
-			let holder = commands
-				.spawn(Node {
-					flex_grow: 1.0,
-					justify_content: JustifyContent::Center,
-					align_items: AlignItems::Center,
-					padding: UiRect::right(px(pad)),
-					..default()
-				})
-				.id();
-			commands.entity(holder).add_child(art);
-			commands.entity(content).add_child(holder);
-		} else {
-			commands.entity(content).add_child(art);
-		}
-	}
-	let panel = commands
+	let header = c
 		.spawn((
 			Node {
-				width: if wide { px((size.x * 0.415).clamp(395.0, 575.0)) } else { percent(100) },
-				max_width: px(575),
-				padding: if wide { UiRect::left(px(pad)) } else { UiRect::default() },
-				border: if wide { UiRect::left(px(1)) } else { UiRect::default() },
-				..column(if home { 0.0 } else { 14.0 })
+				width: percent(100),
+				height: px(if mobile { MOBILE_HEADER } else { HEADER }),
+				flex_shrink: 0.,
+				padding: UiRect::horizontal(px(size.x * 0.05)),
+				align_items: AlignItems::Center,
+				column_gap: px(12),
+				border: UiRect::bottom(px(1)),
+				..default()
 			},
 			BorderColor::all(RULE),
 		))
 		.id();
-	commands.entity(content).add_child(panel);
-
-	let title = match shell.page {
-		ShellPage::Home => "Ododo",
-		ShellPage::HeadToHead => "Head-to-Head",
-		ShellPage::Puzzles => "Puzzles",
-		ShellPage::Market => "Market",
-		ShellPage::Settings => "Settings",
+	let mark = rosette(c, if mobile { 31. } else { 41. });
+	let brand = heading(c, font, "Ododo", if mobile { 28. } else { 35. });
+	c.entity(header).add_children(&[mark, brand]);
+	let nav = c
+		.spawn((
+			Node {
+				width: if mobile { percent(100) } else { Val::Auto },
+				justify_content: if mobile {
+					JustifyContent::SpaceEvenly
+				} else {
+					JustifyContent::Center
+				},
+				column_gap: px(if mobile { 0. } else { 27. }),
+				flex_grow: if mobile { 0. } else { 1. },
+				flex_shrink: 0.,
+				border: if mobile { UiRect::top(px(1)) } else { UiRect::default() },
+				..default()
+			},
+			BorderColor::all(RULE),
+		))
+		.id();
+	for (i, (name, page)) in [
+		("Puzzles", ShellPage::Puzzles),
+		("Head-to-Head", ShellPage::HeadToHead),
+		("Tiles", ShellPage::Tiles),
+		("Settings", ShellPage::Settings),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let tab = nav_button(
+			c,
+			font,
+			name,
+			ShellBtn::Page(page),
+			shell.page == page,
+			if size.x < 360. {
+				12.
+			} else if mobile {
+				14.
+			} else {
+				16.
+			},
+			if mobile { 56. } else { 78. },
+		);
+		if mobile {
+			let glyph = icon(c, assets, i, 21., if shell.page == page { TEAL } else { MUTED });
+			c.entity(tab)
+				.insert(Node {
+					height: px(62),
+					flex_direction: FlexDirection::Column,
+					row_gap: px(3),
+					align_items: AlignItems::Center,
+					justify_content: JustifyContent::Center,
+					border: UiRect::bottom(px(3)),
+					..default()
+				})
+				.insert_children(0, &[glyph]);
+		}
+		c.entity(nav).add_child(tab);
+	}
+	if !mobile {
+		c.entity(header).add_child(nav);
+	} else {
+		let spacer = c.spawn(Node { flex_grow: 1., ..default() }).id();
+		c.entity(header).add_child(spacer);
+	}
+	let help = button(c, font, "Help", ShellBtn::Lesson(Learn::Help), Style::Link);
+	c.entity(header).add_child(help);
+	let root = c
+		.spawn((
+			ShellRoot(shell.page),
+			ScrollPosition(offset),
+			Node {
+				height: px(0),
+				min_height: px(0),
+				flex_grow: 1.,
+				overflow: Overflow::scroll_y(),
+				align_items: AlignItems::Center,
+				..column(0.)
+			},
+		))
+		.id();
+	c.entity(frame).add_children(&[header, root]);
+	if mobile {
+		c.entity(frame).add_child(nav);
+	}
+	let content = c
+		.spawn(Node {
+			width: px(width),
+			padding: UiRect {
+				top: px(if mobile { 21. } else { (size.y * 0.052).clamp(24., 58.) }),
+				bottom: px(42),
+				..default()
+			},
+			..column(16.)
+		})
+		.id();
+	c.entity(root).add_child(content);
+	if !shell.notice.is_empty() {
+		let notice = copy(c, font, &shell.notice, RUST);
+		c.entity(content).add_child(notice);
+	}
+	let view = match shell.page {
+		ShellPage::Puzzles => puzzles::build(c, font, &shell.puzzles, width, assets),
+		ShellPage::HeadToHead if shell.review => collection::review(c, font, shell, width, library),
+		ShellPage::HeadToHead => lobby::build(c, font, shell, width, library, assets),
+		ShellPage::Tiles => collection::build(c, font, shell, width, library, host),
+		ShellPage::Settings => settings(c, font, shell, host, characters, width),
 	};
-	let mut items = vec![];
-	if shell.page == ShellPage::Puzzles {
-		items.push(caption(commands, font, "Solo   /   Five boards"));
-	}
-	let size = match (home, wide) {
-		(true, true) => 78.0,
-		(true, false) => 55.0,
-		(false, true) => 48.0,
-		(false, false) => 34.0,
-	};
-	items.push(
-		commands
-			.spawn((
-				Text::new(title),
-				ui_title_font(font, size),
-				TextColor(INK),
-				LetterSpacing::Px(-0.8),
-			))
-			.id(),
-	);
-	if !shell.notice.is_empty() && shell.page != ShellPage::HeadToHead {
-		items.push(copy(commands, font, &shell.notice, RUST));
-	}
-	match shell.page {
-		ShellPage::Home => {
-			let sub = copy(commands, font, "A game of color and connection.", MUTED);
-			commands
-				.entity(sub)
-				.insert(Node { margin: UiRect::bottom(px(28)), ..default() });
-			items.push(sub);
-			for (label, page) in [
-				("Head-to-Head", ShellPage::HeadToHead),
-				("Puzzles", ShellPage::Puzzles),
-				("Market", ShellPage::Market),
-				("Settings", ShellPage::Settings),
-			] {
-				items.push(button(commands, font, label, ShellBtn::Page(page), Style::Menu));
-			}
-		}
-		ShellPage::HeadToHead => lobby(commands, font, shell, &mut items),
-		ShellPage::Puzzles => {
-			items.push(copy(
-				commands,
-				font,
-				"Start on gold. Each mark counts as one step. Link neighbors by scoring more matches than conflicts. \
-				 To pass through a tile, share a color and use the same number of rings or fewer.",
-				MUTED,
-			));
-			for (key, label, description) in [
-				("crown", "Crown Ascent", "Match eight leaves by color. Three deals."),
-				("delta", "Lily Delta", "Match four lilies around two fixed guardians."),
-				("plume", "Peacock Court", "Fill five feathers as a red rival moves."),
-				(
-					"bridge",
-					"Moon Bridge",
-					"Link five tiles between the lanterns. A braid needs both colors.",
-				),
-				(
-					"loop",
-					"Firefly Ring",
-					"Close a loop around the firefly. Match beads and avoid matching zags.",
-				),
-			] {
-				items.push(button(commands, font, label, ShellBtn::PlayPuzzle(key), Style::Menu));
-				items.push(copy(commands, font, description, MUTED));
-			}
-		}
-		ShellPage::Market => {
-			items.push(copy(
-				commands,
-				font,
-				"Browse listings and sleeves. The market and payment pages open in a new tab.",
-				MUTED,
-			));
-			items.push(button(
-				commands,
-				font,
-				"Open market in a new tab",
-				ShellBtn::OpenMarket,
-				Style::Primary,
-			));
-			items.push(button(
-				commands,
-				font,
-				"Open payment in a new tab",
-				ShellBtn::OpenPay,
-				Style::Action,
-			));
-		}
-		ShellPage::Settings => {
-			items.push(choices(
-				commands,
-				font,
-				"Tile display",
-				&[
-					("Characters", ShellBtn::Characters(true), characters),
-					("Minimal", ShellBtn::Characters(false), !characters),
-				],
-			));
-			let help = "Minimal tiles show dots or triangles in the center. Hold or double-click a tile to inspect it.";
-			items.push(copy(commands, font, help, MUTED));
-			let direct = crate::remote::direct_enabled();
-			items.push(choices(
-				commands,
-				font,
-				"New online games",
-				&[
-					("Server only", ShellBtn::Direct(false), !direct),
-					("Direct previews", ShellBtn::Direct(true), direct),
-				],
-			));
-			let privacy = "Both players must opt in. Your opponent may learn your IP address.";
-			items.push(copy(commands, font, privacy, MUTED));
-			items.push(caption(commands, font, "Account"));
-			items.push(copy(commands, font, &crate::keyguard::status_line(), INK));
-			for (action, label) in account_buttons() {
-				items.push(button(commands, font, label, action, Style::Action));
-			}
-			items.push(caption(commands, font, "Divisions"));
-			items.push(copy(commands, font, &shell.ladder.summary(), MUTED));
-			items.push(copy(commands, font, &host.summary(), MUTED));
-			items.push(button(
-				commands,
-				font,
-				"Open license in a new tab",
-				ShellBtn::OpenLegal,
-				Style::Link,
-			));
-		}
-	}
-	commands.entity(panel).add_children(&items);
+	c.entity(content).add_child(view);
 }

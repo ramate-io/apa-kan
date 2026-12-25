@@ -66,6 +66,15 @@ pub enum TxPayload {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		preview_pk: Option<String>,
 	},
+	/// Developed C with two personal starter decks and mandatory signed 7+4.
+	#[serde(rename = "game.create_starter_v1")]
+	GameCreateStarterV1 {
+		seat: Seat,
+		label: String,
+		seed_commit: String,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		preview_pk: Option<String>,
+	},
 	/// Take the open seat. The game then waits for the creator's reveal.
 	/// `preview_pk` as in `game.create`.
 	#[serde(rename = "game.join")]
@@ -215,6 +224,7 @@ impl TxPayload {
 	pub fn kind(&self) -> &'static str {
 		match self {
 			TxPayload::GameCreateV3 { .. } => "game.create_v3",
+			TxPayload::GameCreateStarterV1 { .. } => "game.create_starter_v1",
 			TxPayload::GameCreate { .. } => "game.create",
 			TxPayload::GameCreateDraft { .. } => "game.create_draft",
 			TxPayload::GameBenchCommit { .. } => "game.bench_commit",

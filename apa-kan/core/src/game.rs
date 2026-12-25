@@ -3380,6 +3380,7 @@ impl Game {
 				extend: [Vec::new(), Vec::new()],
 				strategy: setup.pick,
 				deck_seed: setup.deck_seed(seed),
+				starter_seeds: setup.starter_seeds,
 				diagnostics: crate::deck::DraftDiagnostics::default(),
 			}
 		};
@@ -5744,6 +5745,39 @@ impl Game {
 		Some(g)
 	}
 
+	fn pattern_destination(mark: CaptureMark, friendly: bool) -> CaptureDest {
+		if mark.is_triangle() == friendly {
+			CaptureDest::SharedGraveyard
+		} else {
+			CaptureDest::Discard
+		}
+	}
+
+	/// Inspect a local interaction on an incomplete teaching graph. Never
+	/// advances a match or runs turn-end, elimination or formation checks.
+	/// The normal Rosette requirement in place_action remains unconditional.
+	pub fn practice_interaction(&self, action: Action) -> Result<(Self, Vec<Removal>), String> {
+		if !self.rules.is_pattern() || self.board.node_count() > 7 || self.status.is_over() {
+			return Err("expected a small practice graph".into());
+		}
+		let mut g = self.clone();
+		match action {
+			Action::Add { bench_index, node } if (node as usize) < g.board.node_count() => {
+				g.apply_add(bench_index, node)?
+			}
+			Action::Move { from, to } => g.apply_move(from, to)?,
+			Action::Swap { from, to } => g.apply_swap(from, to)?,
+			_ => return Err("expected a practice ADD, MOVE or SWAP".into()),
+		}
+		g.advance_return_window(action);
+		let mark = g.acting_capture(action);
+		let mut removals = g.collect_captures_for(action);
+		for removal in &mut removals {
+			removal.dest = Self::pattern_destination(mark, removal.tile.owner == g.current);
+		}
+		Ok((g, removals))
+	}
+
 	/// The same preflight and placement for preview, replay, search and play.
 	fn place_action(&mut self, action: Action) -> Result<(), String> {
 		if self.status.is_over() {
@@ -5955,12 +5989,7 @@ impl Game {
 			rem.dest = if self.rules.solo {
 				CaptureDest::Owner
 			} else if self.rules.is_pattern() {
-				// Triangle discards enemies and circle discards friendlies.
-				if mark.is_triangle() == (rem.tile.owner == player) {
-					CaptureDest::SharedGraveyard
-				} else {
-					CaptureDest::Discard
-				}
+				Self::pattern_destination(mark, rem.tile.owner == player)
 			} else {
 				mark.dest()
 			};

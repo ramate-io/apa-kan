@@ -955,15 +955,78 @@ fn draw_tile_preview(
 	tile: Tile,
 	character: Option<&RgbaImage>,
 ) {
-	fill_circle(img, c, r, rgb_of(visual::owner_fill_rgb(tile.owner)));
+	draw_face(
+		img,
+		c,
+		r,
+		tile,
+		character,
+		None,
+		rgb_of(visual::owner_fill_rgb(tile.owner)),
+		|color| rgb_of(visual::tile_rgb(color)),
+	);
+}
+
+/// Reuse the PNG renderer's actual ring, mark and emblem geometry, including
+/// every special ring, with the live match's palette and embedded portraits.
+#[cfg(feature = "desktop")]
+pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool) -> RgbaImage {
+	let portrait = atlas.filter(|_| characters).and_then(|atlas| {
+		let index = tile.character.index()?.checked_sub(1)? as u32;
+		Some(
+			image::imageops::crop_imm(atlas, index % 5 * 160, index / 5 * 160, 160, 160).to_image(),
+		)
+	});
+	// The headless painter blends only RGB. Give the rim a smooth alpha mask.
+	let mut img = RgbaImage::from_fn(192, 192, |x, y| {
+		let d = (x as f32 - 95.5).hypot(y as f32 - 95.5);
+		Rgba([149, 171, 160, ((96. - d).clamp(0., 1.) * 255.) as u8])
+	});
+	let center = (96., 96.);
+
+	draw_face(
+		&mut img,
+		center,
+		91.,
+		tile,
+		portrait.as_ref(),
+		Some(characters),
+		if tile.owner == Player::Two {
+			Rgba([27, 55, 52, 255])
+		} else {
+			Rgba([255, 253, 243, 255])
+		},
+		|color| {
+			let [r, g, b] = crate::ui::art::pigment_rgb(color, tile.owner == Player::Two);
+			Rgba([r, g, b, 255])
+		},
+	);
+	img
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_face(
+	img: &mut RgbaImage,
+	c: (f64, f64),
+	r: f64,
+	tile: Tile,
+	character: Option<&RgbaImage>,
+	menu: Option<bool>,
+	paper: Rgba<u8>,
+	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
+) {
+	fill_circle(img, c, r, paper);
 	if let Some(art) = character {
 		blit_character_medallion(img, c, r, tile, art);
 	}
-	let primary = rgb_of(visual::tile_rgb(tile.primary()));
+	let primary = ink(tile.primary());
 	let draw = visual::TileRingDraw::for_radius(r as f32);
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
-	let notches = visual::tile_notches(tile, down);
+	let mut notches = visual::tile_notches(tile, down);
+	if menu == Some(false) {
+		notches.clear();
+	}
 	let strokes = tile.ring_strokes();
 	for k in 0..strokes {
 		if tile.stroke_is_braid(k) {
@@ -982,12 +1045,12 @@ fn draw_tile_preview(
 					draw.zag_teeth,
 					&notches,
 				) {
-					stroke_polyline(img, &zig, rgb_of(visual::tile_rgb(color)), width);
+					stroke_polyline(img, &zig, ink(color), width);
 				}
 			} else if tile.stroke_is_bead(k) {
 				let bead_r = f64::from(draw.bead_r);
 				let pinch = f64::from(visual::bead_pinch(draw.bead_r));
-				let fill = rgb_of(visual::tile_rgb(color));
+				let fill = ink(color);
 				fill_tris(
 					img,
 					&visual::bead_chain_notched(
@@ -1015,7 +1078,7 @@ fn draw_tile_preview(
 					&notches,
 					visual::TILE_RING_ARC_SAMPLES,
 				) {
-					stroke_polyline(img, &rim, rgb_of(visual::tile_rgb(color)), width);
+					stroke_polyline(img, &rim, ink(color), width);
 				}
 			}
 		}
@@ -1036,7 +1099,7 @@ fn draw_tile_preview(
 					split_braid(
 						&thread.pts,
 						&thread.phase,
-						rgb_of(visual::tile_rgb(thread.color)),
+						ink(thread.color),
 						w,
 						&mut back,
 						&mut front,
@@ -1048,8 +1111,29 @@ fn draw_tile_preview(
 			}
 		}
 	}
+	let ink = match (menu, tile.owner) {
+		(None, _) => primary,
+		(_, Player::One) => Rgba([20, 46, 43, 255]),
+		(_, Player::Two) => Rgba([255, 253, 243, 255]),
+	};
 	for i in 0..marks {
 		let triangle = matches!(tile.capture, crate::game::CaptureMark::Triangle);
+		if menu == Some(false) {
+			let x = c.0 + (f64::from(i) - (f64::from(marks) - 1.) / 2.) * r * 0.32;
+			let y = c.1;
+			let d = r * 0.12;
+			if triangle {
+				fill_polygon(
+					img,
+					&[[x, y - d], [x - d, y + d], [x + d, y + d]]
+						.map(|[a, b]| [a as f32, b as f32]),
+					ink,
+				);
+			} else {
+				fill_circle(img, (x, y), d, ink);
+			}
+			continue;
+		}
 		let poly = draw.capture_mark_poly(
 			[c.0 as f32, c.1 as f32],
 			r as f32,
@@ -1058,7 +1142,7 @@ fn draw_tile_preview(
 			visual::CAPTURE_DOWN_IMAGE,
 			triangle,
 		);
-		fill_polygon(img, &poly, primary);
+		fill_polygon(img, &poly, ink);
 	}
 	let glyph =
 		draw.emblem_glyph(tile.emblem, [c.0 as f32, c.1 as f32], r as f32, [-down[0], -down[1]]);
@@ -1406,6 +1490,77 @@ mod tests {
 			}
 		}
 		n
+	}
+
+	/// Rebuild the shell's transparent medallions from the actual puzzle boards.
+	/// cargo test -p apa-kan --no-default-features --lib puzzle_atlas -- --ignored
+	#[test]
+	#[ignore = "regenerates assets/puzzle-atlas.png"]
+	fn puzzle_atlas() {
+		const CELL: u32 = 448;
+		let canvas = CELL * 2;
+		let radius = canvas as f32 / 2.;
+		let mut atlas = RgbaImage::new(3 * CELL, 2 * CELL);
+		for (i, (key, extent)) in
+			[("crown", 5.5), ("delta", 4.87), ("plume", 5.03), ("bridge", 4.82), ("loop", 4.96)]
+				.into_iter()
+				.enumerate()
+		{
+			let game = crate::puzzle::PuzzleSpec::load(key).unwrap().build_game().unwrap();
+			let mut layout = png_layout(&game, canvas, canvas);
+			layout.origin_y = 0.;
+			layout.scale = radius / extent;
+			if key == "bridge" {
+				layout.board_origin[1] = 0.22;
+			}
+			crate::tree_art::fit_nodes(&mut layout);
+			crate::puzzle_view::size_tiles(&mut layout, &game);
+			let mut img =
+				RgbaImage::from_pixel(canvas, canvas, rgb_of(game.palette().unwrap().background));
+			let art = crate::puzzle_view::art(&layout, &game);
+			let (back, front) = art.split_at(art.partition_point(|p| p.z < visual::Z_ARC));
+			draw_grove_art(&mut img, back, &layout);
+			draw_arcs(&mut img, &game, &layout);
+			draw_grove_art(&mut img, front, &layout);
+			draw_nodes(&mut img, &game, &layout);
+			draw_tiles_preview(&mut img, &game, &layout, &[]);
+			for (x, y, pixel) in img.enumerate_pixels_mut() {
+				if (x as f32 - radius + 0.5).hypot(y as f32 - radius + 0.5) > radius - 1. {
+					*pixel = rgba(0, 0, 0, 0);
+				}
+			}
+			let thumb =
+				image::imageops::resize(&img, CELL, CELL, image::imageops::FilterType::Triangle);
+			let pos = i as i64;
+			image::imageops::replace(
+				&mut atlas,
+				&thumb,
+				(pos % 3) * i64::from(CELL),
+				(pos / 3) * i64::from(CELL),
+			);
+		}
+		// Use the spare cell for the fine radial ticks around the featured board.
+		let mut rim = RgbaImage::new(canvas, canvas);
+		let sage = rgba(123, 165, 153, 255);
+		for (x, y, pixel) in rim.enumerate_pixels_mut() {
+			let x = x as f32 - radius + 0.5;
+			let y = y as f32 - radius + 0.5;
+			let r = x.hypot(y) / radius;
+			if (r - 0.94).abs() < 0.0025 {
+				*pixel = rgba(218, 165, 83, 255);
+			} else if (r - 0.97).abs() < 0.002 {
+				*pixel = sage;
+			} else if r > 0.97 {
+				let tick = y.atan2(x) * 120. / std::f32::consts::TAU;
+				let end = if tick.round() as i32 % 5 == 0 { 0.997 } else { 0.988 };
+				if r < end && (tick - tick.round()).abs() < 0.05 {
+					*pixel = sage;
+				}
+			}
+		}
+		let rim = image::imageops::resize(&rim, CELL, CELL, image::imageops::FilterType::Triangle);
+		image::imageops::replace(&mut atlas, &rim, i64::from(2 * CELL), i64::from(CELL));
+		atlas.save("assets/puzzle-atlas.png").unwrap();
 	}
 
 	#[test]

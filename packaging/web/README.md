@@ -27,7 +27,7 @@ Needs `node` (18+) and `python3`. Set `CHROMIUM_PATH` to use an existing Chromiu
 
 1. runs `build-web.sh` (`--build`; omit it to reuse `dist/web`), builds `apa-kan-server`, and installs the Playwright driver in `packaging/web/smoke` on first use;
 2. spawns `apa-kan-server` and a static server for the bundle as Kestrel processes on free ports, each gated on its ready line;
-3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, Head-to-Head → Bot → Play, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and verifies moves from both seats, server push and guest reconnection;
+3. runs `packaging/web/smoke/smoke.mjs` in headless Chromium (SwiftShader WebGL2): load, puzzle tabs, collection persistence, Head-to-Head → Bot → View deck → Lock in deck, the setup picks, tile inspection, three moves, both tile styles at desktop and portrait sizes, a Settings preference reload, and Crown Ascent with zoom, a matching leaf, undo, deal changes, retry and give up, plus opponent inspection and opening routes on Lily Delta and Peacock Court; with `--hosted`, a second browser context opens the invite link and verifies moves from both seats, server push and guest reconnection;
 4. kills both processes.
 
 It fails on any page error, console error, wasm panic, failed request, or missing canvas. Screenshots and `console.log` go to `smoke-out/`. CI (`Web WASM`) runs the same command and uploads them.
@@ -63,7 +63,7 @@ Native builds take the same env vars, or `--public-url` / `--api-url`. Settings 
 
 ## Offline Divisions
 
-Head-to-Head → Reward → **Divisions (offline)** plays a rated bot ladder with no server. It follows the core-split RFC's divisions decision: a bot ladder, separate from human games and from the account Elo.
+Head-to-Head → Bot → **Play offline divisions** plays a rated bot ladder with no server. It follows the core-split RFC's divisions decision: a bot ladder, separate from human games and from the account Elo.
 
 - Everyone starts at 1000 Elo in Bronze. K = 32, floor 100.
 - Bands (floor → opponent): Bronze 0 → mcts 80 ms, Silver 1100 → mcts 150 ms, Gold 1250 → mcts 600 ms, Platinum 1400 → mcts 1 s, Diamond 1550 → mcts 2.5 s. The band only sets which existing bot plays and its think budget.
@@ -83,7 +83,7 @@ The same [`Route`](../../apa-kan/game/src/route.rs) parser handles:
 | `/` or `#/` | `apakan://home` |
 | `/h2h` or `#/h2h` | `apakan://h2h` |
 | `/game/<id>` or `#/game/<id>` | `apakan://game/<id>` |
-| `/market`, `/settings`, `/puzzles` | `apakan://market` … |
+| `/tiles`, `/market`, `/settings`, `/puzzles` | `apakan://tiles` … |
 
 Hash routes work on any static file server. Path routes need a SPA fallback (see `nginx.conf`). Query pairs such as `#/h2h?opponent=bot&bot=minimax&time=2+1` are applied to the lobby.
 
@@ -121,11 +121,13 @@ See [account acceptance and release notes](ACCOUNTS.md), [browser identity](IDEN
 
 ### Game invitations
 
-**Head-to-Head → Online → Play** creates a game and copies an invite.
-Open it with another account to join. The creator reveals the committed
-deal automatically. Choose **Pick 7 + 4** before creating the invitation
-to have both players select their benches through signed commitments and
-reveals. Other visitors can spectate once both seats are taken.
+**Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Both players get their own starter deck and select their benches through signed commitments and reveals. Other visitors can spectate once both seats are taken.
+
+The default starter deck is reproducible from the public account ID. It stays the same across seats, devices and key restoration. The versioned generator is shared by the menu, local draft, server and replay. It creates no economic inventory. The opponent can reconstruct the pool, while draft picks remain private until the reveal. Local hand-off gives the second player a guest deck. Native clients need a persistent identity (`APAKAN_KEY_FILE` or recovery phrase) for the same starter across launches.
+
+Hosted smoke exercises both signed rounds in two browser contexts. The driver tries visible cells in order and waits for the lock button. It never reads secret choices. Set `SMOKE_HOLD=1` for a local hand-off draft and placement guide check. When updating a deployment, upgrade the server before clients that create personal deck games.
+
+Add `SMOKE_TUTORIAL=all` for first-run, replay, navigation and storage checks with real browser input. To isolate a failure use `SMOKE_TUTORIAL_ONLY=1` without `--hosted` and pick a profile from `desktop`, `phone`, `narrow`, `skip`, `blocked`, `routes` and `play`. The [walkthrough](../../docs/tutorial/README.md) covers the reset procedure. The web CI artifact includes `tutorial.html`, a contact sheet and individual frames.
 
 Ship the full web bundle, including the signing worker. The desktop, browser
 and mobile clients use HTTP writes and WebSocket commits. The 1.5 second

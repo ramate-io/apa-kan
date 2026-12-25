@@ -105,6 +105,13 @@ pub fn browser_href() -> Option<String> {
 	}
 }
 
+// The shell applies its own navigation immediately. Polling a replaceState
+// as a second navigation can close Help on the very next click.
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+	static REPLACED: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
 /// Update the address bar to a hash route (static hosts need no rewrite).
 pub fn replace_browser_route(route: &Route) {
 	#[cfg(target_arch = "wasm32")]
@@ -116,8 +123,12 @@ pub fn replace_browser_route(route: &Route) {
 			return;
 		};
 		let hash = route.hash_path();
-		let _ =
-			history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(hash.as_str()));
+		if history
+			.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(hash.as_str()))
+			.is_ok()
+		{
+			REPLACED.set(browser_href());
+		}
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -152,10 +163,17 @@ fn publish_frame_tick(mut tick: Local<u32>) {
 	}
 }
 
-fn emit_startup_browser_url(mut loc: ResMut<BrowserLocation>) {
+fn emit_startup_browser_url(mut loc: ResMut<BrowserLocation>, cfg: Res<crate::ui::ConfigRes>) {
 	if let Some(href) = browser_href() {
 		loc.last = href.clone();
 		push_incoming_url(href);
+	} else if cfg.0.show_shell && cfg.0.match_id.is_none() && cfg.0.puzzle.is_none() {
+		// A native invite queued before startup takes priority over onboarding.
+		if let Ok(mut queue) = incoming_queue().lock() {
+			if queue.is_empty() {
+				queue.push_back(IncomingUrl { uri: "apakan://home".into() });
+			}
+		}
 	}
 }
 
@@ -163,6 +181,10 @@ fn poll_browser_location(mut loc: ResMut<BrowserLocation>) {
 	let Some(href) = browser_href() else {
 		return;
 	};
+	#[cfg(target_arch = "wasm32")]
+	if let Some(written) = REPLACED.take() {
+		loc.last = written;
+	}
 	if href == loc.last {
 		return;
 	}

@@ -255,6 +255,12 @@ impl Session {
 	pub fn snapshot(&mut self, v: &HostedGameView) -> Result<Change, String> {
 		let h = &v.ledger;
 		v.rule_set()?;
+		if v.phase == GamePhase::Drafting || v.game.is_some() {
+			let expected = apa_kan_tx::starter_seeds(v.v, &v.seats)?;
+			if v.game.as_ref().is_some_and(|g| g.record.setup.starter_seeds != expected) {
+				return Err("Starter decks do not match the seated accounts".into());
+			}
+		}
 		if v.id != self.id
 			|| h.stream != game_stream(&self.id)
 			|| h.seq == 0
