@@ -290,19 +290,31 @@ async function verifyDraftSwipes(page) {
 		}
 	};
 	try {
-		await clickButton(page, "Limits");
+		// Expanding the limits drawer reflows the gallery without making a pick.
+		const targets = JSON.stringify(before.match.clicks);
+		await tapPhoneButton(page, "Limits");
+		await waitSnap(page, s => JSON.stringify(s.match.clicks) !== targets, "expand draft limits");
 		await shot(page, "draft-limits");
-		await clickButton(page, "Limits");
+		await tapPhoneButton(page, "Limits");
+		await waitSnap(page, s => JSON.stringify(s.match.clicks) === targets, "collapse draft limits");
 		await swipe(243, true, "‹", false);
 		await swipe(height - 110, false, "›", true);
 		await shot(page, "draft-scrolled");
 		await swipe(height - 110, true, "‹", true);
-		await clickButton(page, "1 pt");
+		await tapPhoneButton(page, "1 pt");
 		await waitSnap(page, s => !s.buttons.some(b => b.label === "‹" && b.y < height/2), "filter resets page");
-		await clickButton(page, "All tiles");
+		await tapPhoneButton(page, "All tiles");
 	} finally {
 		await session.detach();
 	}
+}
+
+async function tapPhoneButton(page, label) {
+	const s = await waitSnap(page, s => s.buttons.some(b => b.label === label), "phone control " + label);
+	const {x, y} = s.buttons.find(b => b.label === label);
+	await page.touchscreen.tap(x, y);
+	log(`tapped "${label}" at ${Math.round(x)},${Math.round(y)}`);
+	await waitSnap(page, n => n.tick > s.tick + 1, "tap " + label);
 }
 
 // Exercise the same touch and camera commands available on a phone. The
@@ -329,19 +341,31 @@ async function phoneCamera(page) {
 			await page.waitForTimeout(100);
 		}
 		await touch("touchEnd", []);
-		await waitSnap(page, s=>s.match.zoom>1.05,"match pinch");
-		await clickButton(page,"Fit");
+		// A zoomed snapshot may have been published while both fingers
+		// were still down. Let Bevy process their release before the tap.
+		const released = await snap(page);
+		await waitSnap(page, s=>s.frame > released.frame+4 && s.match.zoom>1.05,"match pinch");
+		await tapPhoneButton(page,"Fit");
 		await waitSnap(page, s=>s.match.zoom===1,"fit match");
-		await clickButton(page,"Last move");
+		await tapPhoneButton(page,"Last move");
 		await waitSnap(page, s=>s.match.zoom>1,"last move");
 		await shot(page,"developed-last-move");
-		await clickButton(page,"Fit");
-		await page.mouse.click(x,y);
+		await tapPhoneButton(page,"Fit");
+		await waitSnap(page, s=>s.match.zoom===1,"fit after last move");
+		await page.touchscreen.tap(x,y);
 		await waitSnap(page,s=>s.match.selection==="Bench(0)","select before focusing");
-		await clickButton(page,"Focus tile");
+		await tapPhoneButton(page,"Focus tile");
 		const focused = await waitSnap(page,s=>s.match.zoom>1,"focus open home sites");
 		if(focused.match.turn!==initial.match.turn || focused.match.selection!=="Bench(0)")throw Error("Focus played a tile");
 		await shot(page,"developed-focus");
+		await tapPhoneButton(page,"•••");
+		await waitSnap(page, s=>s.buttons.some(b=>b.label==="Leave game"), "open phone help");
+		await shot(page,"developed-help");
+		await tapPhoneButton(page,"Close");
+		const closed = await waitSnap(page, s=>s.buttons.some(b=>b.label==="Fit"), "return from phone help");
+		if (closed.match.turn !== initial.match.turn || closed.match.selection !== "Bench(0)") {
+			throw Error("Help changed the position or selection");
+		}
 	} finally {
 		await cdp.detach();
 	}
