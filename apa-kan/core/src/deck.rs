@@ -1245,6 +1245,30 @@ fn pick_indices(
 	hill_climb(pool, greedy, k, prefix, opponent, need_extend, nodes, braid_scoring)
 }
 
+// Research counters are opt-in and excluded from all signed formats.
+#[derive(Serialize, Default)]
+pub struct Effort {
+	pub pools: Vec<usize>,
+	pub substitutions: u64,
+	pub rollout_calls: u64,
+	pub rollout_samples: u64,
+}
+thread_local! {
+ static EFFORT:std::cell::RefCell<Option<Effort>> = const {std::cell::RefCell::new(None)};
+}
+
+pub fn study_pick(
+	rules: &RuleSet,
+	cfg: &SetupConfig,
+	generate: impl FnOnce() -> [Vec<Tile>; 2],
+) -> (SetupRecord, Effort) {
+	reset_draft_counters();
+	EFFORT.with(|c| *c.borrow_mut() = Some(Effort::default()));
+	let pools = generate();
+	let record = pick_with_diagnostics(&pools, rules, cfg);
+	(record, EFFORT.with(|c| c.take().expect("active study")))
+}
+
 fn rollout_bonus(
 	own: &[Tile],
 	opp: &[Tile],
@@ -1257,6 +1281,12 @@ fn rollout_bonus(
 	if iters == 0 {
 		return 0;
 	}
+	EFFORT.with(|c| {
+		if let Some(e) = c.borrow_mut().as_mut() {
+			e.rollout_calls += 1;
+			e.rollout_samples += u64::from(iters)
+		}
+	});
 	let mut sum = 0i32;
 	let _ = me;
 	// Every sample starts with exactly these benches. Reuse the compiled
@@ -1303,6 +1333,11 @@ pub fn pick_from_pool(
 	seed: u64,
 	config: SearchConfig,
 ) -> Vec<Tile> {
+	EFFORT.with(|c| {
+		if let Some(e) = c.borrow_mut().as_mut() {
+			e.pools.push(pool.len())
+		}
+	});
 	let _caps = BenchCapGuard::install(rules);
 	let braid_scoring = rules.braid_scoring;
 	let mut idx =
@@ -1364,6 +1399,11 @@ pub fn pick_from_pool(
 				}
 			}
 		}
+		EFFORT.with(|c| {
+			if let Some(e) = c.borrow_mut().as_mut() {
+				e.substitutions += steps
+			}
+		});
 		idx = best;
 	}
 	combo_tiles(pool, &idx)
