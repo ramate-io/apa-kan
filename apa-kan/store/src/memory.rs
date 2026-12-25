@@ -28,6 +28,7 @@ pub struct MemoryStore {
 #[derive(Default)]
 struct MemoryState {
 	ranked: (i64, String),
+	results: HashMap<String, String>,
 	shop: shop::Database,
 	accounts: HashMap<[u8; 32], AccountRow>,
 	keys: Vec<AuthorizedKeyRow>,
@@ -230,10 +231,14 @@ impl RatingRepo for MemoryStore {
 	async fn ranked_read(&self) -> Result<(i64, String), StoreError> {
 		Ok(self.inner.lock().unwrap().ranked.clone())
 	}
+	async fn ranked_result(&self, id: &str) -> Result<Option<String>, StoreError> {
+		Ok(self.inner.lock().unwrap().results.get(id).cloned())
+	}
 	async fn ranked_write(
 		&self,
 		version: i64,
 		state: &str,
+		result: Option<(&str, &str)>,
 		changes: &[(AccountId, i32)],
 	) -> Result<bool, StoreError> {
 		let mut db = self.inner.lock().unwrap();
@@ -248,6 +253,9 @@ impl RatingRepo for MemoryStore {
 				r.elo_milli += d;
 				r.games += 1;
 			}
+		}
+		if let Some((id, score)) = result {
+			db.results.insert(id.to_owned(), score.to_owned());
 		}
 		db.ranked = (version + 1, state.to_owned());
 		Ok(true)

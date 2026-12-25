@@ -166,11 +166,30 @@ async fn read(s: &AppState) -> Result<(i64, Pool), TxError> {
 async fn save(
 	s: &AppState,
 	version: i64,
-	p: &Pool,
+	p: &mut Pool,
+	game: Option<&str>,
 	changes: &[(AccountId, i32)],
 ) -> Result<bool, TxError> {
+	// Archive the final clock in the same transaction as both ratings. A
+	// replay can outlive the queue, even if the last action was a timeout.
+	let result = if let Some(id) = game.filter(|id| p.games.get(*id).is_some_and(|g| !g.running()))
+	{
+		let g = p.games.remove(id).ok_or(TxError::NotFound)?;
+		p.retired.insert(id.to_owned(), g.at + WINDOW + 60_001);
+		Some((id, serde_json::to_string(&g.clock).map_err(error)?))
+	} else {
+		None
+	};
 	let json = serde_json::to_string(p).map_err(error)?;
-	s.store.ranked_write(version, &json, changes).await.map_err(error)
+	s.store
+		.ranked_write(
+			version,
+			&json,
+			result.as_ref().map(|(id, score)| (*id, score.as_str())),
+			changes,
+		)
+		.await
+		.map_err(error)
 }
 fn busy() -> TxError {
 	host_err("Ranked match update in progress. Retry shortly.")
@@ -196,7 +215,7 @@ async fn finish(s: &AppState, id: &str, at: i64) -> Result<(), TxError> {
 		} else {
 			g.end("cancelled", None, false, at)
 		};
-		if save(s, v, &p, &changes).await? {
+		if save(s, v, &mut p, Some(id), &changes).await? {
 			return Ok(());
 		}
 	}
@@ -219,7 +238,13 @@ pub async fn submit(s: &AppState, tx: SignedTx) -> Result<TxResponse, TxError> {
 	for _ in 0..16 {
 		let (v, mut p) = read(s).await?;
 		let now = s.clock.now_ms();
-		let g = p.games.get_mut(&id).ok_or(TxError::NotFound)?;
+		let Some(g) = p.games.get_mut(&id) else {
+			return Err(if s.store.ranked_result(&id).await.map_err(error)?.is_some() {
+				TxError::GameOver
+			} else {
+				TxError::NotFound
+			});
+		};
 		if let TxPayload::GameJoinOwnedV1 { owned, .. } = &tx.body.payload {
 			if tx.body.signer != g.players[1] || *owned != g.guest {
 				return Err(TxError::Unauthorized);
@@ -240,13 +265,13 @@ pub async fn submit(s: &AppState, tx: SignedTx) -> Result<TxResponse, TxError> {
 		}
 		if g.expired(now) {
 			let changes = g.expire(now);
-			if save(s, v, &p, &changes).await? {
+			if save(s, v, &mut p, Some(&id), &changes).await? {
 				return Err(TxError::GameOver);
 			}
 			continue;
 		}
 		g.pending = Some(now);
-		if save(s, v, &p, &[]).await? {
+		if save(s, v, &mut p, None, &[]).await? {
 			return commit(s, &id, tx, now).await;
 		}
 	}
@@ -261,7 +286,11 @@ pub async fn status(
 		for _ in 0..16 {
 			let (v, mut p) = read(s).await?;
 			let now = s.clock.now_ms();
-			let g = p.games.get_mut(id).ok_or(TxError::NotFound)?;
+			let Some(g) = p.games.get_mut(id) else {
+				let json =
+					s.store.ranked_result(id).await.map_err(error)?.ok_or(TxError::NotFound)?;
+				return serde_json::from_str(&json).map_err(error);
+			};
 			if let Some(at) = g.pending {
 				if now - at >= LEASE {
 					finish(s, id, at).await?;
@@ -274,7 +303,7 @@ pub async fn status(
 			}
 			let changes = g.expire(now);
 			let score = g.clock.clone();
-			if save(s, v, &p, &changes).await? {
+			if save(s, v, &mut p, Some(id), &changes).await? {
 				return Ok(score);
 			}
 		}
@@ -330,7 +359,7 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 			return Err(TxError::Unauthorized);
 		}
 		p.retired.retain(|_, until| *until > now);
-		p.games.retain(|_, g| g.running() || now - g.at < 2 * WINDOW);
+
 		let elo = s
 			.store
 			.get_rating(&who)
@@ -351,8 +380,9 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 				}
 			}
 			if g.expired(now) {
+				let game = game.clone();
 				let changes = g.expire(now);
-				save(s, v, &p, &changes).await?;
+				save(s, v, &mut p, Some(&game), &changes).await?;
 				continue;
 			}
 			return Ok(Search { game: Some(game.clone()), elo, waiting: false });
@@ -368,7 +398,7 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 		let since = old.map(|n| p.queue.remove(n).since).unwrap_or(now);
 		if cancel {
 			p.retired.insert(id.clone(), issued + WINDOW + 1);
-			if save(s, v, &p, &[]).await? {
+			if save(s, v, &mut p, None, &[]).await? {
 				return Ok(Search { game: None, elo, waiting: false });
 			}
 			continue;
@@ -400,14 +430,14 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 					},
 				},
 			);
-			if !save(s, v, &p, &[]).await? {
+			if !save(s, v, &mut p, None, &[]).await? {
 				continue;
 			}
 			commit(s, &id, tx, now).await?;
 			return Ok(Search { game: Some(id), elo, waiting: false });
 		}
 		p.queue.push(me);
-		if save(s, v, &p, &[]).await? {
+		if save(s, v, &mut p, None, &[]).await? {
 			return Ok(Search { game: None, elo, waiting: true });
 		}
 	}

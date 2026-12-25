@@ -4,3 +4,8 @@ CREATE TABLE IF NOT EXISTS ranked_pool (
     snapshot TEXT NOT NULL
 );
 INSERT INTO ranked_pool (id, version, snapshot) VALUES (1, 0, '{}') ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS ranked_results (
+    game_id TEXT PRIMARY KEY,
+    score TEXT NOT NULL
+);

@@ -521,10 +521,18 @@ impl RatingRepo for SqliteStore {
 			.await
 			.map_err(|e| StoreError::Storage(e.to_string()))
 	}
+	async fn ranked_result(&self, id: &str) -> Result<Option<String>, StoreError> {
+		sqlx::query_scalar("SELECT score FROM ranked_results WHERE game_id=$1")
+			.bind(id)
+			.fetch_optional(&self.pool)
+			.await
+			.map_err(|e| StoreError::Storage(e.to_string()))
+	}
 	async fn ranked_write(
 		&self,
 		version: i64,
 		state: &str,
+		result: Option<(&str, &str)>,
 		changes: &[(AccountId, i32)],
 	) -> Result<bool, StoreError> {
 		let err = |e: sqlx::Error| StoreError::Storage(e.to_string());
@@ -541,6 +549,14 @@ impl RatingRepo for SqliteStore {
 			!= 1
 		{
 			return Ok(false);
+		}
+		if let Some((id, score)) = result {
+			sqlx::query("INSERT INTO ranked_results (game_id,score) VALUES ($1,$2)")
+				.bind(id)
+				.bind(score)
+				.execute(&mut *tx)
+				.await
+				.map_err(err)?;
 		}
 		for (a, d) in changes {
 			if sqlx::query(
