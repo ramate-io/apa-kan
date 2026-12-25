@@ -158,19 +158,24 @@ impl Paint<'_, '_, '_> {
 			let y = l.h / 2. - pos.y + r * 0.84;
 			let radius = (r * 0.38).clamp(8., 13.);
 			let selected = s.selected.contains(&i);
-			self.disc(x, y, radius, if selected { TEAL } else { PAPER });
+			// Rebuilding the HUD can reverse sibling draw order. Keep the price
+			// inside its badge so the background always paints first.
+			let mut badge = area(x - radius, y - radius, radius * 2., radius * 2.);
+			badge.border_radius = BorderRadius::all(Val::Px(radius));
+			badge.justify_content = JustifyContent::Center;
+			badge.align_items = AlignItems::Center;
 			let fs = (radius * 1.14).min(14.);
 			let sign = if selected { "-" } else { "+" };
-			self.text(
-				x - radius,
-				y - fs * 0.69,
-				radius * 2.,
-				fs,
-				format!("{sign}{}", tile.cost()),
-				if selected { PAPER } else { INK },
-				false,
-				Justify::Center,
-			);
+			self.c
+				.spawn((Chrome, badge, BackgroundColor(if selected { TEAL } else { PAPER })))
+				.with_children(|p| {
+					p.spawn((
+						Text::new(format!("{sign}{}", tile.cost())),
+						ui_text_font(self.f, fs),
+						TextColor(if selected { PAPER } else { INK }),
+						TextLayout::no_wrap(),
+					));
+				});
 		}
 	}
 }
