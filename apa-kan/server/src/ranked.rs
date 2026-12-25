@@ -352,6 +352,7 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 		.await
 		.map_err(error)??;
 	s.games.verify_owned(&tx, key).await?;
+	let mut swept = false;
 	for _ in 0..24 {
 		let (v, mut p) = read(s).await?;
 		let now = s.clock.now_ms();
@@ -359,6 +360,25 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 			return Err(TxError::Unauthorized);
 		}
 		p.retired.retain(|_, until| *until > now);
+		// Reap at most one abandoned game per request, including games
+		// where neither participant ever comes back. Keep pairing bounded.
+		if !swept {
+			swept = true;
+			if let Some((game, g)) = p
+				.games
+				.iter_mut()
+				.find(|(_, g)| g.expired(now) || g.pending.is_some_and(|at| now - at >= LEASE))
+			{
+				if let Some(at) = g.pending {
+					finish(s, game, at).await?;
+				} else {
+					let game = game.clone();
+					let changes = g.expire(now);
+					save(s, v, &mut p, Some(&game), &changes).await?;
+				}
+				continue;
+			}
+		}
 
 		let elo = s
 			.store

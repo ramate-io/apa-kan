@@ -22,7 +22,7 @@ Setup expires without a rating change after five minutes of inactivity. The firs
 
 Apply migration 006 before serving rated requests. Deploy the API before the web bundle. Use the same ledger, database and synchronized time on all replicas. The database holds a versioned queue and active game clocks. A conditional update serializes reservations across replicas. A 30-second lease lets the next request recover the ledger head after an interrupted write. Final scores, both rating updates and removal from the active pool commit together.
 
-Read `GET /v1/matchmaking/{id}` for the authoritative clock and final result. A timeout can end the match without a new signed move. The signed game stream still replays the last board position. Expiry is evaluated on requests, including a returning participant's next search. If both clients disconnect, rating settlement can wait for another request. The shared snapshot is intended for small launch traffic. Benchmark concurrent queues and partition active state before scaling up.
+Read `GET /v1/matchmaking/{id}` for the authoritative clock and final result. A timeout can end the match without a new signed move. The signed game stream still replays the last board position. Expiry is evaluated on requests. Each search also checks for an abandoned match, even when neither player returns. If both clients disconnect, rating settlement can wait for another request. The shared snapshot is intended for small launch traffic. Benchmark concurrent queues and partition active state before scaling up.
 
 ## Verification
 
