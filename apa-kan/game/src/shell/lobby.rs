@@ -376,7 +376,7 @@ pub(super) fn build(
 	let face = lib.face(c, 0, 44.);
 	let description = c
 		.spawn((
-			Text::new("Starter deck"),
+			Text::new(lib.deck_name()),
 			crate::ui::ui_text_font(font, if width < 380. { 14. } else { 16. }),
 			TextColor(INK),
 			Node { flex_grow: 1., ..default() },
@@ -385,9 +385,12 @@ pub(super) fn build(
 	let deck = button(c, font, "View deck", ShellBtn::Review(true), Style::Link);
 	c.entity(summary).add_children(&[face, description, deck]);
 	controls.push(summary);
-	let primary =
-		if s.opponent == OpponentKind::Online { "Create challenge" } else { "Lock in and play" };
-	controls.push(button(c, font, primary, ShellBtn::Play, Style::Primary));
+	let (primary, action) = match s.opponent {
+		OpponentKind::Online => ("Create challenge", ShellBtn::Play),
+		OpponentKind::Ranked => ("Review deck", ShellBtn::Review(true)),
+		_ => ("Lock in and play", ShellBtn::Play),
+	};
+	controls.push(button(c, font, primary, action, Style::Primary));
 	if s.opponent == OpponentKind::Bot || division {
 		controls.push(button(
 			c,

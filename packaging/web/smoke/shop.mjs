@@ -202,6 +202,7 @@ try {
     assert.ok((await other.locator(".order-id").innerText()).includes(orderId));
     await click(other,"My tiles");
     await other.locator(".shop-record").waitFor();
+    assert.equal(await other.getByRole("button",{name:"Use in deck"}).count(),0);
     assert.equal(await other.locator(".shop-qty").evaluateAll(q=>q.reduce((sum,x)=>sum+Number(x.textContent.slice(1)),0)),3);
     await shot(other,"linked-tiles");
     await approval.close();

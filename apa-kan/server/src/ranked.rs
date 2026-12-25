@@ -9,7 +9,7 @@ use crate::{
 };
 use apa_kan_account::AccountId;
 use apa_kan_tx::{admit, game_id_of, SignedTx, TxError, TxPayload, TxResponse, GENESIS_PREV};
-use apa_kan_view::{GamePhase, HostedGameView};
+use apa_kan_view::{GamePhase, HostedGameView, OwnedSlot};
 use axum::{
 	extract::{Path, State},
 	Json,
@@ -31,6 +31,7 @@ struct Pool {
 }
 #[derive(Serialize, Deserialize)]
 struct Ticket {
+	owned: Vec<OwnedSlot>,
 	id: String,
 	who: AccountId,
 	elo: i32,
@@ -48,6 +49,7 @@ impl Ticket {
 }
 #[derive(Serialize, Deserialize)]
 struct Match {
+	guest: Vec<OwnedSlot>,
 	players: [AccountId; 2],
 	elo: [i32; 2],
 	inc: i64,
@@ -218,6 +220,11 @@ pub async fn submit(s: &AppState, tx: SignedTx) -> Result<TxResponse, TxError> {
 		let (v, mut p) = read(s).await?;
 		let now = s.clock.now_ms();
 		let g = p.games.get_mut(&id).ok_or(TxError::NotFound)?;
+		if let TxPayload::GameJoinOwnedV1 { owned, .. } = &tx.body.payload {
+			if tx.body.signer != g.players[1] || *owned != g.guest {
+				return Err(TxError::Unauthorized);
+			}
+		}
 		if !g.players.contains(&tx.body.signer) {
 			return Err(TxError::Unauthorized);
 		}
@@ -301,8 +308,13 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 		return Err(TxError::Unauthorized);
 	}
 	let cancel = match &b.payload {
-		TxPayload::GameCreateStarterV1 { seat: 1, preview_pk: None, .. } => false,
+		TxPayload::GameCreateOwnedV1 { seat: 1, preview_pk: None, .. } => false,
 		TxPayload::GameCancel => true,
+		_ => return Err(TxError::Unauthorized),
+	};
+	let owned = match &b.payload {
+		TxPayload::GameCreateOwnedV1 { owned, .. } if owned.len() <= 27 => owned.clone(),
+		TxPayload::GameCancel => vec![],
 		_ => return Err(TxError::Unauthorized),
 	};
 	let key = s.games.keys.status(&who, &b.signer_vk).await.map_err(error)?;
@@ -310,6 +322,7 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 	let tx = tokio::task::spawn_blocking(move || admit(&tx, &chain, key).map(|_| tx))
 		.await
 		.map_err(error)??;
+	s.games.verify_owned(&tx, key).await?;
 	for _ in 0..24 {
 		let (v, mut p) = read(s).await?;
 		let now = s.clock.now_ms();
@@ -360,7 +373,7 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 			}
 			continue;
 		}
-		let me = Ticket { id: id.clone(), who, elo, since, seen: now, blitz };
+		let me = Ticket { owned: owned.clone(), id: id.clone(), who, elo, since, seen: now, blitz };
 		let rival = p
 			.queue
 			.iter()
@@ -375,6 +388,7 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 				id.clone(),
 				Match {
 					players: [who, q.who],
+					guest: q.owned,
 					elo: [elo, q.elo],
 					inc: if blitz { 1000 } else { 0 },
 					seq: 0,
@@ -398,4 +412,28 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 		}
 	}
 	Err(busy())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn widen_only_after_twenty_seconds_and_never_mix_clocks_or_accounts() {
+		let make = |b, elo, blitz| Ticket {
+			who: AccountId([b; 32]),
+			elo,
+			blitz,
+			id: String::new(),
+			since: 0,
+			seen: 0,
+			owned: vec![],
+		};
+		let a = make(1, 1_500_000, false);
+		assert!(a.compatible(&make(2, 1_650_000, false), 0));
+		let b = make(2, 1_650_001, false);
+		assert!(!a.compatible(&b, 19_999));
+		assert!(a.compatible(&b, 20_000));
+		assert!(!a.compatible(&a, 50_000));
+		assert!(!a.compatible(&make(2, 1_500_000, true), 50_000));
+	}
 }

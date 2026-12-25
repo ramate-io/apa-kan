@@ -335,7 +335,15 @@ async fn signed_draft(personal: bool, ranked: bool) {
 			stream,
 			0,
 			GENESIS_PREV,
-			if personal {
+			if ranked {
+				TxPayload::GameCreateOwnedV1 {
+					owned: vec![],
+					seat: 1,
+					label: String::new(),
+					seed_commit: seed_commitment(stream, &SALT),
+					preview_pk: None,
+				}
+			} else if personal {
 				TxPayload::GameCreateStarterV1 {
 					seat: 1,
 					label: "a".into(),
@@ -377,7 +385,8 @@ async fn signed_draft(personal: bool, ranked: bool) {
 				if cancel {
 					TxPayload::GameCancel
 				} else {
-					TxPayload::GameCreateStarterV1 {
+					TxPayload::GameCreateOwnedV1 {
+						owned: vec![],
 						seat: 1,
 						label: String::new(),
 						preview_pk: None,
@@ -422,7 +431,15 @@ async fn signed_draft(personal: bool, ranked: bool) {
 	v = accept(
 		&client,
 		&root,
-		&next(&b, &v, TxPayload::GameJoin { label: "b".into(), preview_pk: None }),
+		&next(
+			&b,
+			&v,
+			if ranked {
+				TxPayload::GameJoinOwnedV1 { label: String::new(), preview_pk: None, owned: vec![] }
+			} else {
+				TxPayload::GameJoin { label: "b".into(), preview_pk: None }
+			},
+		),
 	)
 	.await;
 	v = accept(&client, &root, &next(&a, &v, TxPayload::GameReveal { salt: hex::encode(SALT) }))
@@ -431,7 +448,14 @@ async fn signed_draft(personal: bool, ranked: bool) {
 	let rules = v.rule_set().unwrap();
 	assert!(rules.is_pattern());
 	let decks = if personal {
-		assert_eq!(v.v, apa_kan_view::STARTER_GAME_SCHEMA);
+		assert_eq!(
+			v.v,
+			if ranked {
+				apa_kan_view::OWNED_GAME_SCHEMA
+			} else {
+				apa_kan_view::STARTER_GAME_SCHEMA
+			}
+		);
 		let seeds = [&a, &b].map(|key| apa_kan_tx::starter_seed(key.account()));
 		apa_kan_tx::starter_decks(&rules, seeds)
 	} else {

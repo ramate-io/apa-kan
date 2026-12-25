@@ -63,6 +63,8 @@ const server = http.createServer((req,res) => {
 	fs.createReadStream(root+file).pipe(res);
 });
 const engine = {chromium,firefox,webkit}[process.env.ENGINE || "chromium"];
+const launchOptions = engine === chromium && process.env.CHROMIUM_PATH
+	? {executablePath: process.env.CHROMIUM_PATH} : {};
 let browser, persistent;
 const screen = (p,n) => p.locator('#accounts[data-screen="'+n+'"]').waitFor();
 const act = (p,n) => p.locator('[data-action="'+n+'"]').first().click();
@@ -314,7 +316,7 @@ async function main() {
 	console.log("immediate approval • rejection");
 	advance(86401);
 	const profileDir = dir+"/profile";
-	persistent = await engine.launchPersistentContext(profileDir);
+	persistent = await engine.launchPersistentContext(profileDir, launchOptions);
 	let replacement=await open(persistent);
 	await mail(replacement);
 	await shot(replacement,"pending");
@@ -323,7 +325,7 @@ async function main() {
 	assert.ok(await replacement.evaluate(()=>globalThis.__apakanTakeIdentity()===""));
 	await persistent.close();
 	await restart();
-	persistent = await engine.launchPersistentContext(profileDir);
+	persistent = await engine.launchPersistentContext(profileDir, launchOptions);
 	replacement=await open(persistent);
 	await screen(replacement,"pending");
 	advance(72*3600-1);
@@ -348,8 +350,7 @@ try {
 	server.listen(3298,"127.0.0.1");
 	await once(server,"listening");
 	await restart();
-	browser=await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
-		? {executablePath: process.env.CHROMIUM_PATH} : {});
+	browser=await engine.launch(launchOptions);
 	await main();
 	await persistent.close();
 	if (engine===chromium) {

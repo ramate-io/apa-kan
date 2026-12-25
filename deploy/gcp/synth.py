@@ -77,6 +77,17 @@ def synth(env, release=None):
         add("dns_record_set", key, project=ZONE_PROJECT, managed_zone="ododo-org",
             name=host + ".", type="A", ttl=300, rrdatas=[ref("google_compute_global_address.https.address")],
             depends_on=["google_project_service.dns"])
+    # One sender domain is shared. Only the production stack owns its records.
+    if env == "production":
+        records = {
+            "resend._domainkey": ("TXT", '"p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDHY91bx20y7wFU7qDaWNj3ewiUqoq6YOFatOQvZCuiUFp26YTfKvUwaqqFCTCOPSZFi7R7zs291oqDvLfCj0b1K5Vw+283dECoQHjs5SHKHMbTjAoyi+FDkuMOVZ+9c9boleclx5MNAvP0cJ+TS4Oj8x+jxlappJynTdrSfHO8pQIDAQAB"'),
+            "send": ("CNAME", "send.forge.rmta.net."),
+            "rsend": ("CNAME", "rsend.forge.rmta.net."),
+        }
+        for label, (kind, value) in records.items():
+            add("dns_record_set", "mail_" + label.split(".")[0], project=ZONE_PROJECT,
+                managed_zone="ododo-org", name=label + ".mail.ododo.org.", type=kind,
+                ttl=300, rrdatas=[value], depends_on=["google_project_service.dns"])
     # Start TLS provisioning with empty backends. No request can reach a service yet.
     backends = {}
     for key in SERVICES:

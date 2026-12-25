@@ -1,17 +1,19 @@
 """The stage determines money authority. Only nonsecret settings enter the plan."""
-import re
 
-# Add a verified account ID and pinned Secret Manager versions after provisioning.
+
+# Add the version of the verified account ID and pinned Secret Manager versions after provisioning.
 # Empty enrollment disables payments without a dependency on credential availability.
-ENROLLMENT = {}
-SECRETS = ("stripe-key", "stripe-webhook")
+ENROLLMENT = {"staging": (1, 1, 1, True), "production": (1, 1, 1, True)}
+SECRETS = ("stripe-account", "stripe-key", "stripe-webhook")
+MAIL = {"staging": (1, 1), "production": (1, 1)}
+MAIL_SECRETS = ("resend-key", "mail-secret")
 
 
 def configure_payments(add, env, project, api_member, config):
     if env not in ("production", "staging"):
         return {}
     names = {}
-    for key in SECRETS:
+    for key in SECRETS + MAIL_SECRETS:
         name = f"ododo-{env}-{key}"
         names[key] = name
         add("secret_manager_secret", key, project=project, secret_id=name,
@@ -20,18 +22,25 @@ def configure_payments(add, env, project, api_member, config):
         add("secret_manager_secret_iam_member", key, project=project, secret_id=name,
             role="roles/secretmanager.secretAccessor", member=api_member,
             depends_on=["google_secret_manager_secret." + key])
+    mounts = {}
+    def pin(keys, versions):
+        if len(keys) != len(versions) or any(type(v) is not int or v < 1 for v in versions):
+            raise ValueError("Pin secret versions")
+        mounts.update({key: (names[key], str(v)) for key, v in zip(keys, versions)})
+    if env in MAIL:
+        pin(MAIL_SECRETS, MAIL[env])
+        config.update(ODODO_HOSTED_MAIL="resend", APAKAN_MAIL_FROM="accounts@mail.ododo.org")
     entry = ENROLLMENT.get(env)
     if not entry:
-        return {}
+        return mounts
     account, api_version, webhook_version, purchases = entry
-    if not re.fullmatch(r"acct_[a-zA-Z0-9]{12,64}", account) or type(purchases) is not bool:
+    if type(purchases) is not bool:
         raise ValueError("Expected the verified account ID and purchase switch")
-    if any(type(version) is not int or version < 1 for version in (api_version, webhook_version)):
-        raise ValueError("Pin secret versions")
+    pin(SECRETS, (account, api_version, webhook_version))
     config.update(ODODO_ENV=env, ODODO_PAYMENT_MODE="live" if env == "production" else "sandbox",
                   ODODO_API_ORIGIN=config["APAKAN_CORS_ORIGINS"].replace("https://", "https://api."),
-                  ODODO_STRIPE_ACCOUNT=account, ODODO_PURCHASES="1" if purchases else "0")
-    return {key: (names[key], str(version)) for key, version in zip(SECRETS, (api_version, webhook_version))}
+                  ODODO_PURCHASES="1" if purchases else "0")
+    return mounts
 
 
 def mount(template, container, dependencies, versions):

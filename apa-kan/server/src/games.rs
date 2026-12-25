@@ -121,6 +121,7 @@ impl Machine for GameMachine {
 }
 
 pub struct GameHost {
+	inventory: Option<(String, Arc<dyn apa_kan_store::Store>)>,
 	streams: Streams<GameMachine>,
 	pub(crate) keys: Arc<dyn KeyDirectory>,
 	pub(crate) live: LiveGames,
@@ -147,11 +148,66 @@ impl GameHost {
 		max_games: usize,
 	) -> Self {
 		Self {
+			inventory: None,
 			streams: Streams::new(ledger, chain, GameMachine),
 			keys,
 			max_games,
 			live: LiveGames::default(),
 		}
+	}
+
+	/// Installed once from trusted startup configuration. Playing with a
+	/// delivered item needs no provider connection or new-sale permission.
+	pub fn set_shop_scope(&mut self, scope: String, store: Arc<dyn apa_kan_store::Store>) {
+		self.inventory = Some((scope, store));
+	}
+
+	pub(crate) async fn verify_owned(&self, tx: &SignedTx, key: KeyStatus) -> Result<(), TxError> {
+		use apa_kan_tx::TxPayload::{GameCreateOwnedV1, GameJoinOwnedV1};
+		let (GameCreateOwnedV1 { owned, .. } | GameJoinOwnedV1 { owned, .. }) = &tx.body.payload
+		else {
+			return Ok(());
+		};
+		if owned.is_empty() {
+			return Ok(());
+		}
+		if owned.len() > 27 || key != KeyStatus::Active {
+			return Err(TxError::Unauthorized);
+		}
+		let (scope, store) = self.inventory.as_ref().ok_or(TxError::Unauthorized)?;
+		let allowed = match self.chain() {
+			"ododo-production-v1" => scope.starts_with("production:live:acct_"),
+			"ododo-staging-v1" => scope.starts_with("staging:sandbox:acct_"),
+			_ => false,
+		};
+		if !allowed {
+			return Err(TxError::Unauthorized);
+		}
+		let designs = crate::admin::packs::definitions()
+			.map_err(|_| host_err("owned designs unavailable"))?;
+		let mut seen = std::collections::HashSet::new();
+		let mut slots = std::collections::HashSet::new();
+		for item in owned {
+			if !(1..=i64::MAX as u64).contains(&item.instance_id)
+				|| !seen.insert(item.instance_id)
+				|| !slots.insert(item.slot)
+				|| item.slot >= 27
+			{
+				return Err(TxError::Unauthorized);
+			}
+			let design = designs
+				.iter()
+				.find(|line| line.grant.generation_id == item.generation_id)
+				.ok_or(TxError::Unauthorized)?;
+			let grant = store
+				.paid_grant(scope, tx.body.signer, item.instance_id)
+				.await
+				.map_err(|_| host_err("inventory unavailable"))?;
+			if grant.as_ref() != Some(&design.grant) {
+				return Err(TxError::Unauthorized);
+			}
+		}
+		Ok(())
 	}
 
 	/// Same host with a different key directory.
@@ -207,6 +263,7 @@ impl GameHost {
 			tokio::task::spawn_blocking(move || admit(&tx, &chain, key).map(|id| (tx, id)))
 				.await
 				.map_err(|e| host_err(e.to_string()))??;
+		self.verify_owned(&tx, key).await?;
 		if tx.body.seq == 0
 			&& self.ledger().count_streams("game/").await.map_err(ledger_err)?
 				>= self.max_games as u64

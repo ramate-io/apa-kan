@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import patch
-from payments import ENROLLMENT, configure_payments, mount, SECRETS
+from payments import MAIL, MAIL_SECRETS, ENROLLMENT, configure_payments, mount, SECRETS
 
 
 class StripeIsolation(unittest.TestCase):
@@ -12,7 +12,7 @@ class StripeIsolation(unittest.TestCase):
             def add(kind, key, **kwargs):
                 entries.append((kind, key, kwargs))
             settings = {"APAKAN_CORS_ORIGINS": "https://example.org"}
-            with patch.dict(ENROLLMENT, {env: ("acct_" + "a"*16, 2, 3, False)}):
+            with patch.dict(MAIL, {env: (1, 2)}), patch.dict(ENROLLMENT, {env: (1, 2, 3, False)}):
                 versions = configure_payments(add, env, project, "api", settings)
             if env in ("preview", "unknown"):
                 self.assertFalse(entries or versions)
@@ -21,7 +21,8 @@ class StripeIsolation(unittest.TestCase):
             self.assertEqual(settings["ODODO_PAYMENT_MODE"], "live" if env == "production" else "sandbox")
             template, container, deps = {"volumes": []}, {"volume_mounts": []}, []
             mount(template, container, deps, versions)
-            for key in SECRETS:
+            self.assertEqual(settings["ODODO_HOSTED_MAIL"], "resend")
+            for key in SECRETS + MAIL_SECRETS:
                 self.assertIn(f"ododo-{env}-{key}", json.dumps(template))
             for kind, _, cfg in entries:
                 self.assertEqual(project, cfg["project"])

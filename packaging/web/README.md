@@ -121,7 +121,11 @@ See [account acceptance and release notes](ACCOUNTS.md), [browser identity](IDEN
 
 ### Game invitations
 
-**Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Both players get their own starter deck and select their benches through signed commitments and reveals. Other visitors can spectate once both seats are taken.
+**Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Each player brings their own online deck and selects a bench through signed commitments and reveals. Other visitors can spectate once both seats are taken.
+
+**Tiles → Decks → Manage owned tiles** or **Shop → My tiles** shows your delivered copies. Choose **Use in deck** and replace a slot. Each copy can occupy one slot. View the online deck to restore one starter tile or all 27. Copies belong to the account. Choices are saved in this browser and apply only to new online challenges. Account sign-in checks the saved choices against private receipts. A receipt outage leaves the starter available. The server checks ownership again at create and join. The selected copy IDs, designs and slot numbers are part of the public signed game record. Receipts remain private.
+
+Production accepts paid, delivered live copies. Staging sandbox copies work only on staging. Demo copies are preview only. Local and bot games always use the original starter.
 
 The default starter deck is reproducible from the public account ID. It stays the same across seats, devices and key restoration. The versioned generator is shared by the menu, local draft, server and replay. It creates no economic inventory. The opponent can reconstruct the pool, while draft picks remain private until the reveal. Local hand-off gives the second player a guest deck. Native clients need a persistent identity (`APAKAN_KEY_FILE` or recovery phrase) for the same starter across launches.
 

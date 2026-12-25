@@ -80,11 +80,13 @@ impl Fixture {
 	async fn read(&self, id: &str) -> String {
 		let mail = service(&self.state).unwrap();
 		for _ in 0..200 {
-			let delivered: bool = query_scalar("SELECT delivered FROM requests WHERE id=?")
-				.bind(id)
-				.fetch_one(&mail.db)
-				.await
-				.unwrap();
+			let delivered: bool = mail_db!(mail, |db| query_scalar(
+				&mail.sql("SELECT delivered<>0 FROM public.ododo_private_requests WHERE id=$1")
+			)
+			.bind(id)
+			.fetch_one(db)
+			.await)
+			.unwrap();
 			if delivered {
 				let data = std::fs::read(self.dir.join(format!("{id}.json"))).unwrap();
 				return serde_json::from_slice::<Value>(&data).unwrap()["code"]
@@ -149,12 +151,15 @@ async fn attempts_resend_expiry_and_restart() {
 	let mail = PrivateMail::test_sink(&f.dir.join("private.db"), f.dir.clone()).await.unwrap();
 	let code = "00001234";
 	let mac = code_mac(&mail, &new_id, code).unwrap().finalize().into_bytes();
-	query("UPDATE requests SET mac=? WHERE id=?")
-		.bind(mac.as_slice())
-		.bind(&new_id)
-		.execute(&mail.db)
-		.await
-		.unwrap();
+	mail_db!(mail, |db| query(
+		&mail.sql("UPDATE public.ododo_private_requests SET mac=$1 WHERE id=$2")
+	)
+	.bind(mac.as_slice())
+	.bind(&new_id)
+	.execute(db)
+	.await
+	.map(|_| ()))
+	.unwrap();
 	f.state.mailer = Arc::new(mail);
 	let _ = f.verify(&owner, &new_id, code).await.unwrap();
 }
@@ -221,4 +226,52 @@ async fn unavailable_transport_does_not_verify_or_leak_membership() {
 	f.state.mailer = Arc::new(crate::mailer::NoopMailer);
 	assert_eq!(f.start(&owner, ADDRESS, false).await.unwrap_err(), UNAVAILABLE);
 	assert_eq!(f.commit(&owner, "status", "").await.unwrap()["enabled"], false);
+}
+
+/// Called only from the migration runner's fresh disposable database test.
+/// Independent pools simulate requests moving between serving revisions.
+#[cfg(feature = "postgres")]
+pub(crate) async fn postgres_roundtrip(url: &str) {
+	let mut primary = Fixture::new().await;
+	let open = || PrivateMail::postgres_sink(url, primary.dir.clone());
+	primary.state.mailer = Arc::new(open().await.unwrap());
+	let mut other = Fixture::new().await;
+	other.state = primary.state.clone();
+	other.state.mailer = Arc::new(open().await.unwrap());
+	let owner = Box::new(primary.player().await);
+	let (a, b) =
+		tokio::join!(primary.start(&owner, ADDRESS, true), other.start(&owner, ADDRESS, true));
+	let id = match (a, b) {
+		(Ok(id), Err(StatusCode::TOO_MANY_REQUESTS))
+		| (Err(StatusCode::TOO_MANY_REQUESTS), Ok(id)) => id,
+		_ => panic!("concurrent enrollment was not serialized"),
+	};
+	let code = primary.read(&id).await;
+	let (a, b) = tokio::join!(primary.verify(&owner, &id, &code), other.verify(&owner, &id, &code));
+	assert_ne!(a.is_ok(), b.is_ok());
+	let result = other.commit(&owner, "enroll", &id).await.unwrap();
+	assert_eq!(result["recovery_opt_in"], true);
+	assert!(!result.to_string().contains(ADDRESS));
+	primary.state.mailer = Arc::new(open().await.unwrap());
+	let status = primary.commit(&owner, "status", "").await.unwrap();
+	assert_eq!(status["masked"], "t•••@example.invalid");
+	let pending = Box::new(TxSigner::for_account(&Seed::random(), owner.account()));
+	let id = other.start(&pending, ADDRESS, false).await.unwrap();
+	let code = primary.read(&id).await;
+	let _ = primary.verify(&pending, &id, &code).await.unwrap();
+	let claim = other.commit(&pending, "recover", &id).await.unwrap();
+	assert_eq!(claim["id"], owner.account().to_hex());
+	assert!(primary.commit(&pending, "recover", &id).await.is_err());
+	primary.clock.advance_secs(72 * 3600);
+	primary.state.mailer = Arc::new(open().await.unwrap());
+	let (a, b) = tokio::join!(notifications(&primary.state), notifications(&other.state));
+	a.unwrap();
+	b.unwrap();
+	let count = std::fs::read_dir(&primary.dir)
+		.unwrap()
+		.flatten()
+		.filter(|e| e.path().extension().is_some_and(|s| s == "json"))
+		.filter(|e| std::fs::read_to_string(e.path()).unwrap().contains("eligible"))
+		.count();
+	assert_eq!(count, 1);
 }

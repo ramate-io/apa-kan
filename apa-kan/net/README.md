@@ -64,10 +64,18 @@ same-origin workers. A missing worker fails the move. Mobile builds can set
 
 ## Deployment and rollback
 
-The release manifest declares rules 3, projection 4 and bench draft reader 2.
-Personal challenges start with `game.create_starter_v1` and require a v4-aware
-reader. Upgrade every reader before enabling these challenges. Existing
-`game.create_v3` streams keep their match-seeded collections. Existing v1 and v2 environments need an explicit coordinated transition. Follow the [account cutover](../../packaging/web/ACCOUNTS.md) and protect existing identities throughout. The rollout gate rejects cross-version selection. Keep a reader that understands both versions after the first personal challenge. An earlier server cannot replay the new signed ledger.
+The release manifest declares rules 3, game projection 5 and bench draft reader 3.
+New challenges sign `game.create_owned_v1` and `game.join_owned_v1` even when
+both players keep their starters. Each seat binds its replacements to the match.
+Old `game.join` transactions can take an open v5 seat using the starter.
+Reconnecting clients reject changed replacements for a seated account. Replay
+derives both pools from the signed setup, independently of current receipts.
+
+Upgrade every reader before accepting the first v5 challenge. Retain a v5 reader
+on rollback. Existing `game.create_starter_v1` streams keep their v4 starter
+decks and `game.create_v3` streams keep their match-seeded collections.
+For the transition from older account rules, follow the
+[account cutover](../../packaging/web/ACCOUNTS.md).
 
 * Match-seeded games require a v3-aware host and client. Older servers cannot read
   streams beginning with `game.create_v3`. Every reader of a shared ledger

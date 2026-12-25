@@ -1,5 +1,6 @@
 //! Delivery adapters and the host's private mail database. Deliberately
 //! separate from account views, public streams and the account projection.
+use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,8 +37,27 @@ enum Transport {
 	Resend { client: reqwest::Client, from: String, key: String },
 }
 
+pub(crate) enum MailDb {
+	Local(SqlitePool),
+	#[cfg(feature = "postgres")]
+	Postgres(sqlx::PgPool),
+}
+
+// Share the statements and transaction boundaries across both drivers. The
+// concrete result rows remain checked by SQLx without enabling a third driver.
+macro_rules! mail_db {
+	($mail:expr, |$db:ident| $body:expr) => {
+		match &$mail.db {
+			$crate::mailer::MailDb::Local($db) => $body,
+			#[cfg(feature = "postgres")]
+			$crate::mailer::MailDb::Postgres($db) => $body,
+		}
+	};
+}
+pub(crate) use mail_db;
+
 pub struct PrivateMail {
-	pub(crate) db: SqlitePool,
+	pub(crate) db: MailDb,
 	pub(crate) secret: [u8; 32],
 	transport: Transport,
 }
@@ -58,17 +78,32 @@ fn required(key: &str) -> Result<String, String> {
 		.ok_or_else(|| format!("missing or invalid {key}"))
 }
 
+fn credential(hosted: bool, key: &str, file: &str) -> Result<String, String> {
+	if !hosted {
+		return required(key);
+	}
+	std::fs::read_to_string(format!("/var/run/ododo/{file}/value"))
+		.ok()
+		.filter(|s| !s.trim().is_empty() && s.trim() == s && !s.contains(['\r', '\n']))
+		.ok_or_else(|| format!("missing or invalid {file} mount"))
+}
+
 pub async fn configured() -> Result<Arc<dyn Mailer>, String> {
-	let transport = match std::env::var("APAKAN_MAIL_MODE").as_deref() {
+	let hosted = std::env::var_os("K_SERVICE").is_some();
+	// Older revisions must still start when the new mounts are provisioned before cutover.
+	let mode = if hosted { "ODODO_HOSTED_MAIL" } else { "APAKAN_MAIL_MODE" };
+	let transport = match std::env::var(mode).as_deref() {
 		Err(std::env::VarError::NotPresent) | Ok("disabled") => {
 			tracing::info!("recovery email disabled");
 			return Ok(Arc::new(NoopMailer));
 		}
-		Ok("file") => Transport::File(PathBuf::from(required("APAKAN_MAILBOX")?)),
+		Ok("file") if !hosted => Transport::File(PathBuf::from(required("APAKAN_MAILBOX")?)),
 		Ok("resend") => {
 			let from = required("APAKAN_MAIL_FROM")?;
-			if !crate::email::valid_address(&from) {
-				return Err("APAKAN_MAIL_FROM must be a bare address".into());
+			if !crate::email::valid_address(&from)
+				|| from.to_ascii_lowercase().ends_with("@resend.dev")
+			{
+				return Err("APAKAN_MAIL_FROM must be a bare address on a verified domain".into());
 			}
 			let client = reqwest::Client::builder()
 				.https_only(true)
@@ -76,20 +111,71 @@ pub async fn configured() -> Result<Arc<dyn Mailer>, String> {
 				.timeout(Duration::from_secs(6))
 				.build()
 				.map_err(|_| "mail transport unavailable")?;
-			Transport::Resend { client, from, key: required("APAKAN_RESEND_KEY")? }
+			Transport::Resend {
+				client,
+				from,
+				key: credential(hosted, "APAKAN_RESEND_KEY", "resend-key")?,
+			}
 		}
-		_ => return Err("invalid APAKAN_MAIL_MODE".into()),
+		_ => return Err("invalid recovery mail mode".into()),
 	};
-	let secret = hex::decode(required("APAKAN_MAIL_SECRET")?)
+	let secret = hex::decode(credential(hosted, "APAKAN_MAIL_SECRET", "mail-secret")?)
 		.ok()
 		.and_then(|v| v.try_into().ok())
 		.ok_or("APAKAN_MAIL_SECRET must be 32 random bytes as hex")?;
+	if matches!(transport, Transport::Resend { .. }) {
+		let url = std::env::var("APA_KAN_DATABASE_URL").unwrap_or_default();
+		if url.starts_with("postgres://") || url.starts_with("postgresql://") {
+			#[cfg(feature = "postgres")]
+			return Ok(Arc::new(PrivateMail::postgres(&url, secret, transport).await?));
+			#[cfg(not(feature = "postgres"))]
+			return Err("PostgreSQL mail unavailable".into());
+		}
+	}
+	if hosted {
+		return Err("Hosted recovery requires PostgreSQL and Resend".into());
+	}
 	let path = required("APAKAN_MAIL_DB")?;
 	let mail = PrivateMail::open(Path::new(&path), secret, transport).await?;
 	Ok(Arc::new(mail))
 }
 
 impl PrivateMail {
+	// Keep existing local SQLite files readable without rewriting them.
+	pub(crate) fn sql(&self, statement: &'static str) -> Cow<'static, str> {
+		match &self.db {
+			MailDb::Local(_) => Cow::Owned(statement.replace("public.ododo_private_", "")),
+			#[cfg(feature = "postgres")]
+			MailDb::Postgres(_) => Cow::Borrowed(statement),
+		}
+	}
+
+	pub(crate) fn shared(&self) -> bool {
+		!matches!(&self.db, MailDb::Local(_))
+	}
+
+	#[cfg(feature = "postgres")]
+	async fn postgres(url: &str, secret: [u8; 32], transport: Transport) -> Result<Self, String> {
+		let db = sqlx::postgres::PgPoolOptions::new()
+			.max_connections(2)
+			.acquire_timeout(Duration::from_secs(5))
+			.connect(url)
+			.await
+			.map_err(|_| "cannot open private mail storage")?;
+		// The migration job owns DDL. Never bootstrap tables from a serving instance.
+		sqlx::query("SELECT id FROM public.ododo_private_requests LIMIT 0")
+			.execute(&db)
+			.await
+			.map_err(|_| "private mail migration missing")?;
+		Ok(Self { db: MailDb::Postgres(db), secret, transport })
+	}
+
+	#[cfg(all(test, feature = "postgres"))]
+	pub(crate) async fn postgres_sink(url: &str, dir: PathBuf) -> Result<Self, String> {
+		std::fs::create_dir_all(&dir).map_err(|_| "cannot create test mailbox")?;
+		Self::postgres(url, [5; 32], Transport::File(dir)).await
+	}
+
 	async fn open(path: &Path, secret: [u8; 32], transport: Transport) -> Result<Self, String> {
 		if let Transport::File(dir) = &transport {
 			std::fs::create_dir_all(dir).map_err(|_| "cannot create test mailbox")?;
@@ -116,7 +202,7 @@ impl PrivateMail {
 			.execute(&db)
 			.await
 			.map_err(|_| "cannot initialize private mail database")?;
-		Ok(Self { db, secret, transport })
+		Ok(Self { db: MailDb::Local(db), secret, transport })
 	}
 
 	#[cfg(test)]
@@ -125,11 +211,13 @@ impl PrivateMail {
 	}
 
 	pub(crate) async fn address(&self, reference: &str) -> Result<String, ()> {
-		sqlx::query_scalar("SELECT address FROM contacts WHERE reference=?")
-			.bind(reference)
-			.fetch_one(&self.db)
-			.await
-			.map_err(|_| ())
+		mail_db!(self, |db| sqlx::query_scalar(
+			&self.sql("SELECT address FROM public.ododo_private_contacts WHERE reference=$1")
+		)
+		.bind(reference)
+		.fetch_one(db)
+		.await
+		.map_err(|_| ()))
 	}
 
 	pub(crate) async fn notice(&self, reference: &str, event: &str, id: &str) -> Result<(), ()> {

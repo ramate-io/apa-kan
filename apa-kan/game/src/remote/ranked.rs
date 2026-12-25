@@ -92,7 +92,8 @@ pub fn start(host: &HostConfig, blitz: bool) -> bool {
 				.ok()
 			};
 			Some((
-				sign(TxPayload::GameCreateStarterV1 {
+				sign(TxPayload::GameCreateOwnedV1 {
+					owned: owned_slots(),
 					seat: 1,
 					label: String::new(),
 					seed_commit,

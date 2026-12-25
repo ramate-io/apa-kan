@@ -43,6 +43,11 @@ if (editor) {
   }
   const lines = editor.querySelector(".preview-lines");
   function preview() {
+    if (field("demo").tagName === "SELECT") {
+      editor.querySelector(".preview-use").textContent = field("demo").value === "true"
+        ? "Demo tiles stay in the sandbox and cannot enter a match."
+        : "These sandbox copies can replace starter tiles in online Head-to-Head on staging only.";
+    }
     const art = field("art").value;
     const img = editor.querySelector(".pack-preview > img");
     if (img.dataset.art !== art) {

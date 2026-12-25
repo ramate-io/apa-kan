@@ -41,7 +41,7 @@ fn mode(data: &Value) -> Element {
 	let environment = s(&data["environment"]);
 	let label = match s(&data["mode"]) {
 		"live" => "LIVE · real charges",
-		"sandbox" => "SANDBOX · demo purchases",
+		"sandbox" => "SANDBOX · test payments",
 		"mock" => "SANDBOX · local simulation",
 		_ => "Payments unavailable",
 	};
@@ -128,7 +128,7 @@ fn preview(offer: &Value, demo: bool) -> Element {
 					div { class:"pack-line", {line_info(line)} strong { {format!("×{}",n(&line["quantity"]))} } }
 				}
 			}
-			p { class:"small", if demo { "Demo tiles stay in the sandbox. " } "Collect and inspect these tiles on your account. They cannot be traded or drafted." }
+			p { class:"small preview-use", if demo { "Demo tiles stay in the sandbox and cannot enter a match." } else { "Players can swap each owned copy into their 27-tile deck for online Head-to-Head. Starter tiles are preserved. Trading is unavailable." } }
 		}
 	}
 }
@@ -138,8 +138,7 @@ fn editor(data: &Value) -> Element {
 	let offer = &pack["draft"];
 	let new = matches!(s(&data["view"]), "new" | "clone");
 	let sku = if new { "" } else { s(&offer["sku"]) };
-	let demo =
-		if new { matches!(s(&data["mode"]), "mock" | "sandbox") } else { offer["demo"] == true };
+	let demo = if new { s(&data["mode"]) == "mock" } else { offer["demo"] == true };
 	let version = if new { 0 } else { n(&pack["version"]) };
 	let csrf = s(&data["csrf"]);
 	let position = offer["position"].as_i64().unwrap_or(0);
@@ -155,11 +154,21 @@ fn editor(data: &Value) -> Element {
 		form { id:"pack-editor", method:"post", action:"/packs", class:"pack-layout",
 			input { r#type:"hidden", name:"expected", value:"{version}" }
 			input { r#type:"hidden", name:"csrf", value:"{csrf}" }
-			input { r#type:"hidden", name:"demo", value:if demo {"true"} else {"false"} }
+			if data["mode"]!="sandbox" {
+				input { r#type:"hidden", name:"demo", value:if demo {"true"} else {"false"} }
+			}
 			div { class:"pack-fields",
 				div { class:"pack-pair",
 					label { "SKU" input { class:"field", name:"sku", value:"{sku}", required:true, readonly:!new, maxlength:64, pattern:"[a-z][a-z0-9\\-]*", placeholder:"garden-pack" } }
 					label { "Display name" input { class:"field", name:"name", value:"{name}", required:true, maxlength:100 } }
+				}
+				if data["mode"]=="sandbox" {
+					label { "Staging use"
+						select { class:"field", name:"demo",
+							option { value:"false", selected:!demo, "Playable on staging only" }
+							option { value:"true", selected:demo, "Demo · preview only" }
+						}
+					}
 				}
 				label { "Description" textarea { class:"field", name:"description", rows:3, maxlength:500, {s(&offer["description"])} } }
 				div { class:"pack-pair",
@@ -288,7 +297,8 @@ fn detail(data: &Value) -> Element {
 								span {
 									if retiring { "I confirm retirement of {sku}." }
 									else if live { "I approve real-money sales of {count(draft)} tiles for ${usd(draft)} USD in production, revision {version}." }
-									else { "I approve this demo pack in the sandbox, revision {version}." }
+									else if draft["demo"]==true { "I approve this demo pack in the sandbox, revision {version}." }
+									else { "I approve this playable staging pack for sandbox testing, revision {version}." }
 								}
 							}
 							div { class:"pack-tools",
@@ -336,7 +346,7 @@ fn detail(data: &Value) -> Element {
 					}
 				}
 			}
-			aside { {preview(offer,!live)} }
+			aside { {preview(offer,offer["demo"]==true)} }
 		}
 	}
 }
@@ -406,6 +416,8 @@ mod tests {
 		assert!(page.contains("SANDBOX"));
 		assert!(page.contains("/packs/confirm"));
 		assert!(!page.contains("real-money sales"));
+		data["selected"]["draft"]["demo"] = json!(false);
+		assert!(panel(&data, true).contains("playable staging pack"));
 	}
 
 	#[test]

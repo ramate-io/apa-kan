@@ -391,11 +391,26 @@ impl SetupLog {
 	}
 
 	pub fn to_validated_record(&self, rules: &RuleSet) -> Result<crate::deck::SetupRecord, String> {
+		self.to_validated_record_with_owned(rules, None)
+	}
+
+	pub fn to_validated_record_with_owned(
+		&self,
+		rules: &RuleSet,
+		owned: Option<&[Vec<crate::owned::OwnedSlot>; 2]>,
+	) -> Result<crate::deck::SetupRecord, String> {
 		use crate::deck::{collections_for_setup, validate_draft};
 		let mut record = self.to_record()?;
 		if rules.is_pattern() {
-			let decks =
-				collections_for_setup(rules, record.starter_seeds, record.deck_seed, &mut 1);
+			let decks = if let Some(owned) = owned {
+				crate::owned::owned_decks(
+					rules,
+					record.starter_seeds.ok_or("owned draft missing starter seeds")?,
+					owned,
+				)?
+			} else {
+				collections_for_setup(rules, record.starter_seeds, record.deck_seed, &mut 1)
+			};
 			if record.decks != decks {
 				return Err("setup does not match the seeded mixed collections".into());
 			}

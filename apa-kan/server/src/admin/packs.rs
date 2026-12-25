@@ -2,8 +2,7 @@
 //! definitions cross the write API. Never accept grant bodies from a browser.
 use super::*;
 use apa_kan_core::character_pass::bundled;
-use apa_kan_core::core_pass::{CorePass, TileId};
-use apa_kan_core::game::Player;
+use apa_kan_core::owned::{design_ids, owned_tile};
 use apa_kan_store::shop::{usd_cents, Line, Offer, Pack};
 use apa_kan_store::{core_tile_id, tile_type_id_from_core, TileGrant};
 
@@ -26,42 +25,21 @@ fn unavailable() -> ApiError {
 	(StatusCode::SERVICE_UNAVAILABLE, "Catalog unavailable".into())
 }
 
-// Resolve a stable catalog once. Each painted character gets the first
-// distinct ordered core in the bundled generation pass. Generating here
-// never draws at purchase time and never consults an account's inventory.
-fn definitions() -> Result<&'static [Line], ApiError> {
+// Only include the exact designs supported by the signed v1 owned draft.
+// This lookup never consults another player's inventory or draws at checkout.
+pub(crate) fn definitions() -> Result<&'static [Line], ApiError> {
 	static CATALOG: std::sync::OnceLock<Result<Vec<Line>, ApiError>> = std::sync::OnceLock::new();
 	CATALOG.get_or_init(build_catalog).as_deref().map_err(Clone::clone)
 }
 
 fn build_catalog() -> Result<Vec<Line>, ApiError> {
 	let pass = bundled().ok_or_else(unavailable)?;
-	let (grants, cores, _) = crate::starter::starter_kit();
-	let mut ids = grants
-		.iter()
-		.map(|g| g.core_tile_id.clone())
-		.collect::<std::collections::HashSet<_>>();
-	let mut faces = std::collections::HashSet::new();
 	let mut lines = vec![];
-	let generator = CorePass::base();
-	let painted = pass.library().all().iter().filter(|c| c.has_art()).count();
-	for generation_id in 1..=2048 {
-		if faces.len() == painted {
-			break;
-		}
-		let core = generator.run(TileId(generation_id));
-		// The current shared inventory kind cannot encode an emblem.
-		if !core.emblem.is_none() {
-			continue;
-		}
-		let face = pass.assign(&core, generation_id);
-		if face.is_faceless() || faces.contains(&face) {
-			continue;
-		}
+	for generation_id in design_ids() {
+		let tile = owned_tile(generation_id).map_err(|_| unavailable())?;
+		let face = tile.character;
+		let core = CoreTile::from_tile(&tile);
 		let core_id = core_tile_id(&core);
-		if !ids.insert(core_id.clone()) {
-			continue;
-		}
 		let ch = pass.library().get_id(face).ok_or_else(unavailable)?;
 		let rings = core
 			.rings
@@ -71,7 +49,7 @@ fn build_catalog() -> Result<Vec<Line>, ApiError> {
 			.collect::<Vec<_>>();
 		let attributes = describe(&rings, core.dots, core.capture.name(), core.emblem.name());
 		let tile_type_id = tile_type_id_from_core(&core);
-		let tile = core.into_tile(generation_id, Player::One, face);
+
 		let grant = TileGrant {
 			tile_kind_id: crate::inventory_kind_id(tile),
 			origin: "purchase".into(),
@@ -81,14 +59,6 @@ fn build_catalog() -> Result<Vec<Line>, ApiError> {
 			character_id: ch.id.clone(),
 			pass_version: pass.version(),
 		};
-		lines.push(Line { grant, quantity: 1, label: ch.display_name.clone(), attributes });
-		faces.insert(face);
-	}
-	// Also support exact starter templates, with independent fresh issuance.
-	for (mut grant, core) in grants.into_iter().zip(cores) {
-		grant.origin = "purchase".into();
-		let ch = pass.library().get(&grant.character_id).ok_or_else(unavailable)?;
-		let attributes = describe(&core.rings, core.dots, &core.capture, &core.emblem);
 		lines.push(Line { grant, quantity: 1, label: ch.display_name.clone(), attributes });
 	}
 	Ok(lines)
@@ -167,6 +137,22 @@ struct Shop {
 	offers: Vec<Offer>,
 }
 
+// Gate both listing and provider session creation. A previously approved
+// revision from an older server may reference collection-only designs.
+pub(crate) fn validate_items(offer: &Offer) -> Result<(), ApiError> {
+	let tiles = definitions()?;
+	for item in &offer.items {
+		if !tiles.iter().any(|line| {
+			line.grant == item.grant
+				&& line.attributes == item.attributes
+				&& line.label == item.label
+		}) {
+			return Err(invalid("Tile definitions changed. Save and review a fresh draft."));
+		}
+	}
+	Ok(())
+}
+
 async fn offers(State(state): State<AppState>) -> Result<Json<Shop>, ApiError> {
 	let cfg = &state.shop;
 	let mut offers = state
@@ -175,7 +161,7 @@ async fn offers(State(state): State<AppState>) -> Result<Json<Shop>, ApiError> {
 		.await
 		.map_err(store_error)?
 		.into_iter()
-		.filter(|o| o.publishable(cfg.live()).is_ok())
+		.filter(|o| o.publishable(cfg.live()).is_ok() && validate_items(o).is_ok())
 		.collect::<Vec<_>>();
 	offers.sort_by(|a, b| (a.position, &a.sku).cmp(&(b.position, &b.sku)));
 	Ok(Json(Shop {
@@ -364,16 +350,7 @@ async fn publish(
 		return Err(invalid("Review and confirm the current payment mode"));
 	}
 	pack.draft.publishable(cfg.live()).map_err(store_error)?;
-	let tiles = definitions()?;
-	for item in &pack.draft.items {
-		if !tiles.iter().any(|line| {
-			line.grant == item.grant
-				&& line.attributes == item.attributes
-				&& line.label == item.label
-		}) {
-			return Err(invalid("Tile definitions changed. Save and review a fresh draft."));
-		}
-	}
+	validate_items(&pack.draft)?;
 	if pack.active.as_ref() == Some(&pack.draft) {
 		return Ok(Json(pack.into()));
 	}
@@ -433,6 +410,7 @@ mod tests {
 	#[test]
 	fn fixed_catalog_has_unique_cores_and_varied_faces() -> Result<(), ApiError> {
 		let lines = definitions()?;
+		assert_eq!(lines.len(), 15);
 		let mut ids = HashSet::new();
 		for line in lines {
 			assert!(ids.insert(&line.grant.core_tile_id));
@@ -440,7 +418,7 @@ mod tests {
 			assert!(!line.attributes.contains("1 dots"));
 			assert!(!line.attributes.contains("none emblem"));
 			assert_eq!(line.grant.origin, "purchase");
-			eprintln!("{} #{} — {}", line.label, line.grant.generation_id, line.attributes);
+			assert_ne!(line.grant.generation_id, 0);
 		}
 		let first: HashSet<_> =
 			lines.iter().take(15).map(|line| &line.grant.character_id).collect();

@@ -1,6 +1,6 @@
 //! Admin HTTP API: catalog, sparse attributes, draft/publish, issued tiles.
 
-mod packs;
+pub(crate) mod packs;
 
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};

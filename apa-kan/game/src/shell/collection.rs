@@ -27,6 +27,9 @@ pub(super) struct Browser {
 }
 
 impl Browser {
+	pub(super) fn in_decks(&self) -> bool {
+		self.tab == Tab::Decks
+	}
 	pub(super) fn in_catalog(&self) -> bool {
 		self.tab == Tab::Collection
 	}
@@ -52,6 +55,7 @@ struct Entry {
 pub(super) struct Library {
 	account: Option<apa_kan_account::AccountId>,
 	tiles: Vec<Entry>,
+	owned: Vec<apa_kan_view::OwnedSlot>,
 	practice: std::collections::HashMap<(Tile, bool), Handle<Image>>,
 	pub(super) characters: bool,
 	atlas: Option<image::RgbaImage>,
@@ -129,12 +133,30 @@ impl Library {
 		))
 		.id()
 	}
-	pub(super) fn refresh(&mut self, rules: &RuleSet, images: &mut Assets<Image>) {
+	pub(super) fn deck_name(&self) -> &'static str {
+		if self.owned.is_empty() {
+			"Starter deck"
+		} else {
+			"Online deck"
+		}
+	}
+	pub(super) fn refresh(&mut self, rules: &RuleSet, images: &mut Assets<Image>, personal: bool) {
 		let account = crate::identity::account();
-		if self.account == Some(account) {
+		let owned = if personal { crate::remote::owned_slots() } else { vec![] };
+		if self.account == Some(account) && self.owned == owned {
 			return;
 		}
-		let [pool, _] = crate::deck::starter_decks(rules, saved_seeds());
+		let [pool, _] = if owned.is_empty() {
+			self.owned.clear();
+			crate::deck::starter_decks(rules, saved_seeds())
+		} else {
+			self.owned = owned;
+			apa_kan_tx::owned_decks(rules, saved_seeds(), &[self.owned.clone(), vec![]])
+				.unwrap_or_else(|_| {
+					self.owned.clear();
+					crate::deck::starter_decks(rules, saved_seeds())
+				})
+		};
 		let atlas = image::load_from_memory_with_format(
 			include_bytes!("../../assets/character-atlas.png"),
 			image::ImageFormat::Png,
@@ -199,6 +221,7 @@ fn gallery(
 			continue;
 		}
 		let active = i == state.tile;
+		let owned = lib.owned.iter().any(|o| usize::from(o.slot) == i);
 		let paint = Paint { normal: if active { WASH } else { PAPER }, hover: WASH };
 		let card = c
 			.spawn((
@@ -212,7 +235,13 @@ fn gallery(
 					border_radius: BorderRadius::all(px(10)),
 					..column(5.)
 				},
-				BorderColor::all(if active { TEAL } else { PAPER }),
+				BorderColor::all(if active {
+					TEAL
+				} else if owned {
+					MUTED
+				} else {
+					PAPER
+				}),
 				BackgroundColor(paint.normal),
 				paint,
 			))
@@ -240,7 +269,12 @@ fn description(c: &mut Commands, font: &UiFont, lib: &Library, i: usize, small: 
 	let entry = &lib.tiles[i];
 	let t = entry.tile;
 	let face = lib.face(c, i, if small { 94. } else { 201. });
-	let name = heading(c, font, &entry.name, if small { 25. } else { 36. });
+	let label = if let Some(slot) = lib.owned.iter().find(|o| usize::from(o.slot) == i) {
+		format!("{}   ·   #{}", entry.name, slot.instance_id)
+	} else {
+		entry.name.clone()
+	};
+	let name = heading(c, font, &label, if small { 25. } else { 36. });
 	let rings = t
 		.ring_colors()
 		.iter()
@@ -293,7 +327,7 @@ pub(super) fn review(
 	let mut items = vec![
 		button(c, font, "‹   Head-to-Head", ShellBtn::Review(false), Style::Link),
 		caption(c, font, "Saved deck"),
-		heading(c, font, "Starter deck", if width >= 810. { 49. } else { 37. }),
+		heading(c, font, lib.deck_name(), if width >= 810. { 49. } else { 37. }),
 	];
 	let hint =
 		"Pick seven tiles in secret, then four after the reveal. Spend up to 17 points in all.";
@@ -326,7 +360,7 @@ pub(super) fn review(
 
 fn pool(c: &mut Commands, font: &UiFont, s: &ShellState, width: f32, lib: &Library) -> Entity {
 	let panel = c.spawn(column(14.)).id();
-	let title = caption(c, font, &format!("Starter deck   /   {} tiles", lib.tiles.len()));
+	let title = caption(c, font, &format!("{}   /   {} tiles", lib.deck_name(), lib.tiles.len()));
 	let grid = gallery(
 		c,
 		font,
@@ -398,14 +432,37 @@ pub(super) fn build(
 		}
 		Tab::Decks => {
 			let left = c.spawn(column(17.)).id();
-			let hint="These 27 tiles are yours to draft in Head-to-Head. Your deck stays the same between games. Starter tiles cannot be traded.";
+			let hint = if !lib.owned.is_empty() {
+				"Your swaps apply to new online games on this browser. Offline games and the Collection tab always use your original starter."
+			} else {
+				"These 27 tiles are yours to draft in Head-to-Head. Starter tiles cannot be traded."
+			};
 			let items = [
-				caption(c, font, "Saved to this account"),
-				heading(c, font, "Starter deck", 37.),
+				caption(
+					c,
+					font,
+					if lib.owned.is_empty() {
+						"Saved to this account"
+					} else {
+						"Saved on this browser"
+					},
+				),
+				heading(c, font, lib.deck_name(), 37.),
 				copy(c, font, hint, MUTED),
 				button(c, font, "Use in Head-to-Head", ShellBtn::UseStarter, Style::Primary),
 			];
 			c.entity(left).add_children(&items);
+			#[cfg(target_arch = "wasm32")]
+			if !crate::identity::is_locked() {
+				let edit = button(
+					c,
+					font,
+					"Manage owned tiles",
+					ShellBtn::Account(AccountAction::MyTiles),
+					Style::Action,
+				);
+				c.entity(left).add_child(edit);
+			}
 			let grid = pool(c, font, s, width, lib);
 			split(c, width, left, grid)
 		}

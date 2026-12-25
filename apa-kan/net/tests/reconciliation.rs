@@ -602,6 +602,29 @@ fn personal_challenge_carries_both_decks_through_signed_picks_and_reconnect() {
 	complete_benches(m);
 }
 
+#[test]
+fn owned_deck_is_frozen_on_join_even_before_the_benches_are_revealed() {
+	let slot = apa_kan_view::OwnedSlot { slot: 0, instance_id: 25, generation_id: 4 };
+	let m = Match::with_creation(
+		TxPayload::GameCreateOwnedV1 {
+			seat: 1,
+			label: String::new(),
+			seed_commit: seed_commitment(STREAM, &[3; 32]),
+			preview_pk: None,
+			owned: vec![slot],
+		},
+		None,
+	);
+	let mut session = m.client(0);
+	let mut changed = m.state.view();
+	assert_eq!(changed.v, apa_kan_view::OWNED_GAME_SCHEMA);
+	assert_eq!(changed.owned, [vec![slot], vec![]]);
+	changed.ledger.seq += 1;
+	changed.owned[0][0].instance_id += 1;
+	assert_eq!(session.snapshot(&changed).err().as_deref(), Some("Changed game identity"));
+	assert_eq!(session.view().unwrap(), &m.state.view());
+}
+
 fn complete_benches(mut m: Match) {
 	use apa_kan_view::DraftRound;
 	let mut clients = [m.client(0), m.client(1)];

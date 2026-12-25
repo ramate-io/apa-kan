@@ -62,7 +62,7 @@ for url in (game, game + "/health", api + "/health"):
             check(health["status"] == "ok", "API healthy")
             if "compatibility" in release:
                 check(health.get("compatibility") == release["compatibility"], "API compatibility")
-if release.get("compatibility", {}).get("projection") == 4:
+if release.get("compatibility", {}).get("projection", 0) >= 4:
     from payments import ENROLLMENT
     with get(api + "/v1/shop/offers") as response:
         catalog = json.load(response)

@@ -38,6 +38,39 @@ impl MemoryStore {
 
 #[async_trait]
 impl ShopRepo for MemoryStore {
+	async fn paid_grant(
+		&self,
+		scope: &str,
+		buyer: AccountId,
+		instance: u64,
+	) -> Result<Option<crate::TileGrant>> {
+		let st = self.shop_guard()?;
+		let Some(tile) = st.tiles.iter().find(|t| {
+			t.instance_id == instance
+				&& t.account_id == buyer
+				&& t.frozen && t.trade_bind_until_unix.is_none()
+		}) else {
+			return Ok(None);
+		};
+		let grant = st.shop.orders(scope).find_map(|order| {
+			let ordinal = order.instances.iter().position(|&id| id == instance)?;
+			order.grant_at(scope, buyer, instance, ordinal)
+		});
+		Ok(grant.filter(|g| {
+			g.generation_id == tile.generation_id
+				&& g.core_tile_id == tile.core_tile_id
+				&& g.tile_kind_id == tile.tile_kind_id
+				&& g.tile_type_id == tile.tile_type_id
+				&& g.character_id == tile.character_id
+				&& g.pass_version == tile.pass_version
+				&& tile.origin
+					== if scope.starts_with("production:live:") {
+						"purchase"
+					} else {
+						"sandbox-purchase"
+					}
+		}))
+	}
 	async fn packs(&self, scope: &str) -> Result<Vec<Pack>> {
 		Ok(self
 			.shop_guard()?
@@ -160,7 +193,7 @@ impl ShopRepo for MemoryStore {
 			return Err(conflict("Payment already assigned"));
 		}
 		if !grants.is_empty() {
-			if live {
+			if order.playable(scope) {
 				order.instances = issue(&mut st, &order.buyer, &grants, now, true)
 					.iter()
 					.map(|t| t.instance_id)
