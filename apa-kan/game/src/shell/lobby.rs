@@ -152,6 +152,11 @@ fn diagram(
 	board
 }
 
+fn guide_steps(site: bool) -> SwipePages {
+	let step = |d| ShellBtn::Guide(if site { Action::Site(d) } else { Action::Family(d) });
+	SwipePages { previous: step(-1), next: step(1) }
+}
+
 fn pager(c: &mut Commands, font: &UiFont, middle: Entity, site: bool) -> Entity {
 	let row = c
 		.spawn(Node {
@@ -162,10 +167,10 @@ fn pager(c: &mut Commands, font: &UiFont, middle: Entity, site: bool) -> Entity 
 			..default()
 		})
 		.id();
-	let step = |d| ShellBtn::Guide(if site { Action::Site(d) } else { Action::Family(d) });
-	let prev = button(c, font, if site { "Previous" } else { "‹" }, step(-1), Style::Link);
-	let next = button(c, font, if site { "Next" } else { "›" }, step(1), Style::Link);
-	c.entity(row).add_children(&[prev, middle, next]);
+	let steps = guide_steps(site);
+	let prev = button(c, font, if site { "Previous" } else { "‹" }, steps.previous, Style::Link);
+	let next = button(c, font, if site { "Next" } else { "›" }, steps.next, Style::Link);
+	c.entity(row).insert(steps).add_children(&[prev, middle, next]);
 	row
 }
 
@@ -183,7 +188,18 @@ fn guide(
 		width.min(375.)
 	};
 	let board = diagram(c, font, g, lib, d);
-	let text = c.spawn(Node { align_items: AlignItems::Center, ..column(3.) }).id();
+	c.entity(board).insert(guide_steps(g.open));
+	let text = c
+		.spawn(Node {
+			align_items: AlignItems::Center,
+			width: Val::Auto,
+			flex_basis: px(0),
+			min_width: px(0),
+			flex_grow: 1.,
+			flex_shrink: 1.,
+			..column(3.)
+		})
+		.id();
 	let counter = caption(c, font, &format!("Pattern {} of 6", g.family + 1));
 	let title = heading(c, font, family_title(g.family()), if width < 400. { 25. } else { 32. });
 	c.entity(text).add_children(&[counter, title]);

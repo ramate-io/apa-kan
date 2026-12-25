@@ -113,8 +113,13 @@ impl Layout {
 			if solo && p == Player::Two {
 				continue;
 			}
-			let half = if solo { 40. } else { Self::row_height(self.w, self.h) / 2. + 3. };
-			if (self.rack_y(p, solo) - start.y).abs() <= half {
+			let band = if solo {
+				self.h - 86. ..self.h
+			} else {
+				let top = self.seat_top(p);
+				top..top + Self::seat_height(self.w, self.h)
+			};
+			if band.contains(&start.y) {
 				page_rack(play, p, forward);
 				return true;
 			}

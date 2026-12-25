@@ -16,7 +16,7 @@ pub(super) enum Tab {
 pub(super) enum Action {
 	Tab(Tab),
 	Inspect(usize),
-	Page { forward: bool, index: usize },
+	Page(usize),
 	Filter(usize, usize),
 }
 
@@ -41,7 +41,7 @@ impl Browser {
 				self.tab = t;
 				self.page = 0;
 			}
-			Action::Page { index, .. } => self.page = index,
+			Action::Page(index) => self.page = index,
 			Action::Inspect(i) => self.tile = i,
 			Action::Filter(n, i) => {
 				self.page = 0;
@@ -294,7 +294,12 @@ fn gallery(
 	if pages == 1 {
 		return panel;
 	}
-	let stack = c.spawn(column(8.)).id();
+	let previous = page.saturating_sub(1);
+	let next = (page + 1).min(pages - 1);
+	let go = |i| ShellBtn::Browse(Action::Page(i));
+	let stack = c
+		.spawn((column(8.), SwipePages { previous: go(previous), next: go(next) }))
+		.id();
 	let nav = c
 		.spawn(Node {
 			width: percent(100),
@@ -303,19 +308,19 @@ fn gallery(
 			..default()
 		})
 		.id();
-	for forward in [false, true] {
+	for (forward, index) in [(false, previous), (true, next)] {
 		if forward {
 			let index = caption(c, font, &format!("{} / {pages}", page + 1));
 			c.entity(nav).add_child(index);
 		}
-		let index = if forward { (page + 1).min(pages - 1) } else { page.saturating_sub(1) };
+
 		let slot = c.spawn(Node { width: px(96), height: px(44), ..default() }).id();
 		if index != page {
 			let btn = button(
 				c,
 				font,
 				if forward { "Next ›" } else { "‹ Previous" },
-				ShellBtn::Browse(Action::Page { forward, index }),
+				go(index),
 				Style::Link,
 			);
 			c.entity(slot).add_child(btn);
