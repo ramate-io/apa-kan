@@ -844,7 +844,21 @@ async function rankedMatch(browser) {
 		}
 		const other = mover === a ? b : a;
 		const before = (other === a ? left : right).match.turn;
-		await humanAction(mover, "rated move");
+		// The first action for either seat is an ADD. With software rendering
+		// a bench tap can be missed during the board transition. Confirm
+		// selection before tapping a site so a half-action cannot pass.
+		const points = (mover === a ? left : right).match.clicks;
+		if (points.length !== 2) throw new Error("Expected a two-tap ranked opening");
+		const [tile, site] = points;
+		let picked = false;
+		for (let i = 0; i < 3 && !picked; i++) {
+			await mover.mouse.click(...tile, { delay: 100 });
+			const tick = (await snap(mover)).tick;
+			const state = await waitSnap(mover, s => s.frame > tick, "rated tile selection");
+			picked = state.match.selection.startsWith("Bench");
+		}
+		if (!picked) throw new Error("Could not select a rated bench tile");
+		await mover.mouse.click(...site, { delay: 100 });
 		await waitSnap(other, s => s.match.turn !== before, "opponent received rated move");
 		movers.add(mover);
 	}
