@@ -300,9 +300,17 @@ fn write(json: &str) {
 #[cfg(test)]
 #[test]
 fn native_hot_seat_uses_the_browser_crown_route() -> Result<(), String> {
+	for (width, height) in [(1280., 800.), (390., 844.), (320., 568.)] {
+		play_crown_route(width, height)?;
+	}
+	Ok(())
+}
+
+#[cfg(test)]
+fn play_crown_route(width: f32, height: f32) -> Result<(), String> {
 	use super::{
 		complete_setup_if_ready, play_state_from_config, try_click, try_click_setup, GameConfig,
-		Selection, ViewLayout,
+		Selection,
 	};
 	use crate::game::{EndReason, GameStatus, Player};
 	let cfg = ConfigRes(GameConfig::parse([
@@ -315,7 +323,11 @@ fn native_hot_seat_uses_the_browser_crown_route() -> Result<(), String> {
 		"--no-games-log",
 	])?);
 	let mut play = play_state_from_config(&cfg.0);
-	let layout = UiLayout(ViewLayout::from_window_with_deck(1280., 800., 11));
+	// Draft on desktop to keep the fixture's pick order, then resize for play.
+	// Match sync_layout: full-window coordinates put sites under the HUD.
+	let layout = UiLayout(
+		super::desk::Layout::new(1280., 800.).view(cfg.rules.bag_size as usize, cfg.rules.solo),
+	);
 	let cam = super::camera::BoardCamera::from_config(&cfg.0);
 	for _ in 0..27 {
 		if play.setup.as_ref().is_some_and(|s| s.can_confirm()) {
@@ -330,22 +342,33 @@ fn native_hot_seat_uses_the_browser_crown_route() -> Result<(), String> {
 	}
 	complete_setup_if_ready(&mut play, None);
 	assert!(play.setup.is_none());
-	let l = super::desk::Layout::new(layout.width, layout.height);
+	let l = super::desk::Layout::new(width, height);
+	let layout = UiLayout(l.view(cfg.rules.bag_size as usize, cfg.rules.solo));
 	let moves: Vec<(String, usize, u8)> =
 		serde_json::from_str(include_str!("../../../../packaging/web/smoke/crown.json"))
 			.map_err(|e| e.to_string())?;
 	for (i, (kind, source, to)) in moves.into_iter().enumerate() {
 		let p = play.game.current_player();
+		let site = |node| cam.to_world(world_v(&layout, play.game.board().position(node)));
 		let origin = match kind.as_str() {
-			"ADD" => l.rack(p, source, play.game.bench(p).len(), false).0,
-			"MOVE" => world_v(&layout, play.game.board().position(source as u8)),
+			"ADD" => {
+				l.rack_slot(p, source, play.game.bench(p).len(), false, play.rack_page[p.index()])
+					.ok_or("fixture tile not visible")?
+					.0
+			}
+			"MOVE" => site(source as u8),
 			_ => return Err("unexpected fixture action".into()),
 		};
-		let dest = world_v(&layout, play.game.board().position(to));
-		try_click(&mut play, &layout, origin, origin);
+		let dest = site(to);
+		try_click(&mut play, &layout, origin, cam.to_board(origin));
 		assert_ne!(play.selection, Selection::None);
-		try_click(&mut play, &layout, dest, dest);
-		assert_eq!(play.game.turn_count(), i as u32 + 1, "{}", play.warning);
+		try_click(&mut play, &layout, dest, cam.to_board(dest));
+		assert_eq!(
+			play.game.turn_count(),
+			i as u32 + 1,
+			"{width}x{height}: {kind} {source} -> {to}: {}",
+			play.warning
+		);
 		if i == 21 {
 			let hold = play.game.pattern_hold().ok_or("expected Crown")?;
 			assert_eq!(hold.player, Player::Two);
