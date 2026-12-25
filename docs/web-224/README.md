@@ -1,6 +1,41 @@
 # Ododo web release decision · #224
 
-**Go for the web candidate at [86afc72](https://github.com/ramate-io/apa-kan/commit/86afc7237a46e1e779cd77ed56246a15a92b75ce). Hold live rollout.** Integrate the phone-first price fix in [#228](https://github.com/ramate-io/apa-kan/pull/228) before packaging for players. [#222](https://github.com/ramate-io/apa-kan/pull/222) includes the tutorials, menus and saved starters. The first starter write requires every ledger reader to support projection 4. An operator still needs to verify the migration, recovery digest and release history. No deployment or live data access was part of this check.
+**Go for the web candidate at [e41ece9](https://github.com/ramate-io/apa-kan/commit/e41ece938207f2f2c226ab4783cabb988fc41710). Hold live rollout.** Integrate the phone-first price fix in [#228](https://github.com/ramate-io/apa-kan/pull/228) before packaging for players. [#222](https://github.com/ramate-io/apa-kan/pull/222) includes the tutorials, menus and saved starters. The first starter write requires every ledger reader to support projection 4. An operator still needs to verify the migration, recovery digest and release history. No deployment or live data access was part of this check.
+
+## Final integration on the 0.3.0 shell
+
+[Shop and the Developed migration](https://github.com/ramate-io/apa-kan/pull/239) landed during the study. #228 was updated to include that main revision. The [diff from 6a19471](https://github.com/ramate-io/apa-kan/compare/6a194715e8b18b478996bf633cfbda784f106567...e41ece938207f2f2c226ab4783cabb988fc41710) remains one UI file. The core, view, transaction and client session sources are identical to the #222 build. The benchmark base is fixed.
+
+| Source | Revision |
+| --- | --- |
+| Integrated main | `6a194715e8b18b478996bf633cfbda784f106567` |
+| Corrected candidate | `e41ece938207f2f2c226ab4783cabb988fc41710` |
+| Candidate tree | `1e686d807fbae3a4d4335a98e7d91cf98d2f49fa` |
+
+All 11 active checks passed. [Workspace release](https://github.com/ramate-io/apa-kan/actions/runs/51753052991) logged 831 passed, zero failed and two ignored. [Optimized web, account and browser tests](https://github.com/ramate-io/apa-kan/actions/runs/51753057786) passed. [0.3.0 web archive](https://github.com/ramate-io/apa-kan/actions/runs/51753057786/artifacts/17835392352) · [CI captures](https://github.com/ramate-io/apa-kan/actions/runs/51753057786/artifacts/17836002554). Archive SHA-256 `536fbfb44608b990055d6cba7e908448b3b8cd8f0105c2185919c5961491f4cd`.
+
+[Health](healthlatest224.json) matched the [candidate manifest](https://github.com/ramate-io/apa-kan/blob/e41ece938207f2f2c226ab4783cabb988fc41710/deploy/gcp/compatibility.json). The local optimized game WASM was 48,501,318 bytes, 16,225,728 gzipped, SHA-256 `1b3f94631e8207e392335ff7bd91c05ac40a19ee0107c1fa559310f885cc65f6`. The tests ran on a disposable SQLite host and Chromium with software rendering. The watchdog woke the loop 186 times under concurrent load. These checks validate behavior and layout only.
+
+All 27 badge interiors had text contrast in all [six price captures](frames/current). The selected tile displayed −3 with a total of 3/17. Two fresh browser contexts completed the signed starter draft. At action 20 P2 held Twins on 3, 18, 22, 24. P1 reloaded at sequence 31 with the identical head, masks and one queued tile. P1's ADD at 19 left those sites intact. P2 won at sequence 32. [Recorded route and checkpoints](current.json). Both client reconstructions matched replay for 32 commits, 21 previews and two pending restores. This check reused the original replay helpers with unchanged core, transaction, view and session sources.
+
+| Check | Desktop | Phone |
+| --- | --- | --- |
+| Individual costs | [1280 × 800](frames/current/selected-1280-800.png) | [390 × 844](frames/current/selected.png) · [320 × 640](frames/current/selected-320-640.png) |
+| Pending Twins | [P1](frames/current/before-reload-desktop.png) | [P1](frames/current/before-reload-phone.png) |
+| Restored | [Reconnected](frames/current/reconnected-desktop.png) | [Reconnected](frames/current/reconnected-phone.png) |
+| Reply and result | [P1](frames/current/result-desktop.png) · [P2](frames/current/result-other.png) | [P2 win](frames/current/result-phone.png) |
+
+## Cutover for the current build
+
+The [Developed procedure](https://github.com/ramate-io/apa-kan/blob/e41ece938207f2f2c226ab4783cabb988fc41710/deploy/gcp/SHOP.md#developed-migration) supersedes the original rollout notes below. All 20 local policy tests passed with `cd deploy/gcp && python3 -m unittest test_rollout test_developed test_payments`. Neither the live migration nor Checkout was exercised here.
+
+1. Confirm the actual source environment, owner, operator, chain, release history, backups and identities. Rehearse on a disposable copy, resolve account exceptions and establish a compatible recovery digest. Preserve all records. Keep unverified mail recovery and hosted passkey enrollment disabled.
+2. Use the explicit all-service Access v1 → Developed transition on a single reviewed main SHA. Keep automatic staging held. Run the Developed checks, replay all accounts and games and complete the audit before traffic moves. Upgrade all readers and API instances before allowing personal starts. Keep the same images on retries. Check health against the manifest, hosted replay, reconnect, denial cases and offer mode before promotion.
+3. Stop on mixed readers, failed replay, stale mutation, identity changes or head drift. Freeze writes. Once writes are possible, use the recorded compatible images or repair forward. The current main source at 6a19471 contains the same server and Shop readers as #228. No live recovery digest or history ID has been certified. Pause sales and reconcile payment obligations before any recovery. Do not use pre-Shop images for a ledger with outstanding orders or any projection 3 reader after starter writes.
+
+## Earlier checks on 0.2.0
+
+The original checks below cover #222 at c9f66c3 and the isolated price correction at 86afc72. They provide the before and after comparison and the two historical v3 streams.
 
 | Source | Revision |
 | --- | --- |
@@ -107,18 +142,18 @@ Both v3 transcripts came from earlier #221 disposable sessions. All 105 serializ
 - The release suite covers a banned suicide ADD, its simultaneous opposing removal exception, SWAP routing, both return windows, lockout and both Hold outcomes. [Additional fixture](checks/hold224.rs) tests a defensive SWAP at 0↔9. A replacement at 9 flips back on neutral contacts and preserves Wheel at 1, 3, 6, 9. With a zag, removal at 0 opens the surround and breaks Hold.
 - Existing v1 continuations retain signed rules. New v1 creation is rejected. Explicit v3 creation and old streams retain match-seeded deals. [Server cases](../../apa-kan/server/tests/e2e_games.rs) reject stale commits (409) and invalid reveals (422) before mutation. [Client cases](../../apa-kan/net/tests/reconciliation.rs) reject swapped seeds, changed accounts and relabelled v3. [Historical fixture](../../apa-kan/server/src/games.rs) covers signed v1 replay and cache reload.
 
-## Rollout and recovery
+## Original 0.2.0 compatibility checks
 
 [Health](health224.json) matched the [manifest](../../deploy/gcp/compatibility.json) exactly. API 1, transaction `apa-kan/tx/v1`, rules 3, projection 4, epoch 0, bench reader 2 and admin Access 1. All 17 rollout tests passed. Nine synthetic selections also checked cross-version rejection and same-reader recovery. The ordinary bench checkpoint cannot bypass projection equality.
 
 1. Follow [account cutover](../../packaging/web/ACCOUNTS.md), [hosted compatibility](../../apa-kan/net/README.md#deployment-and-rollback) and [Access and release guidance](../../deploy/gcp/README.md). Verify running manifests, approved migration path and history. Pin and rehearse a compatible rollback image. Preserve account mappings, chain ID, origin, keys, credentials, ledger and private records. Replay a disposable copy before changing readers.
 2. Quiesce old writers and keep starter creation disabled. Coordinate the whole release for first Access activation. Upgrade API instances, audit and replay tools, admin and clients, in that order. Drain stale clients. Verify health, identities, historical replay, signed draft, pending reconnect and the reader checkpoint before opening writes.
 3. Stop for mixed readers, changed identities, mismatched health, divergent heads, replay failure, stale mutation or failed reconnect. Freeze writes and retain the ledger. Before new writes, recover only to a release compatible with everything present. After starter writes retain a v4-capable reader and repair forward. The previous main and maintenance lines cannot replay new starter records.
-4. Compatible fallback source [7246f62](https://github.com/ramate-io/apa-kan/commit/7246f6254cadf250f4d7588e2d532f90d534bc24) differs only in the smoke driver. It shares reader defects if any emerge. No live image digest or release history ID has been verified. Keep the automatic transition gate in place.
+4. Pre-Shop compatibility comparison only. Source [7246f62](https://github.com/ramate-io/apa-kan/commit/7246f6254cadf250f4d7588e2d532f90d534bc24) differs only in the smoke driver. It shares reader defects if any emerge. No live image digest or release history ID has been verified. Keep the automatic transition gate in place.
 
 ## Reproduction
 
-Copy this `docs/web-224` directory to a fresh checkout at `86afc7237a46e1e779cd77ed56246a15a92b75ce`. Use the evidence branch itself to reproduce the original merged build. The added examples, test and patch are standalone checks. They do not alter the served game. The original local optimized bundle used wasm-bindgen 0.2.129 and Binaryen 133 with `-Oz`. On merged main the game WASM was 48,488,000 bytes, 16,219,347 gzipped, SHA-256 `be19669417454a649de8ed1634ac91139a1928f9768e22cfea167d15c6597762`. URLs are loopback only.
+Copy this `docs/web-224` directory to a fresh checkout at `e41ece938207f2f2c226ab4783cabb988fc41710`. Use the evidence branch itself for the original merged build or 86afc72 for the initial fix. The added examples, test and patch are standalone checks. They do not alter the served game. The original local optimized bundle used wasm-bindgen 0.2.129 and Binaryen 133 with `-Oz`. On merged main the game WASM was 48,488,000 bytes, 16,219,347 gzipped, SHA-256 `be19669417454a649de8ed1634ac91139a1928f9768e22cfea167d15c6597762`. URLs are loopback only.
 
 ```sh
 set -eu

@@ -1,0 +1,321 @@
+{
+  "route": [
+    [
+      "add",
+      0,
+      17,
+      11
+    ],
+    [
+      "add",
+      0,
+      5,
+      11
+    ],
+    [
+      "add",
+      0,
+      18,
+      10
+    ],
+    [
+      "add",
+      0,
+      8,
+      10
+    ],
+    [
+      "add",
+      0,
+      19,
+      9
+    ],
+    [
+      "add",
+      3,
+      7,
+      9
+    ],
+    [
+      "move",
+      18,
+      0
+    ],
+    [
+      "move",
+      7,
+      22
+    ],
+    [
+      "move",
+      17,
+      16
+    ],
+    [
+      "move",
+      5,
+      24
+    ],
+    [
+      "move",
+      19,
+      13
+    ],
+    [
+      "add",
+      0,
+      5,
+      8
+    ],
+    [
+      "move",
+      13,
+      9
+    ],
+    [
+      "move",
+      5,
+      3
+    ],
+    [
+      "add",
+      0,
+      17,
+      8
+    ],
+    [
+      "add",
+      0,
+      6,
+      7
+    ],
+    [
+      "add",
+      6,
+      18,
+      7
+    ],
+    [
+      "swap",
+      6,
+      0
+    ],
+    [
+      "swap",
+      18,
+      0
+    ],
+    [
+      "add",
+      0,
+      5,
+      6
+    ],
+    [
+      "add",
+      0,
+      19,
+      6
+    ]
+  ],
+  "records": [
+    {
+      "turn": 0,
+      "seq": 11,
+      "head": "398ea05a5269bb3b555a15ec00ed37e20e345c8f44b408888eb27cbe9e946470",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 1,
+      "seq": 12,
+      "head": "ba74a14180ca15f7012be3f76686ed49c88dc08133815872bc2c7a090f8e165b",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 2,
+      "seq": 13,
+      "head": "4535faeac4ecea2010e3085884e2fdadec60fbb1da0aac665bdd7b38da13e40a",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 3,
+      "seq": 14,
+      "head": "0f4c548cc436248179da4df6e51e6b9661c75f4dbf764bee7d3b873592744767",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 4,
+      "seq": 15,
+      "head": "9bb04a582c05397b40deeea81a00282da3a20ded812383a168d813f9f5af4dce",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 5,
+      "seq": 16,
+      "head": "672ecfb40833e8cbb406ce4b0ee8f779b6f32ce1f1b1bda71e431b90ae325c05",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 6,
+      "seq": 17,
+      "head": "bce4545a8c1b3183f5065d211cfca1be37fbe4a5177c43864aad0c6765ccffbf",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 7,
+      "seq": 18,
+      "head": "d69c3e5b8a48c40c036a04b3091ed8b01ccb372c162aa39938a3851229317a43",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 8,
+      "seq": 19,
+      "head": "76fbbe2435a01cbcfe7f477f9292481a0f57047a6b748946d3db00c4976bf7cd",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 9,
+      "seq": 20,
+      "head": "64dacbaf13d3d46718a5cf58065ae06faf6ff4b55fb7b63928bacca82dc1a1d8",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 10,
+      "seq": 21,
+      "head": "3ff1a4f6769752db6687ecf402828fdd20e0ba5ede6f677cdacb22761642ca0d",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 11,
+      "seq": 22,
+      "head": "0401ef677b0c3c547e68e02cd8c1e2e70a3b1033aa44bb782f5fa49e83376744",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 12,
+      "seq": 23,
+      "head": "ddc550913eaac344225f585754783d3ca5b565961f5bdbdac36c621f1d46a905",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 13,
+      "seq": 24,
+      "head": "022df90c217104147b4d2dc09de04c55c5e49ef3cbc5213b0fca695e100c5f16",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 14,
+      "seq": 25,
+      "head": "f5ea3dd780d38f5ae4c47794e0cc96017b5e7d83b9f5fd4e0b0942df420a532d",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 15,
+      "seq": 26,
+      "head": "fcc182f19062cf24a05b9445b5b3c377c557bd24b9c47ae5240464d5c30939fe",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 16,
+      "seq": 27,
+      "head": "4e4fe7aff4659ff514f17c0a17900b9fcbf99872b498f2c6857bd6f94d86c07f",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 17,
+      "seq": 28,
+      "head": "57ddd78d9bc58b5ab216f68f2aa63fa628146ca5e793c0b912033e5e043c245f",
+      "hold": null,
+      "fifo": 0,
+      "status": "InProgress"
+    },
+    {
+      "turn": 18,
+      "seq": 29,
+      "head": "ac674b4c38c1d7e0c135814d818bcc7c5c390c3e2c1e5337a9642f88b4ea93ea",
+      "hold": null,
+      "fifo": 1,
+      "status": "InProgress"
+    },
+    {
+      "turn": 19,
+      "seq": 30,
+      "head": "bd2098a884139e72127d8ac6edf2f6caba3c95b7dc0a6957d7b8d23f647e4ede",
+      "hold": null,
+      "fifo": 1,
+      "status": "InProgress"
+    },
+    {
+      "turn": 20,
+      "seq": 31,
+      "head": "eabf0abc48899efb3b87771bf887c19d9604ef665a45af1d8335fd78fcd199ef",
+      "hold": [
+        [
+          3,
+          18,
+          22,
+          24
+        ]
+      ],
+      "fifo": 1,
+      "status": "InProgress"
+    },
+    {
+      "turn": 20,
+      "seq": 31,
+      "head": "eabf0abc48899efb3b87771bf887c19d9604ef665a45af1d8335fd78fcd199ef",
+      "hold": [
+        [
+          3,
+          18,
+          22,
+          24
+        ]
+      ],
+      "fifo": 1,
+      "status": "InProgress"
+    },
+    {
+      "turn": 21,
+      "seq": 32,
+      "head": "0e74245f15529712ab8554163e68fb0eff8e7d4c9e8dfc425c26bebbbe506854",
+      "hold": null,
+      "fifo": 1,
+      "status": "Won { winner: Two, reason: PatternHold }"
+    }
+  ]
+}
