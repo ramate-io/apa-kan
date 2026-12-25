@@ -112,6 +112,12 @@ impl HttpWebSocketHost {
 		let event = s.events.get_mut().ok()?.try_recv();
 		match event {
 			Ok(WsEvent::Opened) => {
+				// The host waits for Subscribe before sending its first frame.
+				// A queued close can overtake a stalled browser's first update.
+				// Reconnect instead of writing to a socket that has already closed.
+				if !matches!(s.events.get_mut().ok()?.try_recv(), Err(TryRecvError::Empty)) {
+					return self.lost();
+				}
 				self.send(ClientFrame::Subscribe(self.cursor.clone()?));
 			}
 			Ok(WsEvent::Message(WsMessage::Text(text))) if text.len() <= 65536 => {

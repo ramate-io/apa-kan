@@ -260,7 +260,7 @@ fn opponents(
 		let glyph = icon(
 			c,
 			assets,
-			[4, 5, 6, 6][i],
+			[4, 5, 1, 6][i],
 			if width >= 810. { 30. } else { 24. },
 			if on { TEAL } else { INK },
 		);

@@ -938,7 +938,7 @@ impl Paint<'_, '_, '_> {
 		self.line(x, foot - 26. * u, width, 1., RULE);
 		if queued {
 			self.button(x, foot, 128., "Cancel reply", Command::CancelReply, true);
-		} else if open && local == Some(Player::One) {
+		} else if open && local == Some(Player::One) && remote.is_some_and(|r| r.invite.is_some()) {
 			self.button(x, foot, 128., "Copy invite", Command::Invite, true);
 		} else if g.graveyards_live() {
 			let n = visual::graveyard_sections(g).iter().map(|s| s.tiles.len()).sum::<usize>();
@@ -1291,7 +1291,11 @@ impl Paint<'_, '_, '_> {
 					);
 				}
 				self.button(x, h * 0.735, w, "Switch character artwork", Command::Toggle, false);
-				self.button(x, h * 0.86, w, "Leave game", Command::Open(Panel::Leave), true);
+				if play.remote.as_ref().is_some_and(|r| r.ranked_over()) {
+					self.button(x, h * 0.86, w, "Back to menu", Command::Leave, true);
+				} else {
+					self.button(x, h * 0.86, w, "Leave game", Command::Open(Panel::Leave), true);
+				}
 			}
 			Panel::Leave => {
 				let note = if play.remote.is_some() {
@@ -1678,10 +1682,11 @@ pub(super) fn handle_click(
 			desk.command(Command::CancelReply, &mut play, &cfg, &mut prefs, &mut leave);
 		} else if play.from_shell {
 			if play.remote.as_ref().is_some_and(|r| {
-				matches!(
-					r.phase,
-					apa_kan_view::GamePhase::Playing | apa_kan_view::GamePhase::Drafting
-				)
+				!r.ranked_over()
+					&& matches!(
+						r.phase,
+						apa_kan_view::GamePhase::Playing | apa_kan_view::GamePhase::Drafting
+					)
 			}) {
 				desk.panel = Panel::Leave;
 			} else {

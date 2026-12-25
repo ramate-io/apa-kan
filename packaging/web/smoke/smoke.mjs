@@ -804,6 +804,8 @@ async function rankedMatch(browser) {
 	await waitSnap(a, s => s.viewport[0] === desktop.width, "wide lobby");
 	await Promise.all(pages.map(async p => {
 		await clickButton(p, "Online");
+		// Both practice and ranked have a blitz button at different positions.
+		await waitSnap(p, s => s.buttons.some(b => b.label === "Review deck"), "online controls");
 		await clickButton(p, "2 + 1");
 		if (p === a) await shot(p, "online");
 		await clickButton(p, "Review deck");

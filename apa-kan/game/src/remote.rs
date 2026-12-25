@@ -253,7 +253,9 @@ impl RemoteSession {
 		self.seat.and_then(apa_kan_view::player_of)
 	}
 	pub fn status(&self) -> &'static str {
-		if !self.online {
+		if self.ranked_over() {
+			"Match over"
+		} else if !self.online {
 			"Reconnecting"
 		} else if self.phase == GamePhase::Drafting {
 			if self.signer().is_none() {
@@ -284,7 +286,7 @@ impl RemoteSession {
 	fn signer(&self) -> Option<std::sync::Arc<apa_kan_tx::TxSigner>> {
 		identity::signer().filter(|s| s.account().to_hex() == self.account)
 	}
-	fn ranked_over(&self) -> bool {
+	pub(crate) fn ranked_over(&self) -> bool {
 		self.ranked
 			.as_ref()
 			.and_then(|t| t.score())
