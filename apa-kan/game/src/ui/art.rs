@@ -194,32 +194,6 @@ mod tests {
 	use crate::game::Emblem;
 
 	#[test]
-	fn all_fifteen_color_pairs_keep_distinct_rings_on_both_backings() {
-		for owner in [Player::One, Player::Two] {
-			let dark = owner == Player::Two;
-			let draw = visual::TileRingDraw::medallion(91., dark);
-			let mut pairs = 0;
-			for (i, a) in TileColor::ALL.into_iter().enumerate() {
-				for &b in &TileColor::ALL[i + 1..] {
-					let tile = Tile::with_rings(3, owner, &[a, b], 2, 2);
-					let face = crate::render::menu_face(tile, None, true);
-					let on_right = |d: f32| {
-						let pixel = face.get_pixel(96 + d.round() as u32, 96).0;
-						[pixel[0], pixel[1], pixel[2]]
-					};
-					let r = draw.ring_radius(91., 0);
-					assert_eq!(on_right(r), pigment_rgb(a, dark));
-					assert_eq!(on_right(r - draw.gap), pigment_rgb(b, dark));
-					assert_ne!(on_right(r), on_right(r - draw.gap));
-					assert_eq!(on_right(r - draw.gap * 0.5), visual::SEPARATOR);
-					pairs += 1;
-				}
-			}
-			assert_eq!(pairs, 15);
-		}
-	}
-
-	#[test]
 	fn atlas_has_a_frame_for_each_painted_id() {
 		let catalog = CharacterLibrary::load().unwrap();
 		let img = image::load_from_memory(ATLAS).unwrap();

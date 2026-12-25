@@ -91,7 +91,7 @@ pub(super) fn layer(
 	let mut edge = |a, b, points: &[[f64; 2]]| {
 		// Short illustrated edges and the denser rosette use the same
 		// proportions, with a smaller pitch than full-sized board meshes.
-		let width = (diameter * 0.062).clamp(1.3, 4.6);
+		let width = (diameter * 0.047).clamp(1.4, 3.4);
 		let unit = f64::from(width);
 		let scale = width * 27.;
 		let style = contact::Style {

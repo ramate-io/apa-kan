@@ -1562,17 +1562,17 @@ impl TileRingDraw {
 			inset: radius * if dark { 0.14 } else { 0.195 },
 			gap: radius * if dark { 0.16 } else { 0.18 },
 			stroke: radius * if dark { 0.113 } else { 0.124 },
-			zag_amp: radius * 0.046,
-			zag_stroke: radius * 0.075,
+			zag_amp: radius * 0.049,
+			zag_stroke: radius * 0.061,
 			bead_r: radius * 0.068,
 			braid_amp: radius * 0.062,
-			braid_stroke: radius * 0.054,
+			braid_stroke: radius * 0.049,
 			..Self::for_radius(radius)
 		}
 	}
 
-	/// The dark band separates adjacent colors. Respect both the notch
-	/// for stride marks and the top slot for an emblem.
+	/// A hairline only between two plain tracks. Special rings use the
+	/// tile face as negative space between teeth, beads or crossing strands.
 	pub(crate) fn separator(
 		self,
 		center: [f64; 2],
@@ -1580,20 +1580,27 @@ impl TileRingDraw {
 		tile: Tile,
 		notches: &[(f32, f32)],
 	) -> Vec<[[f32; 2]; 3]> {
-		let inner = self.ring_radius(radius, tile.ring_strokes() - 1) - self.gap * 0.55;
-		let outer = self.ring_radius(radius, 0) + self.gap * 0.55;
 		let mut tris = Vec::new();
-		for (from, sweep) in ring_open_spans(notches) {
-			let mut prev = None;
-			for p in circle_arc_polyline([0., 0.], 1., from, sweep, TILE_RING_ARC_SAMPLES) {
-				let [a, b] = [inner, outer].map(|r| {
-					[center[0] as f32 + r * p[0] as f32, center[1] as f32 + r * p[1] as f32]
-				});
-				if let Some((c, d)) = prev {
-					tris.push([c, d, a]);
-					tris.push([d, b, a]);
+		for k in 1..tile.ring_strokes() {
+			if tile.stroke_type(k - 1) != RingType::Normal
+				|| tile.stroke_type(k) != RingType::Normal
+			{
+				continue;
+			}
+			let mid = self.ring_radius(radius, k) + self.gap * 0.5;
+			let half = self.gap * 0.125;
+			for (from, sweep) in ring_open_spans(notches) {
+				let mut prev = None;
+				for p in circle_arc_polyline([0., 0.], 1., from, sweep, TILE_RING_ARC_SAMPLES) {
+					let [a, b] = [mid - half, mid + half].map(|r| {
+						[center[0] as f32 + r * p[0] as f32, center[1] as f32 + r * p[1] as f32]
+					});
+					if let Some((c, d)) = prev {
+						tris.push([c, d, a]);
+						tris.push([d, b, a]);
+					}
+					prev = Some((a, b));
 				}
-				prev = Some((a, b));
 			}
 		}
 		tris
@@ -4443,6 +4450,19 @@ mod tests {
 				d.bead_r,
 				radius
 			);
+		}
+	}
+
+	#[test]
+	fn special_rings_leave_the_face_visible_between_strokes() {
+		use TileColor::{Blue, Orange};
+		for radius in [15., 39., 91.] {
+			let draw = TileRingDraw::medallion(radius, false);
+			for (a, b) in [(true, false), (false, true), (true, true), (false, false)] {
+				let tile = Tile::with_ring_kinds(1, Player::One, &[(Blue, a), (Orange, b)], 2, 1);
+				assert_eq!(draw.separator([0., 0.], radius, tile, &[]).is_empty(), a || b);
+			}
+			assert!(2. * draw.zag_amp + draw.zag_stroke < draw.gap);
 		}
 	}
 

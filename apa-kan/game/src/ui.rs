@@ -2484,7 +2484,7 @@ fn spawn_arc(
 			[f64::from(w[0]), f64::from(w[1])]
 		})
 		.collect();
-	let width = if rules.solo { layout.arc_width } else { (layout.tile_radius * 0.082).max(1.8) };
+	let width = if rules.solo { layout.arc_width } else { (layout.tile_radius * 0.078).max(1.65) };
 	let stripe_off = if visual::arc_touches_center(arc, center) {
 		f64::from(layout.stripe_off_center)
 	} else {

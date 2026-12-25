@@ -97,7 +97,9 @@ pub(crate) fn draw(
 		}
 		ArcBody::Stripes { a, b, zag_a, zag_b } => {
 			let strand_w = width * visual::STRIPE_STRAND_WIDTH_SCALE;
-			let zag_w = width * visual::ZAG_STRAND_WIDTH_SCALE;
+			// Give each zig enough room to turn, even on a short phone edge.
+			let zag_w = (width * visual::ZAG_STRAND_WIDTH_SCALE).max(1.1);
+			let teeth = teeth.min((visual::polyline_length(pts) / (zag_amp * 3.8).max(7.)).max(2.));
 
 			draw_stripe_strand(
 				ink,
@@ -160,7 +162,9 @@ pub(crate) fn draw(
 			}
 		}
 	}
-	let zag_w = width * visual::ZAG_STRAND_WIDTH_SCALE;
+	// Give each zig enough room to turn, even on a short phone edge.
+	let zag_w = (width * visual::ZAG_STRAND_WIDTH_SCALE).max(1.1);
+	let teeth = teeth.min((visual::polyline_length(pts) / (zag_amp * 3.8).max(7.)).max(2.));
 
 	let spacing = visual::zag_lane_spacing(stripe_off);
 	let zag_lane = lanes[1].unwrap_or(0.0);
