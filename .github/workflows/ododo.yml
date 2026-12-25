@@ -19,6 +19,11 @@ on:
       target:
         description: Full tested SHA, history ID for rollback, or live server SHA for audit/contract. Leave blank for stage.
         type: string
+      cutover:
+        description: First full rules v1 to Developed staging upgrade only. Requires reviewed replay, backup and forward recovery.
+        type: choice
+        options: [none, developed]
+        default: none
       service:
         type: choice
         options: [all, server, web, admin]
@@ -55,6 +60,7 @@ jobs:
       ODODO_ENV: ${{ inputs.environment || (github.event_name == 'workflow_run' && 'production' || 'staging') }}
       OPERATION: ${{ inputs.operation || (github.event_name == 'workflow_run' && 'promote' || 'stage') }}
       TARGET: ${{ inputs.target || github.event.workflow_run.head_sha || github.sha }}
+      ODODO_CUTOVER: ${{ inputs.cutover }}
       SERVICE: ${{ inputs.service || 'all' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09

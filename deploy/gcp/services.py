@@ -1,5 +1,6 @@
 """Release resources. Accept public IDs and digest references only."""
 import re
+from payments import configure_payments, mount
 from synth import REGION, OWNER, SERVICES, ref
 
 
@@ -22,6 +23,7 @@ def configure(add, env, project, hosts, release, api_member):
         "server": {"APAKAN_CORS_ORIGINS": game, "APAKAN_CHAIN_ID": f"ododo-{env}-v1",
                    "APA_KAN_ADMIN_ACCOUNT": release["admin_account"], "APA_KAN_ALLOW_FIRST_ADMIN": "0"}
     }
+    versions = configure_payments(add, env, project, api_member, config["server"])
     for key in SERVICES:
         digest = release["images"][key]
         if not re.fullmatch("sha256:[a-f0-9]{64}", digest):
@@ -49,6 +51,7 @@ def configure(add, env, project, hosts, release, api_member):
             template["volumes"] = [{"name": "cloudsql", "cloud_sql_instance":
                 {"instances": [ref("google_sql_database_instance.db.connection_name")]}}]
             container["volume_mounts"] = [{"name": "cloudsql", "mount_path": "/cloudsql"}]
+            mount(template, container, dependencies, versions)
             container["startup_probe"] = dict(http_get={"path": "/health", "port": 8080},
                                               failure_threshold=20, period_seconds=5, timeout_seconds=3)
         add("cloud_run_v2_service", key, name="ododo-" + key, location=REGION,
