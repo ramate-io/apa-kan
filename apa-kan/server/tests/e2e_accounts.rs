@@ -373,15 +373,8 @@ async fn e2e_admin_roles_by_operator_only() {
 			.unwrap();
 		assert_eq!(api.post(&tx).await.0, 400, "{stream}");
 	}
-	let roles: serde_json::Value = api
-		.client
-		.get(format!("{}/v1/admin/roles", api.root))
-		.send()
-		.await
-		.unwrap()
-		.json()
-		.await
-		.unwrap();
-	assert_eq!(roles["roles"], serde_json::json!({}));
+	// The compatibility view is restricted to signed-in administrators.
+	let roles = api.client.get(format!("{}/v1/admin/roles", api.root)).send().await.unwrap();
+	assert_eq!(roles.status(), 401);
 	handle.abort();
 }

@@ -18,9 +18,11 @@ use apa_kan_core::game::{CaptureMark, Emblem, RingType, TileColor};
 use apa_kan_core::vocabulary::VOCABULARY;
 use apa_kan_store::pass::ROLE_ADMIN;
 use apa_kan_store::{seed_bundled_v1, CharacterRecord, StoreError, TileFilter, TileInstanceRow};
+use apa_kan_tx::admin::{Access, Grant, Privilege};
+use apa_kan_tx::{KeyStatus, RolesState, TxError, GENESIS_PREV};
+use apa_kan_view::RolesView;
 
 use crate::api::store_error;
-use crate::session::Session;
 use crate::state::AppState;
 
 const MAX_PNG_BYTES: usize = 2 * 1024 * 1024;
@@ -41,6 +43,7 @@ pub struct SessionView {
 	pub token: String,
 	pub account_id: String,
 	pub is_admin: bool,
+	pub access: Access,
 	pub expires_at_unix: i64,
 }
 
@@ -48,6 +51,7 @@ pub struct SessionView {
 pub struct MeView {
 	pub account_id: String,
 	pub is_admin: bool,
+	pub access: Access,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +162,8 @@ pub fn router() -> Router<AppState> {
 		.route("/v1/auth/challenge", post(challenge))
 		.route("/v1/auth/session", post(session))
 		.route("/v1/auth/me", get(me))
+		.route("/v1/admin/roles", get(get_roles))
+		.route("/v1/admin/access", get(get_access))
 		.route("/v1/admin/vocabulary", get(vocabulary))
 		.route("/v1/admin/pass", get(get_pass))
 		.route("/v1/admin/pass/publish", post(publish))
@@ -178,10 +184,46 @@ fn vk_from_hex(s: &str) -> Result<VerifyingKeyBytes, (StatusCode, String)> {
 	Ok(VerifyingKeyBytes(bytes))
 }
 
-async fn require_session(
+type ApiError = (StatusCode, String);
+
+fn ledger_error(err: TxError) -> ApiError {
+	let (status, _) = crate::api::tx_error(err);
+	(status, "could not verify ledger access".into())
+}
+
+async fn require_active_key(
+	state: &AppState,
+	account: &AccountId,
+	vk: &VerifyingKeyBytes,
+) -> Result<(), ApiError> {
+	match state.accounts.key_status(account, vk).await.map_err(ledger_error)? {
+		KeyStatus::Active => Ok(()),
+		KeyStatus::UnknownAccount => Err((StatusCode::NOT_FOUND, "account not found".into())),
+		_ => Err((StatusCode::UNAUTHORIZED, "key is not active".into())),
+	}
+}
+
+// The session identifies a key. Derive permissions and any returned grants
+// from the same, freshly loaded roles head and the same clock reading.
+struct Authority {
+	account: AccountId,
+	now: i64,
+	roles: Option<RolesState>,
+	access: Access,
+}
+
+async fn authority(state: &AppState, account: AccountId) -> Result<Authority, ApiError> {
+	let roles = state.accounts.roles().await.map_err(ledger_error)?;
+	let now = state.clock.now_unix();
+	let access = RolesState::access(state.accounts.rules(), roles.as_ref(), &account, now);
+	Ok(Authority { account, now, roles, access })
+}
+
+async fn require(
 	state: &AppState,
 	headers: &HeaderMap,
-) -> Result<Session, (StatusCode, String)> {
+	allowed: impl FnOnce(&Access) -> bool,
+) -> Result<Authority, ApiError> {
 	let auth = headers
 		.get(header::AUTHORIZATION)
 		.and_then(|v| v.to_str().ok())
@@ -189,21 +231,76 @@ async fn require_session(
 	let token = auth
 		.strip_prefix("Bearer ")
 		.ok_or((StatusCode::UNAUTHORIZED, "expected bearer token".into()))?;
-	state
+	let session = state
 		.sessions
 		.get(token, state.clock.now_unix())
-		.ok_or((StatusCode::UNAUTHORIZED, "invalid session".into()))
+		.ok_or((StatusCode::UNAUTHORIZED, "invalid session".into()))?;
+	require_active_key(state, &session.account_id, &session.vk).await?;
+	let auth = authority(state, session.account_id).await?;
+	if !allowed(&auth.access) {
+		return Err((StatusCode::FORBIDDEN, "insufficient privileges".into()));
+	}
+	Ok(auth)
 }
 
-async fn require_admin(
-	state: &AppState,
-	headers: &HeaderMap,
-) -> Result<Session, (StatusCode, String)> {
-	let session = require_session(state, headers).await?;
-	if !session.is_admin {
-		return Err((StatusCode::FORBIDDEN, "admin role required".into()));
+async fn require_edit(state: &AppState, headers: &HeaderMap, id: &str) -> Result<(), ApiError> {
+	require(state, headers, |a| a.edit_all || a.edit.iter().any(|scope| scope == id)).await?;
+	Ok(())
+}
+
+#[derive(Deserialize)]
+struct AccessQuery {
+	account: Option<AccountId>,
+}
+
+#[derive(Serialize)]
+struct AccessView {
+	chain: String,
+	seq: u64,
+	head: String,
+	now: i64,
+	account_id: AccountId,
+	access: Access,
+	grants: Vec<Grant>,
+	lookup: Option<AccountId>,
+}
+
+async fn get_access(
+	State(state): State<AppState>,
+	headers: HeaderMap,
+	Query(query): Query<AccessQuery>,
+) -> Result<Json<AccessView>, ApiError> {
+	let auth = require(&state, &headers, |a| a.manage).await?;
+	if let Some(account) = query.account {
+		if state.accounts.state(&account).await.map_err(ledger_error)?.is_none() {
+			return Err((StatusCode::NOT_FOUND, "account not found".into()));
+		}
 	}
-	Ok(session)
+	let (seq, head, grants) = match auth.roles {
+		Some(roles) => {
+			let grants = roles.visible_grants(state.accounts.rules(), &auth.account, auth.now);
+			(roles.next_seq, roles.head, grants)
+		}
+		None => (0, GENESIS_PREV.into(), Vec::new()),
+	};
+	Ok(Json(AccessView {
+		chain: state.accounts.chain().to_owned(),
+		seq,
+		head,
+		now: auth.now,
+		account_id: auth.account,
+		access: auth.access,
+		grants,
+		lookup: query.account,
+	}))
+}
+
+async fn get_roles(
+	State(state): State<AppState>,
+	headers: HeaderMap,
+) -> Result<Json<RolesView>, ApiError> {
+	let auth = require(&state, &headers, |a| a.admin).await?;
+	Ok(Json(RolesState::view_at(auth.roles.as_ref(), auth.now)))
 }
 
 async fn challenge(
@@ -213,15 +310,7 @@ async fn challenge(
 	let account_id = AccountId::from_hex(body.account_id.trim())
 		.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 	let vk = vk_from_hex(&body.vk_hex)?;
-	state
-		.store
-		.get_account(&account_id)
-		.await
-		.map_err(store_error)?
-		.ok_or((StatusCode::NOT_FOUND, "account not found".into()))?;
-	if !state.store.is_active_key(&account_id, &vk).await.map_err(store_error)? {
-		return Err((StatusCode::UNAUTHORIZED, "key is not active".into()));
-	}
+	require_active_key(&state, &account_id, &vk).await?;
 	let mut nonce = [0u8; 32];
 	use rand::RngCore;
 	rand::thread_rng().fill_bytes(&mut nonce);
@@ -247,65 +336,53 @@ async fn session(
 	};
 	verify_auth_challenge(&issued, &body, state.clock.now_unix())
 		.map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
-	if !state
-		.store
-		.is_active_key(&issued.account_id, &issued.vk)
-		.await
-		.map_err(store_error)?
-	{
-		return Err((StatusCode::UNAUTHORIZED, "key is not active".into()));
-	}
-	let mut is_admin = state
-		.store
-		.has_role(&issued.account_id, ROLE_ADMIN)
-		.await
-		.map_err(store_error)?;
-	if !is_admin {
-		if let Some(hex_id) = &state.bootstrap_admin {
-			if issued.account_id.to_hex() == *hex_id {
-				state
-					.store
-					.grant_role(&issued.account_id, ROLE_ADMIN, state.clock.now_unix())
-					.await
-					.map_err(store_error)?;
-				is_admin = true;
-			}
-		} else if state.allow_first_admin
-			&& state.store.admin_count().await.map_err(store_error)? == 0
-		{
-			state
-				.store
-				.grant_role(&issued.account_id, ROLE_ADMIN, state.clock.now_unix())
-				.await
-				.map_err(store_error)?;
-			is_admin = true;
-		}
-	}
-	let session =
-		state
-			.sessions
-			.issue(issued.account_id, issued.vk, is_admin, state.clock.now_unix());
+	require_active_key(&state, &issued.account_id, &issued.vk).await?;
+	bootstrap(&state, issued.account_id).await?;
+	let auth = authority(&state, issued.account_id).await?;
+	let session = state.sessions.issue(issued.account_id, issued.vk, auth.now);
 	Ok(Json(SessionView {
 		token: session.token,
 		account_id: session.account_id.to_hex(),
-		is_admin: session.is_admin,
+		is_admin: auth.access.admin,
+		access: auth.access,
 		expires_at_unix: session.expires_at_unix,
 	}))
 }
 
-async fn me(
-	State(state): State<AppState>,
-	headers: HeaderMap,
-) -> Result<Json<MeView>, (StatusCode, String)> {
-	let session = require_session(&state, &headers).await?;
-	Ok(Json(MeView { account_id: session.account_id.to_hex(), is_admin: session.is_admin }))
+/// Legacy rows and the pinned ID are migration inputs only. The operator
+/// checks the full grant history before signing, including revoked grants.
+/// First-login bootstrap additionally requires an empty stream at commit.
+async fn bootstrap(state: &AppState, account: AccountId) -> Result<(), ApiError> {
+	let pinned = state
+		.bootstrap_admin
+		.as_ref()
+		.is_some_and(|id| AccountId::from_hex(id.trim()).ok() == Some(account));
+	let legacy = state.store.has_role(&account, ROLE_ADMIN).await.map_err(store_error)?;
+	if pinned || legacy {
+		state.accounts.bootstrap_grant(account, false).await.map_err(ledger_error)?;
+	} else if state.bootstrap_admin.is_none()
+		&& state.allow_first_admin
+		&& state.store.admin_count().await.map_err(store_error)? == 0
+	{
+		state.accounts.bootstrap_grant(account, true).await.map_err(ledger_error)?;
+	}
+	Ok(())
+}
+
+async fn me(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<MeView>, ApiError> {
+	let auth = require(&state, &headers, |_| true).await?;
+	Ok(Json(MeView {
+		account_id: auth.account.to_hex(),
+		is_admin: auth.access.admin,
+		access: auth.access,
+	}))
 }
 
 async fn vocabulary(
 	State(state): State<AppState>,
 	headers: HeaderMap,
 ) -> Result<Json<Vec<VocabView>>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.elevated).await?;
 	Ok(Json(
 		VOCABULARY
 			.iter()
@@ -346,7 +423,7 @@ async fn list_characters(
 	State(state): State<AppState>,
 	headers: HeaderMap,
 ) -> Result<Json<Vec<CharacterView>>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.elevated).await?;
 	let pointer = state.store.pass_pointer().await.map_err(store_error)?;
 	let tables = state.store.load_tables(pointer.draft_version).await.map_err(store_error)?;
 	let rows = state.store.list_characters().await.map_err(store_error)?;
@@ -363,7 +440,11 @@ async fn create_character(
 	headers: HeaderMap,
 	Json(body): Json<NewCharacterBody>,
 ) -> Result<Json<CharacterView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.create).await?;
+	// Every new character must be addressable by an editor grant.
+	if !Privilege::CharacterEditor.valid_scope(Some(&body.character_id)) {
+		return Err((StatusCode::BAD_REQUEST, "invalid character ID".into()));
+	}
 	if state
 		.store
 		.get_character(&body.character_id)
@@ -388,7 +469,7 @@ async fn get_character(
 	headers: HeaderMap,
 	Path(id): Path<String>,
 ) -> Result<Json<CharacterView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.elevated).await?;
 	let rec = state
 		.store
 		.get_character(&id)
@@ -406,7 +487,7 @@ async fn update_character(
 	Path(id): Path<String>,
 	Json(body): Json<NewCharacterBody>,
 ) -> Result<Json<CharacterView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require_edit(&state, &headers, &id).await?;
 	if id != body.character_id {
 		return Err((StatusCode::BAD_REQUEST, "character_id mismatch".into()));
 	}
@@ -434,7 +515,7 @@ async fn set_embedding(
 	Path(id): Path<String>,
 	Json(body): Json<EmbeddingBody>,
 ) -> Result<Json<CharacterView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require_edit(&state, &headers, &id).await?;
 	let rec = state
 		.store
 		.get_character(&id)
@@ -454,7 +535,7 @@ async fn get_image(
 	headers: HeaderMap,
 	Path(id): Path<String>,
 ) -> Result<(HeaderMap, Vec<u8>), (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.elevated).await?;
 	let rec = state
 		.store
 		.get_character(&id)
@@ -473,7 +554,7 @@ async fn put_image(
 	Path(id): Path<String>,
 	mut multipart: Multipart,
 ) -> Result<Json<CharacterView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require_edit(&state, &headers, &id).await?;
 	let rec = state
 		.store
 		.get_character(&id)
@@ -499,6 +580,8 @@ async fn put_image(
 	if !png.starts_with(PNG_MAGIC) {
 		return Err((StatusCode::BAD_REQUEST, "not a PNG".into()));
 	}
+	// The client can stall a multipart upload past expiry or revocation.
+	require_edit(&state, &headers, &id).await?;
 	state.store.set_character_image(&id, png).await.map_err(store_error)?;
 	let pointer = state.store.pass_pointer().await.map_err(store_error)?;
 	let emb = live_embedding(&state, &id, pointer.draft_version).await?;
@@ -509,7 +592,11 @@ async fn get_pass(
 	State(state): State<AppState>,
 	headers: HeaderMap,
 ) -> Result<Json<PassView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.elevated).await?;
+	pass_view(&state).await
+}
+
+async fn pass_view(state: &AppState) -> Result<Json<PassView>, ApiError> {
 	let pointer = state.store.pass_pointer().await.map_err(store_error)?;
 	let tables = state.store.load_tables(pointer.draft_version).await.map_err(store_error)?;
 	Ok(Json(PassView {
@@ -525,9 +612,9 @@ async fn publish(
 	State(state): State<AppState>,
 	headers: HeaderMap,
 ) -> Result<Json<PassView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.publish).await?;
 	state.store.publish_draft().await.map_err(store_error)?;
-	get_pass(State(state), headers).await
+	pass_view(&state).await
 }
 
 async fn set_config(
@@ -535,9 +622,9 @@ async fn set_config(
 	headers: HeaderMap,
 	Json(body): Json<ConfigBody>,
 ) -> Result<Json<PassView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.publish).await?;
 	state.store.set_draft_config(body.tau, body.k).await.map_err(store_error)?;
-	get_pass(State(state), headers).await
+	pass_view(&state).await
 }
 
 async fn set_fallback(
@@ -545,9 +632,9 @@ async fn set_fallback(
 	headers: HeaderMap,
 	Json(body): Json<FallbackBody>,
 ) -> Result<Json<PassView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.publish).await?;
 	state.store.set_draft_fallback(body.ids).await.map_err(store_error)?;
-	get_pass(State(state), headers).await
+	pass_view(&state).await
 }
 
 async fn set_specific(
@@ -555,7 +642,7 @@ async fn set_specific(
 	headers: HeaderMap,
 	Json(body): Json<SpecificBody>,
 ) -> Result<Json<PassView>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.publish).await?;
 	let mut maps = std::collections::BTreeMap::new();
 	for v in body.maps {
 		let (key, chars) = apa_kan_core::character_pass::CoreKey::from_map_json(&v)
@@ -563,7 +650,7 @@ async fn set_specific(
 		maps.insert(key, chars);
 	}
 	state.store.set_draft_specific(maps).await.map_err(store_error)?;
-	get_pass(State(state), headers).await
+	pass_view(&state).await
 }
 
 async fn preview(
@@ -571,7 +658,7 @@ async fn preview(
 	headers: HeaderMap,
 	Json(body): Json<PreviewBody>,
 ) -> Result<Json<Vec<NeighborView>>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.elevated).await?;
 	let pointer = state.store.pass_pointer().await.map_err(store_error)?;
 	let version = body.version.unwrap_or(pointer.draft_version);
 	let tables = state.store.load_tables(version).await.map_err(store_error)?;
@@ -628,7 +715,7 @@ async fn list_tiles(
 	headers: HeaderMap,
 	Query(q): Query<TileQuery>,
 ) -> Result<Json<Vec<TileView>>, (StatusCode, String)> {
-	require_admin(&state, &headers).await?;
+	require(&state, &headers, |a| a.tiles).await?;
 	let rows = state
 		.store
 		.list_issued(TileFilter {

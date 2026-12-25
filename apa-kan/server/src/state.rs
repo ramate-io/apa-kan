@@ -68,7 +68,7 @@ impl AppState {
 			bootstrap_admin: std::env::var("APA_KAN_ADMIN_ACCOUNT").ok(),
 			allow_first_admin: std::env::var("APA_KAN_ALLOW_FIRST_ADMIN")
 				.map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-				.unwrap_or(true),
+				.unwrap_or(false),
 			games: Arc::new(games),
 			accounts,
 		}

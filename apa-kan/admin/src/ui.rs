@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 use serde_json::Value;
 
+mod access;
+use access::AccessPanel;
 mod catalog;
 mod editor;
 mod ledger;
@@ -15,13 +17,14 @@ use pass::PassPanel;
 pub struct Page {
 	pub title: String,
 	pub active: String,
-	pub signed_in: bool,
+	pub access: Option<apa_kan_tx::admin::Access>,
 	pub flash: Option<String>,
 	pub body: Body,
 }
 
 #[derive(Clone, PartialEq)]
 pub enum Body {
+	Access { data: Value },
 	Login { error: Option<String> },
 	Characters { rows: Value },
 	Character { id: String, detail: Value, vocab: Value, preview: Value },
@@ -33,7 +36,17 @@ fn app(page: Page) -> Element {
 	let title = &page.title;
 	let active = &page.active;
 	let environment = std::env::var("ODODO_ENVIRONMENT").ok().filter(|s| !s.trim().is_empty());
+	let permissions = page.access.as_ref().cloned().unwrap_or_default();
+	let mut sections = vec![("characters", "Characters")];
+	if permissions.tiles {
+		sections.push(("tiles", "Issued tiles"))
+	}
+	sections.push(("pass", "Pass version"));
+	if permissions.manage {
+		sections.push(("access", "Access"))
+	}
 	let assets = match &page.body {
+		Body::Access { .. } => Some(("access", include_str!("ui/access.css"))),
 		Body::Characters { .. } => Some(("catalog", include_str!("ui/catalog.css"))),
 		Body::Character { .. } => Some(("editor", include_str!("ui/editor.css"))),
 		Body::Tiles { .. } => Some(("ledger", include_str!("ui/ledger.css"))),
@@ -64,14 +77,14 @@ fn app(page: Page) -> Element {
 					button { id: "theme", "aria-label": "Dark mode", title: "Toggle dark mode",
 						{icon("moon",20)} {icon("sun",20)}
 					}
-					if page.signed_in {
+					if page.access.is_some() {
 						a { class: "exit", href: "/logout", {icon("exit",19)} "Sign out" }
 						button { id: "menu", "aria-expanded": "false", "aria-controls": "navigation", "aria-label": "Menu", {icon("menu",24)} }
 					}
 				}
-				if page.signed_in {
+				if page.access.is_some() {
 					nav { id: "navigation", "aria-label": "Admin",
-						for (section, label) in [("characters","Characters"),("tiles","Issued tiles"),("pass","Pass version")] {
+						for (section, label) in sections {
 							a { href: "/{section}", class: if section == active {"active"} else {""},
 								"aria-current": if section == active {"page"} else {"false"}, "{label}" }
 						}
@@ -87,11 +100,12 @@ fn app(page: Page) -> Element {
 				}
 			}
 			match page.body {
+				Body::Access {data} => rsx!{AccessPanel {data}},
 				Body::Login { error } => rsx! { Login { error } },
-				Body::Characters { rows } => rsx! { Characters { rows } },
-				Body::Character { id, detail, vocab, preview } => rsx! { CharacterEdit { id, detail, vocab, preview } },
+				Body::Characters { rows } => rsx! { Characters { rows,can_create:permissions.create } },
+				Body::Character { id, detail, vocab, preview } => rsx! { CharacterEdit { can_edit: permissions.edit_all || permissions.edit.contains(&id),id, detail, vocab, preview } },
 				Body::Tiles { rows, character, core, tile_type } => rsx! { Tiles { rows, character, core, tile_type } },
-				Body::Pass { pass } => rsx! { PassPanel { pass } },
+				Body::Pass { pass } => rsx! { PassPanel { pass,can_publish:permissions.publish } },
 			}
 			div { id: "notice", role: "status" }
 		}
@@ -118,6 +132,12 @@ fn Login(error: Option<String>) -> Element {
 							title: "Enter 64 hexadecimal characters", autocapitalize: "none",
 						}
 						button { r#type: "button", class: "icon-button", id: "reveal", "aria-label": "Show signing key", "aria-pressed": "false", {icon("eye",21)} }
+					}
+					details { class: "linked-key",
+						summary { "Using a linked or recovered key?" }
+						label { r#for:"account_id", "Public account ID" }
+						input { class:"field", id:"account_id", name:"account_id", autocomplete:"off", spellcheck:"false",
+							pattern:"[0-9a-fA-F]{{64}}", placeholder:"64 hexadecimal characters", autocapitalize:"none" }
 					}
 					if let Some(err) = error {
 						p { class: "err", role: "alert", "{err}" }
@@ -198,6 +218,9 @@ fn medal(id: &str, has_image: bool, size: u16) -> Element {
 
 fn icon(name: &str, size: u16) -> Element {
 	let d = match name {
+		"tree" => "M10 3h4v4h-4zM12 7v5M5 17v-5h14v5M3 17h4v4H3zM17 17h4v4h-4z",
+		"shield"=>"M3.5 5l8.5-3 8.5 3v6c0 5-4 9-8.5 11-4.5-2-8.5-6-8.5-11zM8 12l3 3 5-6",
+		"person"=>"M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M5 21v-2a7 6 0 0 1 14 0v2",
         "right" => "M9 5l7 7-7 7",
         "left" => "M15 5l-7 7 7 7",
         "arrow" => "M3 12h17M13 5l7 7-7 7",
@@ -256,7 +279,7 @@ mod tests {
 		let html = render(Page {
 			title: "Sign in".into(),
 			active: "login".into(),
-			signed_in: false,
+			access: None,
 			flash: None,
 			body: Body::Login { error: Some("Invalid key".into()) },
 		});
@@ -277,7 +300,7 @@ mod tests {
 			let html = render(Page {
 				title: "Pass".into(),
 				active: "pass".into(),
-				signed_in: true,
+				access: Some(apa_kan_tx::admin::Access { publish: true, ..Default::default() }),
 				flash: None,
 				body: Body::Pass { pass },
 			});

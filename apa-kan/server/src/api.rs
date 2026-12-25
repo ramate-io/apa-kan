@@ -11,7 +11,7 @@ use apa_kan_account::id::AccountId;
 use apa_kan_account::PasskeyWrappedSeed;
 use apa_kan_store::StoreError;
 use apa_kan_tx::{SignedTx, TxError};
-use apa_kan_view::{AccountKeyView, AccountView, HostedGameView, RolesView};
+use apa_kan_view::{AccountKeyView, AccountView, HostedGameView};
 
 use crate::games::{CommittedTx, LedgerInfo};
 use crate::state::AppState;
@@ -67,7 +67,6 @@ pub fn router(state: AppState) -> Router {
 		.route("/v1/accounts/{account_id}", get(get_account))
 		.route("/v1/accounts/{account_id}/keys", get(get_account_keys))
 		.route("/v1/accounts/{account_id}/passkeys/{credential_id}", post(get_passkey_backup))
-		.route("/v1/admin/roles", get(get_roles))
 		.merge(crate::admin::router())
 		.layer(cors_layer())
 		.with_state(state)
@@ -239,10 +238,6 @@ async fn get_passkey_backup(
 		Some(k) if wrapped.grants(&k) => Ok(Json(wrapped.clone())),
 		_ => Err(tx_error(TxError::Unauthorized)),
 	}
-}
-
-async fn get_roles(State(state): State<AppState>) -> Result<Json<RolesView>, GameApiError> {
-	state.accounts.roles_view().await.map(Json).map_err(tx_error)
 }
 
 async fn health() -> Json<HealthResponse> {
