@@ -73,6 +73,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	if let Some(config) = apa_kan_server::shop_config::Config::load().await {
 		state.shop = Arc::new(apa_kan_server::payments::Payments::from_config(config).await);
+		Arc::get_mut(&mut state.games)
+			.expect("game host not shared")
+			.set_shop_scope(state.shop.scope().to_owned(), state.store.clone());
 		let worker = state.clone();
 		tokio::spawn(async move {
 			loop {

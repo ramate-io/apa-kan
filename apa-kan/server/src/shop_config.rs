@@ -55,7 +55,7 @@ impl Config {
 		let cfg = Self {
 			environment: read("ODODO_ENV"),
 			mode: read("ODODO_PAYMENT_MODE"),
-			account: read("ODODO_STRIPE_ACCOUNT"),
+			account: secret("ODODO_STRIPE_ACCOUNT", "stripe-account"),
 			api_key: secret("ODODO_STRIPE_KEY", "stripe-key"),
 			webhook_secret: secret("ODODO_STRIPE_WEBHOOK", "stripe-webhook"),
 			origin: read("APAKAN_CORS_ORIGINS"),

@@ -1,8 +1,5 @@
 // Keep the game canvas inert while native controls handle credentials and form input.
 // All server, clipboard and player strings are text nodes, including public labels.
-// Managed origins launch with local recovery and signed device linking.
-// Preserve unlock and removal for keys already stored in another release.
-const managed = ["staging.ododo.org", "ododo.org"].includes(location.hostname);
 const node = (tag, className, ...content) => {
 	const el = document.createElement(tag);
 	el.className = className;
@@ -192,19 +189,19 @@ export function render(model, act) {
 		page("Keep your account", publicDetails(identity),
 			model.hasBackup ? copy("Encrypted backup confirmed for this signing key.")
 				: copy("Save a backup so you can restore this key after clearing browser data."),
-			!managed && !model.hasBackup && note("Recommended · A passkey protects a private, encrypted backup. You can still return automatically."),
-			!managed && !model.hasBackup && backup(), go("Save recovery phrase", "words"),
-			!managed && go("Add recovery email", "emailSetup"),
+			!model.hasBackup && note("Recommended · A passkey protects a private, encrypted backup. You can still return automatically."),
+			!model.hasBackup && backup(), go("Save recovery phrase", "words"),
+			go("Add recovery email", "emailSetup"),
 			!model.hasBackup && warning("With only a browser copy, losing site data can lock you out permanently."),
 			model.hasBackup ? close() : action("Continue with this browser only", "play", undefined, "quiet"));
 		break;
 	case "claim":
 		page("Claim Existing Account",
-			section("Restore the same signing key", !managed && primary("Restore with passkey", "go", "restore"),
+			section("Restore the same signing key", primary("Restore with passkey", "go", "restore"),
 				go("Restore with recovery phrase", "phrase"),
 				more("Advanced", go("Import signing key", "import"))),
 			section("Use a new signing key", action("Link from another device", "link"),
-				!managed && go("Recover by email", "emailClaim")));
+				go("Recover by email", "emailClaim")));
 		break;
 	case "restore":
 		page("Restore with passkey", copy("Choose a passkey you used to back up your account. It unlocks an encrypted copy of the original signing key."),
@@ -328,9 +325,9 @@ export function render(model, act) {
 				recovery.expires_at_unix && note("Approve only a key you recognize. Approval keeps your current keys and ends recovery."),
 				recovery.expires_at_unix && action("Approve device now", "approveRecovery", recovery.pending_vk),
 				danger("Reject recovery", "rejectRecovery", recovery.pending_vk)),
-			(!managed || backups.length > 0) && section("Passkey backups",
+			section("Passkey backups",
 				copy(model.hasBackup ? "Encrypted backup confirmed for this key." : "No confirmed server backup for this key."),
-				!managed && backup(),
+				backup(),
 				...backups.map(b => {
 					const mine = b.signer_vk === identity.vk;
 					return more((mine ? "This key" : "Another key") + " · " + short(b.credential_id),
@@ -339,7 +336,7 @@ export function render(model, act) {
 						note("Removing this backup keeps the passkey in your password manager and leaves your signing key active."),
 						danger("Remove server backup", "removeBackup", b.credential_id));
 				})),
-			!managed && section("Recovery email",
+			section("Recovery email",
 				model.mailEnabled === false && warning("Email recovery is currently unavailable."),
 				model.masked ? copy("Verified · " + model.masked)
 					: profile?.email_set && !profile?.recovery_opt_in ? warning("Verify your previous address to enable recovery.")
@@ -365,7 +362,7 @@ export function render(model, act) {
 		page("Couldn’t open account", primary("Retry", "retry"), claim(), offline());
 		break;
 	case "revoked":
-		page("Key no longer active", copy("Use another active signing key or restore from a recovery phrase."),
+		page("Key no longer active", copy("Use another active signing key or a verified recovery email."),
 			claim(), danger("Forget this browser", "forget"), offline());
 		break;
 	default:

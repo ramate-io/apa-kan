@@ -62,6 +62,45 @@ pub fn challenge(seed: &str, account: &str, issued: &str) -> Result<String> {
 	Ok(serde_json::to_string(&AuthChallengeResponse { payload, signature })?)
 }
 
+/// Preview a personal deck using exactly the same rules and indexed slots
+/// as a signed hosted seat. This is not proof of ownership.
+#[wasm_bindgen]
+pub fn personal_deck(account: &str, replacements: &str) -> Result<String> {
+	let seed = apa_kan_tx::starter_seed(AccountId::from_hex(account)?);
+	let slots = serde_json::from_str(replacements)?;
+	let [mine, _] = apa_kan_tx::owned_decks(&Default::default(), [seed, seed], &[slots, vec![]])
+		.map_err(|reason| JsError::new(&reason))?;
+	let tiles = mine
+		.iter()
+		.map(|tile| {
+			let rings = tile
+				.ring_colors()
+				.iter()
+				.enumerate()
+				.map(|(i, color)| {
+					let kind = tile.ring_type_at(i);
+					if kind.is_normal() {
+						color.name().to_string()
+					} else {
+						format!("{} {}", color.name(), kind.name())
+					}
+				})
+				.collect::<Vec<_>>()
+				.join(" · ");
+			let emblem = if tile.emblem.is_none() { "no emblem" } else { tile.emblem.name() };
+			let suffix = if tile.dots == 1 { "" } else { "s" };
+			let mark = format!("{} {}{suffix} · {emblem}", tile.dots, tile.capture.name());
+			serde_json::json!({
+				"character": tile.character.as_str(),
+				"cost": tile.cost(),
+				"rings": rings,
+				"mark": mark,
+			})
+		})
+		.collect::<Vec<_>>();
+	Ok(serde_json::to_string(&tiles)?)
+}
+
 #[wasm_bindgen]
 pub fn proof(seed: &str, account: &str, chain: &str) -> Result<String> {
 	let signer = key(seed, account)?;
