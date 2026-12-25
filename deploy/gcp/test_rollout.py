@@ -46,6 +46,22 @@ class Releases(unittest.TestCase):
         result, _ = select(current, source, "all", 0)
         self.assertEqual(result["compatibility"], COMPAT)
 
+    def test_pack_draw_reader_is_a_one_way_coordinated_release(self):
+        from rollout import RANKED
+        old = dict(self.live, compatibility=RANKED)
+        source = dict(self.next, compatibility=COMPAT, sources={})
+        for service in ORDER:
+            with self.assertRaisesRegex(ValueError, "together"):
+                select(old, source, service, 0)
+        upgraded, _ = select(old, source, "all", 0)
+        for service in (*ORDER, "all"):
+            with self.assertRaisesRegex(ValueError, "downgrade"):
+                select(upgraded, old, service, 0)
+            select(upgraded, source, service, 0)
+        mixed = dict(source, sources={"web": {"sha": "a" * 40}})
+        with self.assertRaisesRegex(ValueError, "together"):
+            select(old, mixed, "all", 0)
+
     def test_access_requires_paired_upgrade_and_blocks_old_reader(self):
         target = dict(self.next, compatibility=dict(self.next["compatibility"], admin_access=1))
         for service in ("admin", "server"):

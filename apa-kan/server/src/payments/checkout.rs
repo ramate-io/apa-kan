@@ -31,6 +31,7 @@ fn error(e: StoreError) -> StatusCode {
 pub(super) struct Buy {
 	sku: String,
 	revision: u64,
+	draw_count: Option<u32>,
 	intent: String,
 }
 
@@ -50,10 +51,30 @@ pub(super) struct Receipt {
 	checkout_url: Option<String>,
 }
 
-fn view(shop: &Payments, order: Order, redirect: bool) -> Receipt {
+fn view(shop: &Payments, mut order: Order, redirect: bool) -> Receipt {
+	// A catalog update must not revoke an earlier purchase. Check the
+	// delivered designs independently from the current sale pool.
+	let playable = order.playable(shop.scope())
+		&& match order.offer.draw_count {
+			None => crate::admin::packs::validate_items(&order.offer).is_ok(),
+			Some(n) => {
+				order.drawn.len() == n as usize
+					&& order.instances.len() == order.drawn.len()
+					&& order
+						.drawn
+						.iter()
+						.all(|line| line.quantity == 1 && order.offer.pool.contains(line))
+					&& crate::admin::packs::definitions().is_ok_and(|definitions| {
+						order.drawn.iter().all(|line| definitions.contains(line))
+					})
+			}
+		};
+	// Only the buyer sees actual draws. Keep the stored purchase terms immutable.
+	if order.offer.draw_count.is_some() {
+		order.offer.items = order.drawn;
+	}
 	Receipt {
-		playable: order.playable(shop.scope())
-			&& crate::admin::packs::validate_items(&order.offer).is_ok(),
+		playable,
 		environment: shop.environment().into(),
 		id: order.id,
 		intent: order.intent,
@@ -99,16 +120,42 @@ pub(super) async fn buy(
 	{
 		return Err(StatusCode::TOO_MANY_REQUESTS);
 	}
+	// An older client cannot disclose the draw rules. Reject a missing or
+	// stale count before writing an order or opening a payment session.
+	if let Some(prior) = existing.iter().find(|o| o.intent == req.intent) {
+		if prior.offer.draw_count != req.draw_count {
+			return Err(StatusCode::CONFLICT);
+		}
+	} else {
+		let active = state
+			.store
+			.pack(scope, &req.sku)
+			.await
+			.map_err(error)?
+			.and_then(|pack| pack.active)
+			.ok_or(StatusCode::CONFLICT)?;
+		if active.revision != req.revision
+			|| active.draw_count != req.draw_count
+			|| (shop.mode() != "mock" && req.draw_count.is_none())
+		{
+			return Err(StatusCode::CONFLICT);
+		}
+	}
 	let id = hex::encode(rand::random::<[u8; 16]>());
 	let order = state
 		.store
 		.begin_order(scope, buyer, &req.sku, req.revision, &req.intent, &id, now)
 		.await
 		.map_err(error)?;
+	if order.offer.draw_count != req.draw_count {
+		return Err(StatusCode::CONFLICT);
+	}
 	if order.session.is_some() || order.payment != "pending" {
 		return Ok(Json(view(shop, order, true)));
 	}
-	if !order.offer.demo && crate::admin::packs::validate_items(&order.offer).is_err() {
+	if (shop.mode() != "mock" && order.offer.draw_count.is_none())
+		|| (!order.offer.demo && crate::admin::packs::validate_items(&order.offer).is_err())
+	{
 		return Err(StatusCode::CONFLICT);
 	}
 	if !(0..CREATE_WINDOW).contains(&(now - order.created_at)) {

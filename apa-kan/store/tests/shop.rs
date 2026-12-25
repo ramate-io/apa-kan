@@ -175,6 +175,8 @@ async fn conformance(store: &dyn Store, namespace: &str) {
 	let receipt = left.unwrap();
 	assert_eq!(receipt, right.unwrap());
 	assert_eq!(receipt.offer.cents, 299);
+	assert!(receipt.drawn.is_empty());
+	assert!(serde_json::to_value(&receipt).unwrap().get("drawn").is_none());
 	assert_eq!(receipt.instances.len(), 2);
 	assert_ne!(receipt.instances[0], receipt.instances[1]);
 	let instance = receipt.instances[0];
@@ -261,6 +263,7 @@ async fn conformance(store: &dyn Store, namespace: &str) {
 	assert!(store.paid_grant(staging, buyer, copy).await.unwrap().is_some());
 	assert!(store.paid_grant(scope, buyer, copy).await.unwrap().is_none());
 	assert!(store.paid_grant(demo, buyer, copy).await.unwrap().is_none());
+	random_orders(store, namespace).await;
 	store.mark_drift(demo, "small", 1).await.unwrap();
 	assert!(store.begin_order(demo, buyer, "small", 1, "later", "other", 12).await.is_err());
 }
@@ -288,6 +291,27 @@ async fn sqlite() {
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 async fn restart(store: &dyn Store, namespace: &str) {
+	let paid_scope = format!("production:live:acct_draw{namespace}");
+	for (id, pid, count) in [("draw", "pi_draw", 27), ("next", "pi_next", 1)] {
+		let saved = store
+			.get_order(&paid_scope, &format!("{id}-{namespace}"))
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(saved.drawn.len(), count);
+		let duplicate = store
+			.settle_order(
+				&paid_scope,
+				&saved.id,
+				Some(&format!("{pid}_{namespace}")),
+				"paid",
+				true,
+				11,
+			)
+			.await
+			.unwrap();
+		assert_eq!(duplicate, saved);
+	}
 	let scope = &format!("production:live:acct_{namespace}");
 	let order = store.find_order(scope, "pi_2").await.unwrap().unwrap();
 	assert_eq!(
@@ -313,4 +337,146 @@ async fn postgres() {
 	conformance(&store, &namespace).await;
 	drop(store);
 	restart(&PostgresStore::connect(&url).await.unwrap(), &namespace).await;
+}
+
+fn random_pack() -> Pack {
+	let mut offer = pack().draft;
+	let mut blue = offer.items.remove(0);
+	blue.quantity = 1;
+	let mut green = blue.clone();
+	green.grant.core_tile_id = "green-zag".into();
+	green.grant.tile_kind_id = 16;
+	green.grant.character_id = "gardener".into();
+	green.label = "Gardener".into();
+	green.attributes = "Green zag".into();
+	offer.pool = vec![blue, green];
+	offer.draw_count = Some(27);
+	let mut p = Pack::new(offer);
+	p.record("operator".into(), 1, "save");
+	p
+}
+
+#[test]
+fn random_contents_are_exclusive_distinct_and_unweighted() {
+	let fixed = pack().draft;
+	let legacy = serde_json::to_value(&fixed).unwrap();
+	assert!(legacy.get("draw_count").is_none());
+	assert!(legacy.get("pool").is_none());
+	assert_eq!(serde_json::from_value::<Offer>(legacy).unwrap(), fixed);
+	let random = random_pack().draft;
+	assert!(random.items.is_empty());
+	for count in [0, 1, 2, 27, 28, u32::MAX] {
+		let mut o = random.clone();
+		o.draw_count = Some(count);
+		assert_eq!(o.publishable(true).is_ok(), (1..=27).contains(&count));
+	}
+	let mut o = random.clone();
+	o.draw_count = None;
+	assert!(o.validate(false).is_err());
+	let mut o = random.clone();
+	o.items = fixed.items;
+	assert!(o.validate(true).is_err());
+	let mut o = random.clone();
+	o.pool[1].grant.core_tile_id = o.pool[0].grant.core_tile_id.clone();
+	assert!(o.validate(false).is_err());
+	for qty in [0, 2, u32::MAX] {
+		let mut o = random.clone();
+		o.pool[1].quantity = qty;
+		assert!(o.validate(false).is_err());
+	}
+	for size in 0..2 {
+		let mut o = random.clone();
+		o.pool.truncate(size);
+		assert!(o.validate(false).is_err());
+	}
+}
+
+async fn random_orders(store: &dyn Store, namespace: &str) {
+	let scenarios = [
+		(format!("production:live:acct_draw{namespace}"), true, false, "refunded"),
+		(format!("staging:sandbox:acct_draw{namespace}"), false, false, "disputed"),
+		(format!("staging:sandbox:acct_demo{namespace}"), false, true, "refunded"),
+		("ci:mock:mock".into(), false, false, "disputed"),
+	];
+	for (n, (scope, live, demo, review)) in scenarios.iter().enumerate() {
+		let buyer = AccountId::from_bytes([80 + n as u8; 32]);
+		let initial = store.list_tiles(&buyer).await.unwrap().len();
+		let mut p = random_pack();
+		p.draft.sku = format!("pool-{namespace}");
+		p.draft.demo = *demo;
+		store.save_pack(scope, &p).await.unwrap();
+		publish(&mut p);
+		store.save_pack(scope, &p).await.unwrap();
+		let sku = p.draft.sku.clone();
+		let order_id = format!("draw-{namespace}");
+		let session = format!("cs_draw_{namespace}");
+		let payment = format!("pi_draw_{namespace}");
+		let unpaid =
+			store.begin_order(scope, buyer, &sku, 1, &order_id, &order_id, 3).await.unwrap();
+		assert!(unpaid.drawn.is_empty() && unpaid.instances.is_empty());
+		assert!(store
+			.settle_order(scope, &order_id, Some(&payment), "paid", *live, 4)
+			.await
+			.is_err());
+		let bound = store.bind_session(scope, &order_id, &session, "").await.unwrap();
+		assert!(bound.drawn.is_empty() && bound.instances.is_empty());
+
+		// Editing the pool and draw count after checkout cannot change its terms.
+		p.draft.revision = 2;
+		p.draft.draw_count = Some(1);
+		p.draft.pool[1].grant.core_tile_id = "new-design".into();
+		p.record("operator".into(), 5, "save");
+		store.save_pack(scope, &p).await.unwrap();
+		publish(&mut p);
+		store.save_pack(scope, &p).await.unwrap();
+		let pay = || store.settle_order(scope, &order_id, Some(&payment), "paid", *live, 6);
+		let (a, b) = tokio::join!(pay(), pay());
+		let first = a.unwrap();
+		assert_eq!(first, b.unwrap());
+		assert_eq!(first.offer, unpaid.offer);
+		assert_eq!(first.drawn.len(), 27);
+		assert_eq!(first.instances.iter().collect::<std::collections::HashSet<_>>().len(), 27);
+		assert_eq!(first.instances.len(), 27);
+		let playable = !*demo && (*live || scope.starts_with("staging:"));
+		assert_eq!(first.playable(scope), playable);
+		let copies = store.list_tiles(&buyer).await.unwrap().len();
+		assert_eq!(copies, initial + if playable { 27 } else { 0 });
+		for (line, &instance) in first.drawn.iter().zip(&first.instances) {
+			assert!(unpaid.offer.pool.contains(line));
+			assert_eq!(line.quantity, 1);
+			assert_eq!(
+				store.paid_grant(scope, buyer, instance).await.unwrap(),
+				playable.then(|| line.grant.clone())
+			);
+		}
+		// An already consumed payment cannot bind another delivery. In SQL
+		// this forces rollback after generating the draw and attempting inserts.
+		let next = format!("next-{namespace}");
+		store.begin_order(scope, buyer, &sku, 2, &next, &next, 7).await.unwrap();
+		store
+			.bind_session(scope, &next, &format!("cs_next_{namespace}"), "")
+			.await
+			.unwrap();
+		assert!(store
+			.settle_order(scope, &next, Some(&payment), "paid", *live, 8)
+			.await
+			.is_err());
+		let retry = store.get_order(scope, &next).await.unwrap().unwrap();
+		assert!(retry.drawn.is_empty() && retry.instances.is_empty());
+		assert_eq!(store.list_tiles(&buyer).await.unwrap().len(), copies);
+		let second = store
+			.settle_order(scope, &next, Some(&format!("pi_next_{namespace}")), "paid", *live, 9)
+			.await
+			.unwrap();
+		assert_eq!(second.drawn.len(), 1);
+		assert!(p.draft.pool.contains(&second.drawn[0]));
+		let reviewed = store
+			.settle_order(scope, &order_id, Some(&payment), review, *live, 10)
+			.await
+			.unwrap();
+		assert_eq!(reviewed.drawn, first.drawn);
+		assert_eq!(reviewed.instances, first.instances);
+		assert_eq!(pay().await.unwrap(), reviewed);
+		assert!(store.paid_grant(scope, buyer, first.instances[0]).await.unwrap().is_none());
+	}
 }

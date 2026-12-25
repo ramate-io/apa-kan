@@ -27,21 +27,12 @@ for (const img of document.querySelectorAll(".pack-art")) {
 const editor = document.querySelector("#pack-editor");
 if (editor) {
   const field = name => editor.elements.namedItem(name);
-  const tiles = [...editor.querySelectorAll("[data-tile]")];
-  const find = editor.querySelector("#pack-search");
-  find.addEventListener("input", () => {
-    const needle = find.value.toLowerCase().trim();
-    for (const row of tiles) {
-      row.hidden = !(row.textContent.toLowerCase() + row.dataset.tile).includes(needle);
-    }
-  });
   for (const preset of editor.querySelectorAll("[data-price]")) {
     preset.onclick = () => {
       field("price").value = preset.dataset.price;
       preview();
     };
   }
-  const lines = editor.querySelector(".preview-lines");
   function preview() {
     if (field("demo").tagName === "SELECT") {
       editor.querySelector(".preview-use").textContent = field("demo").value === "true"
@@ -61,22 +52,11 @@ if (editor) {
     const cents = /^\d{1,6}(\.\d{1,2})?$/.test(raw) ? Number(whole + fraction.padEnd(2, "0")) : 0;
     field("price").setCustomValidity(cents >= 50 ? "" : "Enter $0.50 to $999,999.99 with at most two decimals.");
     editor.querySelector(".preview-usd").textContent = cents >= 50 ? "$" + whole + "." + fraction.padEnd(2, "0") + " USD" : "Check price";
-    lines.replaceChildren();
-    let total = 0;
-    for (const tile of tiles) {
-      const quantity = Number(tile.querySelector("input").value);
-      tile.classList.toggle("chosen", quantity > 0);
-      if (!Number.isInteger(quantity) || quantity < 1) continue;
-      total += quantity;
-      const line = document.createElement("div");
-      line.className = "pack-line";
-      const copies = document.createElement("strong");
-      copies.textContent = "×" + quantity;
-      line.append(tile.querySelector("img").cloneNode(), tile.querySelector(".pack-name").cloneNode(true), copies);
-      lines.append(line);
-    }
-    editor.querySelector(".preview-total").textContent = total + (total === 1 ? " tile" : " tiles");
-    field("price").setCustomValidity(total > 500 ? "Use at most 500 tiles in a pack." : field("price").validationMessage);
+    const draws = field("draw_count");
+    const count = draws.valueAsNumber;
+    editor.querySelector(".preview-total").textContent = draws.validity.valid
+      ? count + (count === 1 ? " draw" : " draws")
+      : "Check draw count";
   }
   editor.addEventListener("input", preview);
   preview();

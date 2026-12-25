@@ -76,8 +76,16 @@ if release.get("compatibility", {}).get("projection", 0) >= 4:
             check(catalog["enabled"] == ENROLLMENT[env][3], "purchase switch")
         else:
             check(not catalog["enabled"] and not catalog["offers"], "payments disabled pending enrollment")
-        check(all(offer["items"] and (env != "production" or not offer["demo"])
-                  for offer in catalog["offers"]), "disclosed catalog and demo isolation")
+        for offer in catalog["offers"]:
+            check(env != "production" or not offer["demo"], "demo isolation")
+            if release["compatibility"].get("random_packs") == 1:
+                pool = offer["pool"]
+                check(not offer["items"] and 1 <= offer["draw_count"] <= 27
+                      and len(pool) == len({line["grant"]["core_tile_id"] for line in pool}) == 15
+                      and all(line["quantity"] == 1 for line in pool),
+                      "random pack draw count and eligible designs")
+            else:
+                check(offer["items"], "disclosed catalog")
     for path in ("/v1/shop/orders", "/v1/admin/packs"):
         with get(api + path) as response:
             check(response.status in (401, 403), "private " + path)

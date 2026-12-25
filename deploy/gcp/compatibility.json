@@ -6,5 +6,6 @@
   "epoch": 0,
   "bench_draft": 3,
   "admin_access": 1,
-  "ranked": 1
+  "ranked": 1,
+  "random_packs": 1
 }

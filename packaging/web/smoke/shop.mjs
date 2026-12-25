@@ -103,17 +103,20 @@ try {
   const field = n=>admin.locator('#pack-editor [name="'+n+'"]');
   await field("sku").fill("garden");
   await field("name").fill("Garden collection");
-  await field("description").fill("A fixed collection of illustrated tiles.");
+  await field("description").fill("A surprise selection from the illustrated garden.");
   await field("price").fill("2.999");
   assert.equal(await field("price").evaluate(x=>x.checkValidity()),false);
   await field("price").fill("2.99");
-  const qty = n=>admin.locator(".pack-quantity").nth(n);
+  const draws = field("draw_count");
+  await draws.fill("0");
+  assert.equal(await draws.evaluate(x=>x.checkValidity()),false);
+  await draws.fill("28");
+  assert.equal(await draws.evaluate(x=>x.checkValidity()),false);
   await field("art").selectOption({index:1});
-  await qty(0).fill("1");
-  await qty(1).fill("2");
+  await draws.fill("3");
   await shot(admin,"editor");
   assert.equal(await field("price").evaluate(x=>x.checkValidity()),true);
-  assert.equal(await admin.locator(".preview-total").innerText(),"3 tiles");
+  assert.equal(await admin.locator(".preview-total").innerText(),"3 draws");
   await click(admin,"Save draft");
   assert.equal((await catalog()).length,0);
   async function publish(name) {
@@ -126,6 +129,11 @@ try {
   await publish("review");
   const [a] = await catalog();
   assert.equal(a.cents,299);
+  assert.equal(a.draw_count,3);
+  assert.deepEqual(a.items,[]);
+  assert.equal(a.pool.length,15);
+  assert.equal(new Set(a.pool.map(item=>item.grant.core_tile_id)).size,15);
+  assert.ok(a.pool.every(item=>item.quantity===1));
   console.log("Admin A published");
   async function player(browse=false) {
     const p=await (await browser.newContext()).newPage();
@@ -143,12 +151,36 @@ try {
     await p.locator("#shop .shop-card").first().waitFor();
     return p;
   }
-  async function buyer(price) {
+  async function checkOdds(p,offer) {
+    const odds=p.locator("#shop .shop-odds");
+    await odds.getByText("1 in 15 chance per design on every draw").waitFor();
+    await odds.getByText(/independent.*repeat.*No specific design is guaranteed/).waitFor();
+    await odds.getByText(/bound to your Ododo account.*No trading or cash value/).waitFor();
+    assert.deepEqual(await odds.locator(".shop-pool li strong").allTextContents(),offer.pool.map(item=>item.label));
+    await p.locator(".shop-price").getByText(offer.draw_count+" random tiles").waitFor();
+  }
+  async function checkDraws(p,order) {
+    const rows=p.locator("#shop .shop-lines li");
+    await rows.first().waitFor();
+    assert.deepEqual(await rows.locator("strong:not(.shop-qty)").allTextContents(),order.drawn.map(item=>item.label));
+    assert.deepEqual(await rows.locator(".shop-note:first-child").allTextContents(),
+      order.instances.map((id,i)=>"Draw "+(i+1)+" · Copy #"+id));
+  }
+  async function buyer(offer) {
+    const price=offer.cents;
     const p=await player();
     if (price===299) await shot(p,"offers");
     await click(p,/Review pack/i);
+    await p.getByRole("button",{name:/Buy for/}).waitFor();
+    await checkOdds(p,offer);
+    assert.equal(await p.locator(".shop-pool li:visible").count(),15);
+    assert.equal(await p.locator(".shop-lines li").count(),0);
     if (price===299) await shot(p,"buyer-review");
+    const request=p.waitForRequest(r=>r.url()===api+"/v1/shop/checkout" && r.method()==="POST");
     await click(p,/Buy for/);
+    const body=(await request).postDataJSON();
+    assert.equal(body.draw_count,offer.draw_count);
+    assert.deepEqual(Object.keys(body).sort(),["draw_count","intent","revision","sku"]);
     await p.waitForURL(api+"/v1/shop/mock/*");
     await p.getByText("Pay demo USD "+(price===299?"2.99":"4.99")).waitFor();
     return p;
@@ -161,13 +193,23 @@ try {
     assert.equal(order.fulfillment,"delivered");
     assert.equal(order.instances.length,count);
     assert.deepEqual(order.offer,offer);
+    assert.equal(new Set(order.instances).size,count);
+    assert.equal(order.drawn.length,count);
+    for (const item of order.drawn) {
+      assert.deepEqual(item,offer.pool.find(t=>t.grant.core_tile_id===item.grant.core_tile_id));
+    }
+    await checkDraws(p,order);
     await p.reload();
     await p.locator("#shop").waitFor();
     await p.getByText(/delivered|received|complete|added to/i).first().waitFor();
+    await checkOdds(p,offer);
+    await checkDraws(p,order);
+    assert.deepEqual(receipts().find(r=>r.id===order.id).drawn,order.drawn);
     if(count===3) {
       await shot(p,"receipt");
       await click(p,/My tiles/i);
       await p.locator("#shop img").first().waitFor();
+      await checkDraws(p,order);
       await shot(p,"owned");
     }
     console.log("Frozen revision",offer.revision,"delivered", count, "copies");
@@ -204,17 +246,70 @@ try {
     await other.locator(".shop-record").waitFor();
     assert.equal(await other.getByRole("button",{name:"Use in deck"}).count(),0);
     assert.equal(await other.locator(".shop-qty").evaluateAll(q=>q.reduce((sum,x)=>sum+Number(x.textContent.slice(1)),0)),3);
+    await checkDraws(other,receipts().find(r=>r.id===orderId));
     await shot(other,"linked-tiles");
     await approval.close();
     await other.close();
     console.log("Second device received the same private receipt and three copies through QR linking");
+  }
+  // Only the local web response is substituted here. Legacy offers cannot
+  // be authored now, and real random draws must never be forced to repeat.
+  async function receiptFixtures(p) {
+    const duplicate=b.pool.find(line=>line.grant.generation_id===4);
+    const repeated={
+      id:"1".repeat(32), payment:"paid", fulfillment:"delivered", mode:"sandbox",
+      environment:"staging", playable:true, created_at:1700000000, instances:[101,102],
+      offer:{...b,demo:false,items:[duplicate,duplicate]},
+    };
+    const legacy={
+      ...repeated,id:"2".repeat(32),instances:[103,104],
+      offer:{...b,sku:"classic",name:"Classic garden",demo:false,items:[{...duplicate,quantity:2}]},
+    };
+    delete legacy.offer.draw_count;
+    delete legacy.offer.pool;
+    const pattern=api+"/v1/shop/orders**";
+    await p.route(pattern,route=>{
+      const req=route.request();
+      if(req.method()!=="GET") return route.continue();
+      const value=req.url().endsWith("/orders") ? {orders:[repeated,legacy]}
+        : req.url().endsWith(legacy.id) ? legacy : repeated;
+      return route.fulfill({json:value,headers:{"Access-Control-Allow-Origin":origin}});
+    });
+    try {
+      await click(p,"Receipts");
+      const classic=p.locator(".shop-record").filter({hasText:"Classic garden"});
+      await click(classic,"View receipt");
+      await p.locator(".shop-price").getByText("2 tiles").waitFor();
+      assert.equal(await p.locator(".shop-odds").count(),0);
+      assert.equal(await p.locator(".shop-qty").innerText(),"×2");
+      await p.locator(".shop-lines summary").click();
+      await p.getByText("#103 · #104").waitFor();
+      await click(p,"View my tiles");
+      const copies=p.locator(".shop-record").filter({hasText:b.name});
+      for(const slot of [1,2]) {
+        await click(copies,"Use in deck");
+        await click(p,new RegExp("^Replace slot "+slot+"$"));
+        await copies.getByRole("button",{name:"Restore starter in slot "+slot}).waitFor();
+      }
+      assert.equal(await copies.getByRole("button",{name:"Use in deck"}).count(),0);
+      await click(p,"View online deck");
+      for(const slot of [1,2]) {
+        await p.locator('.shop-slot[data-slot="'+slot+'"]').getByText("Owned #"+(100+slot)).waitFor();
+      }
+      await click(p,"Restore all starter tiles");
+      await p.getByText(/All starter tiles restored/).waitFor();
+      assert.equal(await copies.getByRole("button",{name:"Use in deck"}).count(),2);
+      console.log("Isolated fixed receipt and independent deck slots for repeated designs passed");
+    } finally {
+      await p.unroute(pattern);
+    }
   }
   const tab = await admin.context().newPage();
   await tab.goto(panel+"/packs?sku=garden&view=edit");
   await tab.locator('[name=price]').fill("7.99");
   await link(admin,"Duplicate");
   assert.equal(await field("sku").inputValue(),"");
-  assert.equal(await qty(0).inputValue(),"1");
+  assert.equal(await draws.inputValue(),"3");
   await field("sku").fill("copy");
   await click(admin,"Save draft");
   assert.equal((await catalog()).length,1);
@@ -222,11 +317,10 @@ try {
   const stale = await player(true);
   await click(stale,"Review pack");
   await stale.getByRole("button",{name:/Buy for/}).waitFor();
-  const first=await buyer(299);
+  const first=await buyer(a);
+  assert.deepEqual(receipts()[0].drawn ?? [],[]);
   await link(admin,"Edit draft");
-  await qty(0).fill("0");
-  await qty(1).fill("1");
-  await qty(2).fill("1");
+  await draws.fill("2");
   await field("price").fill("4.99");
   await click(admin,"Save draft");
   assert.deepEqual((await catalog())[0],a);
@@ -236,6 +330,7 @@ try {
   await publish("reprice");
   const [b]=await catalog();
   assert.equal(b.cents,499);
+  assert.equal(b.draw_count,2);
   assert.notEqual(a.revision,b.revision);
   await click(stale,/Buy for/);
   await stale.getByText(/changed or was retired/).waitFor();
@@ -253,6 +348,8 @@ try {
   await click(stale,/Buy for/);
   await click(stale,/Cancel/);
   await stale.getByText(/Checkout cancelled/).waitFor();
+  await checkOdds(stale,b);
+  assert.equal(await stale.locator("#shop .shop-lines li").count(),0);
   await shot(stale,"cancelled");
   await click(stale,"Resume checkout");
   await click(stale,/Decline/);
@@ -271,7 +368,7 @@ try {
   await click(stale,"Review pack");
   await stale.getByRole("button",{name:/Buy for/}).waitFor();
   console.log("Stale edit, stale review, receipt privacy, cancellation, decline, retry and expiration passed");
-  const second=await buyer(499);
+  const second=await buyer(b);
   await link(admin,"Retire");
   await admin.locator('[name="confirm"]').check();
   await click(admin,"Confirm retirement");
@@ -282,10 +379,12 @@ try {
   const delivered=receipts().filter(r=>r.fulfillment==="delivered");
   assert.equal(receipts().length,4);
   assert.equal(delivered.length,2);
+  assert.ok(receipts().filter(r=>r.fulfillment!=="delivered").every(r=>!r.drawn?.length && !r.instances.length));
   assert.equal(new Set(delivered.map(r=>r.buyer)).size,2);
   assert.equal(pg.sql("SELECT count(*) FROM shop_bindings"),"0");
   assert.equal(pg.sql("SELECT count(*) FROM tile_instances WHERE origin <> 'starter'"),"0");
   pg.migrate(bin,"developed-check",pin,operator);
+  await receiptFixtures(first);
   pg.migrate(bin,"post");
   console.log("Retirement, reload, buyer separation, PostgreSQL and demo isolation passed");
 } finally {

@@ -2,6 +2,11 @@
 //! apply the same transitions. Network work is never part of a store operation.
 use apa_kan_account::id::AccountId;
 use async_trait::async_trait;
+use rand::{
+	distributions::{Distribution, Uniform},
+	rngs::{OsRng, StdRng},
+	SeedableRng,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{StoreError, TileGrant};
@@ -53,6 +58,11 @@ pub struct Offer {
 	pub position: i32,
 	pub cents: u32,
 	pub items: Vec<Line>,
+	/// Random offers keep fixed contents empty, so older readers fail closed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub draw_count: Option<u32>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub pool: Vec<Line>,
 	pub demo: bool,
 }
 
@@ -84,9 +94,22 @@ impl Offer {
 		if live && self.demo {
 			return Err(invalid("Demo packs cannot be published for real money"));
 		}
+		let lines = match self.draw_count {
+			None if self.pool.is_empty() => &self.items,
+			None => return Err(invalid("A draw pool requires a draw count")),
+			Some(1..=27) if self.items.is_empty() && self.pool.len() >= 2 => &self.pool,
+			Some(_) => {
+				return Err(invalid(
+					"Use 1–27 draws from at least two different designs, with no fixed items",
+				))
+			}
+		};
 		let mut seen = std::collections::HashSet::new();
 		let mut count = 0;
-		for line in &self.items {
+		for line in lines {
+			if self.draw_count.is_some() && line.quantity != 1 {
+				return Err(invalid("Each draw pool design must have quantity one"));
+			}
 			if line.quantity == 0
 				|| line.quantity > 500
 				|| !seen.insert(&line.grant.core_tile_id)
@@ -108,7 +131,7 @@ impl Offer {
 
 	pub fn publishable(&self, live: bool) -> Result<()> {
 		self.validate(live)?;
-		if self.items.is_empty() {
+		if self.draw_count.is_none() && self.items.is_empty() {
 			return Err(invalid("Choose at least one tile before publishing"));
 		}
 		Ok(())
@@ -224,6 +247,9 @@ pub struct Order {
 	pub payment: String,
 	pub fulfillment: String,
 	pub instances: Vec<u64>,
+	/// One line per granted copy in the same order as the instance IDs.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub drawn: Vec<Line>,
 	/// Older sandbox receipts contain demo numbers, even for unmarked offers.
 	/// Never reinterpret them as permanent inventory.
 	#[serde(default)]
@@ -277,6 +303,16 @@ impl Order {
 		{
 			return None;
 		}
+		if let Some(count) = self.offer.draw_count {
+			// A pool entry alone has no entitlement. Match the stored result
+			// at the exact binding ordinal and its original frozen pool.
+			let item = self.drawn.get(index)?;
+			return (self.drawn.len() == count as usize
+				&& self.instances.len() == self.drawn.len()
+				&& item.quantity == 1
+				&& self.offer.pool.contains(item))
+			.then(|| item.grant.clone());
+		}
 		let mut ordinal = index;
 		for item in &self.offer.items {
 			if ordinal < item.quantity as usize {
@@ -310,6 +346,7 @@ impl Order {
 			payment: "pending".into(),
 			fulfillment: "pending".into(),
 			instances: vec![],
+			drawn: vec![],
 			staging_inventory: false,
 		})
 	}
@@ -366,12 +403,25 @@ impl Order {
 					return Err(invalid("Missing paid session or payment"));
 				}
 				self.offer.publishable(live)?;
+				if !self.drawn.is_empty() || !self.instances.is_empty() {
+					return Err(conflict("Pending order already contains a delivery"));
+				}
+				if let Some(count) = self.offer.draw_count {
+					// Seed a fresh CSPRNG from the OS under the order lock. Uniform
+					// integer sampling avoids modulo bias. Never shrink the pool.
+					let mut rng = StdRng::from_rng(OsRng)
+						.map_err(|_| StoreError::Storage("Draw randomness unavailable".into()))?;
+					let index = Uniform::from(0..self.offer.pool.len());
+					self.drawn = (0..count)
+						.map(|_| self.offer.pool[index.sample(&mut rng)].clone())
+						.collect();
+				}
 				self.payment = "paid".into();
 				self.checkout_url = None;
 				self.fulfillment = "delivered".into();
 				self.staging_inventory = !self.offer.demo && scope.starts_with("staging:sandbox:");
 				let mut grants = Vec::new();
-				for line in &self.offer.items {
+				for line in self.offer.items.iter().chain(&self.drawn) {
 					let mut grant = line.grant.clone();
 					grant.origin = if live { "purchase" } else { "sandbox-purchase" }.into();
 					grants.extend(std::iter::repeat_n(grant, line.quantity as usize));

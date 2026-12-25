@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -15,14 +15,30 @@ fn n(v: &Value) -> u64 {
 	v.as_u64().unwrap_or_default()
 }
 fn count(offer: &Value) -> u64 {
-	rows(&offer["items"]).iter().map(|i| n(&i["quantity"])).sum()
+	offer["draw_count"]
+		.as_u64()
+		.unwrap_or_else(|| rows(&offer["items"]).iter().map(|i| n(&i["quantity"])).sum())
+}
+fn quantity(offer: &Value) -> String {
+	let total = count(offer);
+	let kind = match (n(&offer["draw_count"]) > 0, total) {
+		(_, 0) => return "No contents".into(),
+		(true, 1) => "draw",
+		(true, _) => "draws",
+		(false, 1) => "fixed tile",
+		(false, _) => "fixed tiles",
+	};
+	format!("{total} {kind}")
+}
+fn odds(size: usize) -> String {
+	if size == 0 {
+		return "Pool unavailable".into();
+	}
+	format!("1 in {size} per design on every draw (about {:.2}%)", 100.0 / size as f64)
 }
 fn usd(offer: &Value) -> String {
 	let cents = offer["cents"].as_u64().unwrap_or(299);
 	format!("{}.{:02}", cents / 100, cents % 100)
-}
-fn id(line: &Value) -> &str {
-	s(&line["grant"]["core_tile_id"])
 }
 fn art(line: &Value) -> &str {
 	s(&line["grant"]["character_id"])
@@ -68,7 +84,7 @@ fn status(pack: &Value) -> Element {
 			if count(&pack["draft"]) == 0 { span { "Incomplete" } }
 			if pack["draft"]["demo"] == true { span { "Demo" } }
 			if !active.is_null() {
-				span { "Shop v{revision} · ${usd(active)}" }
+				span { "Shop v{revision} · {quantity(active)} · ${usd(active)}" }
 				if active["revision"] != pack["draft"]["revision"] { span { "Unpublished changes" } }
 			}
 		}
@@ -80,7 +96,7 @@ fn status(pack: &Value) -> Element {
 fn list(data: &Value) -> Element {
 	rsx! {
 		div { class:"row", h1 { "Packs" } a { class:"btn primary", href:"/packs?view=new", {icon("plus",18)} "New pack" } }
-		p { "Save a draft first. Review the exact contents and price before making it available in Shop." }
+		p { "Save a draft, then review its draw count, odds and full price before publishing." }
 		div { class:"pack-list",
 			for pack in rows(&data["packs"]) {
 				{
@@ -91,7 +107,7 @@ fn list(data: &Value) -> Element {
 						a { class:"pack-row", href:"/packs?sku={sku}",
 							{portrait(s(&offer["art"]))}
 							div { class:"pack-name", span { class:"slug", "{sku}" } h3 { "{name}" } }
-							div { class:"pack-cost", strong { "${usd(offer)}" } p { "{count(offer)} tiles" } }
+							div { class:"pack-cost", strong { "${usd(offer)}" } p { {quantity(offer)} } }
 							div { class:"pack-badges", {status(pack)} }
 							{icon("right",21)}
 						}
@@ -111,24 +127,51 @@ fn line_info(line: &Value) -> Element {
 	}
 }
 
-fn preview(offer: &Value, demo: bool) -> Element {
+fn contents(offer: &Value) -> Element {
+	let pool = rows(&offer["pool"]);
+	let size = pool.len();
+	if n(&offer["draw_count"]) > 0 {
+		return rsx! {
+			div { class:"pack-odds",
+				strong { {odds(size)} }
+				p { "Each tile is drawn independently with replacement. Duplicates are possible. No design is guaranteed." }
+				p { class:"small", "Tiles cannot be traded and have no cash value." }
+			}
+			details { class:"pack-pool", open:true,
+				summary { "Draw pool · {size} designs" }
+				div { class:"pack-picker", tabindex:"0", role:"region", "aria-label":"Possible tiles and odds",
+					for line in pool {
+						div { class:"pack-line", {line_info(line)} strong { "1/{size}" } }
+					}
+				}
+			}
+		};
+	}
+	rsx! {
+		for line in rows(&offer["items"]) {
+			div { class:"pack-line", {line_info(line)} strong { {format!("×{}",n(&line["quantity"]))} } }
+		}
+	}
+}
+
+fn preview(offer: &Value, demo: bool, sandbox: bool) -> Element {
 	let name = s(&offer["name"]);
 	let description = s(&offer["description"]);
 	let price = usd(offer);
-	let total = count(offer);
+	let total = quantity(offer);
 	rsx! {
 		article { class:"pack-preview",
 			{portrait(s(&offer["art"]))}
 			div { class:"eyebrow", "Shop preview" }
 			h2 { class:"preview-name", "{name}" }
 			p { class:"preview-copy", "{description}" }
-			div { class:"pack-sum", strong { class:"preview-total", "{total} tiles" } strong { class:"preview-usd", "${price} USD" } }
-			div { class:"preview-lines",
-				for line in rows(&offer["items"]) {
-					div { class:"pack-line", {line_info(line)} strong { {format!("×{}",n(&line["quantity"]))} } }
-				}
+			div { class:"pack-sum", strong { class:"preview-total", "aria-live":"polite", "{total}" } strong { class:"preview-usd", "${price} USD" } }
+			div { class:"preview-lines", {contents(offer)} }
+			p { class:"small preview-use",
+				if demo { "Demo tiles stay in the sandbox and cannot enter a match." }
+				else if sandbox { "These sandbox copies can replace starter tiles in online Head-to-Head on staging only." }
+				else { "Players can swap owned tiles into their 27-tile deck for online Head-to-Head. Their starter tiles stay available." }
 			}
-			p { class:"small preview-use", if demo { "Demo tiles stay in the sandbox and cannot enter a match." } else { "Players can swap each owned copy into their 27-tile deck for online Head-to-Head. Starter tiles are preserved. Trading is unavailable." } }
 		}
 	}
 }
@@ -149,6 +192,12 @@ fn editor(data: &Value) -> Element {
 		.map(|i| (art(i), s(&i["label"])))
 		.collect::<BTreeMap<_, _>>();
 	let name = escape_attr(s(&offer["name"]));
+	let draws = count(offer).clamp(1, 27);
+	let mut proposed = offer.clone();
+	proposed["items"] = serde_json::json!([]);
+	proposed["draw_count"] = serde_json::json!(draws);
+	proposed["pool"] = data["tiles"].clone();
+	let fixed = !rows(&offer["items"]).is_empty();
 	rsx! {
 		div { class:"row", h1 { if new { "New pack" } else { "Edit draft" } } }
 		form { id:"pack-editor", method:"post", action:"/packs", class:"pack-layout",
@@ -190,26 +239,18 @@ fn editor(data: &Value) -> Element {
 						button { r#type:"button", class:"btn", "data-price":preset, "${preset}" }
 					} }
 				}
-				h2 { "Exact contents" }
-				p { "Set a quantity for each tile. Enter zero to remove it. A draft can be empty." }
-				input { class:"field", r#type:"search", id:"pack-search", "aria-label":"Search tiles", placeholder:"Search by name, attribute or tile ID" }
-				div { class:"pack-picker",
-					for line in tiles {
-						{
-							let tile=id(line);
-							let qty=rows(&offer["items"]).iter().find(|v|id(v)==tile).map(|v|n(&v["quantity"])).unwrap_or_default();
-							rsx!{
-								label { class:"pack-line", "data-tile":tile,
-									{line_info(line)}
-									input { class:"field pack-quantity", name:"quantity.{tile}", r#type:"number", min:0, max:500, step:1, value:"{qty}", "aria-label":escape_attr(&format!("{} quantity",s(&line["label"]))) }
-								}
-							}
-						}
-					}
+				h2 { "Random draws" }
+				if fixed {
+					p { class:"pack-mode", "Saving converts this fixed pack to random draws. Update its description and check the number of draws before saving." }
 				}
+				label { "Draws per pack"
+					input { class:"field", name:"draw_count", required:true, r#type:"number", min:1,max:27,step:1,value:"{draws}", "aria-describedby":"draw-help" }
+				}
+				p { class:"small",id:"draw-help","Choose 1 to 27 draws. Each draw awards one tile from the full pool of {tiles.len()} designs. Artwork does not affect the odds." }
+				p { {odds(tiles.len())} }
 			}
 			aside {
-				{preview(offer,demo)}
+				{preview(&proposed,demo,data["mode"]=="sandbox")}
 				p { class:"small", "Saving changes only the draft. Review and publish separately." }
 				div { class:"pack-tools",
 					button { class:"btn primary", "Save draft" }
@@ -221,35 +262,28 @@ fn editor(data: &Value) -> Element {
 }
 
 fn changes(active: &Value, draft: &Value) -> Element {
-	let old = rows(&active["items"]);
-	let new = rows(&draft["items"]);
-	let all = old.iter().chain(new).map(id).collect::<BTreeSet<_>>();
+	let new = active.is_null();
 	rsx! {
 		section { class:"pack-changes",
 			h2 { "Changes" }
 			div { class:"pack-diff", strong { "Full pack" }
-				if !active.is_null() { span { "${usd(active)}" } } else { span { "New" } }
+				if new { span { "New" } } else { span { "${usd(active)}" } }
 				{icon("arrow",18)} strong { "${usd(draft)}" }
 			}
-			for key in all {
-				{
-					let from=old.iter().find(|i|id(i)==key);
-					let to=new.iter().find(|i|id(i)==key);
-					let item=to.or(from).expect("union");
-					let direction=if from.is_none() {"Add"} else if to.is_none() {"Remove"} else if from==to {"Keep"} else {"Update"};
-					let a=from.map(|i|n(&i["quantity"])).unwrap_or(0);
-					let b=to.map(|i|n(&i["quantity"])).unwrap_or(0);
-					rsx!{
-						div { class:"pack-diff",
-							div { strong { "{direction} " {s(&item["label"])} } p { class:"small", {s(&item["attributes"])} } }
-							span { "×{a}" } {icon("arrow",18)} strong { "×{b}" }
-						}
-					}
-				}
+			div { class:"pack-diff", strong { "Contents" }
+				if new {span {"—"}} else {span {{quantity(active)}}}
+				{icon("arrow",18)} strong { {quantity(draft)} }
 			}
-			if !active.is_null() {
-				div { class:"pack-line", {portrait(s(&active["art"]))}
-					div { strong { "Current Shop card" } h3 { {s(&active["name"])} } p { {s(&active["description"])} } }
+			if !new {
+				if active["pool"]!=draft["pool"] {
+					p {class:"pack-mode", "The available designs or their odds have changed. Check both versions before publishing."}
+				}
+				details {
+					summary {"Current Shop card · {quantity(active)}"}
+					div { class:"pack-line", {portrait(s(&active["art"]))}
+						div { h3 { {s(&active["name"])} } p { {s(&active["description"])} } }
+					}
+					{contents(active)}
 				}
 			}
 		}
@@ -265,11 +299,8 @@ fn detail(data: &Value) -> Element {
 	let retiring = data["view"] == "retire";
 	let offer = if retiring && !active.is_null() { active } else { draft };
 	let live = data["mode"] == "live";
-	let can_publish = data["enabled"] == true
-		&& pack["status"] != "retired"
-		&& count(draft) > 0
-		&& !(live && draft["demo"] == true)
-		&& matches!(s(&data["mode"]), "live" | "sandbox" | "mock");
+	let can_publish = crate::packs::can_publish(data);
+	let size = rows(&draft["pool"]).len();
 	let retry = matches!(s(&pack["status"]), "failed" | "publishing");
 	let version = n(&draft["revision"]);
 	rsx! {
@@ -287,7 +318,7 @@ fn detail(data: &Value) -> Element {
 						p { "This will stop new orders immediately. Players with open checkouts keep the original price and contents." }
 					}
 					if !retiring && !can_publish {
-						p { class:"err", "Publication requires complete contents and a compatible payment environment." }
+						p { class:"err", "Save a random draw count with the current pool and check the payment environment before publishing." }
 					} else {
 						form { method:"post", action:"/packs/confirm", class:"pack-fields",
 							input { r#type:"hidden", name:"csrf", value:s(&data["csrf"]) }
@@ -296,9 +327,9 @@ fn detail(data: &Value) -> Element {
 								input { r#type:"checkbox", name:"confirm", value:"yes", required:true }
 								span {
 									if retiring { "I confirm retirement of {sku}." }
-									else if live { "I approve real-money sales of {count(draft)} tiles for ${usd(draft)} USD in production, revision {version}." }
-									else if draft["demo"]==true { "I approve this demo pack in the sandbox, revision {version}." }
-									else { "I approve this playable staging pack for sandbox testing, revision {version}." }
+									else if live { "I approve real-money sales of {quantity(draft)} for ${usd(draft)} USD in production, revision {version}. Each design has a 1 in {size} chance per draw. Duplicates are possible." }
+									else if draft["demo"]==true { "I approve this demo pack in the sandbox, revision {version}. {quantity(draft)} for ${usd(draft)} USD. Each design has a 1 in {size} chance per draw." }
+									else { "I approve this playable staging pack for sandbox testing, revision {version}. {quantity(draft)} for ${usd(draft)} USD. Each design has a 1 in {size} chance per draw." }
 								}
 							}
 							div { class:"pack-tools",
@@ -319,8 +350,10 @@ fn detail(data: &Value) -> Element {
 						}
 					}
 					if pack["status"]=="retired" { p { "Edit and save a fresh draft to publish again." } }
-					else if count(draft)==0 { p { "Choose at least one tile to enable publication." } }
+					else if count(draft)==0 { p { "Set the number of draws and save the draft to enable publication." } }
+					else if n(&draft["draw_count"])==0 {p {"This fixed revision is for reference. Edit and save it as a random pack before publishing."}}
 					else if data["enabled"]!=true { p { "Publication is paused while purchases are disabled." } }
+					else if !can_publish { p { "Save a fresh draft with the current pool and payment mode." } }
 					h2 { "History" }
 					for entry in rows(&pack["history"]).iter().rev() {
 						{
@@ -331,14 +364,12 @@ fn detail(data: &Value) -> Element {
 							let actor=s(&entry["actor"]);
 							rsx!{
 								details {
-									summary { "v{rev} · {action} · ${usd(previous)}" }
+									summary { "v{rev} · {action} · {quantity(previous)} · ${usd(previous)}" }
 									p { class:"small", time { "data-unix":"{at}", "{at}" } }
 									p { class:"slug", "{actor}" }
-									p { {s(&previous["name"])} " · {count(previous)} tiles" }
+									p { {s(&previous["name"])} }
 									p { {s(&previous["description"])} }
-									for line in rows(&previous["items"]) {
-										div { class:"pack-line", {line_info(line)} strong { {format!("×{}",n(&line["quantity"]))} } }
-									}
+									{contents(previous)}
 									a { class:"btn", href:"/packs?sku={sku}&view=edit&revision={rev}", "Copy into draft" }
 								}
 							}
@@ -346,7 +377,7 @@ fn detail(data: &Value) -> Element {
 					}
 				}
 			}
-			aside { {preview(offer,offer["demo"]==true)} }
+			aside { {preview(offer,offer["demo"]==true,data["mode"]=="sandbox")} }
 		}
 	}
 }
@@ -389,22 +420,68 @@ mod tests {
 		assert!(panel(&data, true).contains(r#"href="/packs""#));
 	}
 
+	fn tiles() -> Vec<Value> {
+		(0..15).map(|i|json!({"grant":{"core_tile_id":format!("id{i}"),"character_id":"captain"},"label":format!("Captain {i}"),"quantity":1})).collect()
+	}
+
+	#[test]
+	fn fixed_history_remains_readable_and_requires_conversion() {
+		let mut line = tiles().remove(0);
+		line["quantity"] = json!(6);
+		let fixed = json!({"sku":"garden","name":"Garden","revision":2,"cents":499,"items":[line]});
+		let mut data = json!({"view":"detail","mode":"live","enabled":true,"tiles":tiles(),
+            "selected":{"status":"draft","draft":fixed,"history":[{"at":1000,"action":"published","offer":fixed}]}});
+		let history = panel(&data, true);
+		assert!(history.contains("v2 · published · 6 fixed tiles · $4.99"));
+		assert!(history.contains("Captain 0"));
+		assert!(history.contains("×6"));
+		data["view"] = json!("review");
+		assert!(!panel(&data, true).contains("/packs/confirm"));
+		data["view"] = json!("edit");
+		let page = panel(&data, true);
+		assert!(page.contains("Saving converts this fixed pack"));
+		assert!(page.contains(r#"name="draw_count""#));
+		assert!(page.contains("6 draws"));
+		assert!(!page.contains("quantity."));
+		data["view"] = json!("new");
+		data["selected"] = Value::Null;
+		assert!(panel(&data, true).contains("1 draw"));
+	}
+
+	#[test]
+	fn stale_pool_or_mixed_draft_cannot_be_confirmed() {
+		let mut data = json!({"view":"review","mode":"live","enabled":true,"tiles":tiles(),
+            "selected":{"status":"draft","draft":{"sku":"garden","revision":1,"draw_count":2,"pool":tiles(),"items":[]}}});
+		assert!(crate::packs::can_publish(&data));
+		data["selected"]["draft"]["pool"][0]["quantity"] = json!(2);
+		assert!(!crate::packs::can_publish(&data));
+		data["selected"]["draft"]["pool"] = json!(tiles());
+		data["selected"]["draft"]["items"] = json!([tiles()[0]]);
+		assert!(!crate::packs::can_publish(&data));
+	}
+
 	#[test]
 	fn review_shows_both_prices_and_requires_confirmation_for_the_exact_live_revision() {
-		let line = json!({"grant":{"core_tile_id":"abc","character_id":"captain"},"label":"Captain","quantity":3});
-		let mut data = json!({"mode":"live","environment":"production","enabled":true,"csrf":"csrf-id",
+		let pool = tiles();
+		let mut data = json!({"mode":"live","environment":"production","enabled":true,"csrf":"csrf-id","tiles":pool,
 			"view":"review","review":"one-use-id","selected":{"version":4,"status":"draft",
 			"active":{"name":"First","revision":1,"cents":299,"items":[]},
-			"draft":{"name":"Garden","sku":"garden","revision":2,"cents":499,"items":[line]}}});
+			"draft":{"name":"Garden","sku":"garden","revision":2,"cents":499,"items":[],"pool":pool,"draw_count":3}}});
 		let page = panel(&data, true);
 		for value in [
 			"$2.99",
 			"$4.99",
-			"real-money sales of 3 tiles",
+			"real-money sales of 3 draws",
+			"1 in 15",
+			"6.67%",
+			"Duplicates are possible",
+			"No design is guaranteed",
+			"no cash value",
+			"Draw pool · 15 designs",
 			"revision 2",
 			"one-use-id",
 			"csrf-id",
-			"Captain",
+			"Captain 14",
 			"Publish for real money",
 		] {
 			assert!(page.contains(value), "missing {value}");

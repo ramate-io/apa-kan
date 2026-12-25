@@ -88,6 +88,14 @@ def select(current, source, selection, floor, *, developed=False):
     # Pre-ranked servers can replay the board, but cannot enforce reserved
     # seats, timeouts or rating settlements on new signed games.
     require(old.get("ranked", 0) == new.get("ranked", 0), "Explicit ranked transition required")
+    # Orders, payment reconciliation and receipts must agree on the same
+    # draw format. Old writers omit both the pool and settled draws.
+    if new.get("random_packs", 0) != old.get("random_packs", 0):
+        require(not old.get("random_packs") and new.get("random_packs") == 1,
+                "Cannot downgrade the random pack reader")
+        require(selection == "all" and all(
+            source.get("sources", {}).get(k, source)["sha"] == source["sha"] for k in SERVICES
+        ), "Upgrade all random pack readers together")
     if access_format(source) != access_format(current) and selection != "web":
         require(access_format(current) == 0 and access_format(source) == 1,
                 "Cannot downgrade the signed Access reader")
