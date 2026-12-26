@@ -12,7 +12,7 @@ const match = (s, id) => s.buttons.find(b => b.action === id || b.label.trim() =
 
 async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, viewport, url, test) {
 	const touch = viewport !== desktop;
-	const ctx = await browser.newContext({ viewport, hasTouch: touch, reducedMotion: "reduce" });
+	const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
 	const page = await ctx.newPage();
 	watch(page, name);
 	const writes = [];
@@ -121,6 +121,18 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await solve("Answer(2)");
 		await tap("Next");
 		await practice("Basics", 2);
+		await capture("04-owner");
+		await wrong("Site(0)");
+		await solve("Site(1)");
+		await tap("Next");
+		await practice("Basics", 3);
+		await capture("04-one-ring");
+		await select("Hand(0)");
+		await wrong("Site(1)");
+		await select("Hand(1)");
+		await solve("Site(1)");
+		await tap("Next");
+		await practice("Basics", 4);
 		await capture("05-match");
 		await select("Hand(0)");
 		await capture("05-mismatch");
@@ -137,7 +149,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await solve("Site(1)");
 		await capture("07-joined");
 		await tap("Next");
-		await practice("Basics", 3);
+		await practice("Basics", 5);
 		await capture("08-blue-zag");
 		await select("Hand(2)");
 		await phase("Site(3)");
@@ -145,29 +157,67 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await solve("Next");
 		await capture("10-capture");
 		await tap("Next");
-		await practice("Basics", 4);
+		await practice("Basics", 6);
 		if (name === "phone") {
 			await rotate({ width: phone.height, height: phone.width });
 			await capture("11-landscape");
 			await rotate(phone);
-			await practice("Basics", 4);
+			await practice("Basics", 6);
 		}
 		await select("Site(0)");
 		await solve("Site(2)");
 		await capture("12-walk");
 		await tap("Next");
-		await practice("Basics", 5);
+		await practice("Basics", 7);
 		await capture("13-support");
 		await wrong("Site(3)");
 		await select("Site(1)");
 		await solve("Site(2)");
 		await capture("14-helper");
 		await tap("Next");
-		await practice("Basics", 6);
+		for (const [step, label, choice] of [[8, "tie", 3], [9, "two-helpers", 1], [10, "two-steps", 1]]) {
+			await practice("Basics", step);
+			await capture("14-" + label);
+			await wrong(choice === 1 ? "Site(3)" : "Site(1)");
+			await select("Site(" + choice + ")");
+			if (step === 10) await wrong("Site(6)");
+			await solve("Site(2)");
+			await capture("14-" + label + "-solved");
+			await tap("Next");
+		}
+		await practice("Basics", 11);
 		await capture("15-swap");
 		await select("Site(1)");
 		await solve("Site(2)");
 		await capture("16-swapped");
+		await tap("Next");
+		await practice("Basics", 12);
+		await tap("Exit");
+		await tap("Help");
+		const gallery = await button("Replay(Basics)");
+		for (const id of ["Start(Basics)", "Replay(Basics)", "Start(Puzzle)", "Start(Duel)", "Start(Tactics)"]) {
+			const b = match(gallery, id);
+			assert(b && b.h >= 44 && b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= viewport.width &&
+				b.y - b.h / 2 >= 56 && b.y + b.h / 2 <= viewport.height, "gallery control " + id);
+		}
+		await capture("16-gallery");
+		await tap("Start(Basics)");
+		await practice("Basics", 12);
+		await capture("16-chain");
+		await wrong("Site(5)");
+		await select("Site(0)");
+		await wrong("Site(1)");
+		await tap("Site(2)");
+		await wait(s => s.tutorial?.actions === 1 && !s.tutorial.solved, "first hop");
+		await capture("16-catch-up");
+		await wrong("Site(2)");
+		await select("Site(5)");
+		await tap("Site(6)");
+		await wait(s => s.tutorial?.actions === 2 && !s.tutorial.solved, "support restored");
+		await capture("16-restored");
+		await select("Site(2)");
+		assert.equal((await solve("Site(4)")).tutorial.actions, 3);
+		await capture("16-finish");
 		await tap("Next");
 		await button("Later");
 		await capture("17-chooser");
@@ -189,7 +239,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await select("Site(0)");
 		await solve("Site(2)");
 		await tap("Next");
-		await menu("Crown Ascent");
+		await menu("First Bloom");
 	}
 	async function duel() {
 		await practice("Duel", 1);
@@ -263,12 +313,14 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 			await tap("Head-to-Head");
 			await duel();
 			await tap("Puzzles");
-			await menu("Crown Ascent");
+			await menu("First Bloom");
 		}
 		const p = await progress();
 		for (const field of ["basics", "puzzle", "duel"]) assert.equal(p[field], "completed");
 		assert(await unchanged.evaluate(check => check()), "practice changed unrelated saved data");
 		await tap("Help");
+		await button("Start(Basics)");
+		await capture("28-replay");
 		await tap("Start(Basics)");
 		await practice("Basics", 1);
 		await tap("Skip");
@@ -285,7 +337,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await tap("Next");
 		await practice("Puzzle", 2);
 		await tap("Skip");
-		await menu("Crown Ascent");
+		await menu("First Bloom");
 		assert.equal((await progress()).duel, "never");
 		await tap("Head-to-Head");
 		await practice("Duel", 1);
@@ -294,7 +346,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await reload(page);
 		await menu("View deck");
 		await tap("Puzzles");
-		await menu("Crown Ascent");
+		await menu("First Bloom");
 		await tap("Help");
 		await tap("Start(Basics)");
 		await practice("Basics", 1);
@@ -302,19 +354,32 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await wait(s => s.tutorial?.solved, "keyboard answer");
 		await tap("Next");
 		await practice("Basics", 2);
+		await solve("Site(1)");
+		await tap("Next");
+		await practice("Basics", 3);
 		await select("Hand(1)");
-		await tap("Exit");
-		await button("Help");
+		// Simulate closing the app mid-step without using Exit lesson.
 		await reload(page);
 		await tap("Help");
 		await tap("Start(Basics)");
-		const resumed = await practice("Basics", 2);
+		const resumed = await practice("Basics", 3);
 		assert(!resumed.tutorial.selected);
 		await tap("Skip");
 		await tap("Later");
 		await button("Help");
+		await tap("Help");
+		await capture("resume-or-replay");
+		await tap("Replay(Basics)");
+		await practice("Basics", 1);
+		await tap("Back");
+		await tap("Start(Basics)");
+		await practice("Basics", 3);
+		await tap("Exit");
+		await button("Help");
 		const p = await progress();
-		for (const field of ["basics", "duel", "puzzle"]) assert.equal(p[field], "skipped");
+		assert.deepEqual(p.basics, { in_progress: 2 });
+		assert.deepEqual(p.puzzle, { in_progress: 1 });
+		assert.equal(p.duel, "skipped");
 	}
 	async function routes() {
 		await practice("Duel", 1);
@@ -324,7 +389,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await page.goto(new URL("#/puzzles", page.url()).href);
 		await practice("Puzzle", 1);
 		await tap("Skip");
-		await menu("Crown Ascent");
+		await menu("First Bloom");
 		await page.goto(new URL("#/settings", page.url()).href);
 		await menu("Account settings");
 		await page.goto(new URL("#/", page.url()).href);
@@ -341,7 +406,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await tap("Puzzles");
 		await practice("Puzzle", 1);
 		await tap("Skip");
-		await menu("Crown Ascent");
+		await menu("First Bloom");
 		await tap("Head-to-Head");
 		await menu("View deck");
 	}

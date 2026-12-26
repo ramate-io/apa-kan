@@ -116,7 +116,7 @@ pub(super) struct ArcInk {
 impl ArcInk {
 	pub(super) fn color(self, color: TileColor) -> Color {
 		if self.solo {
-			return super::rgb(visual::tile_rgb(color));
+			return pigment(color, true);
 		}
 		// A bright ring has a dark separator. A line on bare paper
 		// needs a deeper shade of the same hue to stay legible.

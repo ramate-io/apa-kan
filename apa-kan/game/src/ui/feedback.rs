@@ -69,7 +69,11 @@ pub(super) fn contact(
 		_ => ("0".into(), Color::srgb_u8(70, 83, 80)),
 	};
 	let pos = world_v(layout, arc.sample(3)[1]);
-	let fs = (layout.tile_radius * 0.47).clamp(9., 13.);
+	let fs = if game.rules().solo {
+		layout.scale * 0.31
+	} else {
+		(layout.tile_radius * 0.47).clamp(9., 13.)
+	};
 	let size = Vec2::new(fs * 1.46, fs * 1.18);
 	let z = visual::Z_MARKER;
 	if zs {

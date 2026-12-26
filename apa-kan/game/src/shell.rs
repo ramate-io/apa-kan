@@ -521,6 +521,9 @@ fn handle_clicks(
 						ShellBtn::Lesson(Learn::Back | Learn::Exit) if shell.practice.is_some() => {
 							pos.y >= header + y
 						}
+						ShellBtn::Lesson(Learn::Exit) if shell.learn.screen == Screen::Help => {
+							pos.y < header
+						}
 						_ => pos.y >= header && pos.y < header + y,
 					}
 				} else if matches!(btn, ShellBtn::Lesson(Learn::Help)) {
@@ -794,6 +797,10 @@ impl ShellState {
 				self.learn.start(c);
 				None
 			}
+			Learn::Replay(c) => {
+				self.learn.replay(c);
+				None
+			}
 			Learn::Back => {
 				self.learn.back();
 				None
@@ -1053,6 +1060,30 @@ mod tests {
 
 	use super::*;
 	use crate::game::{EndReason, GameStatus, Player};
+
+	#[test]
+	fn tutorials_resume_with_a_clean_board_and_leave_the_lobby_intact() {
+		use crate::tutorial::Course::Basics;
+		let mut shell = ShellState { page: ShellPage::Tiles, ..default() };
+		shell.lesson_action(Learn::Help);
+		shell.lesson_action(Learn::Start(Basics));
+		shell.lesson_action(Learn::Answer(2));
+		shell.lesson_action(Learn::Next);
+		shell.lesson_action(Learn::Hint);
+		assert!(shell.practice.as_ref().unwrap().hint);
+		shell.lesson_action(Learn::Exit);
+		assert!(shell.practice.is_none());
+		assert_eq!(shell.page, ShellPage::Tiles);
+		shell.lesson_action(Learn::Help);
+		shell.lesson_action(Learn::Replay(Basics));
+		assert_eq!(shell.practice.as_ref().unwrap().step, 0);
+		shell.lesson_action(Learn::Back);
+		assert_eq!(shell.learn.screen, Screen::Help);
+		shell.lesson_action(Learn::Start(Basics));
+		let resumed = shell.practice.as_ref().unwrap();
+		assert_eq!(resumed.step, 1);
+		assert!(!resumed.hint && !resumed.solved && resumed.selected.is_none());
+	}
 
 	#[test]
 	fn divisions_play_uses_the_division_bot_and_budget() {

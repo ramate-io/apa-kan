@@ -196,31 +196,23 @@ impl PuzzleSpec {
 	/// Built-in puzzle slug (including historical Grove aliases) or a TOML path.
 	pub fn load(name_or_path: &str) -> Result<Self, String> {
 		let key = name_or_path.trim();
-		match key.to_ascii_lowercase().as_str() {
-			"loop" | "firefly-ring" => {
-				return Self::from_toml_str(include_str!("../puzzles/loop.toml"))
+		let source = match key.to_ascii_lowercase().as_str() {
+			"" | "crown" | "crown-ascent" | "grove" | "grove-ascent" | "default" => {
+				return Ok(Self::grove().clone());
 			}
-			"bridge" | "moon-bridge" => {
-				return Self::from_toml_str(include_str!("../puzzles/bridge.toml"))
-			}
-			"delta" | "lily-delta" => {
-				return Self::from_toml_str(include_str!("../puzzles/delta.toml"))
-			}
-			"plume" | "peacock-court" => {
-				return Self::from_toml_str(include_str!("../puzzles/plume.toml"))
-			}
-			_ => {}
-		}
-		if key.is_empty()
-			|| key.eq_ignore_ascii_case("crown")
-			|| key.eq_ignore_ascii_case("crown-ascent")
-			|| key.eq_ignore_ascii_case("grove")
-			|| key.eq_ignore_ascii_case("grove-ascent")
-			|| key.eq_ignore_ascii_case("default")
-		{
-			return Ok(Self::grove().clone());
-		}
-		Self::from_file(std::path::Path::new(key))
+			"bloom" | "first-bloom" => include_str!("../puzzles/bloom.toml"),
+			"twin" | "twin-buds" => include_str!("../puzzles/twin.toml"),
+			"brook" | "lantern-brook" => include_str!("../puzzles/brook.toml"),
+			"ford" | "heron-ford" => include_str!("../puzzles/ford.toml"),
+			"fan" | "sun-fan" => include_str!("../puzzles/fan.toml"),
+			"halo" | "star-halo" => include_str!("../puzzles/halo.toml"),
+			"loop" | "firefly-ring" => include_str!("../puzzles/loop.toml"),
+			"bridge" | "moon-bridge" => include_str!("../puzzles/bridge.toml"),
+			"delta" | "lily-delta" => include_str!("../puzzles/delta.toml"),
+			"plume" | "peacock-court" => include_str!("../puzzles/plume.toml"),
+			_ => return Self::from_file(std::path::Path::new(key)),
+		};
+		Self::from_toml_str(source)
 	}
 
 	pub fn grove() -> &'static PuzzleSpec {

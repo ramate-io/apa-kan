@@ -56,10 +56,7 @@ fn png_layout(game: &Game, width: u32, height: u32) -> ViewLayout {
 			game.board(),
 		);
 		layout.origin_x = 0.;
-		if matches!(
-			game.board().name(),
-			"Crown Ascent" | "Peacock Court" | "Lily Delta" | "Moon Bridge" | "Firefly Ring"
-		) {
+		if crate::puzzle_catalog::by_name(game.board().name()).is_some() {
 			// The outer ring is centered on the origin. The asymmetrical graph
 			// bounds omit the lower root ornaments and the tips of the leaves.
 			layout.board_origin = [0., 0.];
@@ -1591,12 +1588,12 @@ mod tests {
 		const CELL: u32 = 448;
 		let canvas = CELL * 2;
 		let radius = canvas as f32 / 2.;
-		let mut atlas = RgbaImage::new(3 * CELL, 2 * CELL);
-		for (i, (key, extent)) in
-			[("crown", 5.5), ("delta", 4.87), ("plume", 5.03), ("bridge", 4.82), ("loop", 4.96)]
-				.into_iter()
-				.enumerate()
-		{
+		use crate::puzzle_catalog::PUZZLES;
+		let rows = (PUZZLES.len() as u32 + 1).div_ceil(3);
+		let mut atlas = RgbaImage::new(3 * CELL, rows * CELL);
+		for (i, puzzle) in PUZZLES.iter().enumerate() {
+			let key = puzzle.key;
+			let extent = puzzle.extent;
 			let game = crate::puzzle::PuzzleSpec::load(key).unwrap().build_game().unwrap();
 			let mut layout = png_layout(&game, canvas, canvas);
 			layout.origin_y = 0.;
@@ -1650,7 +1647,13 @@ mod tests {
 			}
 		}
 		let rim = image::imageops::resize(&rim, CELL, CELL, image::imageops::FilterType::Triangle);
-		image::imageops::replace(&mut atlas, &rim, i64::from(2 * CELL), i64::from(CELL));
+		let last = PUZZLES.len() as u32;
+		image::imageops::replace(
+			&mut atlas,
+			&rim,
+			i64::from((last % 3) * CELL),
+			i64::from((last / 3) * CELL),
+		);
 		atlas.save("assets/puzzle-atlas.png").unwrap();
 	}
 

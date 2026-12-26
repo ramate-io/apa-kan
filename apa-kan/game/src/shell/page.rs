@@ -13,8 +13,8 @@ pub(super) fn content_width(w: f32) -> f32 {
 
 pub(super) const PAPER: Color = Color::srgb_u8(250, 248, 239);
 pub(super) const INK: Color = Color::srgb_u8(20, 46, 43);
-pub(super) const MUTED: Color = Color::srgb_u8(70, 95, 89);
-pub(super) const TEAL: Color = Color::srgb_u8(7, 111, 98);
+pub(super) const MUTED: Color = Color::srgb_u8(58, 84, 78);
+pub(super) const TEAL: Color = Color::srgb_u8(6, 99, 87);
 pub(super) const WASH: Color = Color::srgb_u8(226, 237, 227);
 pub(super) const RULE: Color = Color::srgb_u8(193, 208, 199);
 pub(super) const RUST: Color = Color::srgb_u8(147, 68, 26);
@@ -141,6 +141,7 @@ pub(super) fn button(
 	let primary = matches!(style, Style::Primary);
 	let choice = matches!(style, Style::Choice(_));
 	let link = matches!(style, Style::Link);
+	let arrow = link && matches!(label, "‹" | "›");
 	let selected = matches!(style, Style::Choice(true));
 
 	let paint = Paint {
@@ -170,7 +171,7 @@ pub(super) fn button(
 				flex_basis: if choice { px(0) } else { Val::Auto },
 				flex_grow: if choice { 1.0 } else { 0.0 },
 				flex_shrink: 0.0,
-				min_width: px(0),
+				min_width: px(if arrow { 44 } else { 0 }),
 				min_height: px(if primary { 52 } else { 44 }),
 				padding: UiRect::axes(px(if choice { 4 } else { 12 }), px(6)),
 				align_items: AlignItems::Center,
@@ -185,6 +186,7 @@ pub(super) fn button(
 		))
 		.id();
 	let face = match style {
+		Style::Link if arrow => ui_text_font(font, 26.),
 		Style::Primary => ui_text_font(font, 17.0).with_font_weight(FontWeight::BOLD),
 		_ => ui_text_font(font, if choice { 14.0 } else { 16.0 }),
 	};
@@ -477,7 +479,7 @@ pub(super) fn build(
 				} else {
 					JustifyContent::Center
 				},
-				column_gap: px(if mobile { 0. } else { 27. }),
+				column_gap: px(if mobile { 0. } else { (size.x * 0.025).min(27.) }),
 				flex_grow: if mobile { 0. } else { 1. },
 				flex_shrink: 0.,
 				border: if mobile { UiRect::top(px(1)) } else { UiRect::default() },
@@ -532,8 +534,8 @@ pub(super) fn build(
 		let spacer = c.spawn(Node { flex_grow: 1., ..default() }).id();
 		c.entity(header).add_child(spacer);
 	}
-	let help = button(c, font, "Help", ShellBtn::Lesson(Learn::Help), Style::Link);
-	c.entity(header).add_child(help);
+	let tutorials = button(c, font, "Tutorials", ShellBtn::Lesson(Learn::Help), Style::Link);
+	c.entity(header).add_child(tutorials);
 	let root = c
 		.spawn((
 			ShellRoot(shell.page),

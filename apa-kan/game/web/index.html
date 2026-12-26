@@ -28,7 +28,7 @@
 			--bg-alt: #ede5d4;
 			--paper: #fbf7ec;
 			--ink: #142e2b;
-			--muted: #3f5952;
+			--muted: #3a544e;
 			--purple: #6e5883;
 			--green: #3d6652;
 			--orange: #a35c3a;
@@ -125,6 +125,12 @@
 		const status = document.getElementById("status");
 		const focusCanvas = () => !canvas.closest("[inert]") && canvas.focus({ preventScroll: true });
 		canvas.addEventListener("pointerdown", focusCanvas);
+		// Winit reads game input from pointer events. Its separate touchstart
+		// listener unconditionally calls preventDefault, even during a scroll
+		// the browser has already committed. Only forward cancelable starts.
+		canvas.addEventListener("touchstart", event => {
+			if (!event.cancelable) event.stopImmediatePropagation();
+		}, { passive: true });
 		window.addEventListener("resize", focusCanvas);
 		window.addEventListener("focus", focusCanvas);
 		focusCanvas();

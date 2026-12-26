@@ -111,11 +111,9 @@ fn board_aabb(play: &PlayState, layout: &UiLayout) -> Aabb {
 		.iter()
 		.map(|p| layout.board_to_world(*p))
 		.collect();
-	if matches!(
-		play.game.board().name(),
-		"Crown Ascent" | "Peacock Court" | "Lily Delta" | "Moon Bridge" | "Firefly Ring"
-	) {
-		pts.extend([layout.board_to_world([-5.34, -5.34]), layout.board_to_world([5.34, 5.34])]);
+	if let Some(p) = crate::puzzle_catalog::by_name(play.game.board().name()) {
+		let r = f64::from(p.extent.min(5.34));
+		pts.extend([layout.board_to_world([-r, -r]), layout.board_to_world([r, r])]);
 	}
 	Aabb::from_points(&pts).unwrap_or(Aabb { min: [-1.0, -1.0], max: [1.0, 1.0] })
 }
@@ -129,8 +127,10 @@ fn window_size(windows: &Query<&Window, With<PrimaryWindow>>) -> [f32; 2] {
 }
 
 fn slot_size(_play: &PlayState, layout: &UiLayout) -> [f32; 2] {
-	// The tree is centered between the title/toolbar and the bench.
-	[(layout.width - 12.).max(80.), (layout.height - 214.).max(80.)]
+	// Fit the centered board clear of the larger of the two fixed bands.
+	let v = super::desk::Layout::new(layout.width, layout.height).puzzle_viewport();
+	let band = v.min.y.max(layout.height - v.max.y);
+	[(layout.width - 12.).max(80.), (layout.height - 2. * band).max(80.)]
 }
 
 pub fn fit_now(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout, _window: [f32; 2]) {
@@ -256,11 +256,23 @@ fn clamp_match(view: &mut CameraView, l: super::desk::Layout) {
 	view.zoom = zoom;
 }
 
+// A pan margin makes it possible to move a zoomed-in edge away from the screen
+// boundary. It must not let auto-follow slide an already visible board offscreen.
+fn puzzle_pan(view: CameraView, bounds: Aabb, slot: [f32; 2], margin: f32) -> [f32; 2] {
+	let mut pan = clamp_pan(view.pan, view.zoom, bounds, slot, margin);
+	for axis in 0..2 {
+		if bounds.size()[axis] * view.zoom <= slot[axis] {
+			pan[axis] = -bounds.center()[axis] * view.zoom;
+		}
+	}
+	pan
+}
+
 fn clamp_now(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout) {
 	let bounds = board_aabb(play, layout);
 	let slot = slot_size(play, layout);
 	cam.view.zoom = clamp_zoom(cam.view.zoom, cam.cfg.zoom_min, cam.cfg.zoom_max);
-	cam.view.pan = clamp_pan(cam.view.pan, cam.view.zoom, bounds, slot, cam.cfg.pan_margin);
+	cam.view.pan = puzzle_pan(cam.view, bounds, slot, cam.cfg.pan_margin);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -286,8 +298,7 @@ pub(super) fn camera_input(
 	let vs = window_size(&windows);
 	let puzzle = play.game.rules().solo;
 	let l = super::desk::Layout::new(layout.width, layout.height);
-	let in_board =
-		|p: Vec2| if puzzle { p.y > 54. && p.y < vs[1] - 90. } else { l.viewport().contains(p) };
+	let in_board = |p: Vec2| l.board_viewport(puzzle).contains(p);
 	if !puzzle {
 		if layout.is_changed() {
 			cam.view = CameraView::identity();
@@ -511,10 +522,9 @@ fn zoom_at_cursor(cam: &mut BoardCamera, factor: f32, cursor: Option<Vec2>, view
 pub(super) fn apply_board_root(
 	mut q: Query<&mut Transform, With<BoardRoot>>,
 	cam: Res<BoardCamera>,
-	play: Res<PlayState>,
 ) {
 	for mut tf in &mut q {
-		tf.translation.z = if play.game.rules().solo { 0. } else { -100. };
+		tf.translation.z = -100.;
 		tf.translation.x = cam.view.pan[0];
 		tf.translation.y = cam.view.pan[1];
 		tf.scale = Vec3::new(cam.view.zoom, cam.view.zoom, 1.);
@@ -550,6 +560,19 @@ pub fn note_placed(cam: &mut BoardCamera, layout: &crate::visual::ViewLayout, bo
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn fit_keeps_both_flowers_on_screen_while_zoom_allows_panning() {
+		let board = Aabb { min: [-320., -320.], max: [320., 320.] };
+		let slot = [378., 580.];
+		let mut view = fit_view(board, slot, 16., 0.28, 2.6);
+		view.pan = [35., -36.];
+		assert_eq!(puzzle_pan(view, board, slot, 80.), [0., 0.]);
+		view.zoom = 0.8;
+		assert_eq!(puzzle_pan(view, board, slot, 80.), [35., 0.]);
+		view.zoom = 1.5;
+		assert_eq!(puzzle_pan(view, board, slot, 80.), [35., -36.]);
+	}
+
 	#[test]
 	fn match_zoom_preserves_the_site_under_the_fingers_and_fit_restores_identity() {
 		for (w, h) in [(320., 568.), (390., 844.), (1280., 800.)] {

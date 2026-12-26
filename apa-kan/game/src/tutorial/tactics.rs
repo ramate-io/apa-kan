@@ -139,7 +139,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 				p.feedback = "Tap the empty gold site.";
 				return;
 			}
-			let g = super::basics::setup(&p.lesson, 1);
+			let g = super::basics::setup(&p.lesson, RuleSet::pattern_maker());
 			let Ok((placed, removed)) =
 				g.practice_interaction(Play::Add { bench_index: i as usize, node: site })
 			else {

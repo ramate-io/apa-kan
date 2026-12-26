@@ -54,8 +54,27 @@ impl Layout {
 		}
 	}
 
-	pub(in crate::ui) fn mask_board(&self, c: &mut Commands) {
-		let v = self.viewport();
+	pub(in crate::ui) fn puzzle_viewport(&self) -> Rect {
+		let top = if self.w < 765. { 132. } else { 100. };
+		let (header, footer) = if self.h < 480. { (top - 22., 118.) } else { (top, 132.) };
+		Rect::new(0., header, self.w, self.h - footer)
+	}
+
+	pub(in crate::ui) fn board_viewport(&self, solo: bool) -> Rect {
+		if solo {
+			self.puzzle_viewport()
+		} else {
+			self.viewport()
+		}
+	}
+
+	pub(in crate::ui) fn mask_board(&self, c: &mut Commands, game: &Game) {
+		let v = self.board_viewport(game.rules().solo);
+		let color = if game.rules().solo {
+			game.palette().map_or(INK, |p| rgb(p.background.map(|channel| channel * 0.70)))
+		} else {
+			PAPER
+		};
 		// Opaque world sprites sit between BoardRoot and screen-space tiles.
 		for (point, size) in [
 			(Vec2::new(self.w / 2., v.min.y / 2.), Vec2::new(self.w, v.min.y)),
@@ -65,7 +84,7 @@ impl Layout {
 			if size.min_element() > 0. {
 				c.spawn((
 					DynamicView,
-					Sprite::from_color(PAPER, size),
+					Sprite::from_color(color, size),
 					Transform::from_translation(self.world(point).extend(-50.)),
 				));
 			}

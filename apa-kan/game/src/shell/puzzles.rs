@@ -4,46 +4,7 @@ use crate::ui::{ui_text_font, ui_title_font};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-struct Puzzle {
-	key: &'static str,
-	name: &'static str,
-	hint: &'static str,
-	goal: &'static str,
-}
-
-// The order matches the medallions painted by render::tests::puzzle_atlas.
-const PUZZLES: [Puzzle; 5] = [
-	Puzzle {
-		key: "crown",
-		name: "Crown Ascent",
-		hint: "Expert · 3 deals",
-		goal: "Match all eight leaves by color as you climb the tree.",
-	},
-	Puzzle {
-		key: "delta",
-		name: "Lily Delta",
-		hint: "Tricky · Par 16",
-		goal: "Reach all four lilies around two fixed guardians.",
-	},
-	Puzzle {
-		key: "plume",
-		name: "Peacock Court",
-		hint: "Hard · Par 18",
-		goal: "Fill the five feathers while the red rival moves.",
-	},
-	Puzzle {
-		key: "bridge",
-		name: "Moon Bridge",
-		hint: "Tricky · Par 12",
-		goal: "Connect the lanterns with a path of five tiles. A braid needs both colors.",
-	},
-	Puzzle {
-		key: "loop",
-		name: "Firefly Ring",
-		hint: "Hard · Par 13",
-		goal: "Link six tiles around the firefly. Match beads and avoid matching zags.",
-	},
-];
+use crate::puzzle_catalog::PUZZLES;
 
 #[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -170,7 +131,7 @@ fn spotlight(
 			BorderColor::all(RULE),
 		))
 		.id();
-	let size = if wide { (width * 0.35).min(404.) } else { (width * 0.69).min(260.) };
+	let size = if wide { (width * 0.35).min(404.) } else { (width * 0.61).min(234.) };
 	let frame = commands
 		.spawn(Node {
 			width: percent(if wide { 50. } else { 100. }),
@@ -199,7 +160,7 @@ fn spotlight(
 			UiTransform::from_rotation(Rot2::degrees(45.)),
 		))
 		.id();
-	let label = caption(commands, font, "Puzzle spotlight");
+	let label = caption(commands, font, puzzle.hint);
 	commands.entity(intro).add_children(&[diamond, label]);
 	let align = if wide { Justify::Left } else { Justify::Center };
 	let title = commands
@@ -249,36 +210,13 @@ fn pager(
 	current: usize,
 	steps: &super::SwipePages,
 ) -> Entity {
-	let len = PUZZLES.len();
-	let control = |i| ShellBtn::Puzzle(PuzzleAction::Spotlight(i));
-	let row = commands.spawn(Node { align_items: AlignItems::Center, ..default() }).id();
+	let row = commands
+		.spawn(Node { align_items: AlignItems::Center, column_gap: px(10), ..default() })
+		.id();
 	let prev = button(commands, font, "‹", steps.previous, Style::Link);
-	commands.entity(row).add_child(prev);
-	for i in 0..len {
-		let hit = commands
-			.spawn((
-				Button,
-				control(i),
-				Node {
-					width: px(26),
-					height: px(44),
-					align_items: AlignItems::Center,
-					justify_content: JustifyContent::Center,
-					..default()
-				},
-			))
-			.id();
-		let dot = commands
-			.spawn((
-				Node { width: px(9), height: px(9), border_radius: BorderRadius::MAX, ..default() },
-				BackgroundColor(if i == current { TEAL } else { RULE }),
-			))
-			.id();
-		commands.entity(hit).add_child(dot);
-		commands.entity(row).add_child(hit);
-	}
+	let count = caption(commands, font, &format!("{} of {}", current + 1, PUZZLES.len()));
 	let next = button(commands, font, "›", steps.next, Style::Link);
-	commands.entity(row).add_child(next);
+	commands.entity(row).add_children(&[prev, count, next]);
 	row
 }
 
@@ -350,15 +288,14 @@ fn library(
 		commands.entity(list).add_child(block);
 	};
 	if tab == Tab::Playlists {
-		for (label, range) in [("Patterns in nature", 0..3), ("Paths of light", 3..5)] {
-			let total = range.len();
-			group(
-				label,
-				range
-					.enumerate()
-					.map(|(n, i)| (i, format!("{} of {total}  ·  {}", n + 1, PUZZLES[i].hint)))
-					.collect(),
-			);
+		for (label, range) in [
+			("Beginner", 0..3),
+			("Intermediate", 3..6),
+			("Tricky", 6..8),
+			("Hard", 8..10),
+			("Expert", 10..11),
+		] {
+			group(label, range.map(|i| (i, PUZZLES[i].hint.to_string())).collect());
 		}
 	} else {
 		let scores = load();
@@ -513,15 +450,21 @@ mod tests {
 		menu.apply(PuzzleAction::Spotlight(PUZZLES.len() - 1));
 		menu.apply(PuzzleAction::Show(Tab::Completed));
 		menu.apply(PuzzleAction::Show(Tab::Featured));
-		assert_eq!(PUZZLES[menu.spotlight].key, "loop");
-		menu.apply(PuzzleAction::Spotlight(menu.spotlight + 1));
 		assert_eq!(PUZZLES[menu.spotlight].key, "crown");
+		menu.apply(PuzzleAction::Spotlight(menu.spotlight + 1));
+		assert_eq!(PUZZLES[menu.spotlight].key, "bloom");
 	}
 
 	#[test]
 	fn every_puzzle_can_be_loaded_and_recognized_for_completion() -> Result<(), String> {
 		for p in PUZZLES {
-			let game = crate::puzzle::PuzzleSpec::load(p.key)?.build_game()?;
+			let spec = crate::puzzle::PuzzleSpec::load(p.key)?;
+			if let Some(par) = spec.par {
+				if p.key != "crown" {
+					assert!(p.hint.ends_with(&format!("Par {par}")), "{}", p.name);
+				}
+			}
+			let game = spec.build_game()?;
 			assert_eq!(game.board().name(), p.name);
 			assert_eq!(completed_key(&game), None);
 		}

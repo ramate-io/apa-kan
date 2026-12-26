@@ -8,9 +8,9 @@ See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed ben
 
 ## Playing in the app
 
-**Learn by playing** offers six short exercises, a two-move Crown Ascent puzzle and a Head-to-Head Fan reversal. Skip any lesson or use **Help** to replay or resume it. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
+**Learn by playing** starts with twelve short exercises. Open **Tutorials** from any menu to start, resume or replay Basics, Puzzles, Head-to-Head or Tactics. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
 
-**Puzzles** opens on the featured board. Browse the playlists or revisit solved boards under Completed. Personal bests are stored on this device.
+**Puzzles** opens on First Bloom. Swipe the featured board or browse the eleven puzzles by difficulty in Playlists. Revisit solved boards under Completed. Personal bests are stored on this device.
 
 **Head-to-Head** offers Local hand-off, Bot and private Challenge. Your account starts with a saved, personal deck. Every new match uses a saved deck. Use **Lock in and play** to go straight to the draft or **View deck** to review the tiles first. Pick seven tiles in secret and then four after the reveal. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
 
@@ -30,19 +30,25 @@ During a match, pinch the board to zoom and drag to pan. **Fit** restores the wh
 
 ## Solo puzzles
 
-Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. On the first three boards, any ring can match the colored center of a goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Each placement, move or swap counts toward par. You can keep playing past it.
+Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. On boards with colored goals, match any ring to the center of each goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Each placement, move or swap counts toward par. You can keep playing past it.
 
 Each extra ring needs a different friendly neighbor at the starting site. The contact must match or tie from the moving tile’s side. A single plain ring can start a swap with an adjacent friendly tile. After a move or swap, each displaced tile must wait two more actions before returning to its previous site.
 
 | Board | Challenge | Par |
 | --- | --- | --- |
-| Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 36, 39 |
+| First Bloom | Match your two tiles to the two flowers. Both tiles start at the same gold site. | 4 |
+| Twin Buds | Leave the green helper beside the double ring until the double ring moves. | 5 |
+| Lantern Brook | Connect the lanterns with a chain of three tiles. | 6 |
+| Heron Ford | Cross the guardian on its plain blue ring and reach three flowers. | 7 |
+| Sun Fan | Arrange two helpers for the triple ring on each move. | 8 |
+| Star Halo | Link four tiles in a loop around the star. | 9 |
 | Lily Delta | Reach four lilies. Use teal to pass the left guardian and blue to pass the right. Give the orange and blue tile a helper at each stop. | 16 |
-| Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
 | Moon Bridge | Join the two lanterns with one unbranched chain of five tiles. | 12 |
 | Firefly Ring | Close one six-tile loop around the firefly. A loop off to one side leaves the firefly outside. | 13 |
+| Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
+| Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 36, 39 |
 
-On **Crown Ascent**, **Lily Delta** and **Peacock Court**, fill every colored goal at once. On **Moon Bridge** and **Firefly Ring**, build the pattern using your whole hand. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
+On **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On the other boards, fill every colored goal at once. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
 
 - A plain ring can match the same color on a neighboring tile.
 - A bead rewards a color match and adds a conflict when unmatched.
@@ -53,7 +59,7 @@ Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A 
 
 **Undo** (U or Z) reverses your action and the reply together. **Retry** (R) restarts the same deal. Pinch or scroll to zoom, drag with a finger or the right mouse button to pan, and use **Recenter** (F) to see the whole board.
 
-Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. Replace `bridge` with `loop`, `crown`, `delta` or `plume` for the other boards. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
+Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. The other board names are `bloom`, `twin`, `brook`, `ford`, `fan`, `halo`, `delta`, `loop`, `plume` and `crown`. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
 
 [Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use the same Developed C contacts as Head-to-Head. Omit crown slots when using either pattern.
 

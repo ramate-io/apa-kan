@@ -27,9 +27,23 @@ pub(super) struct World<'a, 'w, 's>(
 	pub &'a mut Commands<'w, 's>,
 	pub &'a mut Assets<Mesh>,
 	pub &'a mut Assets<ColorMaterial>,
+	/// Extra width behind a colored puzzle path, in board space.
+	pub f32,
 );
 impl Surface for World<'_, '_, '_> {
 	fn stroke(&mut self, pts: &[[f64; 2]], width: f32, color: Color, z: f32) {
+		if self.3 > 0. {
+			// All outlines go behind all strands, including at braid crossings.
+			super::spawn_stroke(
+				self.0,
+				self.1,
+				self.2,
+				pts,
+				width + self.3,
+				Color::srgb_u8(8, 23, 36),
+				visual::Z_ARC - 0.1,
+			);
+		}
 		super::spawn_stroke(self.0, self.1, self.2, pts, width, color, z);
 	}
 	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: Color, z: f32) {
@@ -73,6 +87,10 @@ pub(crate) fn draw(
 	let paint = visual::arc_paint_for_rules(from, to, rules);
 	let lanes = paint.lane_offsets(visual::channel_lane_pitch(stripe_off));
 	let normal_pts = visual::offset_polyline(pts, lanes[0].unwrap_or(0.0));
+	// Give each zig enough room to turn, even on a short phone edge.
+	let zag_w = (width * if rules.solo { 0.60 } else { visual::ZAG_STRAND_WIDTH_SCALE }).max(1.1);
+	let teeth = teeth.min((visual::polyline_length(pts) / (zag_amp * 3.8).max(7.)).max(2.));
+
 	match paint.body {
 		ArcBody::Neutral => surface.stroke(pts, neutral_width, neutral, visual::Z_ARC),
 		ArcBody::Solid { color, thick } => {
@@ -97,10 +115,6 @@ pub(crate) fn draw(
 		}
 		ArcBody::Stripes { a, b, zag_a, zag_b } => {
 			let strand_w = width * visual::STRIPE_STRAND_WIDTH_SCALE;
-			// Give each zig enough room to turn, even on a short phone edge.
-			let zag_w = (width * visual::ZAG_STRAND_WIDTH_SCALE).max(1.1);
-			let teeth = teeth.min((visual::polyline_length(pts) / (zag_amp * 3.8).max(7.)).max(2.));
-
 			draw_stripe_strand(
 				ink,
 				surface,
@@ -162,10 +176,6 @@ pub(crate) fn draw(
 			}
 		}
 	}
-	// Give each zig enough room to turn, even on a short phone edge.
-	let zag_w = (width * visual::ZAG_STRAND_WIDTH_SCALE).max(1.1);
-	let teeth = teeth.min((visual::polyline_length(pts) / (zag_amp * 3.8).max(7.)).max(2.));
-
 	let spacing = visual::zag_lane_spacing(stripe_off);
 	let zag_lane = lanes[1].unwrap_or(0.0);
 	let inner = visual::zag_lane_inner(paint.body, stripe_off, hitch_r);

@@ -12,9 +12,9 @@ mod status;
 
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
 const INK: Color = Color::srgb(0.078, 0.18, 0.169);
-const MUTED: Color = Color::srgb(0.247, 0.35, 0.32);
+const MUTED: Color = Color::srgb_u8(58, 84, 78);
 const RULE: Color = Color::srgb(0.76, 0.81, 0.76);
-const TEAL: Color = Color::srgb(0.025, 0.43, 0.38);
+const TEAL: Color = Color::srgb_u8(6, 99, 87);
 pub(super) const GOLD: Color = Color::srgb(0.99, 0.79, 0.39);
 const RUST: Color = Color::srgb(0.62, 0.26, 0.1);
 
@@ -476,7 +476,11 @@ impl Paint<'_, '_, '_> {
 		} else {
 			16.
 		};
-		let col = if primary { PAPER } else { TEAL };
+		let col = if primary || (matches!(cmd, Command::Rack(..)) && self.l.h - y < 50.) {
+			PAPER
+		} else {
+			TEAL
+		};
 		let mut node = area(x, y - h / 2., w, h);
 		node.justify_content = JustifyContent::Center;
 		node.align_items = AlignItems::Center;
@@ -1361,7 +1365,8 @@ impl Paint<'_, '_, '_> {
 	fn puzzle(&mut self, g: &Game, play: &PlayState, cfg: &GameConfig) {
 		let l = self.l;
 		let compact = l.w < 765.;
-		let y = if compact { 54. } else { 14. };
+		let short = l.h < 480.;
+		let y = if compact { 51. } else { 7. };
 		use crate::puzzle::Goal;
 		let (filled, total) = g.puzzle_progress();
 		let label = match g.puzzle_goal() {
@@ -1373,54 +1378,51 @@ impl Paint<'_, '_, '_> {
 		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
 		let won = crate::puzzle::is_puzzle_win(g.status());
 		let title = if won { "Puzzle complete" } else { g.board().name() };
-		self.text(
-			18.,
-			y,
-			l.w - 30.,
-			if compact { 24. } else { 34. },
-			title,
-			PAPER,
-			true,
-			Justify::Left,
-		);
+		let pad = if compact { 14. } else { 22. };
+		let w = l.w - 2. * pad;
+		let title_size = if compact { 24. } else { 30. };
+		self.text(pad, y, w, title_size, title, PAPER, true, Justify::Left);
 		let mut stats = format!(
-			"{label}  {filled}/{total}    ·    {moves} move{}",
+			"{label} {filled}/{total}  ·  {moves} move{}",
 			if moves == 1 { "" } else { "s" }
 		);
 		if let Some(par) = par {
-			stats.push_str(&format!("    ·    Par {par}"));
+			stats.push_str(&format!("  ·  Par {par}"));
 		}
 		if let Some(i) = play.deal {
-			stats.push_str(&format!("    ·    Deal {}/{}", i + 1, crate::puzzle::crown::DEALS));
+			stats.push_str(&format!("  ·  Deal {}/{}", i + 1, crate::puzzle::crown::DEALS));
 		}
-		self.text(
-			18.,
-			y + if compact { 31. } else { 45. },
-			l.w - 24.,
-			if compact { 13. } else { 16. },
-			stats,
-			GOLD,
-			false,
-			Justify::Left,
-		);
-		let objective = match g.puzzle_goal() {
-			Goal::Bridge { .. } => Some("Link five tiles from lantern to lantern."),
-			Goal::Loop => Some("Link six tiles around the firefly."),
-			Goal::Crown => None,
+		let fs = if l.w < 360. {
+			14.
+		} else if compact {
+			15.
+		} else {
+			16.
 		};
-		if let Some(text) = objective {
-			self.text(
-				18.,
-				y + if compact { 50. } else { 70. },
-				l.w - 24.,
-				if compact { 13. } else { 16. },
-				text,
-				PAPER,
-				false,
-				Justify::Left,
-			);
+		let stats_y = y + title_size + 4.;
+		self.text(pad, stats_y, w, fs, stats, GOLD, false, Justify::Left);
+		let objective = match g.board().name() {
+			"First Bloom" => "Match the centers of both flowers.",
+			"Twin Buds" => "Move the double ring with a helper.",
+			"Lantern Brook" => "Link three tiles between the lanterns.",
+			"Heron Ford" => "Cross the guardian to fill three flowers.",
+			"Sun Fan" => "Move the triple ring with two helpers.",
+			"Star Halo" => "Link four tiles around the star.",
+			"Moon Bridge" => "Link five tiles from lantern to lantern.",
+			"Firefly Ring" => "Link six tiles around the firefly.",
+			"Lily Delta" => "Reach the four lilies past the guardians.",
+			"Peacock Court" => "Fill five feathers. The red rival moves.",
+			"Crown Ascent" => "Match a ring to each leaf’s color.",
+			_ => match g.puzzle_goal() {
+				Goal::Crown => "Match the color of each goal.",
+				Goal::Bridge { .. } => "Connect the ends with a chain of tiles.",
+				Goal::Loop => "Connect the tiles in a closed loop.",
+			},
+		};
+		if !short {
+			self.text(pad, stats_y + fs + 6., w, fs, objective, PAPER, false, Justify::Left);
 		}
-		let note = if won && objective.is_some() {
+		let note = if won && g.puzzle_goal() != Goal::Crown {
 			if par.is_some_and(|p| moves <= p as usize) {
 				"Pattern complete within par!".into()
 			} else {
@@ -1446,10 +1448,17 @@ impl Paint<'_, '_, '_> {
 			msg.clone()
 		} else if moves == 0 || matches!(play.selection, Selection::Spawn(_)) {
 			"Pick a tile below and place it on gold.".into()
-		} else if moves == 1 {
-			"Select your tile. Each mark is one step.".into()
+		} else if moves == 1 && g.board().name() == "First Bloom" {
+			"Tap your tile, then the matching flower.".into()
 		} else {
 			match g.board().name() {
+				"First Bloom" => "Each dot moves you one step.",
+				"Twin Buds" => "Keep the green tile beside the double ring.",
+				"Lantern Brook" => "A double ring can link two colors.",
+				"Heron Ford" => "Cross the guardian on its plain blue ring.",
+				"Sun Fan" => "Keep two helpers beside the triple ring.",
+				"Star Halo" => "Link each tile to two neighbors.",
+				_ if moves == 1 => "Select your tile. Each mark is one step.",
 				"Moon Bridge" | "Firefly Ring" if filled >= total => {
 					"Make one connected shape with no branches."
 				}
@@ -1461,16 +1470,19 @@ impl Paint<'_, '_, '_> {
 			}
 			.into()
 		};
-		self.text(
-			6.,
-			l.h - 108.,
-			l.w - 12.,
-			if compact { 13. } else { 16. },
-			note,
-			if won { GOLD } else { PAPER },
-			false,
-			Justify::Center,
-		);
+		let mut strip =
+			area(10., l.puzzle_viewport().max.y, l.w - 20., l.h - l.puzzle_viewport().max.y - 82.);
+		strip.align_items = AlignItems::Center;
+		strip.justify_content = JustifyContent::Center;
+		self.c.spawn((Chrome, strip)).with_children(|bar| {
+			bar.spawn((
+				Text::new(note),
+				ui_text_font(self.f, fs),
+				TextColor(if won { GOLD } else { PAPER }),
+				TextLayout::justify(Justify::Center),
+				Node { max_width: Val::Percent(100.), ..default() },
+			));
+		});
 	}
 }
 
@@ -1885,7 +1897,7 @@ pub(super) fn handle_click(
 	let pos = l.world(screen);
 	let board = cam.to_board(pos);
 	let hit = desk.pieces(&play, l, &layout).into_iter().find(|item| {
-		if item.board && !solo && !l.viewport().contains(screen) {
+		if item.board && !l.board_viewport(solo).contains(screen) {
 			return false;
 		}
 		let point = if item.board { board } else { pos };

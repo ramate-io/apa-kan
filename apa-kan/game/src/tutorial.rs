@@ -1,7 +1,9 @@
 //! Local, disposable practice. None of these positions are attached to a live match.
 use crate::game::Tile;
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
+#[derive(
+	Clone, Copy, Hash, PartialEq, Eq, Debug, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) enum Course {
 	Basics,
 	Puzzle,
@@ -11,7 +13,7 @@ pub(crate) enum Course {
 impl Course {
 	pub(crate) fn len(self) -> usize {
 		match self {
-			Self::Basics => 6,
+			Self::Basics => basics::STEPS.len(),
 			Self::Puzzle => 2,
 			Self::Duel => 3,
 			Self::Tactics => 5,
@@ -23,6 +25,7 @@ pub(crate) enum Action {
 	Help,
 	Choose,
 	Start(Course),
+	Replay(Course),
 	Skip,
 	Exit,
 	Back,
@@ -61,14 +64,22 @@ pub(crate) struct Practice {
 	pub feedback: &'static str,
 	pub inspect: Option<Tile>,
 	pub phase: u8,
+	// Keep the engine's return window and support checks between hops.
+	chain: Option<Box<crate::game::Game>>,
+	pub chain_moves: u8,
 }
 
 mod basics;
+pub(crate) use basics::Basic;
 mod duel;
 mod puzzle;
 mod tactics;
 
 impl Practice {
+	pub fn basic(&self) -> Option<Basic> {
+		(self.course == Course::Basics).then(|| basics::STEPS[self.step])
+	}
+
 	pub fn new(course: Course, step: usize) -> Self {
 		let lesson = match course {
 			Course::Basics => basics::lesson(step),
@@ -86,6 +97,8 @@ impl Practice {
 			feedback: "",
 			inspect: None,
 			phase: 0,
+			chain: None,
+			chain_moves: 0,
 		}
 	}
 	fn solve(&mut self) {

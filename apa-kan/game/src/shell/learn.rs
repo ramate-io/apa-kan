@@ -3,6 +3,7 @@
 use crate::route::Route;
 use crate::tutorial::{Action, Course};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const KEY: &str = "ododo.tutorial.v1";
 
@@ -20,10 +21,19 @@ enum Status {
 #[serde(default)]
 struct Progress {
 	welcome: bool,
+	#[serde(default = "original_basics_len")]
+	basics_len: usize,
 	basics: Status,
 	puzzle: Status,
 	duel: Status,
 	tactics: Status,
+	// A second run has a checkpoint without losing the completion.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	replays: BTreeMap<Course, usize>,
+}
+
+fn original_basics_len() -> usize {
+	6
 }
 
 impl Progress {
@@ -37,7 +47,17 @@ impl Progress {
 	}
 
 	fn read(json: Option<&str>) -> Self {
-		json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+		let mut progress: Self =
+			json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+		if progress.basics_len == original_basics_len() {
+			// Old saves point at marks, join, capture, walk, support or swap.
+			if let Status::InProgress(i) = progress.basics {
+				progress.basics =
+					Status::InProgress([0, 3, 4, 5, 6, 10].get(i).copied().unwrap_or(0));
+			}
+		}
+		progress.basics_len = Course::Basics.len();
+		progress
 	}
 }
 
@@ -101,7 +121,18 @@ impl Flow {
 			Course::Duel => &mut self.progress.duel,
 			Course::Tactics => &mut self.progress.tactics,
 		};
-		if *slot != Status::Completed && *slot != status {
+		if *slot == Status::Completed {
+			match status {
+				Status::InProgress(i) if i > 0 => {
+					self.progress.replays.insert(course, i);
+				}
+				Status::Completed => {
+					self.progress.replays.remove(&course);
+				}
+				_ => return,
+			}
+			self.save();
+		} else if *slot != status {
 			*slot = status;
 			self.save();
 		}
@@ -114,6 +145,9 @@ impl Flow {
 	pub(super) fn resume(&self, course: Course) -> Option<usize> {
 		match self.progress.get(course) {
 			Status::InProgress(i) => Some(if i < course.len() { i } else { 0 }),
+			Status::Completed => {
+				self.progress.replays.get(&course).copied().filter(|i| *i < course.len())
+			}
 			_ => None,
 		}
 	}
@@ -157,12 +191,21 @@ impl Flow {
 	}
 
 	pub(super) fn start(&mut self, course: Course) {
+		self.begin(course, self.resume(course).unwrap_or_default());
+	}
+
+	pub(super) fn replay(&mut self, course: Course) {
+		self.begin(course, 0);
+	}
+
+	fn begin(&mut self, course: Course, step: usize) {
 		if matches!(self.screen, Screen::Lesson(..)) {
 			return;
 		}
 		self.caller = self.screen;
-		let step = self.resume(course).unwrap_or_default();
-		self.record(course, Status::InProgress(step));
+		if self.resume(course).is_none() {
+			self.record(course, Status::InProgress(0));
+		}
 		self.show(Screen::Lesson(course, step));
 	}
 
@@ -171,7 +214,7 @@ impl Flow {
 		self.solved = true;
 		if step + 1 == course.len() {
 			self.record(course, Status::Completed);
-		} else if self.resume(course).is_some_and(|pending| pending <= step) {
+		} else if self.resume(course).unwrap_or_default() <= step {
 			self.record(course, Status::InProgress(step + 1));
 		}
 	}
@@ -210,7 +253,9 @@ impl Flow {
 	pub(super) fn skip(&mut self) -> Option<Route> {
 		match self.screen {
 			Screen::Lesson(course, _) => {
-				self.record(course, Status::Skipped);
+				if self.resume(course) == Some(0) {
+					self.record(course, Status::Skipped);
+				}
 				self.leave(course)
 			}
 			Screen::Welcome | Screen::Chooser => {
@@ -328,7 +373,7 @@ mod tests {
 			assert_eq!(flow.screen, Closed);
 			flow.help();
 			flow.start(Puzzle);
-			assert_eq!(flow.screen, Lesson(Puzzle, 0));
+			assert_eq!(flow.screen, Lesson(Puzzle, usize::from(placed)));
 			flow.exit();
 			flow.enter(&Route::HeadToHead);
 			flow.enter(&Route::HeadToHead);
@@ -391,6 +436,65 @@ mod tests {
 		flow.exit();
 		assert_eq!(flow.screen, Closed);
 		assert_eq!(flow.resume(Basics), Some(1));
+	}
+
+	#[test]
+	fn old_basics_checkpoints_follow_the_same_exercise_once() -> serde_json::Result<()> {
+		use crate::tutorial::{
+			Basic::{Capture, Helper, Join, Marks, Swap, Walk},
+			Practice,
+		};
+		for (old, exercise) in [Marks, Join, Capture, Walk, Helper, Swap].into_iter().enumerate() {
+			let legacy = serde_json::json!({
+				"welcome": true,
+				"basics": {"in_progress":old},
+				"puzzle": "completed",
+				"duel": "skipped"
+			});
+			let progress = Progress::read(Some(&legacy.to_string()));
+			let saved = serde_json::to_string(&progress)?;
+			let mut flow = Flow { progress: Progress::read(Some(&saved)), ..Flow::default() };
+			flow.enter(&Route::Home);
+			assert_eq!(flow.screen, Closed);
+			let resumed = flow.resume(Basics).map(|step| Practice::new(Basics, step));
+			assert_eq!(resumed.and_then(|p| p.basic()), Some(exercise));
+			assert!(flow.complete(Puzzle));
+			assert_eq!(flow.progress.duel, Status::Skipped);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn replay_preserves_the_furthest_checkpoint_and_completion() -> serde_json::Result<()> {
+		for course in [Basics, Puzzle, Duel, Tactics] {
+			let mut flow = Flow::default();
+			flow.help();
+			flow.start(course);
+			for completed in [false, true] {
+				flow.solved();
+				flow.exit();
+				flow.help();
+				flow.replay(course);
+				assert_eq!(flow.screen, Lesson(course, 0));
+				flow.skip();
+				let saved = serde_json::to_string(&flow.progress)?;
+				flow = Flow { progress: Progress::read(Some(&saved)), ..Flow::default() };
+				flow.help();
+				flow.start(course);
+				assert_eq!(flow.screen, Lesson(course, 1));
+				assert_eq!(flow.complete(course), completed);
+				for _ in 1..course.len() {
+					flow.solved();
+					flow.next();
+				}
+				assert!(flow.complete(course));
+				assert_eq!(flow.resume(course), None);
+				flow.help();
+				flow.start(course);
+				assert_eq!(flow.screen, Lesson(course, 0));
+			}
+		}
+		Ok(())
 	}
 
 	#[test]

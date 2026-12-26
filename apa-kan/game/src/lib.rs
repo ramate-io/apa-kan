@@ -24,6 +24,8 @@ pub mod pattern_cards;
 pub mod platform;
 pub mod play_log;
 pub mod puzzle_art;
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+mod puzzle_catalog;
 mod puzzle_view;
 #[cfg(feature = "desktop")]
 pub mod remote;
