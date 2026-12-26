@@ -1,19 +1,30 @@
 # Learn by playing
 
-On a fresh profile, open Ododo at the root. On the web, finish the account screen first or choose offline play on a standalone build. **Learn the basics** starts with one tile. **Choose a mode tutorial** jumps to the two short games. **Skip tutorial** leaves both games available on the first visit to their menus.
+On a fresh profile, open Ododo at the root. On the web, finish the account screen first or choose offline play on a standalone build. **Learn the basics** starts with one tile. **Choose a mode tutorial** opens Puzzles, Head-to-Head and Tactics. **Skip tutorial** leaves both games available on the first visit to their menus.
 
 ## Try it
 
 1. Count Harteld’s bottom marks. Try **1**, ask for a hint, then pick **2**. Use **Try again** to reset just this question.
-2. Pick **B** and place it between the green and orange neighbors.
-3. Pick **C**, the blue zigzag. Place it on gold and check the two pressure counts before continuing to the removal.
-4. Select Harteld and take the upper branch to the flag. The other two-step route is legal too.
-5. Try **B** without support, then move **A** to gold. Its green neighbor helps it leave.
-6. Select ivory, then the adjacent charcoal tile. Both keep their owners.
-7. Choose **Puzzles**. Place Squib at the root, then walk to the green leaf. Open Puzzles and check that the full Crown Ascent puzzle is still available.
-8. Open **Head-to-Head**. Place Squib on the outlined home site just below the center. In the midgame position swap that ivory tile with the charcoal center. Check the broken Fan and then the new one. Play the rival’s reply to see which four sites survived. Open the lobby to review the saved deck.
+2. Find the ivory back. Both tiles show Harteld, but only the right one is yours.
+3. Choose **B** and tap gold to match the green ring. Watch the link thicken.
+4. Place **B** between the green and orange neighbors to match both colors.
+5. Place **C**, the blue zigzag, on gold. Check the two pressure counts before continuing to the removal.
+6. Select Harteld and take the upper branch to the flag. The other two-step route is legal too.
+7. Try **B** without support, then move **A** to gold. Its green neighbor helps it leave.
+8. Move **B** to gold. Its teal match ties the blue hit, so the neighbor still helps.
+9. Pick **A**. Its three rings need two different helpers. **B** shares two colors with a single helper.
+10. Move **A** two steps through the middle to the flag. **B** matches a rival, so it has no helper.
+11. Select ivory, then the adjacent charcoal tile. Both keep their owners.
+12. Choose **Puzzles**. Place Squib at the root, then walk to the green leaf. Open Puzzles to start with First Bloom.
+13. Open **Head-to-Head**. Place Squib on the outlined home site just below the center. In the midgame position swap that ivory tile with the charcoal center. Check the broken Fan and then the new one. Play the rival’s reply to see which four sites survived. Open the lobby to review the saved deck.
 
-Tap or click the board, or move focus with Tab, Shift+Tab or the arrow keys and confirm with Enter or Space. **Exit lesson** leaves a clean exercise to resume from **Help**. **Skip** dismisses the offer. Replaying a completed course keeps its completion.
+Tap or click the board, or move focus with Tab, Shift+Tab or the arrow keys and confirm with Enter or Space.
+
+## Resume or replay
+
+Choose **Exit lesson**, then open **Tutorials** at the top of any menu. **Resume** opens the first unsolved step with a fresh board. You can close and reopen the game between steps. **Skip** dismisses the current offer and keeps any steps you’ve solved.
+
+**Replay** starts at the first step and keeps your furthest checkpoint. If you’ve already finished a course, you can pause and resume a replay without losing your completion. Progress is local to this device. If browser storage is blocked, it lasts for the current session only.
 
 ## Reset only these lessons
 
@@ -34,7 +45,7 @@ The browser driver uses pointer, keyboard and touch input on the canvas. It chec
 
 ## Captures from the game
 
-The reference prototype and illustrated script guided the tile callouts, ownership key, tree and Fan markers. The game uses Ododo branding and keeps Help and the existing tile inspector. The prototype’s scene shortcuts stay out of the game.
+The reference prototype and illustrated script guided the tile callouts, ownership key, tree and Fan markers. The game uses Ododo branding, the Tutorials menu and the existing tile inspector. The prototype’s scene shortcuts stay out of the game.
 
 ![Desktop and phone views of Harteld, capture pressure, mode choice, the two-leaf solution, the rival Fan and the surviving ivory Fan](frames/tutorial-contact.png)
 

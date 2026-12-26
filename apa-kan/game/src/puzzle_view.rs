@@ -41,10 +41,9 @@ fn disc(x: f32, y: f32, r: f32) -> Vec<[f32; 2]> {
 /// nodes. Use that space to keep three rings readable at fit zoom.
 pub(crate) fn size_tiles(layout: &mut ViewLayout, game: &Game) {
 	if game.rules().solo
-		&& matches!(
-			game.board().name(),
-			"Lily Delta" | "Peacock Court" | "Moon Bridge" | "Firefly Ring"
-		) {
+		&& game.board().name() != "Crown Ascent"
+		&& crate::puzzle_catalog::by_name(game.board().name()).is_some()
+	{
 		layout.tile_radius = layout.scale * 0.345;
 	}
 }

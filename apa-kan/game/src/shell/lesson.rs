@@ -3,7 +3,7 @@
 use super::{learn::Screen, page::*, *};
 use crate::characters::CharacterId;
 use crate::game::{CaptureMark, Player, Tile, TileColor};
-use crate::tutorial::{Action, Course, Practice};
+use crate::tutorial::{Action, Basic, Course, Practice};
 use crate::ui::ui_text_font;
 
 mod edges;
@@ -65,6 +65,7 @@ pub(super) fn build(
 	let margin = (size.x * 0.043).max((size.x - 1260.) / 2.);
 	let width = size.x - 2. * margin;
 	let playing = shell.practice.is_some();
+	let tutorials = shell.learn.screen == Screen::Help;
 	let frame = c
 		.spawn((Frame, BackgroundColor(PAPER), Node { height: percent(100), ..column(0.) }))
 		.id();
@@ -85,6 +86,9 @@ pub(super) fn build(
 			Style::Link,
 		);
 		c.entity(header).add_child(skip);
+	} else if tutorials {
+		let close = control(c, font, "Back to menu", Action::Exit, Style::Link);
+		c.entity(header).add_child(close);
 	}
 	let root = c
 		.spawn((
@@ -125,6 +129,15 @@ pub(super) fn build(
 	let text_width = if mobile { board_width } else { width * 0.43 };
 	let small = size.y < 680. || size.x < 360.;
 	let landscape = !mobile && size.y < 510.;
+	// Keep every course within easy reach on phones, without the cover art.
+	if mobile && tutorials {
+		let list = c
+			.spawn(Node { width: px(text_width), padding: UiRect::vertical(px(18)), ..column(12.) })
+			.id();
+		landing(c, font, shell, list, text_width);
+		c.entity(root).add_child(list);
+		return;
+	}
 	let content = c
 		.spawn(Node {
 			width: px(if mobile { board_width } else { width }),
@@ -158,10 +171,10 @@ pub(super) fn build(
 		.id();
 	let w = if mobile { text_width } else { text_width - gap - 1. };
 	let stage = if let Some(p) = &shell.practice {
-		let shape = match (p.course, p.step) {
+		let shape = match (p.course, p.basic()) {
 			(Course::Duel, _) => 1.,
-			(Course::Basics, 1) | (Course::Tactics, _) => 0.45,
-			(Course::Basics, 0) => 0.85,
+			(_, Some(Basic::Owner | Basic::Match | Basic::Join)) | (Course::Tactics, _) => 0.45,
+			(_, Some(Basic::Marks)) => 0.85,
 			_ => 0.8,
 		};
 		let h = if mobile && p.course == Course::Duel {
@@ -170,7 +183,7 @@ pub(super) fn build(
 		} else if mobile {
 			// The capture question has both an ownership key and three
 			// captioned choices. Leave space for the hint above the footer.
-			let share = if small && p.course == Course::Basics && p.step == 2 {
+			let share = if small && p.basic() == Some(Basic::Capture) {
 				0.31
 			} else if small {
 				0.38
@@ -183,7 +196,7 @@ pub(super) fn build(
 		};
 		let dimensions = Vec2::new(board_width, h);
 		let stage = canvas(c, dimensions, if p.course == Course::Puzzle { FOREST } else { PAPER });
-		if p.course == Course::Basics && p.step == 0 {
+		if p.basic() == Some(Basic::Marks) {
 			anatomy(c, font, library, characters, p, stage, dimensions);
 		} else {
 			board(c, font, library, p, stage, dimensions, images);
@@ -240,11 +253,11 @@ fn watermark(c: &mut Commands, stage: Entity, center: Vec2, span: f32, marks: bo
 fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, width: f32) {
 	let flow = &shell.learn;
 	let welcome = flow.screen == Screen::Welcome;
-	let help = flow.screen == Screen::Help;
+	let tutorials = flow.screen == Screen::Help;
 	let title = if welcome {
 		"Learn by playing"
-	} else if help {
-		"Learn to play"
+	} else if tutorials {
+		"Tutorials"
 	} else {
 		"What shall we play?"
 	};
@@ -255,23 +268,31 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 	let header = heading(c, f, title, (width * 0.106).clamp(30., 53.));
 	c.entity(panel).add_child(header);
 	if welcome {
-		let text = copy(c, f, "Start with one tile. In six short lessons, you’ll learn to read a board, make a capture and trade places.", INK);
+		let text = copy(c, f, "Start with one tile. Learn to read the rings, make a capture and move with help from a neighbor.", INK);
+		c.entity(panel).add_child(text);
+	} else if tutorials {
+		let text = copy(
+			c,
+			f,
+			"Resume at the next step or replay from the start. Your progress stays on this device.",
+			MUTED,
+		);
 		c.entity(panel).add_child(text);
 	}
 	for (course, name, subtitle) in [
-		(Course::Basics, "Learn the basics", "Six short lessons"),
+		(Course::Basics, "Learn the basics", "Tiles, captures and movement"),
 		(Course::Puzzle, "Puzzles", "Fill the last leaf"),
 		(Course::Duel, "Head-to-Head", "Break a Fan and hold your own"),
 		(Course::Tactics, "Tactics", "Draft, recover, rings and emblems"),
 	] {
-		if (course == Course::Basics && !welcome && !help) || (course != Course::Basics && welcome)
-		{
+		if !tutorials && (course == Course::Basics) != welcome {
 			continue;
 		}
 		let short = if course == Course::Basics { "Basics" } else { name };
+		let resume = flow.resume(course).filter(|&step| step > 0);
 		let label = if welcome {
-			name.to_owned()
-		} else if let Some(index) = flow.resume(course) {
+			format!("{name}  ·  {} steps", course.len())
+		} else if let Some(index) = resume {
 			format!("Resume {short}\nStep {} of {}", index + 1, course.len())
 		} else if flow.complete(course) {
 			format!("Replay {short}\n{subtitle}")
@@ -283,18 +304,28 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 			f,
 			&label,
 			Action::Start(course),
-			if welcome { Style::Primary } else { Style::Action },
+			if welcome || resume.is_some() { Style::Primary } else { Style::Action },
 		);
-		c.entity(panel).add_child(b);
+		if tutorials && resume.is_some() {
+			let pair = row(c, 6.);
+			let main = c
+				.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), ..default() })
+				.id();
+			c.entity(main).add_child(b);
+			let replay = control(c, f, "Replay", Action::Replay(course), Style::Link);
+			c.entity(pair).add_children(&[main, replay]);
+			c.entity(panel).add_child(pair);
+		} else {
+			c.entity(panel).add_child(b);
+		}
 	}
 	if welcome {
 		let modes = control(c, f, "Choose a mode tutorial", Action::Choose, Style::Action);
 		c.entity(panel).add_child(modes);
-		return;
+	} else if !tutorials {
+		let end = control(c, f, "Later", Action::Skip, Style::Link);
+		c.entity(panel).add_child(end);
 	}
-	let close = if help { ("Back", Action::Exit) } else { ("Later", Action::Skip) };
-	let end = control(c, f, close.0, close.1, Style::Link);
-	c.entity(panel).add_child(end);
 }
 
 fn row(c: &mut Commands, gap: f32) -> Entity {
@@ -382,10 +413,8 @@ fn instructions(
 		c.entity(panel).add_children(&[large, description, close]);
 		return;
 	}
-	let message = if !lib.characters && p.course == Course::Basics && p.step == 0 {
-		if p.solved {
-			"Two dots mean two steps. The back shows who owns the tile. The rings show its colors."
-		} else if !p.feedback.is_empty() || p.hint {
+	let message = if !lib.characters && p.basic() == Some(Basic::Marks) && !p.solved {
+		if !p.feedback.is_empty() || p.hint {
 			"Count just the dark marks in the middle."
 		} else {
 			"Count the marks in the middle. Each dot or triangle means one step. How many steps can Harteld take?"
@@ -461,7 +490,7 @@ fn instructions(
 		c.entity(panel).add_children(&[next, retry]);
 		return;
 	}
-	if p.course == Course::Basics && p.step == 0 {
+	if p.basic() == Some(Basic::Marks) {
 		let answers = row(c, 8.);
 		for i in 1..=3 {
 			let b = control(
@@ -528,7 +557,7 @@ fn instructions(
 			if !single {
 				let colors = if p.course == Course::Tactics {
 					tile.ring_colors().iter().map(|c| c.name()).collect::<Vec<_>>().join(" / ")
-				} else if p.step == 2 {
+				} else if p.basic() == Some(Basic::Capture) {
 					format!(
 						"{} {}",
 						tile.rings[1].name(),
@@ -792,7 +821,8 @@ fn board(
 	let lesson = &p.lesson;
 	// The pattern card leaves space around the rosette for a caption.
 	// Scale that projection uniformly and center it within the practice pane.
-	let key = (duel && p.step > 0) || (p.course == Course::Basics && matches!(p.step, 2 | 5));
+	let key = (duel && p.step > 0)
+		|| matches!(p.basic(), Some(Basic::Owner | Basic::Capture | Basic::Route | Basic::Swap));
 	let extent = size.min_element() * if key { 1.02 } else { 1.10 };
 	let project = |x: f32, y: f32| {
 		let point = Vec2::new(x, y);
@@ -946,7 +976,7 @@ fn board(
 			medallion(c, lib, button, local, *tile, diameter - inset);
 		} else if puzzle && i == 2 {
 			disc(c, button, local, diameter * 0.77, Color::srgb_u8(19, 127, 89), GOLD, 2.);
-		} else if gold && p.course == Course::Basics && p.step == 3 {
+		} else if gold && matches!(p.basic(), Some(Basic::Walk | Basic::Route)) {
 			let start = local - Vec2::new(0.12, 0.24) * diameter;
 			line(c, button, start, start + Vec2::Y * diameter * 0.5, 3., INK);
 			line(
@@ -1016,16 +1046,24 @@ fn board(
 				);
 			}
 		}
-		if p.course == Course::Basics {
-			let message = match (p.step, i) {
-				(1, 0) => edges::join_label(p, preview, 0),
-				(1, 1) if preview.is_some() => "Preview",
-				(1, 2) => edges::join_label(p, preview, 2),
-				(2, 3 | 4) if p.phase != 0 => "1 hit",
-				(2, 4) if p.solved => "Discarded",
-				(4, 1) if piece.is_some() => "A",
-				(4, 3) => "B",
-				(5, 1 | 2) => {
+		if let Some(exercise) = p.basic() {
+			use Basic::*;
+			let message = match (exercise, i) {
+				(Match | Join, 0) => edges::join_label(p, preview, 0),
+				(Match | Join, 1) if preview.is_some() => "Preview",
+				(Join, 2) => edges::join_label(p, preview, 2),
+				(Capture, 3 | 4) if p.phase != 0 => "1 hit",
+				(Capture, 4) if p.solved => "Discarded",
+				(Helper | Tie | Pair | Route, 1) if piece.is_some() => "A",
+				(Helper | Tie | Pair | Route, 3) if piece.is_some() => "B",
+				(Owner, _) if p.solved => {
+					if i == 1 {
+						"You"
+					} else {
+						"Rival"
+					}
+				}
+				(Swap, 1 | 2) => {
 					if piece.is_some_and(|(_, tile)| tile.owner == Player::One) {
 						"Ivory"
 					} else {
@@ -1038,11 +1076,11 @@ fn board(
 				let gap = diameter * 0.5 + label_size;
 				// Move the captions into the empty interior of the graph,
 				// clear of the two sloping contact lanes on narrow screens.
-				let offset = match (p.step, i) {
-					(2, 3) => Vec2::new(0.08 * size.x, -gap),
-					(2, 4) if p.solved => Vec2::new(-0.12 * size.x, -gap),
-					(2, 4) => Vec2::new(-0.08 * size.x, -gap),
-					(4, _) => -Vec2::Y * gap,
+				let offset = match (exercise, i) {
+					(Capture, 3) => Vec2::new(0.08 * size.x, -gap),
+					(Capture, 4) if p.solved => Vec2::new(-0.12 * size.x, -gap),
+					(Capture, 4) => Vec2::new(-0.08 * size.x, -gap),
+					(Helper | Tie | Pair | Route, _) => -Vec2::Y * gap,
 					_ => Vec2::Y * gap,
 				};
 				let pos = center + offset;

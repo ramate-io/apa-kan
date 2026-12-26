@@ -6,6 +6,7 @@
 //
 // Env:
 //   SMOKE_TUTORIAL  run all or one tutorial profile, optionally with SMOKE_TUTORIAL_ONLY=1
+//   SMOKE_PUZZLES "1" solves the six introductory puzzles and checks saved scores
 //   SMOKE_HOLD    "1" adds local hand-off and placement guide verification
 //   SMOKE_URL     base URL of the served bundle (required)
 //   SMOKE_OWNED   "1" with SMOKE_HOSTED on the disposable loopback owned_fixture
@@ -291,14 +292,14 @@ async function verifyMenuSwipes(page) {
 	};
 	try {
 		const left = 55, right = width - left;
-		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "Crown Ascent"), "puzzle menu");
+		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "First Bloom"), "puzzle menu");
 		const next = await drag(265, right, left, 277);
-		if (!find(next, "Lily Delta") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
+		if (!find(next, "Twin Buds") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
 			throw Error("Spotlight swipe failed or scrolled the page");
 		}
 		const play = find(next, "Play puzzle");
 		const back = await drag(play.y, play.x, right);
-		if (!find(back, "Crown Ascent")) throw Error("Swiping over Play started a game or missed the previous puzzle");
+		if (!find(back, "First Bloom")) throw Error("Swiping over Play started a game or missed the previous puzzle");
 
 		await tapPhoneButton(page, "Head-to-Head");
 		await dismiss(page, "Duel");
@@ -883,17 +884,74 @@ async function hostedJoin(browser) {
 
 // Follow an actual route. The hand compacts after a placement and the
 // camera may have moved between actions, so refresh both coordinates.
-async function puzzleRoute(page, index, stops) {
-	for (const [i, to] of stops.entries()) {
+async function puzzleRoute(page, index, stops, touch = false) {
+	const press = ([x, y]) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+	const start = index === "board" ? 1 : 0;
+	for (let i = start; i < stops.length; i++) {
+		const to = stops[i];
 		const { match: m } = await snap(page);
 		const from = i === 0 ? m.hand[index] : m.nodes[stops[i - 1]];
-		await page.mouse.click(...from);
+		await press(from);
 		const selected = await waitSnap(page, (s) => s.match?.selection?.startsWith(i === 0 ? "Bench" : "Piece"), "select puzzle tile");
-		await page.mouse.click(...selected.match.nodes[to]);
+		await press(selected.match.nodes[to]);
 		const after = await waitSnap(page, (s) => s.match?.moves === m.moves + 1, "apply puzzle action");
 		const [filled, total] = after.match.puzzle_progress;
 		log(`${m.board} move ${after.match.moves} to ${to}, ${m.crown_total ? "goals" : "links"} ${filled}/${total}`);
 	}
+}
+
+// The expanded catalog can put a particular board below the fold.
+async function openPuzzle(page, name) {
+	const find = s => s.buttons.find(b => b.label.startsWith(name));
+	const before = await waitSnap(page, find, name + " menu entry");
+	const {x, y} = find(before);
+	const {height} = page.viewportSize();
+	if (y > height - 64 || y < 84) {
+		await page.mouse.move(x, height / 2);
+		await page.mouse.wheel(0, y - height / 2);
+		await waitSnap(page, s => find(s)?.y > 84 && find(s).y < height - 64, name + " in view");
+	}
+	await clickButton(page, name);
+}
+
+async function puzzlePath(browser) {
+	const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	watch(page, "puzzle-path");
+	await load(page, "/", "puzzle-path");
+	await tapPhoneButton(page, "Skip tutorial");
+	await tapPhoneButton(page, "Puzzles");
+	await tapPhoneButton(page, "Skip");
+	// Each route uses the current hand index or a site on the board.
+	const boards = [
+		["First Bloom", [[0,0,3], [0,0,4]]],
+		["Twin Buds", [[1,0], [0,1], ["board",0,4], ["board",1,3,5]]],
+		["Lantern Brook", [[0,4], [1,3], ["board",4,1], ["board",3,0], [0,5,2]]],
+		["Heron Ford", [[2,1,7], [0,0,6], [0,2,5,8]]],
+		["Sun Fan", [[2,1], [0,0], [0,2], ["board",1,4], ["board",0,3,6], ["board",2,8], ["board",4,10]]],
+		["Star Halo", [[1,4], [1,5], ["board",4,7], ["board",5,1], ["board",7,2], [1,6], [0,4,0], ["board",6,3]]],
+	];
+	for (const [i, [name, routes]] of boards.entries()) {
+		if (i) await tapPhoneButton(page, "›");
+		await waitSnap(page, s => s.buttons.some(b => b.label === name), name + " featured");
+		await shot(page, "learn-" + i + "-menu");
+		await tapPhoneButton(page, "Play puzzle");
+		const opened = await waitSnap(page, s => s.match?.board === name, name);
+		await waitSnap(page, s => s.frame > opened.frame + 8 && !s.match.intro, name + " camera ready");
+		await shot(page, "learn-" + i + "-opening");
+		for (const [index, ...stops] of routes) await puzzleRoute(page, index, stops, true);
+		const m = (await snap(page)).match;
+		if (!m.over || !m.status.startsWith("Won") || m.moves !== i + 4) throw Error(name + " failed at par");
+		await shot(page, "learn-" + i + "-solved");
+		await tapPhoneButton(page, "Home");
+		await waitSnap(page, s => s.screen === "shell" && s.buttons.some(b => b.label === "Completed"), "catalog");
+	}
+	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
+	await reload(page);
+	await tapPhoneButton(page, "Completed");
+	await waitSnap(page, s => boards.every(([name], i) => s.buttons.some(b =>
+		b.label.startsWith(name) && b.label.includes((i + 4) + " moves"))), "six saved scores");
+	await shot(page, "learn-completed");
+	await page.close();
 }
 
 async function puzzleGrove(browser) {
@@ -907,7 +965,7 @@ async function puzzleGrove(browser) {
     if (!legacy) await dismiss(page, "Puzzle");
 	await waitSnap(page, (s) => s.buttons.some((b) => /Crown/i.test(b.label)), "puzzles page");
 	await shot(page, "20-puzzles-menu");
-	await clickButton(page, "Crown Ascent");
+	await openPuzzle(page, "Crown Ascent");
 	const opened = await waitSnap(
 		page,
 		(s) => s.screen === "match" && s.match && s.match.solo,
@@ -962,7 +1020,7 @@ async function puzzleGrove(browser) {
 		await clickButton(page, "Home");
 		const shell = await waitSnap(page, (s) => s.screen === "shell" && s.buttons.length, "back to shell");
 		if (!shell.buttons.some((b) => b.label.startsWith(board))) await clickButton(page, "Puzzles");
-		await clickButton(page, board);
+		await openPuzzle(page, board);
 		const start = await waitSnap(page, (s) => s.match?.board === board && !s.match.intro, board);
 		await shot(page, id);
 		await page.mouse.click(...start.match.nodes[guard]);
@@ -1134,6 +1192,7 @@ async function rankedMatch(browser) {
 
 let code = 0;
 try {
+	if (process.env.SMOKE_PUZZLES === "1") await puzzlePath(browser);
 	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
 	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, {watch, load, reload, waitSnap, shot, log});
 	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {

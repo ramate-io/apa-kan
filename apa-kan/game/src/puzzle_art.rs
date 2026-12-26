@@ -34,6 +34,9 @@ pub(super) fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point>
 pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let board = game.board();
 	let mut art = match board.name() {
+		"First Bloom" | "Twin Buds" | "Heron Ford" | "Lantern Brook" | "Sun Fan" | "Star Halo" => {
+			garden(layout, game)
+		}
 		"Lily Delta" => lilies(layout, game),
 		"Peacock Court" => peacock(layout, game),
 		"Moon Bridge" | "Firefly Ring" => crate::pattern_art::world_polygons(layout, game),
@@ -53,8 +56,9 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	for arc in board.arcs() {
 		let path = arc.sample(12);
 		if pattern && game.linked(arc.from, arc.to) {
-			backing.line(layout, &path, 0.196, 0.196);
-			glow.line(layout, &path, 0.157, 0.157);
+			// Leave a visible mint rim on both sides of a matching, outlined strand.
+			backing.line(layout, &path, 0.290, 0.290);
+			glow.line(layout, &path, 0.244, 0.244);
 		} else {
 			backing.line(layout, &path, 0.109, 0.109);
 		}
@@ -82,6 +86,160 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	}
 	art.extend([backing, trace, ring, socket, gold, well]);
 	art
+}
+
+// The small boards leave room for a central motif. Keep the playable
+// paths and sockets in the shared foreground above all of these layers.
+fn garden(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
+	let board = game.board();
+	let (ground, leaf, petal_color) = match board.name() {
+		"First Bloom" => ([0.06, 0.28, 0.24], [0.23, 0.58, 0.39], [0.96, 0.46, 0.50]),
+		"Twin Buds" => ([0.24, 0.13, 0.32], [0.48, 0.28, 0.56], [0.98, 0.56, 0.37]),
+		"Heron Ford" => ([0.05, 0.24, 0.33], [0.16, 0.44, 0.50], [0.42, 0.81, 0.72]),
+		"Sun Fan" => ([0.35, 0.11, 0.14], [0.67, 0.24, 0.19], [1., 0.59, 0.23]),
+		"Lantern Brook" => ([0.08, 0.19, 0.32], [0.15, 0.36, 0.44], [0.90, 0.29, 0.24]),
+		_ => ([0.13, 0.12, 0.31], [0.32, 0.29, 0.55], [0.96, 0.54, 0.30]),
+	};
+	let mut field = ArtPoly::new(ground, -2.9);
+	let mut shade = ArtPoly::new(leaf, -2.8);
+	let mut ink = ArtPoly::new(INK, -2.7);
+	let mut silk = ArtPoly::new(petal_color, -2.6);
+	let mut trim = ArtPoly::new(GOLD, -2.5);
+	let mut light = ArtPoly::new(CREAM, -2.4);
+	let mut detail = ArtPoly::new(INK, -2.3);
+	field.fill(l, &ellipse([0., 0.], 0., 4.54, 4.54));
+	for r in [4.48, 4.61] {
+		shade.line(l, &ellipse([0., 0.], 0., r, r), 0.025, 0.025);
+	}
+	for i in 0..36 {
+		let a = i as f64 * TAU / 36.;
+		trim.disc(l, offset([0., 0.], a, 4.54), 0.032);
+	}
+	match board.name() {
+		"First Bloom" | "Twin Buds" => {
+			// The two stems have different silhouettes. Grow the foliage
+			// directly from their paths, avoiding the horizontal links.
+			for arc in board.arcs() {
+				let path = arc.sample(12);
+				if (path[0][1] - path[path.len() - 1][1]).abs() < 1. {
+					continue;
+				}
+				for (t, side) in [(3, -1.), (6, 1.), (8, -1.)] {
+					let p = path[t];
+					let angle = (path[t + 1][1] - p[1]).atan2(path[t + 1][0] - p[0]) + side;
+					shade.fill(l, &petal(p, angle, 1.52, 0.38));
+					trim.line(l, &[p, offset(p, angle, 1.28)], 0.035, 0.);
+				}
+			}
+			for side in [-1., 1.] {
+				for i in 0..3 {
+					let p = [0.30 * side, 2.14 + 0.45 * i as f64];
+					let a = FRAC_PI_2 - side * (1.3 - 0.35 * i as f64);
+					shade.fill(l, &petal(p, a, 0.94, 0.18));
+					trim.disc(l, offset(p, a, 1.06), 0.05);
+				}
+			}
+		}
+		"Sun Fan" => {
+			let pivot = [0., -3.35];
+			for i in -6..=6 {
+				let angle = FRAC_PI_2 + i as f64 * 0.151;
+				let tip = offset(pivot, angle, 7.56 - 0.065 * (i * i) as f64);
+				let fold = offset(tip, angle + FRAC_PI_2, 0.44);
+				shade.fill(l, &[pivot, tip, fold]);
+				trim.line(l, &[pivot, tip, fold], 0.009, 0.032);
+				trim.disc(l, tip, 0.069);
+				light.disc(l, offset(tip, angle, -0.23), 0.033);
+			}
+		}
+		"Star Halo" => {
+			let star = [0., 0.68];
+			for r in [1.23, 1.37, 1.56] {
+				shade.line(l, &ellipse(star, 0., r, r), 0.022, 0.022);
+			}
+			for i in 0..16 {
+				let a = i as f64 * TAU / 16.;
+				let tip = offset(star, a, if i % 2 == 0 { 1.20 } else { 0.76 });
+				silk.fill(l, &[star, tip, offset(star, a + PI / 16., 0.48)]);
+				light.fill(l, &[star, tip, offset(star, a - PI / 16., 0.48)]);
+				trim.disc(l, offset(star, a, 1.46), 0.042);
+			}
+			light.disc(l, star, 0.48);
+			for i in 0..56 {
+				let a = i as f64 * 2.4;
+				let r = 3.15 + 1.16 * ((i * 13) % 17) as f64 / 17.;
+				light.disc(l, offset([0., 0.], a, r), if i % 7 == 0 { 0.064 } else { 0.026 });
+			}
+		}
+		_ => {
+			// Ripples under the two river crossings.
+			for i in 0..20 {
+				let y = i as f64 * 0.30 - 3.75;
+				let extent = (4.29_f64.powi(2) - y * y).sqrt();
+				for side in [-1., 1.] {
+					let x = side * extent * (0.46 + 0.24 * (i as f64 * 2.6).sin());
+					shade.fill(l, &ellipse([x, y], 0., 0.26 * extent, 0.04));
+				}
+			}
+			if let crate::puzzle::Goal::Bridge { ends } = game.puzzle_goal() {
+				for node in ends {
+					let p = board.position(node);
+					ink.fill(l, &ellipse(p, 0., 0.91, 1.18));
+					silk.fill(l, &ellipse(p, 0., 0.84, 1.11));
+					trim.line(l, &ellipse(p, 0., 0.58, 1.07), 0.036, 0.036);
+					for side in [-1., 1.] {
+						let y = p[1] + side * 1.03;
+						ink.line(l, &[[p[0] - 0.45, y], [p[0] + 0.45, y]], 0.19, 0.19);
+						trim.line(l, &[[p[0] - 0.43, y], [p[0] + 0.43, y]], 0.043, 0.043);
+					}
+					trim.line(
+						l,
+						&[offset(p, FRAC_PI_2, 1.12), offset(p, FRAC_PI_2, 2.30)],
+						0.03,
+						0.03,
+					);
+					trim.disc(l, offset(p, -FRAC_PI_2, 1.31), 0.12);
+					silk.line(
+						l,
+						&[offset(p, -FRAC_PI_2, 1.40), offset(p, -FRAC_PI_2, 2.11)],
+						0.11,
+						0.28,
+					);
+				}
+				light.disc(l, [0., 3.16], 0.72);
+				trim.line(l, &ellipse([0., 3.16], 0., 0.94, 0.94), 0.018, 0.018);
+			} else {
+				// A wading heron on each side of the central ford.
+				for s in [-1., 1.] {
+					let body = [1.58 * s, 0.77];
+					let head = [1.02 * s, 1.83];
+					let neck = [body, [1.20 * s, 1.11], [1.36 * s, 1.53], head];
+					for x in [1.43, 1.63] {
+						trim.line(l, &[[s * x, 0.70], [s * x, -0.27]], 0.047, 0.034);
+					}
+					trim.fill(l, &[head, [s * 0.25, 1.47], [s * 1.02, 1.63]]);
+					light.line(l, &neck, 0.27, 0.12);
+					light.disc(l, head, 0.182);
+					light.fill(l, &ellipse(body, 0., 0.61, 0.32));
+					light.fill(l, &petal(body, FRAC_PI_2 - 1.24 * s, 1.05, 0.21));
+					detail.disc(l, [s * 0.98, 1.85], 0.047);
+					detail.line(l, &[body, [s * 1.86, 0.81], [s * 2.18, 0.94]], 0.041, 0.);
+				}
+			}
+		}
+	}
+	for &node in board.crowns() {
+		let p = board.position(node);
+		for i in 0..10 {
+			let a = i as f64 * TAU / 10.;
+			ink.fill(l, &petal(p, a, 1.02, 0.27));
+			silk.fill(l, &petal(p, a, 0.95, 0.21));
+			light.fill(l, &petal(p, a, 0.78, 0.088));
+			trim.disc(l, offset(p, a + PI / 10., 0.58), 0.062);
+		}
+		trim.disc(l, p, 0.37);
+	}
+	vec![field, shade, ink, silk, trim, light, detail]
 }
 
 fn lilies(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
@@ -275,7 +433,7 @@ fn bird(layout: &ViewLayout, art: &mut Vec<ArtPoly>) {
 mod tests {
 	use crate::{
 		game::Action,
-		puzzle::{is_puzzle_win, PuzzleSpec},
+		puzzle::{is_puzzle_win, Goal, PuzzleSpec},
 	};
 
 	// ADD uses the current bench index. Routes deliberately interleave
@@ -290,6 +448,12 @@ mod tests {
 	fn play_to_par(level: &str, actions: &[Action]) -> Result<(), String> {
 		let puzzle = PuzzleSpec::load(level)?;
 		let mut game = puzzle.build_game()?;
+		let target = match puzzle.goal {
+			Goal::Crown => puzzle.crowns.len(),
+			Goal::Bridge { .. } => puzzle.hand.len() - 1,
+			Goal::Loop => puzzle.hand.len(),
+		};
+		assert_eq!(game.puzzle_progress(), (0, target));
 		for (i, &action) in actions.iter().enumerate() {
 			game.apply(action)
 				.map_err(|e| format!("{level} turn {} {action:?}: {e}", i + 1))?;
@@ -298,8 +462,70 @@ mod tests {
 			}
 		}
 		assert!(is_puzzle_win(game.status()));
+		assert_eq!(game.puzzle_progress(), (target, target));
 		assert_eq!(puzzle.par, Some(actions.len() as u32));
 		Ok(())
+	}
+
+	#[test]
+	fn first_bloom_reuses_the_gold_start() -> Result<(), String> {
+		play_to_par("bloom", &[add(0, 0), step(0, 3), add(0, 0), step(0, 4)])
+	}
+
+	#[test]
+	fn twin_buds_keeps_the_helper_at_the_origin() -> Result<(), String> {
+		play_to_par("twin", &[add(1, 0), add(0, 1), step(0, 4), step(1, 3), step(3, 5)])
+	}
+
+	#[test]
+	fn lantern_brook_links_both_colors() -> Result<(), String> {
+		play_to_par("brook", &[add(0, 4), add(1, 3), step(4, 1), step(3, 0), add(0, 5), step(5, 2)])
+	}
+
+	#[test]
+	fn heron_ford_only_admits_blue_through_the_guardian() -> Result<(), String> {
+		let mut game = PuzzleSpec::load("ford")?.build_game()?;
+		game.apply(add(0, 1))?;
+		assert!(!game.legal_destinations(1).contains(&7));
+		play_to_par(
+			"ford",
+			&[add(2, 1), step(1, 7), add(0, 0), step(0, 6), add(0, 2), step(2, 5), step(5, 8)],
+		)
+	}
+
+	#[test]
+	fn sun_fan_needs_both_helpers_again_at_the_center() -> Result<(), String> {
+		play_to_par(
+			"fan",
+			&[
+				add(2, 1),
+				add(0, 0),
+				add(0, 2),
+				step(1, 4),
+				step(0, 3),
+				step(3, 6),
+				step(2, 8),
+				step(4, 10),
+			],
+		)
+	}
+
+	#[test]
+	fn star_halo_threads_two_tiles_through_one_another() -> Result<(), String> {
+		play_to_par(
+			"halo",
+			&[
+				add(1, 4),
+				add(1, 5),
+				step(4, 7),
+				step(5, 1),
+				step(7, 2),
+				add(1, 6),
+				add(0, 4),
+				step(4, 0),
+				step(6, 3),
+			],
+		)
 	}
 
 	#[test]

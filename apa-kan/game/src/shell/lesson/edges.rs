@@ -147,7 +147,7 @@ mod tests {
 
 	#[test]
 	fn potential_and_preview_follow_the_selected_tile_until_placement() {
-		let mut p = Practice::new(Course::Basics, 1);
+		let mut p = Practice::new(Course::Basics, 3);
 		let before = p.lesson.pieces.clone();
 		assert!(preview(&p).is_none());
 		assert!(matches!(contact(&p, 0, 1).body, ArcBody::Solid { thick: false, .. }));

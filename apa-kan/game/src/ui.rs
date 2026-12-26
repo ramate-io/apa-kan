@@ -876,19 +876,19 @@ fn puzzle_chrome(
 					btn,
 					Node {
 						padding: UiRect::axes(
-							Val::Px(if narrow { 6. } else { 10. }),
+							Val::Px(if narrow { 8. } else { 10. }),
 							Val::Px(11.0),
 						),
 						border_radius: BorderRadius::all(Val::Px(4.0)),
 						..default()
 					},
-					BackgroundColor(Color::srgba(0.94, 0.95, 0.84, 0.115)),
+					BackgroundColor(Color::srgb_u8(41, 78, 74)),
 				))
 				.with_children(|p| {
 					p.spawn((
 						Text::new(label),
 						ui_text_font(&font, if narrow { 14. } else { 15. }),
-						TextColor(Color::srgb(0.93, 0.94, 0.88)),
+						TextColor(Color::WHITE),
 					));
 				})
 				.id();
@@ -1105,10 +1105,9 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 		}
 		return;
 	}
-	if !play.game.rules().solo
-		&& !desk::Layout::new(layout.width, layout.height)
-			.viewport()
-			.contains(Vec2::new(hud_pos.x + layout.width / 2., layout.height / 2. - hud_pos.y))
+	if !desk::Layout::new(layout.width, layout.height)
+		.board_viewport(play.game.rules().solo)
+		.contains(Vec2::new(hud_pos.x + layout.width / 2., layout.height / 2. - hud_pos.y))
 	{
 		return;
 	}
@@ -2067,8 +2066,8 @@ fn refresh_view(
 	let l = desk::Layout::new(layout.width, layout.height);
 	let pieces = desk.pieces(play, l, layout);
 	camera::set_board_parent(None);
-	if play.setup.is_none() && desk.show_board() && !game.rules().solo {
-		l.mask_board(&mut commands);
+	if play.setup.is_none() && desk.show_board() {
+		l.mask_board(&mut commands, game);
 	}
 	for (i, item) in pieces.iter().enumerate().filter(|(_, t)| !t.board) {
 		let flash =
@@ -2434,10 +2433,21 @@ fn spawn_empty_node(
 			camera::attach_view(commands, e);
 		}
 		if let Some(need) = crown_color {
+			// A dark keyline keeps orange and green targets distinct from gold petals.
+			spawn_ring(
+				commands,
+				meshes,
+				materials,
+				pos,
+				layout.scale * 0.084,
+				layout.scale * 0.132,
+				Color::srgb_u8(11, 32, 37),
+				visual::Z_NODE + 0.05,
+			);
 			let pip = commands
 				.spawn((
 					DynamicView,
-					Mesh2d(meshes.add(Circle::new((layout.scale * 0.087).max(3.5)))),
+					Mesh2d(meshes.add(Circle::new((layout.scale * 0.102).max(3.5)))),
 					MeshMaterial2d(materials.add(ColorMaterial::from(rgb(visual::tile_rgb(need))))),
 					Transform::from_translation(pos.extend(visual::Z_NODE + 0.1)),
 				))
@@ -2484,7 +2494,13 @@ fn spawn_arc(
 			[f64::from(w[0]), f64::from(w[1])]
 		})
 		.collect();
-	let width = if rules.solo { layout.arc_width } else { (layout.tile_radius * 0.078).max(1.65) };
+	// Distinguish the playable connections from the illustration even at fit zoom.
+	let active = rules.solo && (from.is_some() || to.is_some());
+	let width = if rules.solo {
+		(layout.scale * 0.067).max(2.4)
+	} else {
+		(layout.tile_radius * 0.078).max(1.65)
+	};
 	let stripe_off = if visual::arc_touches_center(arc, center) {
 		f64::from(layout.stripe_off_center)
 	} else {
@@ -2506,23 +2522,23 @@ fn spawn_arc(
 		f64::from(layout.zag_amp)
 	};
 	contact::draw(
-		&mut contact::World(commands, meshes, materials),
+		&mut contact::World(commands, meshes, materials, if active { width * 0.9 } else { 0. }),
 		&pts,
 		from,
 		to,
 		rules,
 		contact::Style {
 			width,
-			neutral_width: if rules.solo { width } else { width * 0.85 },
+			neutral_width: if rules.solo { width * 0.72 } else { width * 0.85 },
 			neutral: if rules.solo {
 				rgb(visual::board_arc_rgb(palette))
 			} else {
 				Color::srgb_u8(178, 198, 187)
 			},
-			stripe_off,
+			stripe_off: if active { f64::from(width * 0.73) } else { stripe_off },
 			hitch_r,
-			braid_amp,
-			zag_amp,
+			braid_amp: if active { f64::from(width * 0.96) } else { braid_amp },
+			zag_amp: if active { f64::from(width * 0.52) } else { zag_amp },
 			scale: layout.scale,
 			teeth: visual::zag_teeth(arc),
 			turns: visual::braid_turns(arc),
@@ -3022,12 +3038,20 @@ fn spawn_tile(
 }
 
 fn spawn_label(commands: &mut Commands, font: &UiFont, pos: Vec2, text: &str) {
+	let badge = commands
+		.spawn((
+			DynamicView,
+			Sprite::from_color(Color::srgb_u8(43, 32, 48), Vec2::new(52., 20.)),
+			Transform::from_translation(pos.extend(visual::Z_MARKER - 0.05)),
+		))
+		.id();
+	camera::attach_view(commands, badge);
 	let e = commands
 		.spawn((
 			DynamicView,
 			Text2d::new(text),
 			ui_text_font(font, 12.0),
-			TextColor(Color::srgb(0.57, 0.20, 0.10)),
+			TextColor(Color::WHITE),
 			Transform::from_translation(pos.extend(visual::Z_MARKER)),
 		))
 		.id();

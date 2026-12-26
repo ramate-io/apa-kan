@@ -25,8 +25,8 @@ fn harteld_counts_dots_and_preserves_the_tile_after_a_wrong_choice() {
 
 #[test]
 fn only_harteld_connects_both_neighbors() -> Result<(), String> {
-	let mut p = practice(1);
-	let g = setup(&p.lesson, 1);
+	let mut p = practice(3);
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	for (index, left, right, missing) in [(0, 1, 0, "orange"), (2, 0, 1, "green"), (1, 1, 1, "")] {
 		let tile = p.lesson.hand[index];
 		let (placed, _) = g.practice_interaction(Play::Add { bench_index: index, node: 1 })?;
@@ -49,8 +49,8 @@ fn only_harteld_connects_both_neighbors() -> Result<(), String> {
 
 #[test]
 fn only_the_blue_zag_takes_the_rival_and_shows_both_hits_before_discard() -> Result<(), String> {
-	let mut p = practice(2);
-	let g = setup(&p.lesson, 2);
+	let mut p = practice(4);
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	let tissen = p.lesson.hand[2];
 	assert_eq!(tissen.character.as_str(), "tissen");
 	for index in 0..3 {
@@ -85,8 +85,8 @@ fn only_the_blue_zag_takes_the_rival_and_shows_both_hits_before_discard() -> Res
 
 #[test]
 fn two_step_fork_has_two_legal_destinations_but_only_one_flag() -> Result<(), String> {
-	let mut p = practice(3);
-	let g = setup(&p.lesson, 3);
+	let mut p = practice(5);
+	let g = setup(&p.lesson, RuleSet::puzzle());
 	assert_eq!(g.legal_destinations(0), [2, 4]);
 	for to in [2, 4] {
 		let mut branch = g.clone();
@@ -101,14 +101,14 @@ fn two_step_fork_has_two_legal_destinations_but_only_one_flag() -> Result<(), St
 	p.input(Site(2));
 	assert!(p.solved);
 	assert_eq!(p.lesson.path, [0, 1, 2]);
-	assert_eq!(p.lesson.pieces, [(2, lesson(3).pieces[0].1)]);
+	assert_eq!(p.lesson.pieces, [(2, lesson(5).pieces[0].1)]);
 	Ok(())
 }
 
 #[test]
 fn both_can_reach_gold_but_only_a_has_starting_support() {
-	let mut p = practice(4);
-	let g = setup(&p.lesson, 4);
+	let mut p = practice(6);
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	for (site, supported) in [(1, true), (3, false)] {
 		assert!(g.destinations(site).contains(&2));
 		assert_eq!(g.legal_destinations(site).contains(&2), supported);
@@ -120,13 +120,13 @@ fn both_can_reach_gold_but_only_a_has_starting_support() {
 	p.input(Site(2));
 	assert!(p.solved);
 	assert_eq!(p.lesson.path, [1, 2]);
-	assert_eq!(setup(&p.lesson, 4).tile_at(2), g.tile_at(1));
+	assert_eq!(setup(&p.lesson, RuleSet::pattern_maker()).tile_at(2), g.tile_at(1));
 }
 
 #[test]
 fn swap_keeps_owners_and_blocks_both_returns_for_two_actions() -> Result<(), String> {
-	let mut p = practice(5);
-	let g = setup(&p.lesson, 5);
+	let mut p = practice(10);
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	let ivory = p.lesson.pieces[0].1;
 	let charcoal = p.lesson.pieces[1].1;
 	assert_eq!((ivory.owner, charcoal.owner), (One, Two));
@@ -151,5 +151,65 @@ fn swap_keeps_owners_and_blocks_both_returns_for_two_actions() -> Result<(), Str
 	p.input(Site(2));
 	assert!(p.solved);
 	assert_eq!(p.lesson.pieces, [(1, charcoal), (2, ivory)]);
+	Ok(())
+}
+
+#[test]
+fn same_character_and_rings_can_belong_to_opposite_sides() {
+	let mut p = practice(1);
+	let [(a, rival), (b, ours)] = p.lesson.pieces[..] else { panic!("expected two tiles") };
+	assert_eq!(rival.character, ours.character);
+	assert_eq!(rival.rings, ours.rings);
+	assert_eq!((rival.owner, ours.owner), (Two, One));
+	p.input(Site(a));
+	assert!(!p.solved && p.feedback.contains("Charcoal"));
+	p.input(Site(b));
+	assert!(p.solved);
+	assert_eq!(p.lesson.outline, [b]);
+}
+
+#[test]
+fn one_green_ring_connects_the_first_link() {
+	let mut p = practice(2);
+	let before = p.lesson.pieces.clone();
+	p.input(Hand(0));
+	p.input(Site(1));
+	assert!(!p.solved && p.feedback.contains("green"));
+	assert_eq!(p.lesson.pieces, before);
+	p.input(Hand(1));
+	p.input(Site(1));
+	assert!(p.solved);
+	assert_eq!(p.lesson.path, [0, 1]);
+}
+
+#[test]
+fn movement_challenges_count_friendly_neighbors_and_trace_the_entire_move() -> Result<(), String> {
+	for (step, from, other, helpers, reason, path) in [
+		(7, 3, 1, 1, "green hit", vec![3, 2]),
+		(8, 1, 3, 2, "one neighbor", vec![1, 2]),
+		(9, 1, 3, 1, "rival", vec![1, 6, 2]),
+	] {
+		let mut p = practice(step);
+		let g = setup(&p.lesson, RuleSet::pattern_maker());
+		assert_eq!(g.support_count(from), helpers);
+		assert_eq!(g.support_count(other), helpers - 1);
+		assert!(g.destinations(other).contains(&2));
+		assert!(!g.legal_destinations(other).contains(&2));
+		assert!(g.legal_destinations(from).contains(&2));
+		let (board, removed) = g.practice_interaction(Play::Move { from, to: 2 })?;
+		assert!(removed.is_empty(), "step {step}: {removed:?}");
+		p.input(Site(other));
+		assert!(p.selected.is_none() && p.feedback.contains(reason));
+		p.input(Site(from));
+		if step == 9 {
+			p.input(Site(6));
+			assert!(!p.solved && p.feedback.contains("two steps"));
+		}
+		assert_eq!(p.lesson.pieces, g.tiles().collect::<Vec<_>>());
+		p.input(Site(2));
+		assert!(p.solved);
+		assert_eq!(p.lesson.path, path);
+		assert_eq!(p.lesson.pieces, board.tiles().collect::<Vec<_>>());
+	}
 	Ok(())
 }
