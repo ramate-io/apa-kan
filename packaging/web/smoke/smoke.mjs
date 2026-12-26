@@ -53,17 +53,19 @@ function smokeUrl(raw) {
 // Both seats may sign against the same head. The losing commit or reveal
 // must be signed again on the new head. Never read either player's picks.
 const draftConflicts = new WeakMap();
-function beginDraft(page) {
-	draftConflicts.set(page, { replies: [], messages: 0 });
+function beginDraft(page, ranked = false) {
+	draftConflicts.set(page, { ranked, replies: [], messages: 0, busy: 0, busyMessages: 0 });
 }
 
 async function checkDraft(page) {
 	const draft = draftConflicts.get(page);
 	draftConflicts.delete(page);
-	if (draft.messages > draft.replies.length || !(await Promise.all(draft.replies)).every(Boolean)) {
+	if (draft.messages > draft.replies.length - draft.busy || draft.busyMessages > draft.busy ||
+		!(await Promise.all(draft.replies)).every(Boolean)) {
 		throw Error("unexplained transaction conflict in signed draft");
 	}
-	if (draft.replies.length) log("signed draft recovered from " + draft.replies.length + " stale ledger head(s)");
+	if (draft.replies.length) log("signed draft recovered from " + (draft.replies.length - draft.busy) +
+		" stale ledger head(s) and " + draft.busy + " busy ranked submission(s)");
 }
 
 function watch(page, name) {
@@ -71,14 +73,21 @@ function watch(page, name) {
 	// Check only the request kind and the error, never the picks or salt.
 	page.on("response", response => {
 		const draft = draftConflicts.get(page);
-		if (!draft || response.status() !== 409 || !response.url().endsWith("/v1/tx")) return;
+		if (!draft || !response.url().endsWith("/v1/tx")) return;
+		const busy = draft.ranked && response.status() === 503;
+		if (!busy && response.status() !== 409) return;
 		const request = response.request();
 		const kind = request.postDataJSON()?.body?.payload?.type;
 		if (request.method() !== "POST" || !["game.bench_commit", "game.bench_reveal"].includes(kind)) {
 			failures.push(name + ": conflict outside the signed draft");
 			return;
 		}
+		if (busy) draft.busy++;
 		draft.replies.push(response.json().then(error => {
+			// A concurrent ranked command owns the short lease until it commits.
+			// Storage outages, proxy errors and all non-bench failures still fail.
+			if (busy) return error.error === "host" &&
+				error.reason === "Ranked match update in progress. Retry shortly.";
 			if (["prev_mismatch", "stale_seq"].includes(error.error)) log("Draft contention: " + error.error);
 			if (error.error === "prev_mismatch") return true;
 			return error.error === "stale_seq" && error.current > error.got;
@@ -91,6 +100,10 @@ function watch(page, name) {
 		// HTTP/2 has no reason phrase. Validate the matching JSON response in both cases.
 		if (draft && m.location().url.endsWith("/v1/tx") && /409 \((?:Conflict)?\)$/.test(text)) {
 			draft.messages++;
+			return;
+		}
+		if (draft?.ranked && m.location().url.endsWith("/v1/tx") && /503 \((?:Service Unavailable)?\)$/.test(text)) {
+			draft.busyMessages++;
 			return;
 		}
 		if (/invite/i.test(text)) return;
@@ -974,7 +987,7 @@ async function rankedMatch(browser) {
 	await clickButton(a, "Cancel search");
 	await waitSnap(a, s => s.buttons.some(b => b.label === "Find match"), "cancel");
 	await Promise.all(pages.map(async p => {
-		beginDraft(p);
+		beginDraft(p, true);
 		await clickButton(p, "Find match");
 		await waitSnap(p, s => s.match?.setup, "matched draft", 90000);
 		await p.setViewportSize(hostedViewport);
