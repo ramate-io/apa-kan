@@ -234,17 +234,25 @@ fn spotlight(
 	let play =
 		button(commands, font, "Play puzzle", ShellBtn::PlayPuzzle(puzzle.key), Style::Primary);
 	commands.entity(action).add_child(play);
-	let controls = pager(commands, font, i);
+	let control = |index| ShellBtn::Puzzle(PuzzleAction::Spotlight(index));
+	let steps =
+		super::SwipePages { previous: control(i + PUZZLES.len() - 1), next: control(i + 1) };
+	let controls = pager(commands, font, i, &steps);
 	commands.entity(info).add_children(&[intro, title, goal, action, controls]);
-	commands.entity(row).add_children(&[frame, info]);
+	commands.entity(row).insert(steps).add_children(&[frame, info]);
 	row
 }
 
-fn pager(commands: &mut Commands, font: &UiFont, current: usize) -> Entity {
+fn pager(
+	commands: &mut Commands,
+	font: &UiFont,
+	current: usize,
+	steps: &super::SwipePages,
+) -> Entity {
 	let len = PUZZLES.len();
 	let control = |i| ShellBtn::Puzzle(PuzzleAction::Spotlight(i));
 	let row = commands.spawn(Node { align_items: AlignItems::Center, ..default() }).id();
-	let prev = button(commands, font, "‹", control(current + len - 1), Style::Link);
+	let prev = button(commands, font, "‹", steps.previous, Style::Link);
 	commands.entity(row).add_child(prev);
 	for i in 0..len {
 		let hit = commands
@@ -269,7 +277,7 @@ fn pager(commands: &mut Commands, font: &UiFont, current: usize) -> Entity {
 		commands.entity(hit).add_child(dot);
 		commands.entity(row).add_child(hit);
 	}
-	let next = button(commands, font, "›", control(current + 1), Style::Link);
+	let next = button(commands, font, "›", steps.next, Style::Link);
 	commands.entity(row).add_child(next);
 	row
 }

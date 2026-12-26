@@ -385,12 +385,13 @@ impl SetupSession {
 		let g = Gallery::new(l, self.phone.limits);
 		let reveal = self.stage == SetupStage::Reveal;
 		for p in [Player::One, Player::Two] {
-			if self.showing_hand(p) && (start.y - g.hand_y(p, reveal)).abs() <= g.tray / 2. + 5. {
+			let top = g.hand_y(p, reveal) - g.tray / 2.;
+			if self.showing_hand(p) && (top - 38. ..top + g.tray + 5.).contains(&start.y) {
 				self.draft_command(DraftCommand::Hand(p, forward));
 				return true;
 			}
 		}
-		if !reveal && (g.start..g.end).contains(&start.y) {
+		if !reveal && (l.header..g.end).contains(&start.y) {
 			let (page, count) = self.pages(g);
 			self.phone.page = shift(page, count, forward);
 			return true;
@@ -946,6 +947,10 @@ mod tests {
 		let p = Player::One;
 		let l = Layout::new(320., 568.);
 		let g = Gallery::new(l, s.phone.limits);
+		assert!(s.swipe_draft(l, g.arrow(true), true));
+		assert_eq!(s.pages(g).0, 1);
+		assert!(s.swipe_draft(l, g.arrow(false), false));
+		assert_eq!(s.pages(g).0, 0);
 		// Exercise the same taps as a local smoke run, including page turns.
 		while !s.can_confirm() {
 			let clicks = s.draft_clicks(l);
@@ -961,10 +966,14 @@ mod tests {
 			s.toggle(i).unwrap();
 			s.follow_pick();
 		}
+		let pool_page = s.pages(g).0;
 		assert_eq!(s.hand_pages(p), (1, 2));
 		assert_eq!(s.draft_hit(l, g.slot(p, 0, false).0), Some(s.selected[4]));
 		assert!(s.swipe_draft(l, Vec2::new(120., g.hand_y(p, false)), false));
 		assert_eq!(s.draft_hit(l, g.slot(p, 0, false).0), Some(s.selected[0]));
+		assert!(s.swipe_draft(l, Vec2::new(120., g.end + 19.), true));
+		assert_eq!(s.hand_pages(p).0, 1);
+		assert_eq!(s.pages(g).0, pool_page);
 		s.confirm_human().unwrap();
 		assert_eq!(s.pages(g).0, 0);
 		assert!(s.phone_pieces(l).iter().all(|piece| piece.tile.owner == p.other()));

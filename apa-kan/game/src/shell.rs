@@ -333,38 +333,74 @@ fn account_buttons() -> Vec<(ShellBtn, &'static str)> {
 	vec![(ShellBtn::Account(button.0), button.1)]
 }
 
-/// Keep swipe scrolling over a button from activating it. TouchInput also
-/// handles a quick press and release delivered in a single browser frame.
+/// Register the same actions as the arrows on the entire page, including gaps.
+#[derive(Component)]
+struct SwipePages {
+	previous: ShellBtn,
+	next: ShellBtn,
+}
+
+#[derive(Debug, PartialEq)]
+enum Gesture {
+	Tap(Vec2),
+	Page { origin: Vec2, forward: bool },
+}
+
+#[derive(Default)]
+enum Axis {
+	#[default]
+	Pending,
+	Horizontal,
+	Vertical,
+}
+
+/// TouchInput also handles a quick press and release in a single browser frame.
 #[derive(Default)]
 struct Swipe {
 	start: Option<(u64, Vec2)>,
 	last_y: f32,
-	moved: bool,
+	axis: Axis,
 }
 
 impl Swipe {
-	fn update(&mut self, touch: &TouchInput, offset: &mut f32) -> Option<Vec2> {
+	fn update(&mut self, touch: &TouchInput, offset: &mut f32) -> Option<Gesture> {
 		if touch.phase == TouchPhase::Started {
+			if self.start.is_some() {
+				self.start = None;
+				return None;
+			}
 			self.start = Some((touch.id, touch.position));
 			self.last_y = touch.position.y;
-			self.moved = false;
+			self.axis = Axis::Pending;
 		}
-		let (id, start) = self.start?;
+		let (id, origin) = self.start?;
 		if id != touch.id {
 			return None;
 		}
-		self.moved |= touch.position.distance(start) > 8.0;
-		if self.moved {
+		if touch.phase == TouchPhase::Canceled {
+			self.start = None;
+			return None;
+		}
+		let delta = origin - touch.position;
+		if matches!(self.axis, Axis::Pending) && delta.length() > 8. {
+			self.axis =
+				if delta.x.abs() > delta.y.abs() { Axis::Horizontal } else { Axis::Vertical };
+		}
+		if matches!(self.axis, Axis::Vertical) {
 			*offset += self.last_y - touch.position.y;
 			self.last_y = touch.position.y;
 		}
-		if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Canceled) {
-			self.start = None;
-			if !self.moved && touch.phase == TouchPhase::Ended {
-				return Some(start);
-			}
+		if touch.phase != TouchPhase::Ended {
+			return None;
 		}
-		None
+		self.start = None;
+		match self.axis {
+			Axis::Pending => Some(Gesture::Tap(origin)),
+			Axis::Horizontal if delta.x.abs() > 32. && delta.x.abs() > delta.y.abs() => {
+				Some(Gesture::Page { origin, forward: delta.x > 0. })
+			}
+			_ => None,
+		}
 	}
 }
 
@@ -377,6 +413,7 @@ fn handle_clicks(
 	mut division: ResMut<DivisionMatch>,
 	mut prefs: ResMut<Preferences>,
 	buttons: Query<(&ShellBtn, &Interaction, &ComputedNode, &UiGlobalTransform)>,
+	pages: Query<(&SwipePages, &ComputedNode, &UiGlobalTransform)>,
 	mut roots: Query<(&mut ScrollPosition, &ComputedNode), With<ShellRoot>>,
 	mut wheel: MessageReader<MouseWheel>,
 	mut touches: MessageReader<TouchInput>,
@@ -389,42 +426,15 @@ fn handle_clicks(
 	for ev in wheel.read() {
 		offset -= ev.y * if ev.unit == MouseScrollUnit::Line { 38.0 } else { 1.0 };
 	}
-	let mut tap = None;
-	let mut slide = None;
+	let mut gesture = None;
+	let mut touched = false;
 	for touch in touches.read() {
-		if touch.phase == TouchPhase::Ended {
-			if let Some((id, origin)) = swipe.start {
-				let delta = origin - touch.position;
-				if id == touch.id && delta.x.abs() > 36. && delta.x.abs() > delta.y.abs() {
-					slide = Some((origin, delta.x > 0.));
-				}
-			}
-		}
-		tap = swipe.update(touch, &mut offset);
+		touched = true;
+		gesture = swipe.update(touch, &mut offset);
 	}
-	// The page buttons and a horizontal drag on a visible card dispatch the
-	// same action. Keep the shell at the same vertical offset across pages.
-	if let Some((origin, forward)) = slide {
-		let end = page::MOBILE_HEADER + bounds.size().y * bounds.inverse_scale_factor();
-		if (page::MOBILE_HEADER..end).contains(&origin.y)
-			&& buttons.iter().any(|(btn, _, node, xf)| {
-				matches!(btn, ShellBtn::Browse(collection::Action::Inspect(_)))
-					&& node.contains_point(*xf, origin / node.inverse_scale_factor())
-			}) {
-			for (btn, ..) in &buttons {
-				if let ShellBtn::Browse(
-					action @ collection::Action::Page { forward: direction, .. },
-				) = *btn
-				{
-					if direction == forward {
-						shell.collection.apply(action);
-						return;
-					}
-				}
-			}
-			return;
-		}
-	}
+	let y = bounds.size().y * bounds.inverse_scale_factor();
+	let mobile = bounds.size().x * bounds.inverse_scale_factor() < page::MOBILE_WIDTH;
+	let header = if mobile { page::MOBILE_HEADER } else { page::HEADER };
 	let limit = (bounds.content_size().y - bounds.size().y) * bounds.inverse_scale_factor();
 	let offset = offset.clamp(0.0, limit.max(0.0));
 	if scroll.y != offset {
@@ -459,11 +469,7 @@ fn handle_clicks(
 			let (y, _, a) = order[i];
 			shell.learn.focus = Some(a);
 			if !matches!(a, Learn::Skip | Learn::Back | Learn::Exit) {
-				let top = if bounds.size().x * bounds.inverse_scale_factor() < page::MOBILE_WIDTH {
-					page::MOBILE_HEADER
-				} else {
-					page::HEADER
-				};
+				let top = header;
 				let bottom = top + bounds.size().y * bounds.inverse_scale_factor();
 				scroll.y = (scroll.y + y as f32
 					- (y as f32).clamp(top + 20., (bottom - 20.).max(top + 20.)))
@@ -490,11 +496,16 @@ fn handle_clicks(
 		} else {
 			ShellBtn::Page(ShellPage::Puzzles)
 		})
-	} else if let Some(pos) = tap {
+	} else if let Some(Gesture::Page { origin, forward }) = gesture {
+		if !(header..header + y).contains(&origin.y) {
+			return;
+		}
+		pages
+			.iter()
+			.find(|(_, node, xf)| node.contains_point(**xf, origin / node.inverse_scale_factor()))
+			.map(|(actions, ..)| if forward { actions.next } else { actions.previous })
+	} else if let Some(Gesture::Tap(pos)) = gesture {
 		// A scrolled item can overlap the fixed navigation bar in layout space.
-		let y = bounds.size().y * bounds.inverse_scale_factor();
-		let mobile = bounds.size().x * bounds.inverse_scale_factor() < page::MOBILE_WIDTH;
-		let header = if mobile { page::MOBILE_HEADER } else { page::HEADER };
 		let nav = if mobile { pos.y >= header + y } else { pos.y < header };
 		buttons
 			.iter()
@@ -519,7 +530,7 @@ fn handle_clicks(
 				}) && node.contains_point(**xf, pos / node.inverse_scale_factor())
 			})
 			.map(|(btn, ..)| *btn)
-	} else if swipe.start.is_none() && mouse.just_pressed(MouseButton::Left) {
+	} else if !touched && swipe.start.is_none() && mouse.just_pressed(MouseButton::Left) {
 		buttons
 			.iter()
 			.find(|(_, interaction, ..)| **interaction == Interaction::Pressed)
@@ -561,14 +572,16 @@ fn handle_clicks(
 			}
 			ShellBtn::Puzzle(action) => {
 				shell.puzzles.apply(action);
-				scroll.y = 0.;
+				if matches!(action, puzzles::PuzzleAction::Show(_)) {
+					scroll.y = 0.;
+				}
 			}
 			ShellBtn::Guide(action) => {
 				shell.patterns.apply(action);
 			}
 			ShellBtn::Browse(action) => {
 				shell.collection.apply(action);
-				if matches!(action, collection::Action::Page { .. }) {
+				if matches!(action, collection::Action::Page(_)) {
 					return;
 				}
 				if !matches!(action, collection::Action::Inspect(_))
@@ -1133,6 +1146,42 @@ mod tests {
 	}
 
 	#[test]
+	fn horizontal_flicks_lock_direction_and_cancel_cleanly() {
+		use TouchPhase::{Canceled, Ended, Moved, Started};
+		let origin = Vec2::new(120., 180.);
+		let touch = |phase, x, y| TouchInput {
+			phase,
+			position: origin + Vec2::new(x, y),
+			id: 1,
+			window: Entity::PLACEHOLDER,
+			force: None,
+		};
+		let mut swipe = Swipe::default();
+		let mut offset = 48.;
+		for x in [-80., 80.] {
+			swipe.update(&touch(Started, 0., 0.), &mut offset);
+			swipe.update(&touch(Moved, x / 2., 15.), &mut offset);
+			assert_eq!(
+				swipe.update(&touch(Ended, x, 24.), &mut offset),
+				Some(Gesture::Page { origin, forward: x < 0. })
+			);
+		}
+		for end in [touch(Canceled, -100., 18.), touch(Ended, -20., 5.), touch(Ended, 0., 0.)] {
+			swipe.update(&touch(Started, 0., 0.), &mut offset);
+			swipe.update(&touch(Moved, -20., 4.), &mut offset);
+			assert_eq!(swipe.update(&end, &mut offset), None);
+		}
+		swipe.update(&touch(Started, 0., 0.), &mut offset);
+		swipe.update(&TouchInput { id: 2, ..touch(Started, 40., 0.) }, &mut offset);
+		assert_eq!(swipe.update(&touch(Ended, 110., 8.), &mut offset), None);
+		assert_eq!(offset, 48.);
+		swipe.update(&touch(Started, 0., 0.), &mut offset);
+		swipe.update(&touch(Moved, -2., -12.), &mut offset);
+		assert_eq!(swipe.update(&touch(Ended, -90., -30.), &mut offset), None);
+		assert_eq!(offset, 78.);
+	}
+
+	#[test]
 	fn swipe_over_a_button_scrolls_without_selecting() {
 		let mut swipe = Swipe::default();
 		let mut offset = 0.0;
@@ -1151,7 +1200,10 @@ mod tests {
 		swipe.update(&touch(Started, 140.0), &mut offset);
 		assert_eq!(swipe.update(&touch(Canceled, 140.0), &mut offset), None);
 		swipe.update(&touch(Started, 140.0), &mut offset);
-		assert_eq!(swipe.update(&touch(Ended, 137.0), &mut offset), Some(Vec2::new(50.0, 140.0)));
+		assert_eq!(
+			swipe.update(&touch(Ended, 137.0), &mut offset),
+			Some(Gesture::Tap(Vec2::new(50.0, 140.0)))
+		);
 		assert_eq!(offset, 80.0);
 	}
 

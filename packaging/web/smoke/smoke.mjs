@@ -287,6 +287,72 @@ async function swipeRow(session, y, from, to) {
 	]);
 }
 
+// Start on Featured and return to the top of Head-to-Head for local play.
+async function verifyMenuSwipes(page) {
+	const session = await page.context().newCDPSession(page);
+	const { width, height } = page.viewportSize();
+	const find = (s, label) => s.buttons.find(b => b.label === label);
+	const drag = async (y, from, to, endY = y) => {
+		const send = (type, t) => session.send("Input.dispatchTouchEvent", {
+			type, touchPoints: t == null ? [] : [{x: from + (to - from) * t, y: y + (endY - y) * t, id: 1}],
+		});
+		await send("touchStart", 0);
+		for (let i = 1; i <= 6; i++) await send("touchMove", i / 6);
+		await send("touchEnd");
+		const end = await snap(page);
+		return waitSnap(page, s => s.frame > end.frame + 5, "menu drag");
+	};
+	try {
+		const left = 55, right = width - left;
+		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "Crown Ascent"), "puzzle menu");
+		const next = await drag(265, right, left, 277);
+		if (!find(next, "Lily Delta") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
+			throw Error("Spotlight swipe failed or scrolled the page");
+		}
+		const play = find(next, "Play puzzle");
+		const back = await drag(play.y, play.x, right);
+		if (!find(back, "Crown Ascent")) throw Error("Swiping over Play started a game or missed the previous puzzle");
+
+		await tapPhoneButton(page, "Head-to-Head");
+		await dismiss(page, "Duel");
+		const scrolled = await drag(height - 100, width / 2, width / 2 + 6, 90);
+		const arrow = find(scrolled, "›");
+		if (!arrow || arrow.x + arrow.w / 2 > width || arrow.y >= height - 60) throw Error("Pattern arrow offscreen");
+		// Capture the visible counter, since different patterns can have the same placement count.
+		const counter = y => page.screenshot({clip: {x: width / 2 - 75, y: Math.round(y) - 30, width: 150, height: 60}});
+		const compare = async (y, label) => {
+			const first = await counter(y);
+			await drag(arrow.y - 135, right, left);
+			if (first.equals(await counter(y))) throw Error(label + " did not advance on a diagram swipe");
+			await drag(y, left, right);
+			if (!first.equals(await counter(y))) throw Error(label + " did not return on a counter swipe");
+		};
+		await compare(arrow.y, "pattern");
+		await tapPhoneButton(page, scrolled.buttons.find(b => b.label.startsWith("Explore all")).label);
+		const open = await waitSnap(page, s => find(s, "Next"), "expanded guide");
+		await compare(find(open, "Next").y, "placement");
+
+		await tapPhoneButton(page, "Tiles");
+		const tiles = await waitSnap(page, s => find(s, "Skip") || find(s, "Collection"), "tiles menu");
+		if (find(tiles, "Skip")) await tapPhoneButton(page, "Skip");
+		for (const tab of ["Collection", "Decks"]) {
+			if (tab === "Decks") await tapPhoneButton(page, tab);
+			const marker = tab === "Decks" ? "Use in Head-to-Head" : "All";
+			const gallery = await waitSnap(page, s => find(s, marker) && find(s, "Next ›"), tab);
+			const y = find(gallery, "Next ›").y;
+			const second = await drag(y, right, left, y - 15);
+			if (find(second, "‹ Previous")?.y !== y) throw Error(tab + " swipe failed or scrolled the page at y=" + y + " to y=" + find(second, "‹ Previous")?.y);
+			// Start between the 44px pagination row and the first row of cards.
+			const first = await drag(y + 26, left, right);
+			if (find(first, "‹ Previous") || !find(first, "Next ›")) throw Error(tab + " gap swipe failed");
+		}
+		await tapPhoneButton(page, "Head-to-Head");
+		log("Touch paging verified for puzzles, patterns, placements, collection and decks");
+	} finally {
+		await session.detach();
+	}
+}
+
 // Run after five human picks. The latest pick must be on the second tray
 // page, independently of the unfiltered opening pool's first page.
 async function verifyDraftSwipes(page) {
@@ -345,7 +411,8 @@ async function phoneCamera(page) {
 		if (next.match.turn !== initial.match.turn || next.match.selection !== "None" || next.details || next.match.zoom !== 1) {
 			throw Error("Paging the hand affected the board");
 		}
-		await swipeRow(cdp, y, x, 310);
+		// Return from the name strip above the tiles.
+		await swipeRow(cdp, y - 50, x, 310);
 		const back = await waitSnap(page, s=>s.match.hand[0], "first hand page");
 		await touch("touchStart", [[154,364],[236,364]]);
 		await waitSnap(page,s=>s.frame>back.frame+4,"pinch start");
@@ -387,7 +454,7 @@ async function phoneCamera(page) {
 async function localHold(browser) {
 	const desktop = { width: 1280, height: 800 };
 	const phone = { width: 390, height: 844 };
-	const ctx = await browser.newContext({ viewport: desktop, hasTouch: true });
+	const ctx = await browser.newContext({ viewport: phone, isMobile: true, hasTouch: true });
 	const page = await ctx.newPage();
 	watch(page, "hold");
 	const resize = async (size) => {
@@ -403,9 +470,9 @@ async function localHold(browser) {
 		await resize(desktop);
 	};
 	await load(page, "/", "hold");
-	await dismiss(page);
-	await clickButton(page, "Head-to-Head");
-	await dismiss(page, "Duel");
+	await tapPhoneButton(page, "Skip tutorial");
+	await verifyMenuSwipes(page);
+	await resize(desktop);
 	await clickButton(page, "Local");
 	await clickButton(page, "Untimed");
 	await clickButton(page, "View deck");
