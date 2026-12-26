@@ -13,8 +13,8 @@ const FOREST: Color = Color::srgb_u8(15, 59, 53);
 const OCHRE: Color = Color::srgb_u8(162, 98, 10);
 const MINT: Color = Color::srgb_u8(112, 218, 176);
 
-/// The cover previews the three practice characters, independently of any deck.
-pub(super) fn cover() -> [Tile; 3] {
+/// The cover previews the practice characters, independently of any deck.
+pub(super) fn cover() -> [Tile; 4] {
 	use TileColor::*;
 	let portrait = |id| CharacterId::parse(id).unwrap_or_else(CharacterId::faceless);
 	[
@@ -26,6 +26,7 @@ pub(super) fn cover() -> [Tile; 3] {
 			.with_character(portrait("harteld")),
 		Tile::with_ring_kinds(2, Player::One, &[(Orange, false), (Blue, true)], 2, 1)
 			.with_character(portrait("tissen")),
+		Tile::mono(3, Player::One, Blue, 1, 1).with_character(portrait("captain")),
 	]
 }
 
@@ -129,12 +130,8 @@ pub(super) fn build(
 	let text_width = if mobile { board_width } else { width * 0.43 };
 	let small = size.y < 680. || size.x < 360.;
 	let landscape = !mobile && size.y < 510.;
-	// Keep every course within easy reach on phones, without the cover art.
-	if mobile && tutorials {
-		let list = c
-			.spawn(Node { width: px(text_width), padding: UiRect::vertical(px(18)), ..column(12.) })
-			.id();
-		landing(c, font, shell, list, text_width);
+	if tutorials {
+		let list = gallery(c, font, shell, library, width.min(736.), available);
 		c.entity(root).add_child(list);
 		return;
 	}
@@ -207,11 +204,11 @@ pub(super) fn build(
 		landing(c, font, shell, panel, w);
 		let h = (board_width * 0.77).min(available * if mobile { 0.36 } else { 0.9 }).max(132.);
 		let stage = canvas(c, Vec2::new(board_width, h), PAPER);
-		let d = (board_width * 0.39).min(h * 0.54);
+		let d = (board_width * 0.33).min(h * 0.46);
 		let center = Vec2::new(board_width * 0.5, h * 0.5);
 		watermark(c, stage, center, h.min(board_width) * 0.95, true);
 		let tiles = cover();
-		for (i, x, y, scale) in [(0, -0.83, 0.19, 0.65), (2, 0.83, -0.19, 0.65), (1, 0., 0., 1.)] {
+		for (i, x, y, scale) in [(0, -1.01, 0.20, 0.62), (2, 1.01, -0.20, 0.62), (1, 0., 0., 1.)] {
 			let pos = center + Vec2::new(x, y) * d;
 			disc(c, stage, pos, d * scale + 14., PAPER, if i == 1 { GOLD } else { SAGE }, 2.);
 			medallion(c, library, stage, pos, tiles[i], d * scale);
@@ -250,17 +247,123 @@ fn watermark(c: &mut Commands, stage: Entity, center: Vec2, span: f32, marks: bo
 	}
 }
 
+fn gallery(
+	c: &mut Commands,
+	f: &UiFont,
+	shell: &ShellState,
+	lib: &collection::Library,
+	width: f32,
+	height: f32,
+) -> Entity {
+	let compact = width < 490.;
+	let tight = height < 630.;
+	let panel = c
+		.spawn(Node {
+			width: px(width),
+			padding: UiRect::vertical(px(if tight {
+				12.
+			} else if compact {
+				24.
+			} else {
+				38.
+			})),
+			..column(0.)
+		})
+		.id();
+	let title = heading(c, f, "Tutorials", if compact { 38. } else { 52. });
+	let intro = copy(c, f, "Progress is saved on this device.", MUTED);
+	c.entity(intro).insert(Node {
+		margin: UiRect::new(px(0), px(0), px(6), px(if tight { 12. } else { 24. })),
+		..default()
+	});
+	c.entity(panel).add_children(&[title, intro]);
+	let tiles = cover();
+	for (course, name, topic, tile) in [
+		(Course::Basics, "Basics", "Read tiles and chain moves", tiles[1]),
+		(Course::Puzzle, "Puzzles", "Reach the last leaf", tiles[0]),
+		(Course::Duel, "Head-to-Head", "Break a Fan and defend yours", tiles[3]),
+		(Course::Tactics, "Tactics", "Draft, recover and match rings", tiles[2]),
+	] {
+		let flow = &shell.learn;
+		let resume = flow.resume(course).filter(|&i| i > 0);
+		let complete = flow.complete(course);
+		let row = c
+			.spawn((
+				Node {
+					width: percent(100),
+					min_height: px(if tight {
+						92.
+					} else if compact {
+						114.
+					} else {
+						124.
+					}),
+					flex_shrink: 0.,
+					padding: UiRect::vertical(px(if tight { 5. } else { 10. })),
+					column_gap: px(if compact { 10. } else { 24. }),
+					align_items: AlignItems::Center,
+					border: UiRect::top(px(1)),
+					..default()
+				},
+				BorderColor::all(RULE),
+			))
+			.id();
+		let face = lib.face_tile(c, tile, (width * 0.16).clamp(44., 78.));
+		let info = c
+			.spawn(Node { width: px(0), min_width: px(0), flex_grow: 1., ..column(5.) })
+			.id();
+		let name = heading(
+			c,
+			f,
+			name,
+			if width < 325. {
+				19.
+			} else if compact {
+				22.
+			} else {
+				28.
+			},
+		);
+		let status = if let Some(i) = resume {
+			format!("Step {} of {}", i + 1, course.len())
+		} else if complete {
+			"Completed".into()
+		} else {
+			format!("{} steps", course.len())
+		};
+		let detail = if compact { status } else { format!("{topic}  ·  {status}") };
+		let caption = copy(c, f, &detail, if resume.is_some() { TEAL } else { MUTED });
+		c.entity(info).add_children(&[name, caption]);
+		let actions = c
+			.spawn(Node {
+				width: px(if compact { 88. } else { 116. }),
+				align_items: AlignItems::Center,
+				..column(0.)
+			})
+			.id();
+		let (verb, style) = if resume.is_some() {
+			("Resume", Style::Primary)
+		} else if complete {
+			("Replay", Style::Action)
+		} else {
+			("Start", Style::Action)
+		};
+		let open = control(c, f, verb, Action::Start(course), style);
+		c.entity(actions).add_child(open);
+		if resume.is_some() {
+			let replay = control(c, f, "Replay", Action::Replay(course), Style::Link);
+			c.entity(actions).add_child(replay);
+		}
+		c.entity(row).add_children(&[face, info, actions]);
+		c.entity(panel).add_child(row);
+	}
+	panel
+}
+
 fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, width: f32) {
 	let flow = &shell.learn;
 	let welcome = flow.screen == Screen::Welcome;
-	let tutorials = flow.screen == Screen::Help;
-	let title = if welcome {
-		"Learn by playing"
-	} else if tutorials {
-		"Tutorials"
-	} else {
-		"What shall we play?"
-	};
+	let title = if welcome { "Learn by playing" } else { "What shall we play?" };
 	if welcome {
 		let eyebrow = caption(c, f, "A first game");
 		c.entity(panel).add_child(eyebrow);
@@ -270,14 +373,6 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 	if welcome {
 		let text = copy(c, f, "Start with one tile. Learn to read the rings, make a capture and move with help from a neighbor.", INK);
 		c.entity(panel).add_child(text);
-	} else if tutorials {
-		let text = copy(
-			c,
-			f,
-			"Resume at the next step or replay from the start. Your progress stays on this device.",
-			MUTED,
-		);
-		c.entity(panel).add_child(text);
 	}
 	for (course, name, subtitle) in [
 		(Course::Basics, "Learn the basics", "Tiles, captures and movement"),
@@ -285,7 +380,7 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 		(Course::Duel, "Head-to-Head", "Break a Fan and hold your own"),
 		(Course::Tactics, "Tactics", "Draft, recover, rings and emblems"),
 	] {
-		if !tutorials && (course == Course::Basics) != welcome {
+		if (course == Course::Basics) != welcome {
 			continue;
 		}
 		let short = if course == Course::Basics { "Basics" } else { name };
@@ -306,23 +401,12 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 			Action::Start(course),
 			if welcome || resume.is_some() { Style::Primary } else { Style::Action },
 		);
-		if tutorials && resume.is_some() {
-			let pair = row(c, 6.);
-			let main = c
-				.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), ..default() })
-				.id();
-			c.entity(main).add_child(b);
-			let replay = control(c, f, "Replay", Action::Replay(course), Style::Link);
-			c.entity(pair).add_children(&[main, replay]);
-			c.entity(panel).add_child(pair);
-		} else {
-			c.entity(panel).add_child(b);
-		}
+		c.entity(panel).add_child(b);
 	}
 	if welcome {
 		let modes = control(c, f, "Choose a mode tutorial", Action::Choose, Style::Action);
 		c.entity(panel).add_child(modes);
-	} else if !tutorials {
+	} else {
 		let end = control(c, f, "Later", Action::Skip, Style::Link);
 		c.entity(panel).add_child(end);
 	}
@@ -976,7 +1060,10 @@ fn board(
 			medallion(c, lib, button, local, *tile, diameter - inset);
 		} else if puzzle && i == 2 {
 			disc(c, button, local, diameter * 0.77, Color::srgb_u8(19, 127, 89), GOLD, 2.);
-		} else if gold && matches!(p.basic(), Some(Basic::Walk | Basic::Route)) {
+		} else if gold
+			&& (matches!(p.basic(), Some(Basic::Walk | Basic::Route))
+				|| (p.basic() == Some(Basic::Chain) && i != 6))
+		{
 			let start = local - Vec2::new(0.12, 0.24) * diameter;
 			line(c, button, start, start + Vec2::Y * diameter * 0.5, 3., INK);
 			line(
@@ -1054,6 +1141,8 @@ fn board(
 				(Join, 2) => edges::join_label(p, preview, 2),
 				(Capture, 3 | 4) if p.phase != 0 => "1 hit",
 				(Capture, 4) if p.solved => "Discarded",
+				(Chain, 0 | 2 | 4) if piece.is_some() => "Harteld",
+				(Chain, 5 | 6) if piece.is_some() => "Helper",
 				(Helper | Tie | Pair | Route, 1) if piece.is_some() => "A",
 				(Helper | Tie | Pair | Route, 3) if piece.is_some() => "B",
 				(Owner, _) if p.solved => {
@@ -1080,7 +1169,7 @@ fn board(
 					(Capture, 3) => Vec2::new(0.08 * size.x, -gap),
 					(Capture, 4) if p.solved => Vec2::new(-0.12 * size.x, -gap),
 					(Capture, 4) => Vec2::new(-0.08 * size.x, -gap),
-					(Helper | Tie | Pair | Route, _) => -Vec2::Y * gap,
+					(Helper | Tie | Pair | Route, _) | (Chain, 0 | 2 | 4) => -Vec2::Y * gap,
 					_ => Vec2::Y * gap,
 				};
 				let pos = center + offset;

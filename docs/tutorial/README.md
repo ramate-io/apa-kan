@@ -15,8 +15,9 @@ On a fresh profile, open Ododo at the root. On the web, finish the account scree
 9. Pick **A**. Its three rings need two different helpers. **B** shares two colors with a single helper.
 10. Move **A** two steps through the middle to the flag. **B** matches a rival, so it has no helper.
 11. Select ivory, then the adjacent charcoal tile. Both keep their owners.
-12. Choose **Puzzles**. Place Squib at the root, then walk to the green leaf. Open Puzzles to start with First Bloom.
-13. Open **Head-to-Head**. Place Squib on the outlined home site just below the center. In the midgame position swap that ivory tile with the charcoal center. Check the broken Fan and then the new one. Play the rival’s reply to see which four sites survived. Open the lobby to review the saved deck.
+12. Hop Harteld two steps to the middle flag. Try moving Harteld again, then bring the green helper one step along the lower path. When the green link returns, hop Harteld two more steps to the right flag.
+13. Choose **Puzzles**. Place Squib at the root, then walk to the green leaf. Open Puzzles to start with First Bloom.
+14. Open **Head-to-Head**. Place Squib on the outlined home site just below the center. In the midgame position swap that ivory tile with the charcoal center. Check the broken Fan and then the new one. Play the rival’s reply to see which four sites survived. Open the lobby to review the saved deck.
 
 Tap or click the board, or move focus with Tab, Shift+Tab or the arrow keys and confirm with Enter or Space.
 

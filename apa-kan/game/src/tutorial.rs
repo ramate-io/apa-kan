@@ -64,6 +64,9 @@ pub(crate) struct Practice {
 	pub feedback: &'static str,
 	pub inspect: Option<Tile>,
 	pub phase: u8,
+	// Keep the engine's return window and support checks between hops.
+	chain: Option<Box<crate::game::Game>>,
+	pub chain_moves: u8,
 }
 
 mod basics;
@@ -94,6 +97,8 @@ impl Practice {
 			feedback: "",
 			inspect: None,
 			phase: 0,
+			chain: None,
+			chain_moves: 0,
 		}
 	}
 	fn solve(&mut self) {

@@ -22,10 +22,11 @@ pub(crate) enum Basic {
 	Pair,
 	Route,
 	Swap,
+	Chain,
 }
 use Basic::*;
 pub(super) const STEPS: &[Basic] =
-	&[Marks, Owner, Match, Join, Capture, Walk, Helper, Tie, Pair, Route, Swap];
+	&[Marks, Owner, Match, Join, Capture, Walk, Helper, Tie, Pair, Route, Swap, Chain];
 
 fn tile(name: &str, id: u32, colors: &[TileColor], dots: u8) -> Tile {
 	let mut t = Tile::with_rings(id, One, colors, 1, dots).with_capture(CaptureMark::Dot);
@@ -205,6 +206,17 @@ pub(super) fn lesson(step: usize) -> Lesson {
 			}
 			l
 		}
+		Chain => Lesson {
+			title: "Chain two hops",
+			task: "Harteld has two dots and a green helper. Each hop takes a separate move.\n\nMove Harteld two steps to the middle flag.",
+			hint: "Tap the two-ring tile. Follow the upper path to the gold flag.",
+			success: "Two hops, three moves. Bringing the helper along let Harteld move again.",
+			sites: vec![(0.12,0.36),(0.31,0.13),(0.5,0.36),(0.69,0.13),(0.88,0.36),(0.12,0.78),(0.5,0.78)],
+			edges: vec![(0,1),(1,2),(2,3),(3,4),(0,5),(5,6),(6,2)],
+			gold: vec![2],
+			pieces: vec![(0,hart),(5,squib)],
+			..Default::default()
+		},
 		Swap => Lesson {
 			title: "Trade places",
 			task: "A tile with one plain ring can swap with a neighbor. \
@@ -274,10 +286,78 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 	}
 	// The one-ring fork uses a solo turn. Other boards use Pattern Maker positions.
 	let rules = if exercise == Walk { RuleSet::puzzle() } else { RuleSet::pattern_maker() };
+	if exercise == Chain {
+		chain(p, to);
+		return;
+	}
 	let g = setup(&p.lesson, rules);
 	match exercise {
 		Match | Join | Capture => place(p, &g, to),
 		_ => move_or_swap(p, g, to, exercise),
+	}
+}
+
+fn chain(p: &mut Practice, to: u8) {
+	use Action::Site;
+	let g = p
+		.chain
+		.get_or_insert_with(|| Box::new(setup(&p.lesson, RuleSet::pattern_maker())));
+	let (start, goal) = match p.chain_moves {
+		0 => (0, 2),
+		1 => (5, 6),
+		_ => (2, 4),
+	};
+	if let Some(tile) = g.tile_at(to) {
+		p.selected = None;
+		if !g.move_is_supported(to, tile) {
+			p.feedback = "Harteld has no helper here. Move the green tile alongside it first.";
+		} else if to != start {
+			p.feedback = "The helper is in place. Move Harteld along the upper path.";
+		} else {
+			p.selected = Some(Site(to));
+		}
+		return;
+	}
+	if p.selected != Some(Site(start)) {
+		p.feedback = if start == 5 {
+			"Choose the green helper first."
+		} else {
+			"Choose the two-ring tile first."
+		};
+		return;
+	}
+	if to != goal {
+		p.feedback = if start == 5 {
+			"Move one step along the lower path to gold."
+		} else {
+			"Count two steps along the upper path to the flag."
+		};
+		return;
+	}
+	let Ok((moved, _)) = g.practice_interaction(Play::Move { from: start, to }) else {
+		p.feedback = "Check the support at the start of this move.";
+		return;
+	};
+	**g = moved;
+	p.lesson.pieces = g.tiles().collect();
+	p.chain_moves += 1;
+	p.selected = None;
+	p.hint = false;
+	p.lesson.gold.clear();
+	match goal {
+		2 => {
+			p.lesson.gold.push(6);
+			p.lesson.path = vec![5, 6];
+			p.lesson.task = "Harteld landed too far from its helper to move again.\n\nMove the green helper one step to gold.";
+			p.lesson.hint = "Tap the single green ring, then the spot just below Harteld.";
+		}
+		6 => {
+			p.lesson.gold.push(4);
+			p.lesson.path = vec![2, 3, 4];
+			p.lesson.task = "The green link is back. Harteld has support again.\n\nHop two steps to the last flag.";
+			p.lesson.hint = "Tap Harteld in the middle, then the flag on the right.";
+		}
+		_ => p.solve(),
 	}
 }
 

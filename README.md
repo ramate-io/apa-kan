@@ -8,7 +8,7 @@ See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed ben
 
 ## Playing in the app
 
-**Learn by playing** starts with eleven short exercises. Open **Tutorials** from any menu to start, resume or replay Basics, Puzzles, Head-to-Head or Tactics. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
+**Learn by playing** starts with twelve short exercises. Open **Tutorials** from any menu to start, resume or replay Basics, Puzzles, Head-to-Head or Tactics. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
 
 **Puzzles** opens on First Bloom. Swipe the featured board or browse the eleven puzzles by difficulty in Playlists. Revisit solved boards under Completed. Personal bests are stored on this device.
 

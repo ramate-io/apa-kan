@@ -191,6 +191,34 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await solve("Site(2)");
 		await capture("16-swapped");
 		await tap("Next");
+		await practice("Basics", 12);
+		await tap("Exit");
+		await tap("Help");
+		const gallery = await button("Replay(Basics)");
+		for (const id of ["Start(Basics)", "Replay(Basics)", "Start(Puzzle)", "Start(Duel)", "Start(Tactics)"]) {
+			const b = match(gallery, id);
+			assert(b && b.h >= 44 && b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= viewport.width &&
+				b.y - b.h / 2 >= 56 && b.y + b.h / 2 <= viewport.height, "gallery control " + id);
+		}
+		await capture("16-gallery");
+		await tap("Start(Basics)");
+		await practice("Basics", 12);
+		await capture("16-chain");
+		await wrong("Site(5)");
+		await select("Site(0)");
+		await wrong("Site(1)");
+		await tap("Site(2)");
+		await wait(s => s.tutorial?.actions === 1 && !s.tutorial.solved, "first hop");
+		await capture("16-catch-up");
+		await wrong("Site(2)");
+		await select("Site(5)");
+		await tap("Site(6)");
+		await wait(s => s.tutorial?.actions === 2 && !s.tutorial.solved, "support restored");
+		await capture("16-restored");
+		await select("Site(2)");
+		assert.equal((await solve("Site(4)")).tutorial.actions, 3);
+		await capture("16-finish");
+		await tap("Next");
 		await button("Later");
 		await capture("17-chooser");
 	}
@@ -291,6 +319,8 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		for (const field of ["basics", "puzzle", "duel"]) assert.equal(p[field], "completed");
 		assert(await unchanged.evaluate(check => check()), "practice changed unrelated saved data");
 		await tap("Help");
+		await button("Start(Basics)");
+		await capture("28-replay");
 		await tap("Start(Basics)");
 		await practice("Basics", 1);
 		await tap("Skip");

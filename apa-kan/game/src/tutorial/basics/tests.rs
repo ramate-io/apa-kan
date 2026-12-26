@@ -213,3 +213,35 @@ fn movement_challenges_count_friendly_neighbors_and_trace_the_entire_move() -> R
 	}
 	Ok(())
 }
+
+#[test]
+fn chain_needs_fresh_support_after_the_first_hop() -> Result<(), String> {
+	let mut p = practice(11);
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
+	p.input(Site(5));
+	assert!(p.selected.is_none());
+	p.input(Site(0));
+	p.input(Site(1));
+	assert!(p.chain.as_ref().unwrap().tile_at(0).is_some());
+	p.input(Site(2));
+	let (first, _) = g.practice_interaction(Play::Move { from: 0, to: 2 })?;
+	assert_eq!(p.lesson.pieces, first.tiles().collect::<Vec<_>>());
+	assert!(first.practice_interaction(Play::Move { from: 2, to: 4 }).is_err());
+	p.input(Site(2));
+	assert!(p.selected.is_none() && p.feedback.contains("no helper"));
+	p.input(Site(4));
+	assert!(!p.solved && p.lesson.gold == [6]);
+	p.input(Site(5));
+	p.input(Site(6));
+	let (second, _) = first.practice_interaction(Play::Move { from: 5, to: 6 })?;
+	assert_eq!(p.lesson.pieces, second.tiles().collect::<Vec<_>>());
+	assert!(p.chain.as_ref().unwrap().no_return_blocks(g.tile_at(0).unwrap().id, 0));
+	assert!(!p.solved && p.lesson.gold == [4]);
+	p.input(Site(2));
+	p.input(Site(4));
+	let (end, _) = second.practice_interaction(Play::Move { from: 2, to: 4 })?;
+	assert!(p.solved && p.lesson.gold.is_empty());
+	assert_eq!(p.lesson.pieces, end.tiles().collect::<Vec<_>>());
+	assert_eq!(p.lesson.path, [2, 3, 4]);
+	Ok(())
+}

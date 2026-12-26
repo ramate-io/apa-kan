@@ -107,7 +107,7 @@ fn publish_snapshot(
 			out.insert("tutorial".into(),serde_json::json!({
 				"lesson":format!("{:?}",p.course), "step":p.step+1, "solved":p.solved, "hint":p.hint,
 				"feedback":p.feedback, "selected":p.selected.map(|a|format!("{a:?}")), "focus":shell.lesson_focus().map(|a|format!("{a:?}")),
-				"actions":usize::from(p.solved||p.phase>0)+if p.course==crate::tutorial::Course::Puzzle{p.step}else{0}, "phase":p.phase
+				"actions":usize::from(p.chain_moves).max(usize::from(p.solved||p.phase>0))+if p.course==crate::tutorial::Course::Puzzle{p.step}else{0}, "phase":p.phase
 			}));
 		}
 	}
