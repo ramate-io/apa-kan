@@ -269,6 +269,7 @@ struct AccessQuery {
 
 #[derive(Serialize)]
 struct AccessView {
+	labels: std::collections::BTreeMap<String, String>,
 	chain: String,
 	seq: u64,
 	head: String,
@@ -297,7 +298,27 @@ async fn get_access(
 		}
 		None => (0, GENESIS_PREV.into(), Vec::new()),
 	};
+	// Only resolve public labels for accounts visible to this caller.
+	let mut ids = std::collections::BTreeSet::from([auth.account.to_hex()]);
+	if let Some(id) = query.account {
+		ids.insert(id.to_hex());
+	}
+	for grant in &grants {
+		ids.insert(grant.account.clone());
+		ids.insert(grant.grantor.clone());
+		ids.extend(grant.revoked_by.iter().cloned());
+	}
+	let mut labels = std::collections::BTreeMap::new();
+	for hex in ids {
+		let Ok(id) = AccountId::from_hex(&hex) else { continue };
+		if let Ok(Some(profile)) = state.accounts.state(&id).await {
+			if !profile.label.trim().is_empty() {
+				labels.insert(hex, profile.label);
+			}
+		}
+	}
 	Ok(Json(AccessView {
+		labels,
 		chain: state.accounts.chain().to_owned(),
 		seq,
 		head,

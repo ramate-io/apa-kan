@@ -176,3 +176,12 @@ input[type=radio]{width:19px;height:19px;accent-color:var(--teal);cursor:pointer
 #sign-form .actions{justify-content:flex-end}
 .loss .slug{font-size:13px!important}
 @media(max-width:380px){.field{padding-inline:9px;gap:8px}}
+
+.account-name{overflow-wrap:anywhere;unicode-bidi:isolate}
+.who>div,.who b,.issuer{min-width:0}
+:is(.who,.issuer,.details h1,.identity h2,.node) .account-name{display:block;line-height:1.25}
+:is(.who,.issuer,.details h1,.identity h2,.node) .account-name + .account-short{display:block;color:var(--muted);font:13px/1.6 Text;letter-spacing:0}
+.who .inline{flex-wrap:wrap}
+.who .avatar{flex-shrink:0}
+.entry{padding-block:12px}
+#sign-form #saved .btn{width:100%}

@@ -9,6 +9,10 @@ use crate::{access::date_label, urlencoding_lite};
 
 #[derive(serde::Deserialize)]
 struct Panel {
+	#[serde(default)]
+	labels: BTreeMap<String, String>,
+	#[serde(default)]
+	key_id: String,
 	account_id: String,
 	access: Access,
 	grants: Vec<Grant>,
@@ -210,12 +214,23 @@ impl Panel {
 		})
 	}
 
+	fn label(&self, id: &str) -> Option<&str> {
+		self.labels.get(id).map(String::as_str).filter(|name| !name.trim().is_empty())
+	}
+
+	fn identity(&self, id: &str) -> Element {
+		rsx! {
+			if let Some(name)=self.label(id) { bdi { class:"account-name", "{name}" } " " }
+			span { class:"account-short", "{short(id)}" }
+		}
+	}
+
 	fn person(&self, account: &str) -> Element {
 		rsx! {
 			div { class:"who inline", title:escape_attr(account),
 				{flower(account,56)}
 				div {
-					div { class:"inline", b { "{short(account)}" } if account == self.account_id { small { "You" } } }
+					div { class:"inline", b { {self.identity(account)} } if account == self.account_id { small { "You" } } }
 				}
 			}
 		}
@@ -260,11 +275,7 @@ impl Panel {
 	}
 
 	fn tools(&self, history: bool) -> Element {
-		let hint = if history {
-			"Search account or transaction IDs"
-		} else {
-			"Search or look up an account ID"
-		};
+		let hint = if history { "Search names or IDs" } else { "Search by name or account ID" };
 		rsx! {
 			form { class:"tools inline", action:"/access", method:"get", "data-now":"{self.now}",
 				label { class:"inline", {icon("search",21)}
@@ -347,7 +358,7 @@ impl Panel {
 				if g.delegable { {icon("tree",17)} span { class:"sr-only","Can delegate" } }
 			}
 			span { class:"inline scope", hidden, if let Some(id)=&g.character { {self.art(id)} } "{scope}" }
-			span { class:"issuer", hidden, title:escape_attr(&g.grantor), "{short(&g.grantor)}" }
+			span { class:"issuer", hidden, title:escape_attr(&g.grantor), {self.identity(&g.grantor)} }
 			span { class:if soon {"expires soon"} else {"expires"}, hidden, title:expiry(g.expires_at),
 				if soon { {icon("clock",16)} } "{end}"
 			}
@@ -443,7 +454,7 @@ impl Panel {
 				summary { class:"inline",
 					span { class:"time", if at!=0 { "{clock(at)}" span { class:"sr-only"," UTC" } } }
 					{flower(&g.account,48)}
-					div { b { "{short(actor)}" } " {action} " b { "{role.name}" } " {preposition} " b { "{short(&g.account)}" }
+					div { b { {self.identity(actor)} } " {action} " b { "{role.name}" } " {preposition} " b { {self.identity(&g.account)} }
 						p { class:"small", "{scope}" }
 					}
 					span { class:"spacer" } span { class:"slug", "{short(tx)}" } {icon("more",16)}
@@ -489,7 +500,7 @@ impl Panel {
 						section {
 							div { class:"eyebrow", "Account access" }
 							if grant == grants.first().copied() {
-								h1 { "{short(id)}" }
+								h1 { {self.identity(id)} }
 								div { class:"slug", {copy(id,"Copy account ID")} }
 								details { class:"small muted", summary { "Full public ID" } "{id}" }
 							}
@@ -529,7 +540,7 @@ impl Panel {
 			div { class:"pairs",
 				{pair("Scope",&scope)}
 				if let Some(ch)=&g.character { {pair("Character ID",ch)} }
-				div { span { "Granted by" } {copy(&g.grantor,&short(&g.grantor))} }
+				div { span { "Granted by" } if let Some(name)=self.label(&g.grantor) { bdi { "{name}" } } {copy(&g.grantor,&short(&g.grantor))} }
 				{pair("Granted on",&date_label(g.at_unix))}
 				{pair("Expires",&expiry(g.expires_at))}
 				{pair("Delegation",if g.delegable {"Allowed"} else {"Off"})}
@@ -557,14 +568,14 @@ impl Panel {
 		rsx! {
 			div { class:"eyebrow", "Delegation" }
 			div { class:"branch",
-				div { class:"node", {flower(&g.grantor,58)} b { "{short(&g.grantor)}" }
+				div { class:"node", {flower(&g.grantor,58)} b { {self.identity(&g.grantor)} }
 					p { if let Some(p)=parent { "{role(p.privilege).name}" } else { "Issuer" } }
 				}
 				svg { view_box:"0 0 400 46", height:46, "aria-hidden":"true",
 					path { d:"M200 0v46", stroke:"var(--line)", stroke_width:1.6, fill:"none" }
 					circle { cx:200, cy:23, r:4, fill:"var(--bg)", stroke:"var(--teal)", stroke_width:1.6 }
 				}
-				div { class:"node", {flower(&g.account,84)} h3 { "{short(&g.account)}" } p { "{role(g.privilege).name}" } }
+				div { class:"node", {flower(&g.account,84)} h3 { {self.identity(&g.account)} } p { "{role(g.privilege).name}" } }
 				if !children.is_empty() {
 					svg { width:"100%", view_box:"0 0 400 80", "aria-hidden":"true",
 						path { d:if children.len()==1 {"M200 0v80"} else {"M200 0C200 53 100 22 100 80M200 0C200 53 300 22 300 80"},
@@ -574,7 +585,7 @@ impl Panel {
 					div { class:"leaves",
 						for child in &children {
 							a { class:"node", href:account_url(&child.account),
-								{flower(&child.account,57)} b { "{short(&child.account)}" }
+								{flower(&child.account,57)} b { {self.identity(&child.account)} }
 								p { "{role(child.privilege).name}" if let Some(id)=&child.character { " · {id}" } }
 							}
 						}
@@ -618,6 +629,7 @@ impl Panel {
 							for g in &affected {
 								div { class:"loss inline", {flower(&g.account,48)}
 									div {
+										if let Some(name)=self.label(&g.account) { bdi { class:"account-name", "{name}" } " " }
 										b { if signing {"{g.account}"} else {"{short(&g.account)}"} }
 										p { "{role(g.privilege).name} · {self.scope(role(g.privilege),g.character.as_deref())}"
 											if let Some(ch)=&g.character { " ({ch})" }
@@ -761,7 +773,7 @@ impl Panel {
 						p { "Confirm the recipient’s public account ID and the permissions this grant adds." }
 						div { class:"identity",
 							{flower(id,76)}
-							h2 { "{short(id)}" }
+							h2 { {self.identity(id)} }
 							div { class:"fullid", "{id}" }
 							{copy(id,"Copy account ID")}
 						}
@@ -788,10 +800,11 @@ impl Panel {
 	fn sign_form(&self, revoke: bool, back: &str) -> Element {
 		let token = self.review["token"].as_str().unwrap_or_default();
 		rsx! {
-			form { id:"sign-form", "data-account":escape_attr(&self.account_id), "data-intent":escape_attr(&self.review["intent"].to_string()), method:"post", action:"/access/sign", autocomplete:"off",
+			form { id:"sign-form", "data-key":escape_attr(&self.key_id), "data-account":escape_attr(&self.account_id), "data-intent":escape_attr(&self.review["intent"].to_string()), method:"post", action:"/access/sign", autocomplete:"off",
 				input { r#type:"hidden", name:"csrf", value:escape_attr(&self.csrf) }
 				input { r#type:"hidden", name:"token", value:escape_attr(token) }
 				p { class:"note", "Signing as " span { class:"slug", "{self.account_id}" } }
+				{super::signing_options(false)}
 				div { id:"saved", hidden:true }
 				div { id:"auth-status", role:"status" }
 				input { r#type:"hidden", name:"transaction" }
@@ -833,6 +846,15 @@ mod tests {
 		]);
 		json!({"account_id":"issuer","access":Access {admin:true, operator:true, ..Default::default()},
 			"tab":tab,"grants":grants,"now":10,"csrf":"csrf-token","characters":[{"character_id":"rose","display_name":"A \"Rose\" <flower>"}]})
+	}
+
+	#[test]
+	fn labels_are_escaped_and_ids_stay_visible() {
+		let mut data = panel("people");
+		data["labels"] = json!({"alice":"<script>Test</script>", "issuer":"Rae"});
+		let html = render(data);
+		assert!(html.contains("Rae") && html.contains("alice") && html.contains("bob"));
+		assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"));
 	}
 
 	#[test]

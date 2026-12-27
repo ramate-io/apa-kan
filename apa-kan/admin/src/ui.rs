@@ -76,11 +76,12 @@ fn app(page: Page) -> Element {
 			if matches!(active.as_str(),"login"|"access") { script { r#type:"module", src:"/assets/signer.js" } }
 			style { dangerous_inner_html: include_str!("ui/admin.css") }
 			if let Some((name, css)) = assets {
-				style { dangerous_inner_html: css }
-				script { defer: true, src: "/assets/{name}.js" }
+				style { id:"section-style", dangerous_inner_html: css }
+				if name!="access" { script { defer: true, src: "/assets/{name}.js" } }
 			}
 		}
 		body {
+			if let Body::Access {data} = &page.body { div { id:"review-session", hidden:true,"data-session":escape_attr(data["csrf"].as_str().unwrap_or_default()) } }
 			header {
 				a { class: "brand", href: "/", img { src: "/assets/ododo.svg", width: 45, alt: "" } "Ododo" span { "Admin" } }
 				div { class: "account",
@@ -121,7 +122,23 @@ fn app(page: Page) -> Element {
 				Body::Packs { data } => rsx! { packs::Packs { data } },
 				Body::Pass { pass } => rsx! { PassPanel { pass,can_publish:permissions.publish } },
 			}
+
 			div { id: "notice", role: "status" }
+		}
+	}
+}
+
+fn signing_options(login: bool) -> Element {
+	rsx! {
+		div { id:"signing-options",
+			button { id:"use-game", r#type:"button", class:"btn", hidden:true,
+				if login { "Continue with Ododo" } else { "Sign with Ododo" }
+			}
+			label { class:"unlock-choice",
+				input { id:"keep-open", r#type:"checkbox" }
+				span { if login {"Open Access with signing unlocked for 15 minutes"} else {"Keep signing unlocked for 15 minutes"} }
+			}
+			p { class:"unlock-help", "Private devices only. Leaving Access locks signing. Each change still needs review." }
 		}
 	}
 }
@@ -134,13 +151,16 @@ fn Login(error: Option<String>) -> Element {
 			article {
 				div { class: "eyebrow", "Ododo admin" }
 				h1 { "Sign in" }
-				p { "Use your Ododo signing key or a passkey saved here." }
+				p { "Use your game account, signing key or a passkey saved here." }
+				{signing_options(true)}
 				div { id:"saved", hidden:true }
 				div { id:"auth-status", role:"status" }
 				div { id:"public-id", hidden:true }
 				details { id:"setup", class:"linked-key",
 					summary { "New to admin? Set up a key" }
 					p { "Create your own key and send only your public ID to the person granting access." }
+					label { r#for:"display-name", "Public display name (optional)" }
+					input { class:"field", id:"display-name", maxlength:"40", autocomplete:"nickname", placeholder:"Name shown to others" }
 					button { id:"generate", r#type:"button", class:"btn", "Create a key" }
 					div { id:"backup", hidden:true,
 						p { "Save these 24 recovery words privately. Anyone with them can use your access." }
