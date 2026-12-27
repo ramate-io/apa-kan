@@ -157,3 +157,16 @@ dialog h2{font-size:32px;margin-bottom:18px}
   .login article{padding-top:0}
   .login #setup summary{padding-block:6px}
 }
+
+#signing-options{margin-block:16px}
+#signing-options [hidden],#game-dialog [hidden]{display:none!important}
+#signing-options .unlock-choice{display:flex;gap:10px;align-items:flex-start;font-size:15px;line-height:1.45;margin-top:14px;cursor:pointer}
+#signing-options input[type=checkbox]{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--teal)}
+#signing-options .unlock-help{font-size:13px;line-height:1.45;margin:4px 0 0 28px}
+#use-game{width:100%;margin-top:0}
+#game-dialog iframe{border:0;width:100%;height:220px}
+#game-dialog .btn{margin:12px auto 0}
+#signing-window{display:flex;gap:14px;align-items:center;justify-content:center;padding:9px 14px;font-size:14px;background:var(--light);color:var(--ink)}
+#signing-window button{color:var(--teal);font-weight:600;text-decoration:underline;white-space:nowrap;padding:8px}
+#display-name{margin-top:7px}
+#sign-form.unlocked :is(#signing-options,#saved,label,.field,button[type=submit]){display:none!important}

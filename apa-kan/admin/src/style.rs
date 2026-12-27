@@ -40,6 +40,7 @@ pub async fn asset(Path(name): Path<String>) -> Response {
 		"nocunist.png" => portrait!("nocunist"),
 		"signer.js" => ("text/javascript", include_bytes!("ui/signer.js")),
 		"admin.js" => ("text/javascript", include_bytes!("ui/admin.js")),
+		"access-session.js" => ("text/javascript", include_bytes!("ui/access-session.js")),
 		"access.js" => ("text/javascript", include_bytes!("ui/access.js")),
 		"packs.js" => ("text/javascript", include_bytes!("ui/packs.js")),
 		"pass.js" => ("text/javascript", include_bytes!("ui/pass.js")),

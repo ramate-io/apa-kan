@@ -20,6 +20,8 @@ pub async fn permissions(state: &AppState, session: &UserSession) -> Option<Acce
 
 #[derive(Deserialize, Serialize)]
 struct View {
+	#[serde(default)]
+	labels: std::collections::BTreeMap<String, String>,
 	chain: String,
 	seq: u64,
 	head: String,
@@ -65,6 +67,7 @@ impl View {
 		let mut data = json!(self);
 		data["tab"] = json!(tab);
 		data["selected"] = json!(selected);
+		data["key_id"] = json!(session.key_id.to_hex());
 		data["csrf"] = json!(session.csrf);
 		data["review"] = review;
 		html(Page {
@@ -392,6 +395,7 @@ mod tests {
 	#[test]
 	fn missing_single_character_never_broadens_a_grant() {
 		let view = View {
+			labels: Default::default(),
 			chain: "test".into(),
 			seq: 0,
 			head: String::new(),

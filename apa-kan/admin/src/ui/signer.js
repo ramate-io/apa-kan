@@ -1,12 +1,9 @@
 // Admin keys never enter a form field with a name, a request, or Web Storage.
+import {configure,lock,openAccess,submitReview,useGame} from './access-session.js';
 import init, * as signer from './bindings.js';
 
 const $ = s => document.querySelector(s);
-const login = $('#admin-login');
-const review = $('#sign-form');
-const form = login || review;
-const field = $('#seed_hex');
-const status = $('#auth-status');
+let login, review, form, field, status;
 const encode = s => new TextEncoder().encode(s);
 const hex = value => Array.from(new Uint8Array(value), b => b.toString(16).padStart(2, '0')).join('');
 const bytes = s => Uint8Array.from(s.match(/../g), b => parseInt(b, 16));
@@ -81,7 +78,7 @@ async function unlock(r) {
   if (r.mode === 'passkey') {
     const {secret} = await credential(r.account,r.id);
     seed = signer.unwrap(r.wrapped,r.account,secret);
-  } else if (login && r.mode === 'device') {
+  } else if (r.mode === 'device') {
     seed = hex(await crypto.subtle.decrypt({name:'AES-GCM',iv:r.iv,additionalData:aad(r)},r.key,r.cipher));
   }
   if (!seed || JSON.parse(signer.public_key(seed)).vk!==r.vk) throw Error('Check the saved key.');
@@ -112,8 +109,8 @@ async function displaySaved() {
   const box = $('#saved');
   box.replaceChildren();
   box.hidden=true;
-  if (!saved || (review && (saved.mode!=='passkey' || saved.account!==form.dataset.account))) return;
-  const use = button(saved.mode==='passkey' ? (review?'Sign with passkey':'Unlock with passkey') : 'Use saved key', () => run(saved));
+  if (!saved || (review && (saved.account!==form.dataset.account))) return;
+  const use = button(saved.mode==='passkey' ? (review?'Sign with passkey':'Unlock with passkey') : (review?'Sign with saved key':'Use saved key'), () => run(saved));
   use.id='unlock';
   box.append('Saved here · '+short(saved.account), document.createElement('br'), use);
   if (login) box.append(button('Forget', async () => {
@@ -126,6 +123,7 @@ async function displaySaved() {
 function resetSetup() {
   if (!login) return;
   $('#words').textContent='';
+  $('#display-name').value='';
   $('#backup').hidden=true;
   $('#generate').hidden=false;
   $('#backed').checked=false;
@@ -135,27 +133,41 @@ function resetSetup() {
   $('#account_id').disabled=false;
 }
 let busy=false;
-async function run(record) {
+async function run(record,fromGame=false,unlocked=null) {
   if (busy) return;
   busy=true;
   const submit = form.querySelector('button[type=submit],#login-submit');
   submit.disabled=true;
   try {
-    if (login && !$('#backup').hidden && (!$('#backed').checked || record)) {
+    if (login && !$('#backup').hidden && (!$('#backed').checked || record || fromGame)) {
       $('#setup').open=true;
       return message('Save your recovery words and confirm before continuing.',true);
     }
     if (login) $('#public-id').hidden=true;
     message('Checking your key…');
+    const keep=!!unlocked || $('#keep-open').checked;
+    if (fromGame) {
+      const result=await useGame(review,keep,!!unlocked);
+      field.value='';
+      if (review) {
+        await submitReview(review,result.tx,keep && !unlocked ?
+          {bridge:result.bridge,account:review.dataset.account,keyId:review.dataset.key} : null);
+      } else {
+        const verified=await post('/login',result.proof);
+        const keyId=verified.key_id;
+        await enter(verified,{bridge:result.bridge,account:verified.account,keyId},keep);
+      }
+      return;
+    }
     const text = field.value.trim();
-    const seed = record ? await unlock(record) :
+    const seed = unlocked ? unlocked.seed : record ? await unlock(record) :
       (/^[a-f0-9]{64}$/i.test(text) ? text.toLowerCase() : signer.from_phrase(text));
     const {account:own,vk} = JSON.parse(signer.public_key(seed));
     if (review) {
       const tx = signer.sign_access(seed,review.dataset.account,review.dataset.intent);
-      review.elements.transaction.value = tx;
       field.value='';
-      HTMLFormElement.prototype.submit.call(review);
+      await submitReview(review,tx,keep && !unlocked && own===review.dataset.key ?
+        {seed,account:review.dataset.account,keyId:own} : null);
       return;
     }
     const account = record?.account || $('#account_id').value.trim().toLowerCase() || own;
@@ -166,15 +178,13 @@ async function run(record) {
     let challenge = await post('/auth/challenge',identity);
     if (challenge.register && account===own) {
       await post('/auth/register',JSON.parse(signer.sign(seed,account,challenge.register,0n,'0'.repeat(64),
-        JSON.stringify({type:'account.register',label:'admin'}))));
+        JSON.stringify({type:'account.register',label:$('#display-name').value.trim()}))));
       challenge = await post('/auth/challenge',identity);
     }
     const proof = signer.challenge(seed,account,JSON.stringify(challenge.payload));
     const result = await post('/login',JSON.parse(proof));
     if (result.account!==account) throw Error('Account mismatch.');
     field.value='';
-    resetSetup();
-    if (!result.elevated) showId(account);
     if (wrapped) {
       try { await vault('put',wrapped); await displaySaved(); }
       catch {
@@ -183,50 +193,71 @@ async function run(record) {
         return;
       }
     }
-    if (result.elevated) location.replace('/characters');
-    else message('Your public ID is ready. Access is pending approval.');
+    await enter(result,{seed,account,keyId:own},keep);
   } catch (err) {
+    if (fromGame || unlocked) lock();
     message(err.name === 'NotAllowedError' ? 'Passkey cancelled or unavailable. Try again or use your signing key.' :
       (err.constructor===Error ? err.message : 'Could not unlock this key. Check the browser and try again.'),true);
   } finally { busy=false; submit.disabled=false; }
 }
 
-$('#invite')?.addEventListener('click', async event => {
-  const link = location.origin+'/#setup';
-  const el = event.currentTarget;
-  try { await navigator.clipboard.writeText(link); el.textContent='Setup link copied'; }
-  catch { prompt('Copy the setup link',link); }
-});
-if (form) {
-  form.addEventListener('submit', event => { event.preventDefault(); run(null); });
-  window.addEventListener('pagehide', () => { field.value=''; resetSetup(); });
-  if (login) {
-    $('#setup').open = location.hash==='#setup';
-    $('#storage').onchange = e => {
-      $('#storage-note').textContent = {
-        none:'You’ll need your key again when the session ends.',
-        passkey:'Unlock on this browser with a passkey. Keep a separate backup for other devices.',
-        device:'Anyone using this browser profile can sign in. Use only on a private device.'
-      }[e.target.value];
-    };
-    $('#cancel-setup').onclick = () => { field.value=''; resetSetup(); };
-    $('#generate').onclick = () => {
-      field.value=hex(random(32));
-      field.readOnly=true;
-      $('#account_id').value='';
-      $('#account_id').disabled=true;
-      $('#words').textContent=signer.phrase(field.value);
-      $('#backup').hidden=false;
-      $('#generate').hidden=true;
-      $('#login-submit').firstChild.textContent='Register and show my ID';
-      $('#backed').focus();
-    };
-    $('#generate').disabled=true;
-  }
-  try {
-    await init();
-    if (login) $('#generate').disabled=false;
-    form.querySelector('button[type=submit],#login-submit').disabled=false;
-    await displaySaved().catch(()=>{});
-  } catch { message('The signing module could not load. Reload before entering a key.',true); }
+async function enter(result,key,keep) {
+  resetSetup();
+  if (!result.elevated) {
+    lock();
+    showId(result.account);
+    message('Your public ID is ready. Access is pending approval.');
+  } else if (keep && result.manage) {
+    await openAccess(key);
+  } else location.replace('/characters');
 }
+
+window.addEventListener('pagehide', () => { if (field) field.value=''; resetSetup(); });
+async function bind() {
+  login=$('#admin-login');
+  review=$('#sign-form');
+  form=login||review;
+  field=$('#seed_hex');
+  status=$('#auth-status');
+  $('#invite')?.addEventListener('click', async event => {
+    const link = location.origin+'/#setup';
+    const el = event.currentTarget;
+    try { await navigator.clipboard.writeText(link); el.textContent='Setup link copied'; }
+    catch { prompt('Copy the setup link',link); }
+  });
+  if (form) {
+    form.addEventListener('submit', event => { event.preventDefault(); run(null); });
+    configure(review,bind,()=>run(null,true),key=>run(null,!!key.bridge,key));
+    if (login) {
+      $('#setup').open = location.hash==='#setup';
+      $('#storage').onchange = e => {
+        $('#storage-note').textContent = {
+          none:'You’ll need your key again when the session ends.',
+          passkey:'Unlock on this browser with a passkey. Keep a separate backup for other devices.',
+          device:'Anyone using this browser profile can sign in. Use only on a private device.'
+        }[e.target.value];
+      };
+      $('#cancel-setup').onclick = () => { field.value=''; resetSetup(); };
+      $('#generate').onclick = () => {
+        field.value=hex(random(32));
+        field.readOnly=true;
+        $('#account_id').value='';
+        $('#account_id').disabled=true;
+        $('#words').textContent=signer.phrase(field.value);
+        $('#backup').hidden=false;
+        $('#generate').hidden=true;
+        $('#login-submit').firstChild.textContent='Register and show my ID';
+        $('#backed').focus();
+      };
+      $('#generate').disabled=true;
+    }
+    try {
+      if (!signerReady) { await init(); signerReady=true; }
+      if (login) $('#generate').disabled=false;
+      form.querySelector('button[type=submit],#login-submit').disabled=false;
+      await displaySaved().catch(()=>{});
+    } catch { message('The signing module could not load. Reload before entering a key.',true); }
+  }
+}
+let signerReady=false;
+await bind();

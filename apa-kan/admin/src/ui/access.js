@@ -1,4 +1,4 @@
-(() => {
+export function setupAccess() {
   const filters = document.querySelector('.tools');
   if (filters) {
     const search = filters.querySelector('input');
@@ -21,7 +21,7 @@
         for (const row of entries) {
           let match = false;
           for (const role of row.querySelectorAll('.role')) {
-            const show = !match && row.dataset.id.includes(needle)
+            const show = !match && (row.dataset.id.includes(needle) || row.querySelector(".who .account-name")?.textContent.toLowerCase().includes(needle))
               && (!type.value || type.value === role.dataset.role)
               && (!range.value || range.value === role.dataset.expiry);
             // Each role is followed by its scope, issuer and expiry cells.
@@ -122,11 +122,10 @@
       }
     }
     form.addEventListener('input', preview);
-    window.addEventListener('pageshow', preview);
     preview();
   }
 
   // Browsers may restore form fields when returning to a cached review.
   const key = document.querySelector('#sign-form #seed_hex');
-  if (key) window.addEventListener('pageshow', () => { key.value = ''; });
-})();
+  if (key) key.value = '';
+}

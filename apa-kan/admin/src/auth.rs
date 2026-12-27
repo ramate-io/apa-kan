@@ -84,7 +84,7 @@ pub async fn register(
 ) -> Result<StatusCode, StatusCode> {
 	admit()?;
 	let b = &tx.body;
-	if !matches!(&b.payload, TxPayload::AccountRegister{label} if label=="admin")
+	if !matches!(&b.payload, TxPayload::AccountRegister{label} if label.chars().count() <= 40 && !label.chars().any(char::is_control))
 		|| b.seq != 0
 		|| b.stream != account_stream(&b.signer)
 		|| b.signer != AccountId::from_genesis_vk(&b.signer_vk)
@@ -128,12 +128,14 @@ pub async fn login(
 		return Err(StatusCode::UNAUTHORIZED);
 	}
 	let elevated = result["access"]["elevated"] == true;
-	let response = Json(json!({"account":account,"elevated":elevated}));
+	let key = AccountId::from_genesis_vk(&proof.payload.vk);
+	let response = Json(
+		json!({"account":account,"key_id":key.to_hex(),"elevated":elevated,"manage":result["access"]["manage"]==true}),
+	);
 	if !elevated {
 		return Ok(response.into_response());
 	}
 	let token = result["token"].as_str().ok_or(StatusCode::BAD_GATEWAY)?;
-	let key = AccountId::from_genesis_vk(&proof.payload.vk);
 	let sid = uuid::Uuid::new_v4().to_string();
 	let mut sessions = state.sessions.lock().expect("sessions");
 	sessions.retain(|_, sess| sess.expires > Instant::now());

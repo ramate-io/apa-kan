@@ -10,6 +10,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { once } from "node:events";
 import { scratch } from "./admin-postgres.mjs";
+import { bridgeSmoke } from "./admin-bridge.mjs";
 import { chromium } from "playwright";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -95,6 +96,7 @@ try {
   }
   let admin = await start(pg?.server || {
     APA_KAN_ALLOW_FIRST_ADMIN: "1",
+    APAKAN_CHAIN_ID: "ododo-staging-v1",
     APA_KAN_DATABASE_URL: "sqlite:" + path.join(tmp, "admin.db"),
     APAKAN_OPERATOR_SEED: randomBytes(32).toString("hex"),
   });
@@ -437,6 +439,7 @@ try {
     const setupUrl=await owner.evaluate(()=>navigator.clipboard.readText());
     assert.equal(setupUrl,localhost+'/#setup');
     await guest.goto(setupUrl);
+    await guest.locator('#display-name').fill('North Star');
     await guest.locator('#generate').click();
     const words=await guest.locator('#words').innerText();
     assert.equal(words.trim().split(/\s+/).length,24);
@@ -455,9 +458,20 @@ try {
     await owner.locator('#grant-role').selectOption('administrator');
     assert(!await owner.locator('[name=delegable]').isChecked());
     await owner.locator('#grant-form button[type=submit]').click();
+    assert.match(await owner.locator('.identity').innerText(),/North Star/);
+    await owner.locator('#keep-open').check();
     await owner.locator('#sign-form #unlock').click();
     await owner.locator('.flash').waitFor();
     assert.match(await owner.locator('.flash').innerText(), /Access granted/);
+    await owner.locator('#signing-window').waitFor();
+    await owner.locator('.tools input').fill('nOrTh');
+    assert.equal(await owner.locator('a.entry:visible').count(),1);
+    await owner.locator('a.entry:visible').click();
+    await owner.locator('.remove').first().click();
+    await owner.locator('#revoke-form button[type=submit]').click();
+    await owner.locator('#confirm-unlocked').waitFor();
+    await owner.locator('#signing-window button').click();
+    assert(await owner.locator('#sign-form #unlock').isVisible());
     await guest.locator('#unlock').click();
     await guest.locator('#character-search').waitFor();
     await guest.goto(localhost+'/logout');
@@ -471,6 +485,7 @@ try {
     assert.equal(origin.status(),403);
     const legacy=await guest.request.post(localhost+'/login',{form:{seed_hex:'invalid'}});
     assert.equal(legacy.status(),415);
+    await bridgeSmoke({browser,api,admin,adminKey,guestId,guard,root,out});
     console.log("Passkey unlock and grant, public-ID setup, device unlock, forget, recovery and origin rejection ok");
   }
   assert.deepEqual(errors, []);
