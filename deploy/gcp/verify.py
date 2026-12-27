@@ -105,11 +105,29 @@ for origin in (game, "https://example.invalid"):
         ledger = json.load(response)
         check(ledger["backend"] == "postgres" and ledger["chain"] == f"ododo-{env}-v1",
               "Postgres ledger and chain")
-with get("https://admin." + domain + "/") as response:
-    location = urllib.parse.urlsplit(response.headers.get("location", "")).hostname
-    check(response.status in (401, 403) or
-          (response.status in (302, 303, 307) and location in ("accounts.google.com", "iap.googleapis.com")),
-          "unauthenticated admin request blocked")
+def check_panel(iap):
+    panel = "https://admin." + domain
+    with get(panel + "/") as response:
+        if iap:
+            # First deploy the new image behind the existing policy. A separate
+            # stack apply checks its live digest before retiring that policy.
+            check(os.environ.get("ODODO_SIGNER_ONLY") != "1", "IAP removal pending")
+            check(response.status in (401, 403) or
+                  urllib.parse.urlsplit(response.headers.get("location", "")).hostname in
+                  ("accounts.google.com", "iap.googleapis.com"), "prior login gate")
+            return
+        body = response.read()
+        check(release.get("browser_signer") == 1 and response.status == 200 and
+              b'id="admin-login"' in body and b'name="seed_hex"' not in body and
+              "no-store" in response.headers.get("cache-control", ""), "browser signer login")
+    for path in ("characters", "tiles", "pass", "packs", "access"):
+        with get(panel + "/" + path) as response:
+            check(response.status == 303 and response.headers.get("location") == "/",
+                  "panel session required for " + path)
+    with get(panel + "/assets/bindings_bg.wasm") as response:
+        check(response.status == 200 and response.read(4) == b"\x00asm", "signer available")
+
+
 for key, digest in release["images"].items():
     service = "ododo-" + key
     info = json.loads(cloud("run", "services", "describe", service, "--region=" + REGION, "--format=json"))
@@ -121,9 +139,9 @@ for key, digest in release["images"].items():
           service + " ready")
     if key == "admin":
         annotations = info["metadata"]["annotations"]
-        check(annotations.get("run.googleapis.com/iap-enabled") == "true" and
-              annotations.get("run.googleapis.com/default-url-disabled") == "true",
-              "Cloud Run IAP enabled and default URL disabled")
+        check_panel(annotations.get("run.googleapis.com/iap-enabled") == "true")
+        check(annotations.get("run.googleapis.com/default-url-disabled") == "true",
+              "Cloud Run default URL disabled")
         check(annotations.get("run.googleapis.com/ingress") == "internal-and-cloud-load-balancing",
               "admin ingress limited to internal and load balancer")
         number = info["metadata"]["namespace"]

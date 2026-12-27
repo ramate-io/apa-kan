@@ -135,3 +135,25 @@ dialog h2{font-size:32px;margin-bottom:18px}
 }
 @media(max-width:375px){.brand span{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.login{margin-block:clamp(20px,5vh,64px)}
+.login article{min-width:0;padding-block:18px}
+.login .keylabel{margin-top:16px}
+.login .storage-note,.login #setup p,.login #auth-status,.login #public-id{font-size:14px;line-height:1.5;margin-top:8px}
+.login input[type=checkbox]{width:auto;vertical-align:middle}
+.login #setup summary,.onboard summary{color:var(--ink);font-weight:600;cursor:pointer;padding:10px 0}
+#public-id code,#words{display:block;padding:12px;border:1px solid var(--rule);border-radius:10px;overflow-wrap:anywhere;user-select:all;margin-top:10px}
+#saved:not([hidden]),.onboard{margin-block:16px;padding:14px;border:1px solid var(--rule);border-radius:12px}
+#saved .btn,.onboard .btn{margin:8px 6px 0 0;min-height:44px;width:auto}
+#public-id button{width:auto;margin-top:8px}
+#auth-status:not(:empty){margin-block:12px;overflow-wrap:anywhere}
+.login select{font:inherit;color:inherit;background:inherit}
+.login #cancel-setup{margin-top:10px;text-decoration:underline}
+.login [hidden],#saved[hidden]{display:none!important}
+
+@media(max-width:700px){
+  .login .garden{width:min(30vw,132px);margin-bottom:10px}
+  .login{margin-top:16px}
+  .login article{padding-top:0}
+  .login #setup summary{padding-block:6px}
+}

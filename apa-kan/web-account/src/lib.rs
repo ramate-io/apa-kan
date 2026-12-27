@@ -187,3 +187,22 @@ pub fn game_tx(
 	};
 	Ok(serde_json::to_string(&key(seed, account)?.sign(chain, stream, seq, prev, payload)?)?)
 }
+
+/// Only the roles stream is valid on the admin review screen.
+#[wasm_bindgen]
+pub fn sign_access(seed: &str, account: &str, review: &str) -> Result<String> {
+	use apa_kan_tx::{TxPayload, ROLES_STREAM};
+	let r: serde_json::Value = serde_json::from_str(review)?;
+	let payload = serde_json::from_value(r["payload"].clone())?;
+	if !matches!(payload, TxPayload::GrantPrivilege { .. } | TxPayload::RevokePrivilege { .. }) {
+		return Err(JsError::new("Invalid access review."));
+	}
+	let tx = key(seed, account)?.sign(
+		r["chain"].as_str().ok_or_else(|| JsError::new("Missing chain."))?,
+		ROLES_STREAM,
+		r["seq"].as_u64().ok_or_else(|| JsError::new("Missing sequence."))?,
+		r["head"].as_str().ok_or_else(|| JsError::new("Missing head."))?,
+		payload,
+	)?;
+	Ok(serde_json::to_string(&tx)?)
+}

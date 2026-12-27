@@ -38,6 +38,12 @@ fn app(page: Page) -> Element {
 	let title = &page.title;
 	let active = &page.active;
 	let environment = std::env::var("ODODO_ENVIRONMENT").ok().filter(|s| !s.trim().is_empty());
+	let environment =
+		environment.or_else(|| match std::env::var("APA_KAN_SERVER_URL").as_deref() {
+			Ok("https://api.staging.ododo.org") => Some("Staging".into()),
+			Ok("https://api.ododo.org") => Some("Production".into()),
+			_ => None,
+		});
 	let permissions = page.access.as_ref().cloned().unwrap_or_default();
 	let mut sections = vec![("characters", "Characters")];
 	if permissions.tiles {
@@ -67,6 +73,7 @@ fn app(page: Page) -> Element {
 			title { "Ododo admin · {title}" }
 			link { rel: "icon", href: "/assets/ododo.svg" }
 			script { src: "/assets/admin.js" }
+			if matches!(active.as_str(),"login"|"access") { script { r#type:"module", src:"/assets/signer.js" } }
 			style { dangerous_inner_html: include_str!("ui/admin.css") }
 			if let Some((name, css)) = assets {
 				style { dangerous_inner_html: css }
@@ -127,32 +134,53 @@ fn Login(error: Option<String>) -> Element {
 			article {
 				div { class: "eyebrow", "Ododo admin" }
 				h1 { "Sign in" }
-				p { "Use your signing key to access the character library and manage tile generation." }
-				form { method: "post", action: "/login",
+				p { "Use your Ododo signing key or a passkey saved here." }
+				div { id:"saved", hidden:true }
+				div { id:"auth-status", role:"status" }
+				div { id:"public-id", hidden:true }
+				details { id:"setup", class:"linked-key",
+					summary { "New to admin? Set up a key" }
+					p { "Create your own key and send only your public ID to the person granting access." }
+					button { id:"generate", r#type:"button", class:"btn", "Create a key" }
+					div { id:"backup", hidden:true,
+						p { "Save these 24 recovery words privately. Anyone with them can use your access." }
+						output { id:"words" }
+						label { input { r#type:"checkbox", id:"backed" } " I saved my words privately" }
+						button { id:"cancel-setup", r#type:"button", "Cancel setup" }
+					}
+				}
+				form { id:"admin-login", method: "post", action: "/login", autocomplete:"off",
 					label { class: "keylabel", r#for: "seed_hex", "Admin signing key" }
 					div { class: "field inline",
 						{icon("key",21)}
 						input {
-							id: "seed_hex", name: "seed_hex", r#type: "password",
+							id: "seed_hex", r#type: "password",
 							autocomplete: "off", spellcheck: "false", required: true,
-							pattern: "[0-9a-fA-F]{{64}}", placeholder: "64 hexadecimal characters",
-							title: "Enter 64 hexadecimal characters", autocapitalize: "none",
+							placeholder: "Signing key or 24 recovery words",
+							title: "Use your 64-character key or 24 recovery words", autocapitalize: "none",
 						}
 						button { r#type: "button", class: "icon-button", id: "reveal", "aria-label": "Show signing key", "aria-pressed": "false", {icon("eye",21)} }
 					}
 					details { class: "linked-key",
 						summary { "Using a linked or recovered key?" }
 						label { r#for:"account_id", "Public account ID" }
-						input { class:"field", id:"account_id", name:"account_id", autocomplete:"off", spellcheck:"false",
+						input { class:"field", id:"account_id",  autocomplete:"off", spellcheck:"false",
 							pattern:"[0-9a-fA-F]{{64}}", placeholder:"64 hexadecimal characters", autocapitalize:"none" }
 					}
 					if let Some(err) = error {
 						p { class: "err", role: "alert", "{err}" }
 					}
-					button { class: "btn primary", "Sign in" {icon("arrow",19)} }
+					label { class:"keylabel", r#for:"storage", "On this browser" }
+					select { class:"field", id:"storage",
+						option { value:"none","Don’t save my key" }
+						option { value:"passkey","Save with a passkey" }
+						option { value:"device","Remember on this device" }
+					}
+					p { class:"storage-note", id:"storage-note", "You’ll need your key again when the session ends." }
+					button { class: "btn primary", id:"login-submit", disabled:true, "Sign in" {icon("arrow",19)} }
 				}
 				div { class: "safety", {icon("lock",19)}
-					span { "The admin panel signs a challenge with your key. It sends the signed response to the game server and keeps your key private." }
+					span { "Your key stays in this browser. Signing in with a new key registers a public ID. An administrator must grant access separately." }
 				}
 			}
 		}
@@ -297,6 +325,8 @@ mod tests {
 		assert!(html.contains(r#"pattern="[0-9a-fA-F]{64}""#));
 		assert!(html.contains(r#"role="alert""#));
 		assert!(!html.contains("googleapis"));
+		assert!(!html.contains("name=\"seed_hex\""));
+		assert!(html.contains("/assets/signer.js"));
 		assert!(!html.contains("href=\"/logout\""));
 	}
 

@@ -297,7 +297,16 @@ impl Panel {
 		let mut entries: Vec<_> = people.into_iter().collect();
 		entries.sort_by_key(|(id, _)| *id != self.account_id);
 		rsx! {
-			main { class:"directory", {self.tabs()} {self.tools(false)}
+			main { class:"directory", {self.tabs()}
+				if self.can_grant() {
+					details { class:"onboard",
+						summary { "Invite a teammate" }
+						p { "Share the setup link. Your teammate creates a key and sends you their public ID. Check that ID with them directly before granting a role." }
+						button { id:"invite", class:"btn", r#type:"button", "Copy setup link" }
+						a { class:"btn", href:"/access?tab=grant", "Grant by public ID" }
+					}
+				}
+				{self.tools(false)}
 				div { class:"line labels", "aria-hidden":"true",
 					for label in ["Account","Role","Scope","Granted by","Expires"] { span { "{label}" } }
 				}
@@ -664,7 +673,8 @@ impl Panel {
 					input { r#type:"hidden", name:"csrf", value:escape_attr(&self.csrf) }
 					section {
 						h1 { "Grant access" }
-						label { r#for:"recipient", "Recipient" }
+						label { r#for:"recipient", "Recipient’s public account ID" }
+						p { class:"note", "Use the public ID from setup. Never ask for their signing key or recovery words. All active keys for this account inherit the role." }
 						div { class:"field inline",
 							if !recipient.is_empty() { {flower(recipient,40)} }
 							input { id:"recipient", name:"account", required:true, "data-current":escape_attr(&self.account_id), pattern:"[0-9a-fA-F]{{64}}",
@@ -778,24 +788,27 @@ impl Panel {
 	fn sign_form(&self, revoke: bool, back: &str) -> Element {
 		let token = self.review["token"].as_str().unwrap_or_default();
 		rsx! {
-			form { id:"sign-form", method:"post", action:"/access/sign", autocomplete:"off",
+			form { id:"sign-form", "data-account":escape_attr(&self.account_id), "data-intent":escape_attr(&self.review["intent"].to_string()), method:"post", action:"/access/sign", autocomplete:"off",
 				input { r#type:"hidden", name:"csrf", value:escape_attr(&self.csrf) }
 				input { r#type:"hidden", name:"token", value:escape_attr(token) }
 				p { class:"note", "Signing as " span { class:"slug", "{self.account_id}" } }
+				div { id:"saved", hidden:true }
+				div { id:"auth-status", role:"status" }
+				input { r#type:"hidden", name:"transaction" }
 				label { r#for:"seed_hex", "Your signing key" }
 				div { class:"field inline",
 					{icon("key",21)}
-					input { id:"seed_hex", name:"seed_hex", r#type:"password", autocomplete:"off", spellcheck:"false", required:true,
-						pattern:"[0-9a-fA-F]{{64}}", placeholder:"64 hexadecimal characters", title:"Enter 64 hexadecimal characters", autocapitalize:"none" }
+					input { id:"seed_hex", r#type:"password", autocomplete:"off", spellcheck:"false", required:true,
+						placeholder:"Signing key or recovery words", autocapitalize:"none" }
 					button { r#type:"button", class:"icon-button", id:"reveal", aria_label:"Show signing key", aria_pressed:"false", {icon("eye",21)} }
 				}
 				div { class:"actions",
 					a { class:"btn quiet", href:escape_attr(back), "Cancel" }
-					button { r#type:"submit", class:if revoke {"btn destructive"} else {"btn primary"}, {icon("key",19)}
+					button { r#type:"submit", disabled:true, class:if revoke {"btn destructive"} else {"btn primary"}, {icon("key",19)}
 						if revoke {"Sign revocation"} else {"Sign grant"}
 					}
 				}
-				p { class:"inline note", {icon("shield",19)} "Use your own key. The admin panel uses it to sign this change and does not keep it in your session." }
+				p { class:"inline note", {icon("shield",19)} "Your browser signs this exact change. Only the signed transaction is sent." }
 			}
 		}
 	}
@@ -859,7 +872,8 @@ mod tests {
 		assert!(html.contains("Grant third"));
 		assert!(html.contains("chris keeps Auditor"));
 		assert!(html.contains("value=\"review-token\""));
-		assert!(html.contains("name=\"seed_hex\""));
+		assert!(!html.contains("name=\"seed_hex\""));
+		assert!(html.contains("name=\"transaction\""));
 		assert!(!html.contains("name=\"grant_id\""));
 		assert!(!html.contains("name=\"account\""));
 	}

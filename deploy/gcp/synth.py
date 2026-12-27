@@ -44,7 +44,7 @@ def synth(env, release=None):
 
     domain = "ododo.org" if env == "production" else env + ".ododo.org"
     hosts = {"web": domain, "server": "api." + domain, "admin": "admin." + domain}
-    for api in ("compute", "run", "iam", "secretmanager", "iap", "sqladmin", "dns",
+    for api in ("compute", "run", "iam", "secretmanager", "sqladmin", "dns",
                 "artifactregistry", "billingbudgets", "cloudbuild", "logging"):
         add("project_service", api, service=api + ".googleapis.com", disable_on_destroy=False)
     if env != "staging":

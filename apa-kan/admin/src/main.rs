@@ -1,4 +1,5 @@
 mod access;
+mod auth;
 mod client;
 mod packs;
 mod style;
@@ -17,8 +18,8 @@ use serde::Deserialize;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
-use apa_kan_account::crypto::Seed;
 use client::Api;
+use std::time::{Duration, Instant};
 use ui::{Body, Page};
 
 #[derive(Clone)]
@@ -29,6 +30,7 @@ struct AppState {
 
 #[derive(Clone)]
 struct UserSession {
+	expires: Instant,
 	token: String,
 	account_id: String,
 	key_id: apa_kan_account::AccountId,
@@ -41,6 +43,7 @@ struct UserSession {
 impl UserSession {
 	fn new(token: String, account_id: String, key_id: apa_kan_account::AccountId) -> Self {
 		Self {
+			expires: Instant::now() + Duration::from_secs(1800),
 			token,
 			account_id,
 			key_id,
@@ -60,7 +63,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let state = AppState { api: Api::new(root), sessions: Arc::new(Mutex::new(HashMap::new())) };
 	let app = Router::new()
 		.route("/", get(home))
-		.route("/login", post(login))
+		.route("/auth/challenge", post(auth::challenge))
+		.route("/auth/register", post(auth::register))
+		.route("/login", post(auth::login))
 		.route("/logout", get(logout))
 		.route("/characters", get(characters).post(add_character))
 		.route("/characters/{id}", get(character).post(save_character))
@@ -76,6 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.route("/pass", get(pass))
 		.route("/pass/config", post(save_tau))
 		.route("/pass/publish", post(publish))
+		.layer(axum::middleware::from_fn(same_origin))
 		.layer(axum::middleware::map_response(private_response))
 		.route("/assets/{name}", get(style::asset))
 		.with_state(state);
@@ -87,10 +93,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	Ok(())
 }
 
+async fn same_origin(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+	// SameSite cookies alone allow requests from sibling subdomains.
+	if req.method() == axum::http::Method::POST {
+		let headers = req.headers();
+		let expected = headers
+			.get("host")
+			.and_then(|v| v.to_str().ok())
+			.map(|h| format!("{}://{h}", if cloud_run() { "https" } else { "http" }));
+		let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+		if headers.get("sec-fetch-site").is_some_and(|v| v != "same-origin")
+			|| ((cloud_run() || origin.is_some())
+				&& (origin.is_none() || origin != expected.as_deref()))
+		{
+			return StatusCode::FORBIDDEN.into_response();
+		}
+	}
+	next.run(req).await
+}
+
 async fn private_response(mut response: Response) -> Response {
 	let headers = response.headers_mut();
 	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-	headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
+	headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
 	headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
 	headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
 	response
@@ -132,7 +157,7 @@ fn cookie_token(headers: &HeaderMap) -> Option<String> {
 fn session_of(state: &AppState, headers: &HeaderMap) -> Option<UserSession> {
 	let token = cookie_token(headers)?;
 	let map = state.sessions.lock().ok()?;
-	map.get(&token).cloned()
+	map.get(&token).filter(|s| s.expires > Instant::now()).cloned()
 }
 
 fn html(page: Page) -> Html<String> {
@@ -151,66 +176,6 @@ async fn home(State(state): State<AppState>, headers: HeaderMap) -> impl IntoRes
 		body: Body::Login { error: None },
 	})
 	.into_response()
-}
-
-#[derive(Deserialize)]
-struct LoginForm {
-	account_id: Option<String>,
-	seed_hex: String,
-}
-
-fn decode_seed(input: String) -> Result<Seed, String> {
-	let key = zeroize::Zeroizing::new(input);
-	let mut seed = Seed::from_bytes([0; 32]);
-	hex::decode_to_slice(key.trim(), &mut seed.0).map_err(|_| "Invalid signing key.".to_owned())?;
-	Ok(seed)
-}
-
-async fn login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> impl IntoResponse {
-	let Ok(seed) = decode_seed(form.seed_hex) else {
-		return html(Page {
-			title: "Sign in".into(),
-			active: "login".into(),
-			access: None,
-			flash: None,
-			body: Body::Login {
-				error: Some("Enter a signing key with 64 hexadecimal characters.".into()),
-			},
-		})
-		.into_response();
-	};
-	match state.api.sign_in(&seed, form.account_id.as_deref()).await {
-		Ok((account_id, token, key_id, elevated)) => {
-			if !elevated {
-				return html(Page {
-					title: "Sign in".into(),
-					active: "login".into(),
-					access: None,
-					flash: None,
-					body: Body::Login {
-						error: Some(format!("Account {account_id} has no admin access.")),
-					},
-				})
-				.into_response();
-			}
-			let sid = uuid::Uuid::new_v4().to_string();
-			state
-				.sessions
-				.lock()
-				.expect("sessions")
-				.insert(sid.clone(), UserSession::new(token, account_id, key_id));
-			([(header::SET_COOKIE, session_cookie(&sid, cloud_run()))], Redirect::to("/characters"))
-				.into_response()
-		}
-		Err(err) => html(Page {
-			title: "Sign in".into(),
-			active: "login".into(),
-			access: None,
-			flash: None,
-			body: Body::Login { error: Some(err) },
-		})
-		.into_response(),
-	}
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {

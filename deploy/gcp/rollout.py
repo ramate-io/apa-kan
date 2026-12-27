@@ -103,6 +103,11 @@ def select(current, source, selection, floor, *, developed=False):
         require(old.get("bench_draft", 0) == new.get("bench_draft", 0),
                 "Complete the bench upgrade before Access")
     result = copy.deepcopy(current)
+    if "admin" in keys:
+        require(not current.get("browser_signer") or source.get("browser_signer") == 1,
+                "Cannot restore the server-side signing panel")
+        if source.get("browser_signer") == 1:
+            result["browser_signer"] = 1
     result["sources"] = {}
     for key in SERVICES:
         item = source if key in keys else current
@@ -173,7 +178,7 @@ def build(archive, sha):
     outputs = {i["name"]: i["digest"] for i in info["results"]["images"]}
     images = {k: outputs[f"{REGISTRY}/{project}/ododo/{k}:{sha}"] for k in SERVICES}
     data = checked(dict(environment="staging", project=project, images=images, sha=sha, build=build_id,
-                        compatibility=COMPAT), "staging")
+                        browser_signer=1, compatibility=COMPAT), "staging")
     archive.create(key, data)
     return data
 
