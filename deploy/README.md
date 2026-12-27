@@ -25,6 +25,7 @@ Requires Docker for Postgres, and a Rust toolchain for the server/admin binaries
 ## SQLite (no Postgres)
 
 ```bash
+bash packaging/scripts/build-web.sh --admin-bindings-only
 APA_KAN_DATABASE_URL=sqlite:./apa-kan.db APA_KAN_ALLOW_FIRST_ADMIN=1 cargo run -p apa-kan-server
 ODODO_ENVIRONMENT=Local APA_KAN_SERVER_URL=http://127.0.0.1:8080 cargo run -p apa-kan-admin
 ```
@@ -33,7 +34,12 @@ SQLite uses brute-force cosine. Generation against a published version matches P
 
 ## Access in Ododo Admin
 
-Open **Access** in the existing admin service. **People** lists active elevated accounts. To grant a first role, paste the registered player's full public account ID into the search field and choose **Look up**. The panel uses public IDs and generated avatars for identification. Normal play, ownership and match eligibility do not require any admin grant.
+1. Open **Access → People → Invite a teammate** and copy the setup link. It points to the current environment and confers no authority. Share it through your usual channel.
+2. The recipient chooses **Create a key**, saves the recovery words privately, and registers. They can also use an existing signer. Only the public account ID should be shared. No Google account or mailbox verification is involved.
+3. Confirm the full ID directly with the recipient. Select **Grant by public ID**, choose the narrowest role and scope, and review the expiry and delegation setting. Choose Administrator for full access. All active linked and recovered keys on that account inherit the grant.
+4. Review and sign. The recipient signs in again. To withdraw access, open their People entry and review the affected grants before signing the revocation.
+
+By default no key is saved. **Remember on this device** uses a non-exportable browser encryption key. Anyone using that browser profile can sign in. **Save with a passkey** requires a compatible user-verified WebAuthn PRF credential to unlock the local encrypted copy. Sign out ends the current session. Choose **Forget** on the login screen to delete the saved copy. Neither mode replaces an independent backup. A synced passkey alone cannot restore this browser-local admin copy elsewhere.
 
 All five roles can read characters and pass previews. The server checks additional permissions on each request, including requests from existing sessions.
 
@@ -47,7 +53,7 @@ All five roles can read characters and pass previews. The server checks addition
 
 Delegation starts off. Enabling it allows the holder to issue grants under that authority and revoke grants derived from it. A delegable administrator can manage all grants. A curator can delegate an editor role. A single parent must cover the new role, scope and expiration. Non-admin delegators see their own grants and descendants. **History** keeps signed changes, including inactive grants. Expiration is automatic. A date chosen in the panel includes that entire UTC day.
 
-On **Review and sign**, check the full recipient ID and scope or the grants affected by a revocation. Removing a parent ends all its descendants. Separate grants survive. Enter the same key used for sign-in to sign the reviewed transaction. Each review is single use, lasts at most five minutes and becomes invalid when the access ledger changes. The admin service receives the signing key over the request, signs locally, and sends only signed messages to the game API. Use HTTPS and disable request body logging. Keep operator keys out of the panel.
+On **Review and sign**, check the full recipient ID and scope or the grants affected by a revocation. Removing a parent ends all its descendants. Separate grants survive. Enter the same key used for sign-in to sign the reviewed transaction. Each review is single use, lasts at most five minutes and becomes invalid when the access ledger changes. The browser signs locally. Access changes require a fresh manual key or passkey assertion, even on a remembered device. The panel checks the signature and exact reviewed intent before submitting it to the API. Use HTTPS and disable request body logging. Keep operator keys out of the panel.
 
 ### Rollout and recovery
 

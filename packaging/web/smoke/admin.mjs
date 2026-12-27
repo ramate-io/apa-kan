@@ -34,7 +34,7 @@ async function launch(name, vars, health, binaries = bin) {
   await new Promise(resolve => socket.close(resolve));
   const url = "http://127.0.0.1:" + port;
   const child = spawn(path.join(binaries, "apa-kan-" + name), [], {
-    cwd: tmp, stdio: "inherit", env: { ...vars, PORT: port, ADMIN_PORT: port },
+    cwd: tmp, stdio: "inherit", env: { ADMIN_BINDINGS_DIR: process.env.ADMIN_BINDINGS_DIR, ...vars, PORT: port, ADMIN_PORT: port },
   });
   services.push(child);
   child.on("error", error => console.error(error.message));
@@ -101,6 +101,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: "light" });
   page.setDefaultTimeout(8000);
   const errors = [];
+  const secrets = [adminKey];
+  const guard = client => client.on("request", req => {
+    const body = [req.url(),req.postData() || ""].join(" ");
+    if (secrets.some(key => body.includes(key)) || body.includes("seed_hex=")) errors.push("private material sent");
+  });
+  guard(page);
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
   const $ = selector => page.locator(selector);
@@ -220,19 +226,20 @@ try {
   async function loginAs(client, key, account) {
     await client.goto(admin + "/");
     if (account) {
-      await client.locator(".linked-key summary").click();
+      await client.locator("form .linked-key summary").click();
       await client.locator("#account_id").fill(account);
     }
     await client.locator("#seed_hex").fill(key);
     await client.locator(".login .primary").click();
-    await client.locator("#character-search, .login .err").waitFor();
+    await client.locator("#character-search, .login .err, #public-id code").waitFor();
   }
   async function player(key) {
     const client = await browser.newPage();
     client.setDefaultTimeout(10000);
     client.on("pageerror", e => errors.push(e.message));
+    secrets.push(key); guard(client);
     await loginAs(client, key);
-    const id = (await client.locator(".login .err").innerText()).match(/[a-f0-9]{64}/)?.[0];
+    const id = (await client.locator("#public-id code").innerText()).match(/[a-f0-9]{64}/)?.[0];
     assert(id, "missing public ID for a registered player");
     assert(!(await client.content()).includes(key));
     return { client, id };
@@ -264,7 +271,7 @@ try {
     assert((await client.locator("main").textContent()).includes(account));
   }
   async function sign(client, key, expected) {
-    await client.locator("#sign-form [name=seed_hex]").fill(key);
+    await client.locator("#sign-form #seed_hex").fill(key);
     await client.locator("#sign-form button[type=submit]").click();
     await client.locator(".flash").waitFor();
     assert.match(await client.locator(".flash").innerText(), expected);
@@ -275,8 +282,16 @@ try {
   const csrf = await page.request.post(admin + "/access/sign", { form: { ...original, csrf: "wrong" } });
   assert.equal(csrf.status(), 403);
   await sign(page, editorKey, /does not match/);
-  const replay = await page.request.post(admin + "/access/sign", { form: { ...original, seed_hex: adminKey } });
+  const replay = await page.request.post(admin + "/access/sign", { form: original });
   assert.match(await replay.text(), /review expired/);
+  await prepare(page, curatorId, "character_curator", true);
+  // A valid signature over any other intent must fail even with the correct owner key.
+  await $("#sign-form").evaluate(form => {
+    const r=JSON.parse(form.dataset.intent);
+    r.payload.delegable=false;
+    form.dataset.intent=JSON.stringify(r);
+  });
+  await sign(page, adminKey, /does not match this review/);
   await prepare(page, curatorId, "character_curator", true);
   await sign(page, adminKey, /Access granted/);
   await loginAs(curator, editorKey, curatorId);
@@ -381,13 +396,82 @@ try {
     await fresh.goto(admin + "/access?tab=history");
     assert.equal(await fresh.locator('details.event[data-kind="revoke"]').count(), 1);
     await loginAs(curator, curatorKey);
-    await curator.locator(".login .err").waitFor();
+    await curator.locator("#public-id code").waitFor();
     await loginAs(editor, editorKey);
     await editor.goto(admin + "/characters/tiblone");
     assert.equal(await editor.locator(".edit-name, .editor-save").count(), 0);
     assert.equal(await editor.locator("nav a[href='/tiles']").count(), 1);
     assert.equal(pg.head(), head, "login or restart duplicated a grant");
     console.log("PostgreSQL restart preserved owner, revocation, independent audit access and ledger head");
+  }
+  if (!pg) {
+    // Use localhost for WebAuthn. Limit authority changes to this disposable SQLite ledger.
+    const localhost = admin.replace('127.0.0.1','localhost');
+    const owner = await browser.newPage();
+    owner.setDefaultTimeout(12000);
+    guard(owner);
+    const cdp = await owner.context().newCDPSession(owner);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{
+      protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',
+      hasResidentKey:true,hasUserVerification:true,hasPrf:true,
+      isUserVerified:true,automaticPresenceSimulation:true
+    }});
+    await owner.goto(localhost);
+    await owner.locator('#seed_hex').fill(adminKey);
+    await owner.locator('#storage').selectOption('passkey');
+    await owner.locator('#login-submit').click();
+    await owner.locator('#character-search').waitFor();
+    await owner.goto(localhost+'/logout');
+    await owner.locator('#unlock').click();
+    await owner.locator('#character-search').waitFor();
+    const guest = await browser.newPage({viewport:{width:390,height:844}});
+    guest.setDefaultTimeout(10000);
+    guard(guest);
+    await owner.context().grantPermissions(["clipboard-read","clipboard-write"], {origin:localhost});
+    await owner.goto(localhost+'/access');
+    await owner.bringToFront();
+    await owner.locator('.onboard summary').click();
+    await owner.locator('#invite').click();
+    await owner.getByText("Setup link copied").waitFor();
+    const setupUrl=await owner.evaluate(()=>navigator.clipboard.readText());
+    assert.equal(setupUrl,localhost+'/#setup');
+    await guest.goto(setupUrl);
+    await guest.locator('#generate').click();
+    const words=await guest.locator('#words').innerText();
+    assert.equal(words.trim().split(/\s+/).length,24);
+    secrets.push(words,encodeURIComponent(words),await guest.locator('#seed_hex').inputValue());
+    await guest.locator('#storage').selectOption('device');
+    await guest.locator('#login-submit').click();
+    assert.match(await guest.locator('#auth-status').innerText(),/Save your recovery/);
+    await guest.locator('#backed').check();
+    await guest.locator('#login-submit').click();
+    const guestId=await guest.locator('#public-id code').innerText();
+    assert.match(guestId,/^[a-f0-9]{64}$/);
+    await guest.goto(localhost+'/characters');
+    assert.equal(guest.url(),localhost+'/');
+    await owner.goto(localhost+'/access?tab=grant');
+    await owner.locator('#recipient').fill(guestId);
+    await owner.locator('#grant-role').selectOption('administrator');
+    assert(!await owner.locator('[name=delegable]').isChecked());
+    await owner.locator('#grant-form button[type=submit]').click();
+    await owner.locator('#sign-form #unlock').click();
+    await owner.locator('.flash').waitFor();
+    assert.match(await owner.locator('.flash').innerText(), /Access granted/);
+    await guest.locator('#unlock').click();
+    await guest.locator('#character-search').waitFor();
+    await guest.goto(localhost+'/logout');
+    guest.once('dialog', d=>d.accept());
+    await guest.getByRole('button',{name:'Forget'}).click();
+    await guest.locator('#unlock').waitFor({state:'detached'});
+    await guest.locator("#seed_hex").fill(words);
+    await guest.locator("#login-submit").click();
+    await guest.locator('#character-search').waitFor();
+    const origin = await guest.request.post(localhost+'/pass/config',{headers:{Origin:'https://example.invalid'},form:{tau:'0.35'}});
+    assert.equal(origin.status(),403);
+    const legacy=await guest.request.post(localhost+'/login',{form:{seed_hex:'invalid'}});
+    assert.equal(legacy.status(),415);
+    console.log("Passkey unlock and grant, public-ID setup, device unlock, forget, recovery and origin rejection ok");
   }
   assert.deepEqual(errors, []);
 } finally {

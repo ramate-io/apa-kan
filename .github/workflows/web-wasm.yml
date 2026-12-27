@@ -108,6 +108,13 @@ jobs:
         working-directory: packaging/web/smoke
         run: npx playwright install --with-deps chromium
 
+      - name: Browser signing and admin onboarding on a disposable ledger
+        env:
+          ADMIN_BINDINGS_DIR: ${{ github.workspace }}/dist/web/account
+        run: |
+          cargo build --locked -p apa-kan-admin -p apa-kan-server --bin apa-kan-admin --bin apa-kan-server
+          node packaging/web/smoke/admin.mjs
+
       - name: Player account acceptance with disposable ledger and inbox
         run: packaging/scripts/test-accounts.sh
 

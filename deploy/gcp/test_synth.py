@@ -48,8 +48,11 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual(config["provider"]["google"]["project"], project)
             resources = config["resource"]
             admin = resources["google_cloud_run_v2_service"]["admin"]
-            self.assertTrue(admin["iap_enabled"] and admin["default_uri_disabled"])
-            self.assertFalse(admin["invoker_iam_disabled"])
+            self.assertFalse(admin["iap_enabled"])
+            self.assertTrue(admin["invoker_iam_disabled"] and admin["default_uri_disabled"])
+            self.assertEqual(admin["ingress"], "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER")
+            self.assertNotIn("google_iap_web_cloud_run_service_iam_member", resources)
+            self.assertNotIn("iap", resources.get("google_cloud_run_v2_service_iam_member", {}))
             grants = resources["google_secret_manager_secret_iam_member"]
             self.assertTrue(grants["admin-seed"]["member"].startswith("user:"))
             self.assertNotIn("admin-seed", json.dumps(resources["google_cloud_run_v2_service"]))

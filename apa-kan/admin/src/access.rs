@@ -1,8 +1,8 @@
 //! Review binds an exact transaction to one session and ledger head. The
-//! signing form supplies only a one-use reference and the fresh signing key.
+//! signing form supplies only a one-use reference and a browser-signed transaction.
 use apa_kan_account::AccountId;
 use apa_kan_tx::admin::{Access, Grant, Privilege};
-use apa_kan_tx::{TxPayload, TxSigner, ROLES_STREAM};
+use apa_kan_tx::{SignedTx, TxPayload, ROLES_STREAM};
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{decode_seed, html, session_of, AppState, Body, Page, UserSession};
+use crate::{html, session_of, AppState, Body, Page, UserSession};
 
 pub async fn permissions(state: &AppState, session: &UserSession) -> Option<Access> {
 	let me = state.api.get(&session.token, "/v1/auth/me").await.ok()?;
@@ -225,6 +225,8 @@ async fn prepare(
 	let mut review = json!(payload);
 	let token = Uuid::new_v4().to_string();
 	review["token"] = json!(token);
+	review["intent"] =
+		json!({"chain":view.chain,"seq":view.seq,"head":view.head,"payload":payload});
 	// Time can change the revocation impact even without a new ledger entry.
 	let valid_until = view
 		.grants
@@ -268,11 +270,12 @@ pub async fn review(
 	}
 }
 
-#[derive(Deserialize, zeroize::ZeroizeOnDrop)]
+#[derive(Deserialize)]
 pub struct Signature {
 	csrf: String,
 	token: String,
-	seed_hex: String,
+	#[serde(default)]
+	transaction: String,
 }
 
 const STALE: &str = "Access changed or the review expired. Review the change again.";
@@ -280,17 +283,27 @@ const STALE: &str = "Access changed or the review expired. Review the change aga
 async fn submit(
 	state: &AppState,
 	session: &UserSession,
-	mut form: Signature,
+	form: Signature,
 ) -> Result<&'static str, String> {
 	let pending = {
 		let mut slot = session.pending.lock().expect("review");
 		slot.take_if(|p| p.token == form.token).ok_or(STALE)?
 	};
-	let seed = decode_seed(std::mem::take(&mut form.seed_hex))?;
-	let signer = TxSigner::for_account(&seed, parse_id(&session.account_id)?);
-	drop(seed);
-	if AccountId::from_genesis_vk(signer.verifying_key()) != session.key_id {
+	let tx: SignedTx =
+		serde_json::from_str(&form.transaction).map_err(|_| "Invalid signed change.")?;
+	let b = &tx.body;
+	if b.signer != parse_id(&session.account_id)?
+		|| AccountId::from_genesis_vk(&b.signer_vk) != session.key_id
+	{
 		return Err("The signing key does not match the signed-in account.".into());
+	}
+	if b.stream != ROLES_STREAM
+		|| b.seq != pending.seq
+		|| b.prev != pending.head
+		|| b.payload != pending.payload
+		|| apa_kan_tx::verify_self_contained(&tx, &pending.chain).is_err()
+	{
+		return Err("Signature does not match this review.".into());
 	}
 	let live = load(state, session, None).await?;
 	if live.chain != pending.chain
@@ -305,10 +318,6 @@ async fn submit(
 	} else {
 		"Access granted."
 	};
-	let tx = signer
-		.sign(&pending.chain, ROLES_STREAM, pending.seq, &pending.head, pending.payload)
-		.map_err(|_| "Could not sign this change.")?;
-	drop(signer);
 	state
 		.api
 		.send_json(&session.token, reqwest::Method::POST, "/v1/tx", &json!(tx))

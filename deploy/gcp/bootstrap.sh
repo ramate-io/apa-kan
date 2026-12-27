@@ -14,8 +14,7 @@ gcloud storage buckets create "gs://$p-state" --location=us-central1 \
   --uniform-bucket-level-access --public-access-prevention
 gcloud storage buckets update "gs://$p-state" --versioning
 gcloud services enable run.googleapis.com compute.googleapis.com sqladmin.googleapis.com \
-  secretmanager.googleapis.com iap.googleapis.com dns.googleapis.com cloudquotas.googleapis.com
-gcloud beta services identity create --service=iap.googleapis.com
+  secretmanager.googleapis.com dns.googleapis.com cloudquotas.googleapis.com
 gcloud billing budgets create --billing-account="$account" --billing-project="$number" \
   --display-name="Ododo $ODODO_ENV gross" --budget-amount=120USD \
   --filter-projects="projects/$number" --credit-types-treatment=exclude-all-credits \

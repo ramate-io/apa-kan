@@ -1,0 +1,232 @@
+// Admin keys never enter a form field with a name, a request, or Web Storage.
+import init, * as signer from './bindings.js';
+
+const $ = s => document.querySelector(s);
+const login = $('#admin-login');
+const review = $('#sign-form');
+const form = login || review;
+const field = $('#seed_hex');
+const status = $('#auth-status');
+const encode = s => new TextEncoder().encode(s);
+const hex = value => Array.from(new Uint8Array(value), b => b.toString(16).padStart(2, '0')).join('');
+const bytes = s => Uint8Array.from(s.match(/../g), b => parseInt(b, 16));
+const random = n => crypto.getRandomValues(new Uint8Array(n));
+const short = s => s.slice(0,8) + '…' + s.slice(-8);
+
+function message(text, error = false) {
+  status.classList.toggle('err', error);
+  status.textContent = text;
+}
+async function post(path, data) {
+  const res = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(data), redirect:'error', credentials:'same-origin'});
+  if (res.status === 429) throw Error('Too many attempts. Try again in a minute.');
+  if (!res.ok) throw Error('Sign-in failed. Check the key, public ID and active access.');
+  return res.status === 204 ? null : res.json();
+}
+
+// One record per admin origin. Wait for the write to commit before reporting success.
+async function vault(action, value) {
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(Error('Browser storage unavailable. Use your key without saving.'));
+    const open = indexedDB.open('ododo-admin', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('signers');
+    open.onerror = open.onblocked = fail;
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('signers', action === 'get' ? 'readonly' : 'readwrite');
+        const store = tx.objectStore('signers');
+        const req = action === 'put' ? store.put(value, 'current') : store[action]('current');
+        tx.oncomplete = () => resolve(req.result);
+        tx.onabort = tx.onerror = fail;
+      } catch { fail(); } finally { db.close(); }
+    };
+  });
+}
+const aad = ({account,vk}) => encode(JSON.stringify([location.origin,account,vk]));
+async function credential(account, id) {
+  if (!isSecureContext || !window.PublicKeyCredential) throw Error('Passkeys need a compatible secure browser.');
+  const common = {challenge:random(32),timeout:60000,extensions:{prf:{eval:{first:signer.prf_input()}}}};
+  const result = id ? await navigator.credentials.get({publicKey:{...common,rpId:location.hostname,
+    userVerification:'required',allowCredentials:[{type:'public-key',id:bytes(id)}]}}) :
+    await navigator.credentials.create({publicKey:{...common,
+      rp:{name:'Ododo Admin',id:location.hostname},
+      user:{id:bytes(account), name:'admin-'+account.slice(0,12),displayName:'Admin '+short(account)},
+      pubKeyCredParams:[-7,-257,-8].map(alg => ({type:'public-key',alg})),
+      authenticatorSelection:{residentKey:'required',userVerification:'required'}}});
+  if (!result || (id && hex(result.rawId)!==id) ||
+      (result.response.userHandle && hex(result.response.userHandle)!==account)) throw Error('Wrong passkey.');
+  const prf = result.getClientExtensionResults().prf?.results?.first;
+  if (!id && !prf) return credential(account, hex(result.rawId));
+  if (prf?.byteLength !== 32) throw Error('This passkey cannot protect your key. Try a provider with PRF support.');
+  return {id:hex(result.rawId), secret:hex(prf)};
+}
+async function protect(seed, account, vk, mode) {
+  const record = {account,vk,mode};
+  if (mode === 'passkey') {
+    const {id,secret} = await credential(account);
+    record.wrapped = signer.wrap(seed,account,id,secret);
+    record.id = id;
+    if (signer.unwrap(record.wrapped,account,secret)!==seed) throw Error('Passkey verification failed.');
+  } else if (mode === 'device') {
+    record.key = await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+    record.iv = random(12);
+    record.cipher = await crypto.subtle.encrypt({name:'AES-GCM',iv:record.iv,additionalData:aad(record)},record.key,bytes(seed));
+  } else throw Error('Choose how to save the key.');
+  return record;
+}
+async function unlock(r) {
+  let seed;
+  if (r.mode === 'passkey') {
+    const {secret} = await credential(r.account,r.id);
+    seed = signer.unwrap(r.wrapped,r.account,secret);
+  } else if (login && r.mode === 'device') {
+    seed = hex(await crypto.subtle.decrypt({name:'AES-GCM',iv:r.iv,additionalData:aad(r)},r.key,r.cipher));
+  }
+  if (!seed || JSON.parse(signer.public_key(seed)).vk!==r.vk) throw Error('Check the saved key.');
+  return seed;
+}
+function button(text, fn) {
+  const el = document.createElement('button');
+  el.type='button';
+  el.className='btn';
+  el.textContent=text;
+  el.onclick=fn;
+  return el;
+}
+function showId(account) {
+  const panel = $('#public-id');
+  const id = document.createElement('code');
+  id.textContent=account;
+  const copy = button('Copy public ID', async () => {
+    try { await navigator.clipboard.writeText(account); copy.textContent='Copied'; }
+    catch { message('Select and copy the public ID above.'); }
+  });
+  panel.replaceChildren('Send only this public ID to your administrator. Sign in again once approved.', id, copy);
+  panel.hidden=false;
+}
+let saved;
+async function displaySaved() {
+  saved = await vault('get');
+  const box = $('#saved');
+  box.replaceChildren();
+  box.hidden=true;
+  if (!saved || (review && (saved.mode!=='passkey' || saved.account!==form.dataset.account))) return;
+  const use = button(saved.mode==='passkey' ? (review?'Sign with passkey':'Unlock with passkey') : 'Use saved key', () => run(saved));
+  use.id='unlock';
+  box.append('Saved here · '+short(saved.account), document.createElement('br'), use);
+  if (login) box.append(button('Forget', async () => {
+    if (!confirm('Remove this browser’s saved key? Keep a separate backup to sign in again.')) return;
+    try { await vault('delete'); await displaySaved(); message('Saved key removed from this browser.'); }
+    catch { message('Could not remove this key. Check browser storage.',true); }
+  }));
+  box.hidden=false;
+}
+function resetSetup() {
+  if (!login) return;
+  $('#words').textContent='';
+  $('#backup').hidden=true;
+  $('#generate').hidden=false;
+  $('#backed').checked=false;
+  $('#login-submit').firstChild.textContent='Sign in';
+  $('#setup').open=false;
+  field.readOnly=false;
+  $('#account_id').disabled=false;
+}
+let busy=false;
+async function run(record) {
+  if (busy) return;
+  busy=true;
+  const submit = form.querySelector('button[type=submit],#login-submit');
+  submit.disabled=true;
+  try {
+    if (login && !$('#backup').hidden && (!$('#backed').checked || record)) {
+      $('#setup').open=true;
+      return message('Save your recovery words and confirm before continuing.',true);
+    }
+    if (login) $('#public-id').hidden=true;
+    message('Checking your key…');
+    const text = field.value.trim();
+    const seed = record ? await unlock(record) :
+      (/^[a-f0-9]{64}$/i.test(text) ? text.toLowerCase() : signer.from_phrase(text));
+    const {account:own,vk} = JSON.parse(signer.public_key(seed));
+    if (review) {
+      const tx = signer.sign_access(seed,review.dataset.account,review.dataset.intent);
+      review.elements.transaction.value = tx;
+      field.value='';
+      HTMLFormElement.prototype.submit.call(review);
+      return;
+    }
+    const account = record?.account || $('#account_id').value.trim().toLowerCase() || own;
+    const mode = record ? 'none' : $('#storage').value;
+    if (mode!=='none' && saved && !confirm('Replace the saved key on this browser? Keep your previous backup.')) return;
+    const wrapped = mode==='none' ? null : await protect(seed,account,vk,mode);
+    const identity = {account_id:account,vk_hex:vk};
+    let challenge = await post('/auth/challenge',identity);
+    if (challenge.register && account===own) {
+      await post('/auth/register',JSON.parse(signer.sign(seed,account,challenge.register,0n,'0'.repeat(64),
+        JSON.stringify({type:'account.register',label:'admin'}))));
+      challenge = await post('/auth/challenge',identity);
+    }
+    const proof = signer.challenge(seed,account,JSON.stringify(challenge.payload));
+    const result = await post('/login',JSON.parse(proof));
+    if (result.account!==account) throw Error('Account mismatch.');
+    field.value='';
+    resetSetup();
+    if (!result.elevated) showId(account);
+    if (wrapped) {
+      try { await vault('put',wrapped); await displaySaved(); }
+      catch {
+        message('Key was not saved. Keep your original backup.',true);
+        if (result.elevated) status.append(button('Continue without saving',()=>location.replace('/characters')));
+        return;
+      }
+    }
+    if (result.elevated) location.replace('/characters');
+    else message('Your public ID is ready. Access is pending approval.');
+  } catch (err) {
+    message(err.name === 'NotAllowedError' ? 'Passkey cancelled or unavailable. Try again or use your signing key.' :
+      (err.constructor===Error ? err.message : 'Could not unlock this key. Check the browser and try again.'),true);
+  } finally { busy=false; submit.disabled=false; }
+}
+
+$('#invite')?.addEventListener('click', async event => {
+  const link = location.origin+'/#setup';
+  const el = event.currentTarget;
+  try { await navigator.clipboard.writeText(link); el.textContent='Setup link copied'; }
+  catch { prompt('Copy the setup link',link); }
+});
+if (form) {
+  form.addEventListener('submit', event => { event.preventDefault(); run(null); });
+  window.addEventListener('pagehide', () => { field.value=''; resetSetup(); });
+  if (login) {
+    $('#setup').open = location.hash==='#setup';
+    $('#storage').onchange = e => {
+      $('#storage-note').textContent = {
+        none:'You’ll need your key again when the session ends.',
+        passkey:'Unlock on this browser with a passkey. Keep a separate backup for other devices.',
+        device:'Anyone using this browser profile can sign in. Use only on a private device.'
+      }[e.target.value];
+    };
+    $('#cancel-setup').onclick = () => { field.value=''; resetSetup(); };
+    $('#generate').onclick = () => {
+      field.value=hex(random(32));
+      field.readOnly=true;
+      $('#account_id').value='';
+      $('#account_id').disabled=true;
+      $('#words').textContent=signer.phrase(field.value);
+      $('#backup').hidden=false;
+      $('#generate').hidden=true;
+      $('#login-submit').firstChild.textContent='Register and show my ID';
+      $('#backed').focus();
+    };
+    $('#generate').disabled=true;
+  }
+  try {
+    await init();
+    if (login) $('#generate').disabled=false;
+    form.querySelector('button[type=submit],#login-submit').disabled=false;
+    await displaySaved().catch(()=>{});
+  } catch { message('The signing module could not load. Reload before entering a key.',true); }
+}

@@ -14,6 +14,14 @@ class Releases(unittest.TestCase):
         self.next.update(compatibility=dict(LEGACY, bench_draft=COMPAT["bench_draft"], admin_access=0), images={k: "sha256:"+"f"*64 for k in ORDER})
         self.target, _ = select(self.live, self.next, "all", 0)
 
+    def test_no_return_to_raw_key_panel(self):
+        old = self.target
+        live, _ = select(old, dict(self.next, browser_signer=1), "all", 0)
+        for selection in ("admin", "all"):
+            with self.assertRaisesRegex(ValueError, "server-side signing"):
+                select(live, old, selection, 0)
+        self.assertEqual(select(live, old, "web", 0)[0]["browser_signer"], 1)
+
     def test_select(self):
         client = dict(self.next)
         client.pop("compatibility")

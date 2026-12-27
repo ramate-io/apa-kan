@@ -62,6 +62,14 @@ echo "Using wasm-bindgen $got ($WASM_BINDGEN)"
 
 rustup target add wasm32-unknown-unknown >/dev/null
 
+# The admin service serves the same canonical signer on its own origin.
+if [ "${1:-}" = --admin-bindings-only ]; then
+	cargo build -p apa-kan-web-account --release --locked --target wasm32-unknown-unknown
+	"$WASM_BINDGEN" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/apa_kan_web_account.wasm" \
+		--target web --no-typescript --out-dir dist/admin --out-name bindings
+	exit 0
+fi
+
 echo "Building apa-kan for wasm32-unknown-unknown (WebGL2)"
 cargo build -p apa-kan --bin apa-kan --bin apa-kan-sign --release --locked --target wasm32-unknown-unknown --features desktop
 

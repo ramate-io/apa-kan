@@ -127,6 +127,6 @@
   }
 
   // Browsers may restore form fields when returning to a cached review.
-  const key = document.querySelector('#sign-form input[name=seed_hex]');
+  const key = document.querySelector('#sign-form #seed_hex');
   if (key) window.addEventListener('pageshow', () => { key.value = ''; });
 })();

@@ -40,7 +40,7 @@ def configure(add, env, project, hosts, release, api_member):
         template = dict(service_account=ref(f"google_service_account.{key}.email"),
             scaling={"min_instance_count": 0, "max_instance_count": 1},
             containers=[container], max_instance_request_concurrency=40, timeout="60s")
-        dependencies = ["google_project_service.run", "google_project_service.iap"]
+        dependencies = ["google_project_service.run"]
         if key == "server":
             for name, secret in (("APA_KAN_DATABASE_URL", "database-url"),
                                  ("APAKAN_OPERATOR_SEED", "operator-seed")):
@@ -59,17 +59,11 @@ def configure(add, env, project, hosts, release, api_member):
                                               failure_threshold=20, period_seconds=5, timeout_seconds=3)
         add("cloud_run_v2_service", key, name="ododo-" + key, location=REGION,
             ingress="INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", default_uri_disabled=True,
-            invoker_iam_disabled=key != "admin", iap_enabled=key == "admin",
+            invoker_iam_disabled=True, iap_enabled=False,
             deletion_protection=True, template=template, depends_on=dependencies,
             **({"lifecycle": {"ignore_changes": [
                 "template[0].containers[0].image", "template[0].revision", "traffic", "client", "client_version"
             ]}} if env in ("staging", "production") else {}))
-    admin = ref("google_cloud_run_v2_service.admin.name")
-    add("cloud_run_v2_service_iam_member", "iap", name=admin, location=REGION,
-        role="roles/run.invoker", member="serviceAccount:service-" +
-        ref("data.google_project.current.number") + "@gcp-sa-iap.iam.gserviceaccount.com")
-    add("iap_web_cloud_run_service_iam_member", "owner", location=REGION,
-        cloud_run_service_name=admin, role="roles/iap.httpsResourceAccessor", member="user:" + OWNER)
 
 
 def fresh_revisions(config, changes):

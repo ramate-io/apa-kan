@@ -76,7 +76,12 @@ if sys.argv[1] == "plan":
     # original stack definition and the final executable plan.
     for change in changes.get("resource_changes", []):
         actions = change["change"]["actions"]
-        if "delete" in actions:
+        if "delete" in actions and not (actions == ["delete"] and change["address"] in {
+            "google_iap_web_cloud_run_service_iam_member.owner",
+            "google_cloud_run_v2_service_iam_member.iap",
+            # Stops managing the old API. Never disable a project API here.
+        } or actions == ["delete"] and change["address"] == "google_project_service.iap"
+                and change["change"]["before"].get("disable_on_destroy") is False):
             raise SystemExit("Refusing a destructive plan: " + change["address"])
         if change["type"] == "google_dns_record_set" and actions == ["create"]:
             record = change["change"]["after"]
@@ -88,5 +93,12 @@ if sys.argv[1] == "plan":
 else:
     if stamp.read_text() != checksum + hashlib.sha256((directory / "release.plan").read_bytes()).hexdigest():
         raise SystemExit("Configuration changed. Review a new plan.")
+    # Never expose the old key-collecting panel, even with a saved plan.
+    if release.exists() and env in ("staging", "production"):
+        from rollout import Archive, Run
+        live = Archive(env).refresh().current()
+        if live.get("browser_signer") != 1:
+            raise SystemExit("Deploy the browser signing panel first.")
+        Run(env).serving("admin", live["images"]["admin"])
     tofu("apply", "-lock-timeout=60s", "-input=false", "-no-color", "release.plan")
     stamp.unlink()
