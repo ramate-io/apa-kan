@@ -8,7 +8,7 @@ use image::{Rgba, RgbaImage};
 use crate::board::NodeId;
 use crate::characters::{CharacterId, CharacterLibrary};
 use crate::game::{BudgetToken, CaptureDest, DeckSlot, Game, Player, Tile};
-use crate::visual::{self, ArcBody, BraidLane, CaptureFlash, ViewLayout};
+use crate::visual::{self, contact, CaptureFlash, ViewLayout};
 
 pub fn write_png(game: &Game, path: impl AsRef<Path>, caption: &str) -> Result<(), String> {
 	write_png_sized(game, path, caption, 1280, 960)
@@ -113,365 +113,75 @@ pub fn write_png_view_preview(
 	img.save(path.as_ref()).map_err(|e| e.to_string())
 }
 
+// Preserve stroke depth for both PNGs and transparent lesson layers.
+pub(crate) struct ContactLayer<C> {
+	strokes: Vec<(f32, Vec<[f64; 2]>, f32, C)>,
+	beads: Vec<(Vec<[[f32; 2]; 3]>, C)>,
+}
+impl<C: contact::Ink> contact::Surface<C> for ContactLayer<C> {
+	fn stroke(&mut self, pts: &[[f64; 2]], width: f32, color: C, z: f32) {
+		self.strokes.push((z, pts.to_vec(), width, color));
+	}
+	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: C, _: f32) {
+		self.beads.push((tris.to_vec(), color));
+	}
+}
+impl<C> ContactLayer<C> {
+	pub(crate) fn new() -> Self {
+		Self { strokes: Vec::new(), beads: Vec::new() }
+	}
+	pub(crate) fn paint(mut self, img: &mut RgbaImage, rgba: impl Fn(C) -> Rgba<u8>) {
+		self.strokes.sort_by(|a, b| a.0.total_cmp(&b.0));
+		for (_, pts, width, color) in self.strokes {
+			stroke_polyline(img, &pts, rgba(color), f64::from(width));
+		}
+		for (tris, color) in self.beads {
+			fill_tris(img, &tris, rgba(color));
+		}
+	}
+}
+impl contact::Ink for Rgba<u8> {
+	fn ring(c: crate::game::TileColor, _solo: bool, _preview: bool) -> Self {
+		rgb_of(visual::tile_rgb(c))
+	}
+	fn marker(_solo: bool) -> Self {
+		rgba(255, 247, 220, 255)
+	}
+}
+
 fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	let board = game.board();
-	let mut back: Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)> = Vec::new();
-	let mut front: Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)> = Vec::new();
+	let mut layer = ContactLayer::new();
 	for arc in board.arcs() {
 		let samples = arc.sample(visual::ARC_SAMPLES);
 		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
-		let width = f64::from(layout.arc_width);
-		let paint =
-			visual::arc_paint_for_rules(game.tile_at(arc.from), game.tile_at(arc.to), game.rules());
-		let stripe_off = if visual::arc_touches_center(arc, board.center()) {
-			f64::from(layout.stripe_off_center)
-		} else {
-			f64::from(layout.stripe_off)
+		let center = visual::arc_touches_center(arc, board.center());
+		let style = contact::Style {
+			tile_radius: layout.tile_radius,
+			width: layout.arc_width,
+			neutral_width: layout.arc_width,
+			neutral: rgb_of(visual::board_arc_rgb(game.palette())),
+			stripe_off: f64::from(if center {
+				layout.stripe_off_center
+			} else {
+				layout.stripe_off
+			}),
+			hitch_r: f64::from(if center { layout.hitch_r_center } else { layout.hitch_r }),
+			braid_amp: f64::from(if center { layout.braid_amp_center } else { layout.braid_amp }),
+			zag_amp: f64::from(if center { layout.zag_amp_center } else { layout.zag_amp }),
+			scale: layout.scale,
+			teeth: visual::zag_teeth(arc),
 		};
-		let hitch_r = if visual::arc_touches_center(arc, board.center()) {
-			f64::from(layout.hitch_r_center)
-		} else {
-			f64::from(layout.hitch_r)
-		};
-		let braid_amp = if visual::arc_touches_center(arc, board.center()) {
-			f64::from(layout.braid_amp_center)
-		} else {
-			f64::from(layout.braid_amp)
-		};
-		let zag_amp = if visual::arc_touches_center(arc, board.center()) {
-			f64::from(layout.zag_amp_center)
-		} else {
-			f64::from(layout.zag_amp)
-		};
-		let lanes = paint.lane_offsets(visual::channel_lane_pitch(stripe_off));
-		let normal_pts = visual::offset_polyline(&pts, lanes[0].unwrap_or(0.0));
-		match paint.body {
-			ArcBody::Neutral => {
-				back.push((pts.clone(), rgb_of(visual::board_arc_rgb(game.palette())), width));
-			}
-			ArcBody::Solid { color, thick } => {
-				let w = if thick {
-					width * f64::from(visual::ARC_SAME_COLOR_WIDTH_SCALE)
-				} else {
-					width
-				};
-				back.push((normal_pts.clone(), rgb_of(visual::tile_rgb(color)), w));
-			}
-			ArcBody::Hitch { from, to } => {
-				push_hitch_diamond(
-					&normal_pts,
-					from,
-					to,
-					[None; 3],
-					[None; 3],
-					hitch_r,
-					stripe_off,
-					width,
-					braid_amp,
-					layout.scale,
-					&mut back,
-					&mut front,
-				);
-			}
-			ArcBody::Stripes { a, b, zag_a, zag_b } => {
-				let strand_w = width * f64::from(visual::STRIPE_STRAND_WIDTH_SCALE);
-				let zag_w = width * f64::from(visual::ZAG_STRAND_WIDTH_SCALE);
-				let teeth = visual::zag_teeth(arc);
-				push_stripe(
-					&normal_pts,
-					stripe_off,
-					zag_a,
-					rgb_of(visual::tile_rgb(a)),
-					strand_w,
-					zag_w,
-					zag_amp,
-					teeth,
-					&mut back,
-					&mut front,
-				);
-				push_stripe(
-					&normal_pts,
-					-stripe_off,
-					zag_b,
-					rgb_of(visual::tile_rgb(b)),
-					strand_w,
-					zag_w,
-					zag_amp,
-					teeth,
-					&mut back,
-					&mut front,
-				);
-			}
-			ArcBody::Hidden => {}
-		}
-		if let Some(lane) = paint.braid {
-			let braid_pts = visual::offset_polyline(&pts, lanes[2].unwrap_or(0.0));
-			let strand_w = width * f64::from(visual::BRAID_STRAND_WIDTH_SCALE);
-			match lane {
-				BraidLane::Weave { colors } => {
-					for thread in visual::braid_threads(
-						&braid_pts,
-						braid_amp,
-						visual::braid_turns(arc),
-						colors,
-					) {
-						split_braid(
-							&thread.pts,
-							&thread.phase,
-							rgb_of(visual::tile_rgb(thread.color)),
-							strand_w,
-							&mut back,
-							&mut front,
-						);
-					}
-				}
-				BraidLane::Failed { from, to } => {
-					push_hitch_diamond(
-						&braid_pts,
-						[None; 3],
-						[None; 3],
-						from,
-						to,
-						hitch_r,
-						stripe_off,
-						width,
-						braid_amp,
-						layout.scale,
-						&mut back,
-						&mut front,
-					);
-				}
-			}
-		}
-		let zag_w = width * f64::from(visual::ZAG_STRAND_WIDTH_SCALE);
-		let teeth = visual::zag_teeth(arc);
-		let spacing = visual::zag_lane_spacing(stripe_off);
-		let zag_lane = lanes[1].unwrap_or(0.0);
-		let inner = visual::zag_lane_inner(paint.body, stripe_off, hitch_r);
-		for (i, zag) in paint.zags_from.iter().enumerate() {
-			let Some(color) = *zag else {
-				continue;
-			};
-			let side = zag_lane + visual::zag_fan_offset(i, 1.0, inner, spacing);
-			let zig = visual::zigzag_alongside(&pts, side, zag_amp, teeth);
-			front.push((zig, rgb_of(visual::tile_rgb(color)), zag_w));
-		}
-		for (i, zag) in paint.zags_to.iter().enumerate() {
-			let Some(color) = *zag else {
-				continue;
-			};
-			let side = zag_lane + visual::zag_fan_offset(i, -1.0, inner, spacing);
-			let zig = visual::zigzag_alongside(&pts, side, zag_amp, teeth);
-			front.push((zig, rgb_of(visual::tile_rgb(color)), zag_w));
-		}
-		let mid_n = paint.zag_mid_count();
-		let mid_off = visual::zag_center_offsets(mid_n, spacing);
-		for (i, zag) in paint.zags_mid.iter().enumerate() {
-			let Some(color) = *zag else {
-				continue;
-			};
-			let zig = visual::zigzag_alongside(&pts, zag_lane + mid_off[i], zag_amp, teeth);
-			front.push((zig, rgb_of(visual::tile_rgb(color)), zag_w));
-		}
-	}
-	for (pts, color, width) in back.into_iter().chain(front) {
-		stroke_polyline(img, &pts, color, width);
-	}
-	for arc in board.arcs() {
-		let samples = arc.sample(visual::ARC_SAMPLES);
-		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
-		let paint =
-			visual::arc_paint_for_rules(game.tile_at(arc.from), game.tile_at(arc.to), game.rules());
-		if !paint.has_bead_lane() {
-			continue;
-		}
-		let stripe_off = if visual::arc_touches_center(arc, board.center()) {
-			f64::from(layout.stripe_off_center)
-		} else {
-			f64::from(layout.stripe_off)
-		};
-		let lanes = paint.lane_offsets(visual::channel_lane_pitch(stripe_off));
-		let bead_lane = lanes[3].unwrap_or(0.0);
-		let bead_spacing = visual::ARC_BEAD_SPACING_UNITS * f64::from(layout.scale);
-		let bead_r = f64::from(visual::arc_bead_radius(layout.arc_width));
-		let pinch = f64::from(visual::bead_pinch(bead_r as f32));
-		if let Some(color) = paint.bead_match {
-			let line = visual::offset_polyline(&pts, bead_lane);
-			let fill = rgb_of(visual::tile_rgb(color));
-			fill_tris(img, &visual::bead_chain_triangles(&line, bead_spacing, bead_r, pinch), fill);
-		}
-		let n = paint.bead_from_count() + paint.bead_to_count() + paint.bead_mid_count();
-		let fan = visual::zag_center_offsets(n.max(1), bead_spacing.max(1.0));
-		let mut i = 0usize;
-		for color in paint
-			.beads_from
-			.iter()
-			.chain(paint.beads_to.iter())
-			.chain(paint.beads_mid.iter())
-		{
-			let Some(color) = *color else {
-				continue;
-			};
-			let line =
-				visual::offset_polyline(&pts, bead_lane + fan.get(i).copied().unwrap_or(0.0));
-			let fill = rgb_of(visual::tile_rgb(color));
-			fill_tris(img, &visual::bead_chain_triangles(&line, bead_spacing, bead_r, pinch), fill);
-			i += 1;
-		}
-	}
-}
-
-fn split_braid(
-	pts: &[[f64; 2]],
-	phase: &[f64],
-	color: Rgba<u8>,
-	width: f64,
-	back: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-	front: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-) {
-	visual::for_braid_segments(pts, phase, |slice, is_front| {
-		let dest = if is_front { &mut *front } else { &mut *back };
-		dest.push((slice.to_vec(), color, width));
-	});
-}
-
-fn push_stripe(
-	centerline: &[[f64; 2]],
-	offset: f64,
-	is_zag: bool,
-	color: Rgba<u8>,
-	strand_w: f64,
-	zag_w: f64,
-	zag_amp: f64,
-	teeth: f64,
-	back: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-	front: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-) {
-	if is_zag {
-		let zig = visual::zigzag_alongside(centerline, offset, zag_amp, teeth);
-		front.push((zig, color, zag_w));
-	} else {
-		back.push((visual::offset_polyline(centerline, offset), color, strand_w));
-	}
-}
-
-fn push_hitch_half(
-	pts: &[[f64; 2]],
-	colors: [Option<crate::game::TileColor>; visual::MAX_HITCH_COLORS],
-	stripe_off: f64,
-	arc_width: f64,
-	outside: f64,
-	beside_braid: bool,
-	braid_amp: f64,
-	braid_w: f64,
-	back: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-) {
-	let n = visual::packed_color_count(colors);
-	if n == 0 || pts.len() < 2 {
-		return;
-	}
-	let strand_w = if beside_braid {
-		visual::highway_strand_width(n, arc_width)
-	} else {
-		visual::diamond_strand_width(arc_width)
-	};
-	let offsets = if beside_braid {
-		let lane = visual::hitch_leftover_lane(stripe_off, braid_amp, braid_w, strand_w);
-		visual::diamond_leftover_offsets(n, lane, outside)
-	} else {
-		visual::diamond_bundle_offsets(n, stripe_off, outside)
-	};
-	let mut k = 0usize;
-	for color in colors {
-		let Some(c) = color else {
-			continue;
-		};
-		back.push((
-			visual::offset_polyline(pts, offsets[k]),
-			rgb_of(visual::tile_rgb(c)),
-			strand_w,
-		));
-		k += 1;
-	}
-}
-
-fn push_hitch_diamond(
-	pts: &[[f64; 2]],
-	from: [Option<crate::game::TileColor>; visual::MAX_HITCH_COLORS],
-	to: [Option<crate::game::TileColor>; visual::MAX_HITCH_COLORS],
-	from_braid: [Option<crate::game::TileColor>; 3],
-	to_braid: [Option<crate::game::TileColor>; 3],
-	hitch_r: f64,
-	stripe_off: f64,
-	width: f64,
-	braid_amp: f64,
-	scale: f32,
-	back: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-	front: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-) {
-	let frame = visual::midpoint_frame(pts);
-	if frame.index >= pts.len() {
-		return;
-	}
-	let clearance = visual::hitch_clearance(hitch_r);
-	let diamond = visual::conflict_diamond(frame.mid, frame.tangent, frame.normal, hitch_r);
-	let from_pts = visual::shorten_polyline_end(&pts[..=frame.index], clearance);
-	let to_pts = visual::shorten_polyline_start(&pts[frame.index..], clearance);
-	let from_path = visual::diamond_from_path(&from_pts, &diamond);
-	let to_path = visual::diamond_to_path(&to_pts, &diamond);
-	let amp = visual::hitch_braid_amp(braid_amp, hitch_r);
-	let braid_w = width * f64::from(visual::BRAID_STRAND_WIDTH_SCALE);
-	let from_weave = visual::braid_strand_count(from_braid) >= 2;
-	let to_weave = visual::braid_strand_count(to_braid) >= 2;
-	if from_weave {
-		push_hitch_braid(
-			&from_path,
-			from_braid,
-			amp,
-			visual::braid_turns_along(&from_path, scale),
-			braid_w,
-			back,
-			front,
+		contact::draw(
+			&mut layer,
+			&pts,
+			game.tile_at(arc.from),
+			game.tile_at(arc.to),
+			game.rules(),
+			style,
 		);
 	}
-	if to_weave {
-		push_hitch_braid(
-			&to_path,
-			to_braid,
-			amp,
-			visual::braid_turns_along(&to_path, scale),
-			braid_w,
-			back,
-			front,
-		);
-	}
-	let mix = from_weave || to_weave;
-	push_hitch_half(&from_path, from, stripe_off, width, 1.0, mix, amp, braid_w, back);
-	push_hitch_half(&to_path, to, stripe_off, width, -1.0, mix, amp, braid_w, back);
-}
-
-fn push_hitch_braid(
-	pts: &[[f64; 2]],
-	colors: [Option<crate::game::TileColor>; 3],
-	amp: f64,
-	turns: f64,
-	strand_w: f64,
-	back: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-	front: &mut Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)>,
-) {
-	if visual::braid_strand_count(colors) < 2 || pts.len() < 2 {
-		return;
-	}
-	for thread in visual::braid_threads(pts, amp, turns, colors) {
-		split_braid(
-			&thread.pts,
-			&thread.phase,
-			rgb_of(visual::tile_rgb(thread.color)),
-			strand_w,
-			back,
-			front,
-		);
-	}
+	layer.paint(img, std::convert::identity);
 }
 
 fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
@@ -633,16 +343,21 @@ fn draw_solo(
 	tile: Tile,
 	role: Option<crate::puzzle::opponents::Kind>,
 ) {
-	if let Some(face) = crate::puzzle_view::face(tile, role) {
-		for (mut poly, ink) in face {
-			for p in &mut poly {
-				*p = [x + r * p[0], y - r * p[1]];
-			}
-			fill_polygon(img, &poly, rgb_of(ink));
-		}
-	} else {
-		draw_tile(img, (x.into(), y.into()), r.into(), tile);
-	}
+	let c = (x.into(), y.into());
+	fill_circle(img, c, r.into(), rgb_of(crate::puzzle_view::backing(None)));
+	draw_face(
+		img,
+		c,
+		f64::from(r * 0.96),
+		tile,
+		None,
+		Some((false, visual::RimStyle::Nested)),
+		rgb_of(crate::puzzle_view::backing(role)),
+		|color| {
+			let [r, g, b] = visual::ring_rgb(color, false);
+			rgba(r, g, b, 255)
+		},
+	);
 }
 
 fn draw_tiles_preview(
@@ -967,7 +682,12 @@ fn draw_tile_preview(
 /// Reuse the PNG renderer's actual ring, mark and emblem geometry, including
 /// every special ring, with the live match's palette and embedded portraits.
 #[cfg(any(test, feature = "desktop"))]
-pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool) -> RgbaImage {
+pub(crate) fn menu_face(
+	tile: Tile,
+	atlas: Option<&RgbaImage>,
+	characters: bool,
+	rim_style: visual::RimStyle,
+) -> RgbaImage {
 	let portrait = atlas.filter(|_| characters).and_then(|atlas| {
 		let index = tile.character.index()?.checked_sub(1)? as u32;
 		Some(
@@ -987,9 +707,10 @@ pub(crate) fn menu_face(tile: Tile, atlas: Option<&RgbaImage>, characters: bool)
 		91.,
 		tile,
 		portrait.as_ref(),
-		Some(characters),
+		Some((characters, rim_style)),
 		if tile.owner == Player::Two {
-			Rgba([23, 47, 43, 255])
+			let [r, g, b] = visual::DARK_BACK;
+			Rgba([r, g, b, 255])
 		} else {
 			Rgba([255, 255, 255, 255])
 		},
@@ -1008,113 +729,34 @@ fn draw_face(
 	r: f64,
 	tile: Tile,
 	character: Option<&RgbaImage>,
-	menu: Option<bool>,
+	menu: Option<(bool, visual::RimStyle)>,
 	paper: Rgba<u8>,
 	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
 ) {
 	fill_circle(img, c, r, paper);
 	let draw = if menu.is_some() {
-		visual::TileRingDraw::medallion(r as f32, tile.owner == Player::Two)
+		visual::TileRingDraw::medallion(r as f32)
 	} else {
 		visual::TileRingDraw::for_radius(r as f32)
 	};
-	if let Some(art) = character {
-		blit_character_medallion(img, c, r, tile, art, draw);
-	}
 	let primary = ink(tile.primary());
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
-	let mut notches = visual::tile_notches(tile, down);
-	if menu == Some(false) {
-		notches.retain(|(angle, _)| *angle < 0.);
+	let (characters, rim_style) = menu.unwrap_or_default();
+	let notches = if menu.is_some() {
+		visual::face_notches(tile, characters, down)
+	} else {
+		visual::tile_notches(tile, down)
+	};
+	let rim = visual::RimPlan::new([c.0, c.1], r as f32, tile, rim_style, down, &notches);
+	if let Some(art) = character {
+		blit_character_medallion(img, c, f64::from(rim.portrait_radius), art);
 	}
-	if menu.is_some() && tile.owner == Player::One {
-		let [r0, g, b] = visual::SEPARATOR;
-		fill_tris(img, &draw.separator([c.0, c.1], r as f32, tile, &notches), rgba(r0, g, b, 255));
+	for stroke in rim.strokes {
+		stroke_polyline(img, &stroke.points, ink(stroke.color), stroke.width.into());
 	}
-	let strokes = tile.ring_strokes();
-	for k in 0..strokes {
-		if tile.stroke_is_braid(k) {
-			continue;
-		}
-		let rr = f64::from(draw.ring_radius(r as f32, k));
-		if rr > 4.0 * f64::from(draw.scale) {
-			let color = tile.stroke_color(k);
-			let width =
-				f64::from(if tile.stroke_is_zag(k) { draw.zag_stroke } else { draw.stroke });
-			if tile.stroke_is_zag(k) {
-				for zig in visual::zigzag_notched(
-					[c.0, c.1],
-					rr,
-					f64::from(draw.zag_amp),
-					draw.zag_teeth,
-					&notches,
-				) {
-					stroke_polyline(img, &zig, ink(color), width);
-				}
-			} else if tile.stroke_is_bead(k) {
-				let bead_r = f64::from(draw.bead_r);
-				let pinch = f64::from(visual::bead_pinch(draw.bead_r));
-				let fill = ink(color);
-				fill_tris(
-					img,
-					&visual::bead_chain_notched(
-						[c.0, c.1],
-						rr,
-						draw.bead_count,
-						bead_r,
-						pinch,
-						visual::TILE_BEAD_SAMPLES,
-						&notches,
-					),
-					fill,
-				);
-				for rim in
-					visual::tile_ring_notched([c.0, c.1], rr, &notches, visual::TILE_BEAD_SAMPLES)
-				{
-					for p in [rim.first(), rim.last()].into_iter().flatten() {
-						fill_circle(img, (p[0], p[1]), pinch, fill);
-					}
-				}
-			} else {
-				for rim in visual::tile_ring_notched(
-					[c.0, c.1],
-					rr,
-					&notches,
-					visual::TILE_RING_ARC_SAMPLES,
-				) {
-					stroke_polyline(img, &rim, ink(color), width);
-				}
-			}
-		}
-	}
-	// A 1-slot braid (`allow_single_braids`, a live default) is one strand;
-	// skipping it here left those singles with no ring at all.
-	if tile.braid_ring_count() >= 1 {
-		let rr = f64::from(draw.ring_radius(r as f32, 0));
-		if rr > 4.0 * f64::from(draw.scale) {
-			let amp = f64::from(draw.braid_amp);
-			let w = f64::from(draw.braid_stroke);
-			for rim in visual::tile_ring_notched([c.0, c.1], rr, &notches, draw.braid_samples) {
-				let sweep = visual::polyline_angular_sweep(&rim, [c.0, c.1]);
-				let turns = visual::tile_braid_turns(rr) * sweep / (2.0 * std::f64::consts::PI);
-				let mut back: Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)> = Vec::new();
-				let mut front: Vec<(Vec<[f64; 2]>, Rgba<u8>, f64)> = Vec::new();
-				for thread in visual::braid_threads(&rim, amp, turns, tile.braid_colors()) {
-					split_braid(
-						&thread.pts,
-						&thread.phase,
-						ink(thread.color),
-						w,
-						&mut back,
-						&mut front,
-					);
-				}
-				for (pts, color, width) in back.into_iter().chain(front) {
-					stroke_polyline(img, &pts, color, width);
-				}
-			}
-		}
+	for (color, tris) in rim.beads {
+		fill_tris(img, &tris, ink(color));
 	}
 	let ink = match (menu, tile.owner) {
 		(None, _) => primary,
@@ -1122,31 +764,19 @@ fn draw_face(
 		(_, Player::Two) => Rgba([255, 255, 255, 255]),
 	};
 	for i in 0..marks {
-		let triangle = matches!(tile.capture, crate::game::CaptureMark::Triangle);
-		if menu == Some(false) {
-			let x = c.0 + (f64::from(i) - (f64::from(marks) - 1.) / 2.) * r * 0.32;
-			let y = c.1;
-			let d = r * 0.12;
-			if triangle {
-				fill_polygon(
-					img,
-					&[[x, y - d], [x - d, y + d], [x + d, y + d]]
-						.map(|[a, b]| [a as f32, b as f32]),
-					ink,
-				);
-			} else {
-				fill_circle(img, (x, y), d, ink);
-			}
-			continue;
-		}
-		let poly = draw.capture_mark_poly(
-			[c.0 as f32, c.1 as f32],
-			r as f32,
-			i,
-			marks,
-			visual::CAPTURE_DOWN_IMAGE,
-			triangle,
-		);
+		let pos = [c.0 as f32, c.1 as f32];
+		let poly = if menu.is_some() {
+			visual::face_mark(tile, pos, r as f32, i, characters, down)
+		} else {
+			draw.capture_mark_poly(
+				pos,
+				r as f32,
+				i,
+				marks,
+				down,
+				tile.capture == crate::game::CaptureMark::Triangle,
+			)
+		};
 		fill_polygon(img, &poly, ink);
 	}
 	let glyph =
@@ -1273,15 +903,7 @@ fn fill_triangle(
 /// Preview-only: circular-clip `art` into the tile center, scaled to
 /// [`visual::TileRingDraw::character_fit_radius`]. Aspect ratio is preserved
 /// by mapping the source's inscribed circle onto that disc.
-fn blit_character_medallion(
-	img: &mut RgbaImage,
-	c: (f64, f64),
-	tile_r: f64,
-	tile: Tile,
-	art: &RgbaImage,
-	draw: visual::TileRingDraw,
-) {
-	let fit = f64::from(draw.character_fit_radius(tile, tile_r as f32));
+fn blit_character_medallion(img: &mut RgbaImage, c: (f64, f64), fit: f64, art: &RgbaImage) {
 	if fit < 2.0 {
 		return;
 	}
@@ -1492,12 +1114,12 @@ mod tests {
 	fn all_fifteen_color_pairs_keep_distinct_rings_on_both_backings() {
 		for owner in [Player::One, Player::Two] {
 			let dark = owner == Player::Two;
-			let draw = visual::TileRingDraw::medallion(91., dark);
+			let draw = visual::TileRingDraw::medallion(91.);
 			let mut pairs = 0;
 			for (i, a) in TileColor::ALL.into_iter().enumerate() {
 				for &b in &TileColor::ALL[i + 1..] {
 					let tile = Tile::with_rings(3, owner, &[a, b], 2, 2);
-					let face = menu_face(tile, None, true);
+					let face = menu_face(tile, None, true, visual::RimStyle::Nested);
 					let on_right = |d: f32| {
 						let pixel = face.get_pixel(96 + d.round() as u32, 96).0;
 						[pixel[0], pixel[1], pixel[2]]
@@ -1506,7 +1128,10 @@ mod tests {
 					assert_eq!(on_right(r), visual::ring_rgb(a, dark));
 					assert_eq!(on_right(r - draw.gap), visual::ring_rgb(b, dark));
 					assert_ne!(on_right(r), on_right(r - draw.gap));
-					assert_eq!(on_right(r - draw.gap * 0.5), visual::SEPARATOR);
+					assert_eq!(
+						on_right(r - draw.gap * 0.5),
+						if dark { visual::DARK_BACK } else { [255; 3] }
+					);
 					pairs += 1;
 				}
 			}
@@ -1521,8 +1146,8 @@ mod tests {
 		for kind in [Zag, Braid, Bead] {
 			let tile =
 				Tile::with_typed_rings(1, Player::One, &[(Blue, kind), (Orange, Normal)], 2, 1);
-			let face = menu_face(tile, None, true);
-			let ink = visual::SEPARATOR;
+			let face = menu_face(tile, None, true, visual::RimStyle::Nested);
+			let ink = visual::DARK_BACK;
 			assert!(!face.enumerate_pixels().any(|(x, y, p)| {
 				let radius = (x as f32 - 96.).hypot(y as f32 - 96.);
 				(52.0..82.).contains(&radius) && p.0[..3] == ink
@@ -1531,13 +1156,108 @@ mod tests {
 	}
 
 	#[test]
+	#[ignore = "writes matched and failed contacts for art review"]
+	fn edge_review() {
+		use RingType::*;
+		use TileColor::*;
+
+		#[derive(Clone, Copy)]
+		struct Light(Rgba<u8>);
+		impl contact::Ink for Light {
+			fn ring(c: TileColor, _: bool, preview: bool) -> Self {
+				let [r, g, b] = contact::paper_rgb(c, preview);
+				Self(rgba(r, g, b, 255))
+			}
+			fn marker(_: bool) -> Self {
+				Self(rgba(38, 76, 68, 255))
+			}
+		}
+		let face =
+			|rings: &[(TileColor, RingType)]| Tile::with_typed_rings(1, Player::One, rings, 1, 1);
+		let blue = face(&[(Blue, Normal)]);
+		let orange = face(&[(Orange, Normal)]);
+		let zag = face(&[(Blue, Zag)]);
+		let bead = face(&[(Blue, Bead)]);
+		let braid = face(&[(Blue, Braid), (Orange, Braid)]);
+		let tie = face(&[(Blue, Normal), (Orange, Bead)]);
+		let style = contact::Style {
+			tile_radius: 54.,
+			width: 4.25,
+			neutral_width: 3.,
+			neutral: Light(rgba(178, 198, 187, 255)),
+			stripe_off: 4.5,
+			hitch_r: 10.,
+			braid_amp: 5.3,
+			zag_amp: 3.2,
+			scale: 219.,
+			teeth: 12.,
+		};
+		let paper = rgba(250, 248, 239, 255);
+		let mut sheet = RgbaImage::from_pixel(960, 720, paper);
+		for (row, cols) in [
+			[(blue, Some(blue)), (blue, Some(orange))],
+			[(zag, Some(blue)), (zag, Some(orange))],
+			[(bead, Some(blue)), (bead, Some(orange))],
+			[(braid, Some(braid)), (braid, Some(face(&[(Green, Normal)])))],
+			[(tie, Some(blue)), (braid, None)],
+		]
+		.into_iter()
+		.enumerate()
+		{
+			for (col, (a, b)) in cols.into_iter().enumerate() {
+				let x = 78 + 480 * col as i64;
+				let y = 72 + 144 * row as i64;
+				let b = b.map(|mut t| {
+					t.owner = Player::Two;
+					t
+				});
+				let points = (0..=96)
+					.map(|i| {
+						let t = f64::from(i) / 96.;
+						[x as f64 + 324. * t, y as f64 - 35. * (std::f64::consts::PI * t).sin()]
+					})
+					.collect::<Vec<_>>();
+				let mut layer = ContactLayer::new();
+				contact::draw(&mut layer, &points, Some(a), b, &RuleSet::pattern_maker(), style);
+				layer.paint(&mut sheet, |c| c.0);
+				for (at, t) in [(x, Some(a)), (x + 324, b)] {
+					if let Some(tile) = t {
+						let image = menu_face(tile, None, false, visual::RimStyle::Nested);
+						let icon = image::imageops::resize(
+							&image,
+							108,
+							108,
+							image::imageops::FilterType::Triangle,
+						);
+						image::imageops::overlay(&mut sheet, &icon, at - 54, y - 54);
+					} else {
+						let center = (at as f64, y as f64);
+						fill_circle(&mut sheet, center, 12., paper);
+						stroke_circle(&mut sheet, center, 12., rgba(117, 150, 139, 255), 3.);
+					}
+				}
+			}
+		}
+		sheet.save("screenshots/edge-review.png").unwrap();
+	}
+
+	#[test]
 	#[ignore = "writes a contact sheet for art review"]
 	fn ring_review() {
 		use RingType::*;
 		use TileColor::*;
 		let atlas = image::open("assets/character-atlas.png").unwrap().to_rgba8();
-		let mut sheet = RgbaImage::from_pixel(1096, 448, Rgba([250, 248, 239, 255]));
-		for (j, owner) in [Player::One, Player::Two].into_iter().enumerate() {
+		let mut sheet = RgbaImage::from_pixel(1096, 880, Rgba([250, 248, 239, 255]));
+		use visual::RimStyle::*;
+		for (j, (owner, style, characters)) in [
+			(Player::One, Nested, true),
+			(Player::Two, Nested, false),
+			(Player::One, Split, true),
+			(Player::Two, Split, false),
+		]
+		.into_iter()
+		.enumerate()
+		{
 			for (i, (character, parts)) in [
 				("captain", [(Blue, Zag), (Orange, Normal)]),
 				("harteld", [(Green, Normal), (Blue, Zag)]),
@@ -1550,7 +1270,7 @@ mod tests {
 			{
 				let mut tile = Tile::with_typed_rings(1, owner, &parts, 2, 1);
 				tile.character = CharacterId::parse(character).unwrap();
-				let face = menu_face(tile, Some(&atlas), true);
+				let face = menu_face(tile, Some(&atlas), characters, style);
 				image::imageops::overlay(
 					&mut sheet,
 					&face,

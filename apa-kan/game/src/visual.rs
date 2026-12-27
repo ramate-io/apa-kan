@@ -4,6 +4,11 @@
 //! already-computed position is drawn: z-order, tile size, window layout, and
 //! the color of each circular-arc edge.
 
+pub(crate) mod contact;
+mod rims;
+pub(crate) use rims::RimPlan;
+pub use rims::RimStyle;
+
 use std::f64::consts::PI;
 
 use crate::board::{ArcEdge, Board, NodeId};
@@ -114,21 +119,9 @@ pub const TILE_BRAID_AMP: f32 = 1.6;
 /// 1.3× the previous `0.70 * 1.3`. Arc braid stroke is unchanged.
 pub const TILE_BRAID_STROKE: f32 = 0.70 * 1.3 * 1.3;
 pub const TILE_BRAID_SAMPLES: u32 = 128;
-/// Tile-rim weave period: half the arc conflict period (~2× frequency).
-pub const TILE_BRAID_TURN_UNITS: f64 = BRAID_TURN_UNITS * 0.5;
-/// Satisfied-braid weave (the old two-ended conflict braid). Amplitude and
-/// strand width match that glyph; turn count follows arc length.
 pub const BRAID_AMP_UNITS: f32 = 0.030;
 pub const BRAID_AMP_CENTER_UNITS: f32 = 0.016;
 pub const BRAID_STRAND_WIDTH_SCALE: f32 = 0.78;
-/// Board units per full braid twist. The original conflict-weave period
-/// (`arc_length / 0.42`), not the zag tooth length.
-pub const BRAID_TURN_UNITS: f64 = 0.42;
-/// Floor/ceiling on [`braid_turns`] / [`braid_turns_along`], from the original
-/// conflict braid (`(arc_length / 0.42).clamp(1.2, 3.6)`).
-pub const BRAID_TURNS_MIN: f64 = 1.2;
-pub const BRAID_TURNS_MAX: f64 = 3.6;
-
 pub const Z_ART_UNDER: f32 = -2.4;
 pub const Z_ART: f32 = -2.0;
 pub const Z_ART_OVER: f32 = -1.6;
@@ -974,6 +967,18 @@ impl ArcPaint {
 				self.beads_to = Self::no_beads();
 				self.beads_mid = Self::no_bead_mid();
 			}
+			// A bead and a plain ring of the same color win only once.
+			// Keep the chain on the centerline rather than drawing an
+			// additional solid highway alongside it.
+			if let Some(bead) = self.bead_match {
+				self.body = match self.body {
+					ArcBody::Solid { color, .. } if color == bead => ArcBody::Hidden,
+					ArcBody::Stripes { a, b, .. } if a == bead || b == bead => {
+						ArcBody::Solid { color: if a == bead { b } else { a }, thick: true }
+					}
+					other => other,
+				};
+			}
 			return self;
 		}
 		let mismatch_k = ch.max_mismatch_kind();
@@ -1415,6 +1420,15 @@ pub fn arc_paint_with(from: Option<Tile>, to: Option<Tile>, mode: ZagMismatchCou
 /// keeps beads on their own lane. Raw `arc_paint` still has every firing
 /// channel for inspection.
 pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet) -> ArcPaint {
+	contact_paint(from, to, rules).0
+}
+
+fn contact_paint(
+	from: Option<Tile>,
+	to: Option<Tile>,
+	rules: &RuleSet,
+) -> (ArcPaint, Option<contact::Mark>) {
+	use contact::Mark;
 	let fold = rules.folds_beads_into_normal();
 	let paint = match (from, to) {
 		(None, None) => ArcPaint::neutral(),
@@ -1423,8 +1437,21 @@ pub fn arc_paint_for_rules(from: Option<Tile>, to: Option<Tile>, rules: &RuleSet
 		(Some(a), Some(b)) => two_ended_with(a, b, rules.zag_mismatch, fold, rules.braid_scoring),
 	};
 	match (from, to, rules.developed_contacts()) {
-		(Some(a), Some(b), true) => paint.keep_extremum_lanes(EdgeChannels::between(a, b, rules)),
-		_ => paint,
+		(Some(a), Some(b), true) => {
+			let ch = EdgeChannels::between(a, b, rules);
+			let mut paint = paint.keep_extremum_lanes(ch);
+			let mark = match ch.extremum_score() {
+				(0, 0) if ch.match_candidates() > 0 => Some(Mark::Cancelled),
+				(0, 0) => Some(Mark::Miss),
+				(0, _) if ch.max_mismatch_kind() == Some(ChannelKind::Bead) => {
+					paint.bead_match = None;
+					Some(Mark::BeadPressure)
+				}
+				_ => None,
+			};
+			(paint, mark)
+		}
+		_ => (paint, None),
 	}
 }
 
@@ -1557,11 +1584,11 @@ impl TileRingDraw {
 
 	/// One relative layout for the live game, gallery and exercises. Fixed
 	/// pixel floors would make adjacent rings merge on small phones.
-	pub(crate) fn medallion(radius: f32, dark: bool) -> Self {
+	pub(crate) fn medallion(radius: f32) -> Self {
 		Self {
-			inset: radius * if dark { 0.14 } else { 0.195 },
-			gap: radius * if dark { 0.16 } else { 0.18 },
-			stroke: radius * if dark { 0.113 } else { 0.124 },
+			inset: radius * 0.185,
+			gap: radius * 0.22046,
+			stroke: radius * 0.146,
 			zag_amp: radius * 0.049,
 			zag_stroke: radius * 0.061,
 			bead_r: radius * 0.068,
@@ -1569,41 +1596,6 @@ impl TileRingDraw {
 			braid_stroke: radius * 0.049,
 			..Self::for_radius(radius)
 		}
-	}
-
-	/// A hairline only between two plain tracks. Special rings use the
-	/// tile face as negative space between teeth, beads or crossing strands.
-	pub(crate) fn separator(
-		self,
-		center: [f64; 2],
-		radius: f32,
-		tile: Tile,
-		notches: &[(f32, f32)],
-	) -> Vec<[[f32; 2]; 3]> {
-		let mut tris = Vec::new();
-		for k in 1..tile.ring_strokes() {
-			if tile.stroke_type(k - 1) != RingType::Normal
-				|| tile.stroke_type(k) != RingType::Normal
-			{
-				continue;
-			}
-			let mid = self.ring_radius(radius, k) + self.gap * 0.5;
-			let half = self.gap * 0.125;
-			for (from, sweep) in ring_open_spans(notches) {
-				let mut prev = None;
-				for p in circle_arc_polyline([0., 0.], 1., from, sweep, TILE_RING_ARC_SAMPLES) {
-					let [a, b] = [mid - half, mid + half].map(|r| {
-						[center[0] as f32 + r * p[0] as f32, center[1] as f32 + r * p[1] as f32]
-					});
-					if let Some((c, d)) = prev {
-						tris.push([c, d, a]);
-						tris.push([d, b, a]);
-					}
-					prev = Some((a, b));
-				}
-			}
-		}
-		tris
 	}
 
 	/// Capture-mark radius sized to the bottom notch for `count` marks (1–3).
@@ -2228,7 +2220,8 @@ pub(crate) fn ring_rgb(color: TileColor, dark: bool) -> [u8; 3] {
 	}
 }
 
-pub(crate) const SEPARATOR: [u8; 3] = [23, 47, 43];
+#[cfg(any(test, feature = "desktop"))]
+pub(crate) const DARK_BACK: [u8; 3] = [23, 47, 43];
 
 pub fn tile_rgb(color: TileColor) -> [f32; 3] {
 	color.rgb()
@@ -2997,12 +2990,18 @@ pub fn zigzag_polyline(centerline: &[[f64; 2]], amplitude: f64, teeth: f64) -> V
 	zigzag_alongside(centerline, 0.0, amplitude, teeth)
 }
 
-/// One thread of the old conflict-style braid weave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BraidDepth {
+	Back,
+	Underpass,
+	Front,
+}
+
+/// The geometry of one colored strand.
 #[derive(Clone, Debug)]
 pub struct BraidThread {
 	pub pts: Vec<[f64; 2]>,
-	/// `2π · turns · t + slot_offset`. Over/under uses `phase.cos() >= 0`.
-	pub phase: Vec<f64>,
+	pub phase: Vec<BraidDepth>,
 	pub color: TileColor,
 }
 
@@ -3050,6 +3049,61 @@ pub fn tile_ring_arc(
 	let mid = f64::from(down_angle(down));
 	let half = f64::from(notch) * 0.5;
 	circle_arc_polyline(center, radius, mid + half, 2.0 * PI - f64::from(notch), samples)
+}
+
+/// Use the same mark spacing on the board, in menus and in lessons.
+pub(crate) fn face_mark(
+	tile: Tile,
+	pos: [f32; 2],
+	radius: f32,
+	i: u8,
+	on_rim: bool,
+	down: [f32; 2],
+) -> Vec<[f32; 2]> {
+	let triangle = tile.capture == CaptureMark::Triangle;
+	let marks = capture_mark_count(tile);
+	let offset = f32::from(i) - f32::from(marks - 1) * 0.5;
+	let scale = match (on_rim, marks, tile.ring_strokes()) {
+		(false, 3, 3) => 0.63,
+		(false, 2, 3) => 0.92,
+		(false, 3, 2) => 0.89,
+		_ => 1.,
+	};
+	let unit = radius * scale / 35.;
+	let angle = if on_rim { (25. * offset).to_radians() } else { 0. };
+	let (sin, cos) = angle.sin_cos();
+	let x = if on_rim { 0. } else { offset * if triangle { 13.3 } else { 12.3 } };
+	let y = if on_rim { 29. } else { 0. };
+	let point = |dx: f32, dy: f32| {
+		[
+			pos[0] + unit * ((x + dx) * cos + (y + dy) * sin),
+			pos[1] + unit * down[1] * ((y + dy) * cos - (x + dx) * sin),
+		]
+	};
+	if triangle {
+		let half = if on_rim { 4.9 } else { 5.6 };
+		return vec![point(0., -1.1 * half), point(-half, 0.78 * half), point(half, 0.78 * half)];
+	}
+	let r = if on_rim { 4.0 } else { 4.75 };
+	(0..TILE_MARK_DOT_SAMPLES)
+		.map(|j| {
+			let a = std::f32::consts::TAU * j as f32 / TILE_MARK_DOT_SAMPLES as f32;
+			point(r * a.cos(), r * a.sin())
+		})
+		.collect()
+}
+
+pub(crate) fn face_notches(tile: Tile, characters: bool, down: [f32; 2]) -> Vec<(f32, f32)> {
+	let mut result = Vec::with_capacity(2);
+	if characters {
+		let count = capture_mark_count(tile);
+		let width = 32.0 + 25.0 * f32::from(count - 1);
+		result.push((down_angle(down), width.to_radians()));
+	}
+	if !tile.emblem.is_none() {
+		result.push((-down_angle(down), 44_f32.to_radians()));
+	}
+	result
 }
 
 /// Capture-mark notch at the bottom plus an emblem notch at the top when the
@@ -3172,57 +3226,98 @@ pub fn zigzag_notched(
 		.collect()
 }
 
-/// Old conflict braid: opposite sines for two slots (`0` and `π`), 120°
-/// spacing for three. Each slot is one thread in that slot's color.
+/// One slot follows one continuous path. The small cut under the foreground
+/// strand also makes a same-color crossing legible without a backing patch.
 pub fn braid_threads(
 	centerline: &[[f64; 2]],
 	amplitude: f64,
-	turns: f64,
 	colors: [Option<TileColor>; 3],
 ) -> Vec<BraidThread> {
-	let n_slots = braid_strand_count(colors).max(1) as f64;
-	let n = centerline.len();
-	let mut out = Vec::new();
-	for (i, color) in colors.iter().enumerate() {
-		let Some(color) = *color else {
-			continue;
-		};
-		let offset = 2.0 * PI * (i as f64) / n_slots;
-		let mut pts = Vec::with_capacity(n);
-		let mut phase = Vec::with_capacity(n);
-		for j in 0..n {
-			let t = if n <= 1 { 0.0 } else { j as f64 / (n - 1) as f64 };
-			let ph = 2.0 * PI * turns * t + offset;
-			let (nx, ny) = polyline_normal(centerline, j);
-			let p = centerline[j];
-			let off = amplitude * ph.sin();
-			pts.push([p[0] + nx * off, p[1] + ny * off]);
-			phase.push(ph);
-		}
-		out.push(BraidThread { pts, phase, color });
+	let count = braid_strand_count(colors);
+	if centerline.len() < 2 || count == 0 {
+		return Vec::new();
 	}
-	out
+	let length = polyline_length(centerline);
+	// At phone scale a short contact has room for one crossover. A longer
+	// contact can carry two. Never pack a full repeating weave into a stub.
+	let pairs = if length > amplitude * 15. { 2 } else { 1 };
+	let swaps = pairs * if count == 3 { 2 } else { 1 };
+	// Keep the underpass local to the crossing even on a long arc.
+	let pitch = 2. * amplitude / (count - 1).max(1) as f64;
+	let span = (5.4 * pitch * swaps as f64 / length.max(1e-6)).clamp(0.1, 1.);
+	let samples = 2 * (12. / span).ceil() as usize * swaps;
+	let axis: Vec<_> = (0..=samples)
+		.map(|i| polyline_sample(centerline, i as f64 / samples as f64))
+		.collect();
+	colors
+		.into_iter()
+		.flatten()
+		.enumerate()
+		.map(|(i, color)| {
+			let mut pts = Vec::with_capacity(axis.len());
+			let mut phase = Vec::with_capacity(axis.len());
+			for (j, &(p, (nx, ny))) in axis.iter().enumerate() {
+				let t = j as f64 / samples as f64;
+				let (lane, depth) = weave_lane(i, count, t, swaps, span);
+				let offset = amplitude * lane;
+				pts.push([p[0] + nx * offset, p[1] + ny * offset]);
+				phase.push(depth);
+			}
+			BraidThread { pts, phase, color }
+		})
+		.collect()
 }
 
-/// Split a thread into over/under slices so the weave stacks in z-order.
-/// `true` = this slice sits in front ([`Z_ARC_OVER`]).
+/// Position in parallel tracks, with one adjacent pair trading places per
+/// interval. Six swaps close a three-strand circular braid, two close a pair.
+fn weave_lane(slot: usize, count: usize, t: f64, swaps: usize, span: f64) -> (f64, BraidDepth) {
+	use BraidDepth::*;
+	if count == 1 {
+		return ((t * swaps as f64 * 2. * PI).sin() * 0.7, Front);
+	}
+	let progress = t.clamp(0., 1.) * swaps as f64;
+	let step = (progress.floor() as usize).min(swaps - 1);
+	let mut lane = slot;
+	for k in 0..step {
+		let left = k % (count - 1);
+		if lane == left {
+			lane += 1;
+		} else if lane == left + 1 {
+			lane -= 1;
+		}
+	}
+	let left = step % (count - 1);
+	let mut at = lane as f64;
+	let mut depth = Back;
+	if lane == left || lane == left + 1 {
+		let u = (progress - step as f64 - 0.5) / span;
+		let ease = 0.5 + 0.5 * (u.clamp(-0.32, 0.32) * PI / 0.64).sin();
+		at += if lane == left { ease } else { -ease };
+		// The outside track passes over its neighbor.
+		if lane == 0 || (left > 0 && lane == count - 1) {
+			depth = Front;
+		} else if u.abs() < 0.19 {
+			depth = Underpass;
+		}
+	}
+	(at * 2. / (count - 1) as f64 - 1., depth)
+}
+
 pub fn for_braid_segments(
 	pts: &[[f64; 2]],
-	phase: &[f64],
+	phase: &[BraidDepth],
 	mut emit: impl FnMut(&[[f64; 2]], bool),
 ) {
 	if pts.len() < 2 || phase.len() != pts.len() {
 		return;
 	}
-	let mut start = 0usize;
+	let mut start = 0;
 	for i in 1..pts.len() {
-		let this_front = phase[i].cos() >= 0.0;
-		let prev_front = phase[i - 1].cos() >= 0.0;
-		if this_front != prev_front || i + 1 == pts.len() {
-			if i > start {
-				emit(&pts[start..=i], prev_front);
+		if phase[i] != phase[start] || i == pts.len() - 1 {
+			if phase[start] != BraidDepth::Underpass {
+				emit(&pts[start..=i], phase[start] == BraidDepth::Front);
 			}
-			start = i.saturating_sub(1);
+			start = i;
 		}
 	}
 }
@@ -3440,19 +3535,6 @@ pub fn zag_teeth(arc: &ArcEdge) -> f64 {
 	(arc_length(arc) / ZAG_TOOTH_UNITS).clamp(7.0, 16.0)
 }
 
-/// How many twists the old conflict braid makes along `arc`.
-pub fn braid_turns(arc: &ArcEdge) -> f64 {
-	(arc_length(arc) / BRAID_TURN_UNITS).clamp(BRAID_TURNS_MIN, BRAID_TURNS_MAX)
-}
-
-/// Twist count along a pixel-space path (hitch halves), using the original
-/// conflict-weave board-unit period. Short paths keep that wavelength instead
-/// of packing a full-arc twist count into the diamond.
-pub fn braid_turns_along(pts: &[[f64; 2]], scale: f32) -> f64 {
-	let len_board = polyline_length(pts) / f64::from(scale).max(1e-6);
-	(len_board / BRAID_TURN_UNITS).clamp(BRAID_TURNS_MIN, BRAID_TURNS_MAX)
-}
-
 /// Weave amplitude on a hitch half: stay near the diamond so leftover
 /// highway stripes can pack outside the threads.
 pub fn hitch_braid_amp(full_amp: f64, hitch_r: f64) -> f64 {
@@ -3462,15 +3544,6 @@ pub fn hitch_braid_amp(full_amp: f64, hitch_r: f64) -> f64 {
 	} else {
 		full_amp.min(cap).max(1.0)
 	}
-}
-
-/// Integer twists around a tile rim so a closed weave meets itself.
-/// ~2× the arc conflict frequency (`TILE_BRAID_TURN_UNITS`), not
-/// [`TILE_ZAG_TEETH`] and not the slower arc clamp.
-pub fn tile_braid_turns(radius: f64) -> f64 {
-	((2.0 * PI * radius) / (TILE_BRAID_TURN_UNITS * f64::from(PREV_SCALE)))
-		.clamp(4.0, 6.0)
-		.round()
 }
 
 pub fn zag_lane_spacing(stripe_off: f64) -> f64 {
@@ -4454,19 +4527,6 @@ mod tests {
 	}
 
 	#[test]
-	fn special_rings_leave_the_face_visible_between_strokes() {
-		use TileColor::{Blue, Orange};
-		for radius in [15., 39., 91.] {
-			let draw = TileRingDraw::medallion(radius, false);
-			for (a, b) in [(true, false), (false, true), (true, true), (false, false)] {
-				let tile = Tile::with_ring_kinds(1, Player::One, &[(Blue, a), (Orange, b)], 2, 1);
-				assert_eq!(draw.separator([0., 0.], radius, tile, &[]).is_empty(), a || b);
-			}
-			assert!(2. * draw.zag_amp + draw.zag_stroke < draw.gap);
-		}
-	}
-
-	#[test]
 	fn zag_on_zag_is_decided_zag_only_not_a_match() {
 		let rings = [(TileColor::Blue, true), (TileColor::Blue, true), (TileColor::Blue, true)];
 		let a = Tile::with_ring_kinds(1, Player::One, &rings, 3, 1);
@@ -4831,12 +4891,6 @@ mod tests {
 		assert!((TILE_ZAG_AMP - 0.80).abs() < 1e-6, "keep low tile-zag amplitude");
 		assert_eq!(TILE_ZAG_TEETH, 16, "keep 2x squiggle frequency");
 		assert!((ZAG_TOOTH_UNITS - 0.12).abs() < 1e-12, "zag tooth period is unchanged");
-		assert!((BRAID_TURN_UNITS - 0.42).abs() < 1e-12, "braid uses the original conflict period");
-		assert!(
-			(BRAID_TURN_UNITS - ZAG_TOOTH_UNITS).abs() > 1e-6,
-			"braid weave must not share the zag tooth period"
-		);
-		assert!((TILE_BRAID_TURN_UNITS - BRAID_TURN_UNITS * 0.5).abs() < 1e-12);
 		assert!(
 			(TILE_BRAID_STROKE - 0.70 * 1.3 * 1.3).abs() < 1e-6,
 			"tile-rim braid threads stay thinner than a zag ring"
@@ -4846,15 +4900,6 @@ mod tests {
 			"tile zag stroke is 1.3× the previous 0.90*1.3"
 		);
 		assert!(TILE_BRAID_STROKE < TILE_ZAG_STROKE);
-		assert_eq!(
-			tile_braid_turns(22.0),
-			((2.0 * PI * 22.0) / (TILE_BRAID_TURN_UNITS * f64::from(PREV_SCALE)))
-				.clamp(4.0, 6.0)
-				.round(),
-			"tile-rim braid is ~2× the arc conflict frequency, not TILE_ZAG_TEETH"
-		);
-		assert_eq!(tile_braid_turns(22.0), 4.0);
-		assert_ne!(tile_braid_turns(22.0), f64::from(TILE_ZAG_TEETH));
 	}
 
 	#[test]
@@ -5391,57 +5436,30 @@ mod tests {
 	}
 
 	#[test]
-	fn braid_threads_are_one_per_slot_with_old_opposite_sines() {
+	fn braid_threads_keep_one_channel_per_slot_and_cut_underpasses() {
 		let pts = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]];
-		let two =
-			braid_threads(&pts, 0.5, 1.0, [Some(TileColor::Orange), Some(TileColor::Green), None]);
+		let two = braid_threads(&pts, 0.5, [Some(TileColor::Orange), Some(TileColor::Green), None]);
 		assert_eq!(two.len(), 2);
 		assert_eq!(two[0].color, TileColor::Orange);
 		assert_eq!(two[1].color, TileColor::Green);
-		assert_eq!(two[0].pts.len(), 4);
+		assert!(two[0].pts.len() >= 25);
+		assert!(two.iter().any(|s| s.phase.contains(&BraidDepth::Underpass)));
 		assert!(two[0].pts[1][1].abs() > 0.2);
 		assert!(
 			(two[0].pts[1][1] + two[1].pts[1][1]).abs() < 1e-9,
-			"two-slot braid is the old +sin / −sin pair"
+			"two strands have equal and opposite offsets"
 		);
 		let three = braid_threads(
 			&pts,
 			0.5,
-			1.0,
 			[Some(TileColor::Orange), Some(TileColor::Green), Some(TileColor::Blue)],
 		);
 		assert_eq!(three.len(), 3);
 		assert_eq!(three[2].color, TileColor::Blue);
 		let same =
-			braid_threads(&pts, 0.5, 1.0, [Some(TileColor::Orange), Some(TileColor::Orange), None]);
+			braid_threads(&pts, 0.5, [Some(TileColor::Orange), Some(TileColor::Orange), None]);
 		assert_eq!(same.len(), 2);
 		assert!(same.iter().all(|t| t.color == TileColor::Orange));
-	}
-
-	#[test]
-	fn braid_turns_use_original_conflict_period_not_zag_teeth() {
-		let arc = crate::board::ArcEdge {
-			circle: 0,
-			from: 0,
-			to: 1,
-			center: [0.0, 0.0],
-			radius: 1.0,
-			angle_from: 0.0,
-			angle_to: 1.2,
-			path: Vec::new(),
-		};
-		let expected = (arc_length(&arc) / 0.42).clamp(1.2, 3.6);
-		assert!((braid_turns(&arc) - expected).abs() < 1e-12);
-		assert!((braid_turns(&arc) - zag_teeth(&arc)).abs() > 1.0, "braid is not zag cadence");
-		let layout = ViewLayout::from_window(1280.0, 800.0);
-		let pts: Vec<[f64; 2]> =
-			(0..20).map(|i| [i as f64 * f64::from(layout.scale) * 0.05, 0.0]).collect();
-		let turns = braid_turns_along(&pts, layout.scale);
-		let expected_along =
-			(polyline_length(&pts) / f64::from(layout.scale) / 0.42).clamp(1.2, 3.6);
-		assert!((turns - expected_along).abs() < 1e-9);
-		assert!(turns <= BRAID_TURNS_MAX);
-		assert!(turns >= BRAID_TURNS_MIN);
 	}
 
 	#[test]
