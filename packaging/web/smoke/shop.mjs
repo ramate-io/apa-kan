@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -90,10 +89,11 @@ try {
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined});
   const admin=await (await browser.newContext()).newPage();
   admin.setDefaultTimeout(8000);
-  await admin.goto(panel);
-  await admin.locator("#manual > summary").click();
-  await admin.locator("#seed_hex").fill(randomBytes(32).toString("hex"));
-  await admin.locator("#login-submit").click();
+  await admin.goto(panel+"/#setup");
+  await admin.locator("#generate").click();
+  await admin.locator("#backed").check();
+  await admin.locator("#storage").selectOption("none");
+  await admin.locator("#create-submit").click();
   await admin.locator("#character-search").waitFor();
   const pin=pg.sql("SELECT encode(account_id,'hex') FROM accounts");
   const operator=(await (await fetch(api+"/v1/ledger")).json()).operator;

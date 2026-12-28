@@ -24,6 +24,9 @@ impl client::Api {
 		if existing.status().is_success() {
 			return Ok(account_id);
 		}
+		if existing.status() != reqwest::StatusCode::NOT_FOUND {
+			return Err("could not check disposable account".into());
+		}
 		let info: Value = self
 			.http
 			.get(format!("{}/v1/ledger", self.root))
@@ -65,7 +68,7 @@ impl client::Api {
 		let key_id = AccountId::from_genesis_vk(&vk);
 		let account_id = match linked.map(str::trim).filter(|id| !id.is_empty()) {
 			Some(id) => AccountId::from_hex(id).map_err(|_| "Invalid public account ID.")?.to_hex(),
-			None => self.ensure_account(seed).await?,
+			None => key_id.to_hex(),
 		};
 		let challenge = self
 			.http
@@ -115,7 +118,9 @@ async fn main() {
 	};
 	let api = client::Api::new(root.into());
 	let seed = Seed::random();
+	let created = api.ensure_account(&seed).await.expect("register disposable player");
 	let (id, token, _, elevated) = api.sign_in(&seed, None).await.expect("sign in");
+	assert_eq!(created, id);
 	assert!(!elevated, "a new player was given admin rights");
 	let http = reqwest::Client::new();
 	let me = || http.get(format!("{root}/v1/auth/me")).bearer_auth(&token);

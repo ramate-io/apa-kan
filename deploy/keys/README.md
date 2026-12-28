@@ -14,6 +14,14 @@ The script creates two independent 32-byte seeds per environment using OpenSSL. 
 | `ododo-ENVIRONMENT-admin-seed` | The named human admin uses this key to sign in to the admin panel. Neither service needs permission to fetch it. |
 | `ododo-ENVIRONMENT-operator-seed` | The API service receives it as `APAKAN_OPERATOR_SEED`. Keep it stable for the life of the ledger. |
 
+## First registration on a new ledger
+
+Recovery cannot register a new owner. After deploying a fresh API, use the owner’s trusted workstation to run the following once from the repository root. This reads the deployment-generated seed privately and sends only a signed registration for the pinned account. Existing environments need no action. The owner’s first verified login still activates the pinned grant.
+
+```bash
+bash deploy/keys/register-owner.sh "$ODODO_ENV"
+```
+
 ## Handing over owner access
 
 An administrator is an Ododo account with a grant. The original owner seed was generated independently of any personal player account. For additional administrators, [grant access to their existing account ID](../README.md#access-in-ododo-admin). Never share the owner seed.

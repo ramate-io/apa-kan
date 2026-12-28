@@ -187,12 +187,13 @@ fn Login(error: Option<String>) -> Element {
 					div { class:"local-options",
 						label { class:"keylabel", r#for:"storage", "On this browser" }
 						select { class:"field", id:"storage",
+							option { value:"passkey", selected:true, "Save with a passkey" }
 							option { value:"none","Don’t save" }
-							option { value:"passkey","Save with a passkey" }
 							option { value:"device","Remember on this device" }
 						}
 						p { class:"storage-note", id:"storage-note", role:"status" }
 						button { r#type:"submit", class:"btn primary", id:"login-submit", disabled:true, "Sign in" {icon("arrow",19)} }
+						button { r#type:"button", class:"btn primary", id:"create-submit", hidden:true, "Create account" {icon("arrow",19)} }
 					}
 				}
 				div { id:"auth-status", role:"status" }
@@ -342,6 +343,8 @@ mod tests {
 		assert!(!html.contains("googleapis"));
 		assert!(!html.contains("name=\"seed_hex\""));
 		assert!(html.contains("/assets/signer.js"));
+		assert!(html.contains(r#"id="create-submit""#));
+		assert!(html.find("Save with a passkey").unwrap() < html.find("Don’t save").unwrap());
 		assert!(!html.contains("href=\"/logout\""));
 	}
 

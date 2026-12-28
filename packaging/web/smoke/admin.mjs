@@ -54,7 +54,7 @@ let browser, pg;
 try {
   await fs.mkdir(out, { recursive: true });
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  const adminKey = randomBytes(32).toString("hex");
+  let adminKey = randomBytes(32).toString("hex");
   let api;
   async function start(vars, binaries = bin) {
     api = await launch("server", vars, "/health", binaries);
@@ -126,6 +126,49 @@ try {
     await $(".flash").waitFor();
     assert.equal(await $(".flash").textContent(), message);
   }
+  // Keep all test signers inside the disposable fixture. Exercise the same
+  // explicit generation path as the invite screen, including backup consent.
+  async function createAccount(client) {
+    await client.goto(admin + "/#setup");
+    await client.locator("#generate").click();
+    const words=await client.locator("#words").innerText();
+    const seed=await client.evaluate(async phrase=>(await import("/assets/bindings.js")).from_phrase(phrase), words);
+    secrets.push(seed,words,encodeURIComponent(words));
+    assert.equal(await client.locator("#seed_hex").inputValue(),"");
+    assert.equal(await client.locator("#storage").inputValue(),"passkey");
+    await client.locator("#storage").selectOption("none");
+    await client.locator("#backed").check();
+    await client.locator("#create-submit").click();
+    return seed;
+  }
+
+  // An unknown but correctly formed secret must not start registration, prompt
+  // for a passkey, overwrite a saved credential or mint a session.
+  const stranger=await browser.newPage();
+  stranger.setDefaultTimeout(10000);
+  guard(stranger);
+  const requests=[];
+  stranger.on("request",r=>{ if (r.method()==="POST") requests.push(new URL(r.url()).pathname); });
+  await stranger.goto(admin + "/#setup");
+  await stranger.locator("#generate").click();
+  const unknownWords=await stranger.locator("#words").innerText();
+  const unknownSeed=await stranger.evaluate(async phrase=>(await import("/assets/bindings.js")).from_phrase(phrase),unknownWords);
+  secrets.push(unknownSeed,unknownWords);
+  await stranger.locator("#cancel-setup").click();
+  assert.equal(await stranger.locator("#words").textContent(),"");
+  await stranger.locator("#manual > summary").click();
+  for (const text of [unknownSeed,unknownWords]) {
+    await stranger.locator("#seed_hex").fill(text);
+    const denied=stranger.waitForResponse(res=>new URL(res.url()).pathname==="/auth/challenge");
+    await stranger.locator("#login-submit").click();
+    assert.equal((await denied).status(),401);
+    await stranger.getByText(/No active account matches/).waitFor();
+    assert.equal(await stranger.locator("#unlock").count(),0);
+  }
+  assert.deepEqual(requests,["/auth/challenge","/auth/challenge"]);
+  assert.equal((await stranger.context().cookies()).length,0);
+  await stranger.close();
+  console.log("Unknown seed and recovery words failed without registering or issuing a session");
   await page.goto(admin + "/characters");
   assert.equal(page.url(), admin + "/");
   await shot("sign-in");
@@ -136,8 +179,13 @@ try {
   await $("#seed_hex").fill("x".repeat(24));
   await $("#login-submit").click();
   assert.match(await $("#auth-status").innerText(), /24 recovery words or a 64-character hexadecimal seed/);
-  await $("#seed_hex").fill(adminKey);
-  await $("#login-submit").click();
+  if (pg) {
+    await $("#storage").selectOption("none");
+    await $("#seed_hex").fill(adminKey);
+    await $("#login-submit").click();
+  } else {
+    adminKey=await createAccount(page);
+  }
   await $("#character-search").waitFor();
   if (pg) {
     assert.match(pg.head(), /^1\//);
@@ -227,8 +275,6 @@ try {
   await submit("#editor-image .primary", "Image saved.");
   // Register two ordinary accounts through the same signed challenge flow.
   // No signing keys or tokens are written to the captures.
-  const curatorKey = randomBytes(32).toString("hex");
-  const editorKey = randomBytes(32).toString("hex");
   async function loginAs(client, key, account) {
     await client.goto(admin + "/");
     await client.locator("#manual > summary").click();
@@ -236,23 +282,24 @@ try {
       await client.locator("form .linked-key summary").click();
       await client.locator("#account_id").fill(account);
     }
+    await client.locator("#storage").selectOption("none");
     await client.locator("#seed_hex").fill(key);
     await client.locator("#login-submit").click();
     await client.locator("#character-search, .login .err, #public-id code").waitFor();
   }
-  async function player(key) {
+  async function player() {
     const client = await browser.newPage();
     client.setDefaultTimeout(10000);
     client.on("pageerror", e => errors.push(e.message));
-    secrets.push(key); guard(client);
-    await loginAs(client, key);
+    guard(client);
+    const key=await createAccount(client);
     const id = (await client.locator("#public-id code").innerText()).match(/[a-f0-9]{64}/)?.[0];
     assert(id, "missing public ID for a registered player");
     assert(!(await client.content()).includes(key));
-    return { client, id };
+    return { client, id, key };
   }
-  const { client: curator, id: curatorId } = await player(curatorKey);
-  const { client: editor, id: editorId } = await player(editorKey);
+  const { client: curator, id: curatorId, key: curatorKey } = await player();
+  const { client: editor, id: editorId, key: editorKey } = await player();
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(admin + "/access");
   assert.equal(await $("a.entry").count(), 1);
@@ -427,7 +474,7 @@ try {
     await owner.goto(localhost);
     await owner.locator('#manual > summary').click();
     await owner.locator('#seed_hex').fill(adminKey);
-    await owner.locator('#storage').selectOption('passkey');
+    assert.equal(await owner.locator('#storage').inputValue(),'passkey');
     await owner.locator('#login-submit').click();
     await owner.locator('#character-search').waitFor();
     await owner.goto(localhost+'/logout');
@@ -449,12 +496,13 @@ try {
     await guest.locator('#generate').click();
     const words=await guest.locator('#words').innerText();
     assert.equal(words.trim().split(/\s+/).length,24);
-    secrets.push(words,encodeURIComponent(words),await guest.locator('#seed_hex').inputValue());
+    assert.equal(await guest.locator('#seed_hex').inputValue(),'');
+    secrets.push(words,encodeURIComponent(words),await guest.evaluate(async phrase=>(await import('/assets/bindings.js')).from_phrase(phrase),words));
     await guest.locator('#storage').selectOption('device');
-    await guest.locator('#login-submit').click();
+    await guest.locator('#create-submit').click();
     assert.match(await guest.locator('#auth-status').innerText(),/Save your recovery/);
     await guest.locator('#backed').check();
-    await guest.locator('#login-submit').click();
+    await guest.locator('#create-submit').click();
     const guestId=await guest.locator('#public-id code').innerText();
     assert.match(guestId,/^[a-f0-9]{64}$/);
     await guest.goto(localhost+'/characters');
@@ -485,6 +533,7 @@ try {
     await guest.getByRole('button',{name:'Forget'}).click();
     await guest.locator('#unlock').waitFor({state:'detached'});
     await guest.locator("#manual > summary").click();
+    await guest.locator("#storage").selectOption("none");
     await guest.locator("#seed_hex").fill(words);
     await guest.locator("#login-submit").click();
     await guest.locator('#character-search').waitFor();

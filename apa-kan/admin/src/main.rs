@@ -64,6 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let app = Router::new()
 		.route("/", get(home))
 		.route("/auth/challenge", post(auth::challenge))
+		.route("/auth/registration-info", post(auth::registration_info))
 		.route("/auth/register", post(auth::register))
 		.route("/login", post(auth::login))
 		.route("/logout", get(logout))

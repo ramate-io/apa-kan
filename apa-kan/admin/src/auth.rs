@@ -51,20 +51,9 @@ pub async fn challenge(
 		.send()
 		.await
 		.map_err(|_| StatusCode::BAD_GATEWAY)?;
-	if response.status() == StatusCode::NOT_FOUND
-		&& id.account_id == AccountId::from_genesis_vk(&id.vk_hex)
-	{
-		let info = api
-			.http
-			.get(format!("{}/v1/ledger", api.root))
-			.send()
-			.await
-			.and_then(|r| r.error_for_status())
-			.map_err(|_| StatusCode::BAD_GATEWAY)?
-			.json::<serde_json::Value>()
-			.await
-			.map_err(|_| StatusCode::BAD_GATEWAY)?;
-		return Ok(Json(json!({"register":info["chain"]})).into_response());
+	// Unknown and inactive signers must never turn a login into registration.
+	if response.status().is_server_error() {
+		return Err(StatusCode::BAD_GATEWAY);
 	}
 	if !response.status().is_success() {
 		return Err(StatusCode::UNAUTHORIZED);
@@ -76,6 +65,29 @@ pub async fn challenge(
 			.map_err(|_| StatusCode::BAD_GATEWAY)?,
 	)
 	.into_response())
+}
+
+/// Public chain identifier for the explicit account creation screen only.
+pub async fn registration_info(
+	State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+	admit()?;
+	let api = &state.api;
+	let info = api
+		.http
+		.get(format!("{}/v1/ledger", api.root))
+		.send()
+		.await
+		.and_then(|r| r.error_for_status())
+		.map_err(|_| StatusCode::BAD_GATEWAY)?
+		.json::<serde_json::Value>()
+		.await
+		.map_err(|_| StatusCode::BAD_GATEWAY)?;
+	let chain = info["chain"]
+		.as_str()
+		.filter(|c| !c.is_empty())
+		.ok_or(StatusCode::BAD_GATEWAY)?;
+	Ok(Json(json!({"chain":chain})))
 }
 
 pub async fn register(
