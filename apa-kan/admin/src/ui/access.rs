@@ -312,7 +312,7 @@ impl Panel {
 				if self.can_grant() {
 					details { class:"onboard",
 						summary { "Invite a teammate" }
-						p { "Share the setup link. Your teammate creates a key and sends you their public ID. Check that ID with them directly before granting a role." }
+						p { "Share the setup link. Your teammate signs in with Ododo and sends you their public ID. Check that ID with them directly before granting a role." }
 						button { id:"invite", class:"btn", r#type:"button", "Copy setup link" }
 						a { class:"btn", href:"/access?tab=grant", "Grant by public ID" }
 					}
@@ -686,7 +686,7 @@ impl Panel {
 					section {
 						h1 { "Grant access" }
 						label { r#for:"recipient", "Recipient’s public account ID" }
-						p { class:"note", "Use the public ID from setup. Never ask for their signing key or recovery words. All active keys for this account inherit the role." }
+						p { class:"note", "Use their Ododo account ID. Never ask for their seed or recovery words. All active keys for this account inherit the role." }
 						div { class:"field inline",
 							if !recipient.is_empty() { {flower(recipient,40)} }
 							input { id:"recipient", name:"account", required:true, "data-current":escape_attr(&self.account_id), pattern:"[0-9a-fA-F]{{64}}",
@@ -808,12 +808,12 @@ impl Panel {
 				div { id:"saved", hidden:true }
 				div { id:"auth-status", role:"status" }
 				input { r#type:"hidden", name:"transaction" }
-				label { r#for:"seed_hex", "Your signing key" }
+				label { r#for:"seed_hex", "Recovery phrase or seed" }
 				div { class:"field inline",
 					{icon("key",21)}
 					input { id:"seed_hex", r#type:"password", autocomplete:"off", spellcheck:"false", required:true,
-						placeholder:"Signing key or recovery words", autocapitalize:"none" }
-					button { r#type:"button", class:"icon-button", id:"reveal", aria_label:"Show signing key", aria_pressed:"false", {icon("eye",21)} }
+						placeholder:"24 words or 64 hex characters", autocapitalize:"none" }
+					button { r#type:"button", class:"icon-button", id:"reveal", aria_label:"Show secret", aria_pressed:"false", {icon("eye",21)} }
 				}
 				div { class:"actions",
 					a { class:"btn quiet", href:escape_attr(back), "Cancel" }

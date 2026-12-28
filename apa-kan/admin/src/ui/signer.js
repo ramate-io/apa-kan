@@ -18,6 +18,8 @@ async function post(path, data) {
   const res = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify(data), redirect:'error', credentials:'same-origin'});
   if (res.status === 429) throw Error('Too many attempts. Try again in a minute.');
+  if (path==='/auth/challenge' && (res.status===401 || res.status===404))
+    throw Error('No active account matches. Check your recovery words or seed and the original account ID.');
   if (!res.ok) throw Error('Sign-in failed. Check the key, public ID and active access.');
   return res.status === 204 ? null : res.json();
 }
@@ -100,7 +102,7 @@ function showId(account) {
     try { await navigator.clipboard.writeText(account); copy.textContent='Copied'; }
     catch { message('Select and copy the public ID above.'); }
   });
-  panel.replaceChildren('Send only this public ID to your administrator. Sign in again once approved.', id, copy);
+  panel.replaceChildren('Share this ID with your administrator.', id, copy);
   panel.hidden=false;
 }
 let saved;
@@ -120,29 +122,38 @@ async function displaySaved() {
   }));
   box.hidden=false;
 }
+// The only source of a registration seed is Web Crypto. Recovery input never
+// becomes a candidate for creation, even after a failed lookup.
+let generated=null;
 function resetSetup() {
   if (!login) return;
+  generated=null;
   $('#words').textContent='';
   $('#display-name').value='';
+  $('#manual').open=false;
+  $('#manual').hidden=false;
   $('#backup').hidden=true;
   $('#generate').hidden=false;
   $('#backed').checked=false;
-  $('#login-submit').firstChild.textContent='Sign in';
+  $('#login-submit').hidden=false;
+  $('#create-submit').hidden=true;
   $('#setup').open=false;
-  field.readOnly=false;
+  field.disabled=false;
   $('#account_id').disabled=false;
 }
 let busy=false;
-async function run(record,fromGame=false,unlocked=null) {
+async function run(record,fromGame=false,unlocked=null,create=false) {
   if (busy) return;
   busy=true;
-  const submit = form.querySelector('button[type=submit],#login-submit');
+  const submit = create ? $('#create-submit') : form.querySelector('button[type=submit]');
+  const candidate = generated;
   submit.disabled=true;
   try {
-    if (login && !$('#backup').hidden && (!$('#backed').checked || record || fromGame)) {
+    if (create && (!candidate || !$('#backed').checked)) {
       $('#setup').open=true;
       return message('Save your recovery words and confirm before continuing.',true);
     }
+    if (candidate && !create) return message('Complete or cancel account creation first.',true);
     if (login) $('#public-id').hidden=true;
     message('Checking your key…');
     const keep=!!unlocked || $('#keep-open').checked;
@@ -159,8 +170,10 @@ async function run(record,fromGame=false,unlocked=null) {
       }
       return;
     }
-    const text = field.value.trim();
-    const seed = unlocked ? unlocked.seed : record ? await unlock(record) :
+    const text = create ? '' : field.value.trim();
+    if (!create && !record && !unlocked && !/^[a-f0-9]{64}$/i.test(text) && text.split(/\s+/).length!==24)
+      throw Error('Enter 24 recovery words or a 64-character hexadecimal seed.');
+    const seed = create ? candidate : unlocked ? unlocked.seed : record ? await unlock(record) :
       (/^[a-f0-9]{64}$/i.test(text) ? text.toLowerCase() : signer.from_phrase(text));
     const {account:own,vk} = JSON.parse(signer.public_key(seed));
     if (review) {
@@ -170,21 +183,31 @@ async function run(record,fromGame=false,unlocked=null) {
         {seed,account:review.dataset.account,keyId:own} : null);
       return;
     }
-    const account = record?.account || $('#account_id').value.trim().toLowerCase() || own;
+    const account = create ? own : record?.account || $('#account_id').value.trim().toLowerCase() || own;
     const mode = record ? 'none' : $('#storage').value;
     if (mode!=='none' && saved && !confirm('Replace the saved key on this browser? Keep your previous backup.')) return;
-    const wrapped = mode==='none' ? null : await protect(seed,account,vk,mode);
     const identity = {account_id:account,vk_hex:vk};
-    let challenge = await post('/auth/challenge',identity);
-    if (challenge.register && account===own) {
-      await post('/auth/register',JSON.parse(signer.sign(seed,account,challenge.register,0n,'0'.repeat(64),
-        JSON.stringify({type:'account.register',label:$('#display-name').value.trim()}))));
-      challenge = await post('/auth/challenge',identity);
+    // Check the active identity before asking a password manager to create a
+    // credential. Older servers may answer with registration data instead.
+    async function challenge() {
+      const result = await post('/auth/challenge',identity);
+      if (!result?.payload) throw Error('This account is unavailable. Check the original account ID.');
+      return result.payload;
     }
-    const proof = signer.challenge(seed,account,JSON.stringify(challenge.payload));
+    const existing = create ? null : await challenge();
+    const wrapped = mode==='none' ? null : await protect(seed,account,vk,mode);
+    if (create) {
+      const {chain} = await post('/auth/registration-info',{});
+      if (generated!==candidate || !$('#backed').checked) return;
+      const payload = {type:'account.register',label:$('#display-name').value.trim()};
+      await post('/auth/register',JSON.parse(signer.sign(candidate,own,chain,0n,'0'.repeat(64),JSON.stringify(payload))));
+    }
+    const payload = existing || await challenge();
+    const proof = signer.challenge(seed,account,JSON.stringify(payload));
     const result = await post('/login',JSON.parse(proof));
     if (result.account!==account) throw Error('Account mismatch.');
     field.value='';
+    resetSetup();
     if (wrapped) {
       try { await vault('put',wrapped); await displaySaved(); }
       catch {
@@ -196,7 +219,7 @@ async function run(record,fromGame=false,unlocked=null) {
     await enter(result,{seed,account,keyId:own},keep);
   } catch (err) {
     if (fromGame || unlocked) lock();
-    message(err.name === 'NotAllowedError' ? 'Passkey cancelled or unavailable. Try again or use your signing key.' :
+    message(err.name === 'NotAllowedError' ? 'Passkey cancelled or unavailable. Retry or choose “Don’t save”.' :
       (err.constructor===Error ? err.message : 'Could not unlock this key. Check the browser and try again.'),true);
   } finally { busy=false; submit.disabled=false; }
 }
@@ -206,7 +229,7 @@ async function enter(result,key,keep) {
   if (!result.elevated) {
     lock();
     showId(result.account);
-    message('Your public ID is ready. Access is pending approval.');
+    message('Sign in again once approved.');
   } else if (keep && result.manage) {
     await openAccess(key);
   } else location.replace('/characters');
@@ -229,24 +252,47 @@ async function bind() {
     form.addEventListener('submit', event => { event.preventDefault(); run(null); });
     configure(review,bind,()=>run(null,true),key=>run(null,!!key.bridge,key));
     if (login) {
-      $('#setup').open = location.hash==='#setup';
+      const setup=$('#setup'), manual=$('#manual');
+      setup.open = location.hash==='#setup';
+      window.addEventListener('hashchange',()=>{
+        if (login && location.hash==='#setup') setup.open=true;
+      });
+      setup.addEventListener('toggle',()=>{
+        if (setup.open) {
+          manual.open=false;
+          if ($('#backup').hidden) field.value='';
+        } else if (!$('#backup').hidden) {
+          // Never discard an unconfirmed recovery phrase by collapsing setup.
+          setup.open=true;
+        }
+      });
+      manual.addEventListener('toggle',()=>{
+        if (manual.open) setup.open=false;
+        else if ($('#backup').hidden) field.value='';
+      });
       $('#storage').onchange = e => {
         $('#storage-note').textContent = {
-          none:'You’ll need your key again when the session ends.',
+          none:'',
           passkey:'Unlock on this browser with a passkey. Keep a separate backup for other devices.',
           device:'Anyone using this browser profile can sign in. Use only on a private device.'
         }[e.target.value];
       };
-      $('#cancel-setup').onclick = () => { field.value=''; resetSetup(); };
+      $('#cancel-setup').onclick = () => { field.value=''; resetSetup(); message(''); };
+      $('#create-submit').onclick=()=>run(null,false,null,true);
       $('#generate').onclick = () => {
-        field.value=hex(random(32));
-        field.readOnly=true;
+        if (busy || generated) return;
+        $('#manual').hidden=true;
+        field.value='';
+        field.disabled=true;
+        generated=hex(random(32));
         $('#account_id').value='';
         $('#account_id').disabled=true;
-        $('#words').textContent=signer.phrase(field.value);
+        $('#words').textContent=signer.phrase(generated);
         $('#backup').hidden=false;
         $('#generate').hidden=true;
-        $('#login-submit').firstChild.textContent='Register and show my ID';
+        $('#login-submit').hidden=true;
+        $('#create-submit').hidden=false;
+        message('');
         $('#backed').focus();
       };
       $('#generate').disabled=true;
