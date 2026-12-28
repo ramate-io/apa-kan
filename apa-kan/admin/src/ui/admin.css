@@ -141,7 +141,7 @@ dialog h2{font-size:32px;margin-bottom:18px}
 .login .keylabel{margin-top:16px}
 .login .storage-note,.login #setup p,.login #auth-status,.login #public-id{font-size:14px;line-height:1.5;margin-top:8px}
 .login input[type=checkbox]{width:auto;vertical-align:middle}
-.login #setup summary,.onboard summary{color:var(--ink);font-weight:600;cursor:pointer;padding:10px 0}
+.onboard summary{color:var(--ink);font-weight:600;cursor:pointer;padding:10px 0}
 #public-id code,#words{display:block;padding:12px;border:1px solid var(--rule);border-radius:10px;overflow-wrap:anywhere;user-select:all;margin-top:10px}
 #saved:not([hidden]),.onboard{margin-block:16px;padding:14px;border:1px solid var(--rule);border-radius:12px}
 #saved .btn,.onboard .btn{margin:8px 6px 0 0;min-height:44px;width:auto}
@@ -149,13 +149,28 @@ dialog h2{font-size:32px;margin-bottom:18px}
 #auth-status:not(:empty){margin-block:12px;overflow-wrap:anywhere}
 .login select{font:inherit;color:inherit;background:inherit}
 .login #cancel-setup{margin-top:10px;text-decoration:underline}
+.login .method{border-top:1px solid var(--rule)}
+.login .method>summary{cursor:pointer;list-style:none;padding:15px 0;color:var(--teal);font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.login .method>summary::-webkit-details-marker{display:none}
+.login .method>summary:after{content:'+';font-size:22px;line-height:1}
+.login .method[open]>summary:after{content:'−'}
+.login .method>summary+.keylabel,.login #setup summary+p{margin-top:0}
+.login .local-options{display:none}
+.login #manual[open]~.local-options,.login #setup:has(#backup:not([hidden]))~.local-options{display:block}
+#admin-login{display:flex;flex-direction:column}
+.login #manual[open]~#setup{order:1;margin-top:20px}
+.login .storage-note:empty,#signing-options:not(:has(input:checked)) .unlock-help{display:none}
+.login #signing-options{margin-block:24px}
+.login .method .keylabel{font-size:15px}
+.login #backup .unlock-choice{display:flex;align-items:center;gap:10px;margin-top:15px}
+.login #backup input[type=checkbox]{flex:none;width:18px;height:18px;accent-color:var(--teal)}
+.login #use-game{margin-top:0}
 .login [hidden],#saved[hidden]{display:none!important}
 
 @media(max-width:700px){
-  .login .garden{width:min(30vw,132px);margin-bottom:10px}
+  .login .garden{width:min(43vw,176px);margin-bottom:18px}
   .login{margin-top:16px}
   .login article{padding-top:0}
-  .login #setup summary{padding-block:6px}
 }
 
 #signing-options{margin-block:16px}

@@ -100,7 +100,7 @@ function showId(account) {
     try { await navigator.clipboard.writeText(account); copy.textContent='Copied'; }
     catch { message('Select and copy the public ID above.'); }
   });
-  panel.replaceChildren('Send only this public ID to your administrator. Sign in again once approved.', id, copy);
+  panel.replaceChildren('Share this ID with your administrator.', id, copy);
   panel.hidden=false;
 }
 let saved;
@@ -124,6 +124,8 @@ function resetSetup() {
   if (!login) return;
   $('#words').textContent='';
   $('#display-name').value='';
+  $('#manual').open=false;
+  $('#manual').hidden=false;
   $('#backup').hidden=true;
   $('#generate').hidden=false;
   $('#backed').checked=false;
@@ -160,6 +162,8 @@ async function run(record,fromGame=false,unlocked=null) {
       return;
     }
     const text = field.value.trim();
+    if (!record && !unlocked && !/^[a-f0-9]{64}$/i.test(text) && text.split(/\s+/).length!==24)
+      throw Error('Enter 24 recovery words or a 64-character hexadecimal seed.');
     const seed = unlocked ? unlocked.seed : record ? await unlock(record) :
       (/^[a-f0-9]{64}$/i.test(text) ? text.toLowerCase() : signer.from_phrase(text));
     const {account:own,vk} = JSON.parse(signer.public_key(seed));
@@ -196,7 +200,7 @@ async function run(record,fromGame=false,unlocked=null) {
     await enter(result,{seed,account,keyId:own},keep);
   } catch (err) {
     if (fromGame || unlocked) lock();
-    message(err.name === 'NotAllowedError' ? 'Passkey cancelled or unavailable. Try again or use your signing key.' :
+    message(err.name === 'NotAllowedError' ? 'Passkey unavailable. Retry or use your recovery words.' :
       (err.constructor===Error ? err.message : 'Could not unlock this key. Check the browser and try again.'),true);
   } finally { busy=false; submit.disabled=false; }
 }
@@ -206,7 +210,7 @@ async function enter(result,key,keep) {
   if (!result.elevated) {
     lock();
     showId(result.account);
-    message('Your public ID is ready. Access is pending approval.');
+    message('Sign in again once approved.');
   } else if (keep && result.manage) {
     await openAccess(key);
   } else location.replace('/characters');
@@ -229,16 +233,31 @@ async function bind() {
     form.addEventListener('submit', event => { event.preventDefault(); run(null); });
     configure(review,bind,()=>run(null,true),key=>run(null,!!key.bridge,key));
     if (login) {
-      $('#setup').open = location.hash==='#setup';
+      const setup=$('#setup'), manual=$('#manual');
+      setup.open = location.hash==='#setup';
+      setup.addEventListener('toggle',()=>{
+        if (setup.open) {
+          manual.open=false;
+          if ($('#backup').hidden) field.value='';
+        } else if (!$('#backup').hidden) {
+          // Never discard an unconfirmed recovery phrase by collapsing setup.
+          setup.open=true;
+        }
+      });
+      manual.addEventListener('toggle',()=>{
+        if (manual.open) setup.open=false;
+        else if ($('#backup').hidden) field.value='';
+      });
       $('#storage').onchange = e => {
         $('#storage-note').textContent = {
-          none:'You’ll need your key again when the session ends.',
+          none:'',
           passkey:'Unlock on this browser with a passkey. Keep a separate backup for other devices.',
           device:'Anyone using this browser profile can sign in. Use only on a private device.'
         }[e.target.value];
       };
       $('#cancel-setup').onclick = () => { field.value=''; resetSetup(); };
       $('#generate').onclick = () => {
+        $('#manual').hidden=true;
         field.value=hex(random(32));
         field.readOnly=true;
         $('#account_id').value='';
@@ -246,7 +265,7 @@ async function bind() {
         $('#words').textContent=signer.phrase(field.value);
         $('#backup').hidden=false;
         $('#generate').hidden=true;
-        $('#login-submit').firstChild.textContent='Register and show my ID';
+        $('#login-submit').firstChild.textContent='Create account';
         $('#backed').focus();
       };
       $('#generate').disabled=true;

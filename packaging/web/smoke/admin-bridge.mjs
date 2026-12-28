@@ -49,6 +49,17 @@ export async function bridgeSmoke({browser,api,admin,adminKey,guestId,guard,root
   },adminKey);
   await page.goto(panel);
   const q=s=>page.locator(s);
+  await q('#use-game').waitFor();
+  assert(await q('#seed_hex').isHidden());
+  assert(await q('#storage').isHidden());
+  assert(await q('#generate').isHidden());
+  await page.evaluate(()=>document.fonts.ready);
+  await page.screenshot({path:path.join(out,'mobile-ododo-login.png'),fullPage:true});
+  await page.setViewportSize({width:1440,height:900});
+  assert.equal(await q('header').count(),1);
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  await page.screenshot({path:path.join(out,'desktop-ododo-login.png')});
+  await page.setViewportSize({width:390,height:844});
   await q('#keep-open').check();
   await q('#use-game').click();
   const frame=page.frameLocator('#game-dialog iframe');

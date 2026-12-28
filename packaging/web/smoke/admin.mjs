@@ -129,11 +129,15 @@ try {
   await page.goto(admin + "/characters");
   assert.equal(page.url(), admin + "/");
   await shot("sign-in");
+  await $("#manual > summary").click();
   await $("#reveal").click();
   assert.equal(await $("#seed_hex").getAttribute("type"), "text");
   await $("#reveal").click();
+  await $("#seed_hex").fill("x".repeat(24));
+  await $("#login-submit").click();
+  assert.match(await $("#auth-status").innerText(), /24 recovery words or a 64-character hexadecimal seed/);
   await $("#seed_hex").fill(adminKey);
-  await $(".login .primary").click();
+  await $("#login-submit").click();
   await $("#character-search").waitFor();
   if (pg) {
     assert.match(pg.head(), /^1\//);
@@ -227,12 +231,13 @@ try {
   const editorKey = randomBytes(32).toString("hex");
   async function loginAs(client, key, account) {
     await client.goto(admin + "/");
+    await client.locator("#manual > summary").click();
     if (account) {
       await client.locator("form .linked-key summary").click();
       await client.locator("#account_id").fill(account);
     }
     await client.locator("#seed_hex").fill(key);
-    await client.locator(".login .primary").click();
+    await client.locator("#login-submit").click();
     await client.locator("#character-search, .login .err, #public-id code").waitFor();
   }
   async function player(key) {
@@ -385,7 +390,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await $("#menu").click();
   await $(".mobile-exit").click();
-  await $("#seed_hex").waitFor();
+  await $("#manual > summary").waitFor();
   await shot("mobile-sign-in");
   if (pg) {
     await stop();
@@ -420,6 +425,7 @@ try {
       isUserVerified:true,automaticPresenceSimulation:true
     }});
     await owner.goto(localhost);
+    await owner.locator('#manual > summary').click();
     await owner.locator('#seed_hex').fill(adminKey);
     await owner.locator('#storage').selectOption('passkey');
     await owner.locator('#login-submit').click();
@@ -478,6 +484,7 @@ try {
     guest.once('dialog', d=>d.accept());
     await guest.getByRole('button',{name:'Forget'}).click();
     await guest.locator('#unlock').waitFor({state:'detached'});
+    await guest.locator("#manual > summary").click();
     await guest.locator("#seed_hex").fill(words);
     await guest.locator("#login-submit").click();
     await guest.locator('#character-search').waitFor();

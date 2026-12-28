@@ -91,8 +91,9 @@ try {
   const admin=await (await browser.newContext()).newPage();
   admin.setDefaultTimeout(8000);
   await admin.goto(panel);
+  await admin.locator("#manual > summary").click();
   await admin.locator("#seed_hex").fill(randomBytes(32).toString("hex"));
-  await admin.locator(".login .primary").click();
+  await admin.locator("#login-submit").click();
   await admin.locator("#character-search").waitFor();
   const pin=pg.sql("SELECT encode(account_id,'hex') FROM accounts");
   const operator=(await (await fetch(api+"/v1/ledger")).json()).operator;

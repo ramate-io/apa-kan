@@ -131,14 +131,14 @@ fn app(page: Page) -> Element {
 fn signing_options(login: bool) -> Element {
 	rsx! {
 		div { id:"signing-options",
-			button { id:"use-game", r#type:"button", class:"btn", hidden:true,
+			button { id:"use-game", r#type:"button", class:if login {"btn primary"} else {"btn"}, hidden:true,
 				if login { "Continue with Ododo" } else { "Sign with Ododo" }
 			}
 			label { class:"unlock-choice",
 				input { id:"keep-open", r#type:"checkbox" }
-				span { if login {"Open Access with signing unlocked for 15 minutes"} else {"Keep signing unlocked for 15 minutes"} }
+				span { "Unlock signing for 15 minutes" }
 			}
-			p { class:"unlock-help", "Private devices only. Leaving Access locks signing. Each change still needs review." }
+			p { class:"unlock-help", "Private devices only. Leaving Access locks signing." }
 		}
 	}
 }
@@ -151,57 +151,52 @@ fn Login(error: Option<String>) -> Element {
 			article {
 				div { class: "eyebrow", "Ododo admin" }
 				h1 { "Sign in" }
-				p { "Use your game account, signing key or a passkey saved here." }
 				{signing_options(true)}
 				div { id:"saved", hidden:true }
-				div { id:"auth-status", role:"status" }
 				div { id:"public-id", hidden:true }
-				details { id:"setup", class:"linked-key",
-					summary { "New to admin? Set up a key" }
-					p { "Create your own key and send only your public ID to the person granting access." }
-					label { r#for:"display-name", "Public display name (optional)" }
-					input { class:"field", id:"display-name", maxlength:"40", autocomplete:"nickname", placeholder:"Name shown to others" }
-					button { id:"generate", r#type:"button", class:"btn", "Create a key" }
-					div { id:"backup", hidden:true,
-						p { "Save these 24 recovery words privately. Anyone with them can use your access." }
-						output { id:"words" }
-						label { input { r#type:"checkbox", id:"backed" } " I saved my words privately" }
-						button { id:"cancel-setup", r#type:"button", "Cancel setup" }
-					}
-				}
-				form { id:"admin-login", method: "post", action: "/login", autocomplete:"off",
-					label { class: "keylabel", r#for: "seed_hex", "Admin signing key" }
-					div { class: "field inline",
-						{icon("key",21)}
-						input {
-							id: "seed_hex", r#type: "password",
-							autocomplete: "off", spellcheck: "false", required: true,
-							placeholder: "Signing key or 24 recovery words",
-							title: "Use your 64-character key or 24 recovery words", autocapitalize: "none",
+				form { id:"admin-login", method:"post", action:"/login", autocomplete:"off",
+					details { id:"manual", class:"method",
+						summary { "Use recovery words or a seed" }
+						label { class:"keylabel", r#for:"seed_hex", "24 words or 64 hexadecimal characters" }
+						div { class:"field inline",
+							{icon("key",21)}
+							input { id:"seed_hex", r#type:"password", autocomplete:"off", spellcheck:"false",
+								autocapitalize:"none", required:true, placeholder:"Recovery phrase or seed" }
+							button { r#type:"button", class:"icon-button", id:"reveal", aria_label:"Show secret", aria_pressed:"false", {icon("eye",21)} }
 						}
-						button { r#type: "button", class: "icon-button", id: "reveal", "aria-label": "Show signing key", "aria-pressed": "false", {icon("eye",21)} }
+						details { class:"linked-key",
+							summary { "Linked or recovered device?" }
+							label { r#for:"account_id", "Original public account ID" }
+							input { class:"field", id:"account_id", autocomplete:"off", spellcheck:"false",
+								pattern:"[0-9a-fA-F]{{64}}", placeholder:"64 hexadecimal characters", autocapitalize:"none" }
+						}
 					}
-					details { class: "linked-key",
-						summary { "Using a linked or recovered key?" }
-						label { r#for:"account_id", "Public account ID" }
-						input { class:"field", id:"account_id",  autocomplete:"off", spellcheck:"false",
-							pattern:"[0-9a-fA-F]{{64}}", placeholder:"64 hexadecimal characters", autocapitalize:"none" }
+					details { id:"setup", class:"method",
+						summary { "Create an Ododo account" }
+						p { "Already play? Use your existing account above. Share only your public ID to request access." }
+						label { class:"keylabel", r#for:"display-name", "Public name (optional)" }
+						input { class:"field", id:"display-name", maxlength:"40", autocomplete:"nickname" }
+						button { id:"generate", r#type:"button", class:"btn", "Generate recovery words" }
+						div { id:"backup", hidden:true,
+							p { "Keep these 24 words private. Anyone with them can use this account." }
+							output { id:"words" }
+							label { class:"unlock-choice", input { r#type:"checkbox", id:"backed" } "I saved my recovery words" }
+							button { id:"cancel-setup", r#type:"button", "Cancel" }
+						}
 					}
-					if let Some(err) = error {
-						p { class: "err", role: "alert", "{err}" }
+					div { class:"local-options",
+						label { class:"keylabel", r#for:"storage", "On this browser" }
+						select { class:"field", id:"storage",
+							option { value:"none","Don’t save" }
+							option { value:"passkey","Save with a passkey" }
+							option { value:"device","Remember on this device" }
+						}
+						p { class:"storage-note", id:"storage-note", role:"status" }
+						button { r#type:"submit", class:"btn primary", id:"login-submit", disabled:true, "Sign in" {icon("arrow",19)} }
 					}
-					label { class:"keylabel", r#for:"storage", "On this browser" }
-					select { class:"field", id:"storage",
-						option { value:"none","Don’t save my key" }
-						option { value:"passkey","Save with a passkey" }
-						option { value:"device","Remember on this device" }
-					}
-					p { class:"storage-note", id:"storage-note", "You’ll need your key again when the session ends." }
-					button { class: "btn primary", id:"login-submit", disabled:true, "Sign in" {icon("arrow",19)} }
 				}
-				div { class: "safety", {icon("lock",19)}
-					span { "Your key stays in this browser. Signing in with a new key registers a public ID. An administrator must grant access separately." }
-				}
+				div { id:"auth-status", role:"status" }
+				if let Some(err) = error { p { class:"err", role:"alert", "{err}" } }
 			}
 		}
 	}

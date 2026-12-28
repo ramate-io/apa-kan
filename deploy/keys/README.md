@@ -14,11 +14,15 @@ The script creates two independent 32-byte seeds per environment using OpenSSL. 
 | `ododo-ENVIRONMENT-admin-seed` | The named human admin uses this key to sign in to the admin panel. Neither service needs permission to fetch it. |
 | `ododo-ENVIRONMENT-operator-seed` | The API service receives it as `APAKAN_OPERATOR_SEED`. Keep it stable for the life of the ledger. |
 
-## Handing over access
+## Handing over owner access
 
-1. Grant the intended owner Secret Manager Secret Accessor on the **admin secret only** and the applicable IAP access to the admin portal. A Google identity used for infrastructure deployment is separate from an Ododo signing identity.
+An administrator is an Ododo account with a grant. The original owner seed was generated independently of any personal player account. For additional administrators, [grant access to their existing account ID](../README.md#access-in-ododo-admin). Never share the owner seed.
+
+The 64 hexadecimal characters and the 24 recovery words encode the same 32-byte secret seed. Both can reconstruct the signing key. The public account ID is also 64 hexadecimal characters. Share only the value marked **Public account ID**.
+
+1. Grant the intended owner Secret Manager Secret Accessor on the **admin secret only**. A Google identity used for infrastructure deployment is separate from an Ododo signing identity.
 2. Have the owner open `https://console.cloud.google.com/security/secret-manager/secret/ododo-ENVIRONMENT-admin-seed/versions?project=PROJECT_ID` with their own Google account, substituting the actual environment and project. Select **View secret value** on version 1. If needed, grant read-only metadata access to that secret for the console.
-3. Sign in through the intended HTTPS admin hostname. Enter the 64 hex characters in **Admin signing key**. The admin service receives the seed over HTTPS to sign the challenge. The API receives a signature. Never enter this key into the game client, a chat, an issue, a CI variable or a command line. Clear the clipboard afterwards.
-4. Check that the API pins `APA_KAN_ADMIN_ACCOUNT` to the public ID and sets `APA_KAN_ALLOW_FIRST_ADMIN=0`. The admin role is persisted on first successful sign-in. Removing the bootstrap ID alone does not revoke that stored role. For access removal, revoke the operator's IAP and secret permissions, remove their application role and invalidate existing sessions.
+3. Sign in through the intended HTTPS admin hostname. Select **Use recovery words or a seed** and enter the 64 hexadecimal characters. The browser signs locally and submits a signed challenge. Never enter this key into the game client, a chat, an issue, a CI variable or a command line. Clear the clipboard afterwards.
+4. Check that the API pins `APA_KAN_ADMIN_ACCOUNT` to the public ID and sets `APA_KAN_ALLOW_FIRST_ADMIN=0`. The admin role is persisted on first successful sign-in. Removing the bootstrap ID alone does not revoke that stored role. For access removal, revoke the departing owner's secret permissions, remove their application role and invalidate existing sessions.
 
 Back up both identities in the owner's approved secure vault. Replacing or deleting a secret can permanently disconnect the deployment from its existing accounts. CI should reuse the public ID and reference the operator secret through the API service identity. A build runner does not need to read either payload.
