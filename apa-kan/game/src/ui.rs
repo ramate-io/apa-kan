@@ -25,6 +25,7 @@ mod preferences;
 use desk::{handle_click, update_hud, Desk};
 pub(crate) use preferences::Preferences;
 mod smoke;
+pub(crate) mod tips;
 
 use crate::{puzzle_view, tree_art};
 
@@ -119,6 +120,8 @@ pub fn run_app(cfg: GameConfig) {
 	.add_plugins(PlatformPlugin)
 	.init_resource::<Preferences>()
 	.init_resource::<Desk>()
+	.init_resource::<tips::Tips>()
+	.add_systems(Update, tips::device.before(sync_layout))
 	.add_plugins(art::plugin)
 	.add_systems(Last, preferences::save)
 	.add_plugins(shell::plugin)
@@ -132,6 +135,7 @@ pub fn run_app(cfg: GameConfig) {
 		Update,
 		(
 			sync_layout,
+			tips::input,
 			handle_click,
 			tick_capture_light,
 			bot_turn,
@@ -811,6 +815,7 @@ struct PuzzleHudRoot {
 
 #[derive(Component, Clone, Copy)]
 enum PuzzleBtn {
+	Tips,
 	Home,
 	Next,
 	Hint,
@@ -870,6 +875,7 @@ fn puzzle_chrome(
 			))
 			.id();
 		for (btn, label) in [
+			(PuzzleBtn::Tips, "Help"),
 			(
 				PuzzleBtn::Home,
 				if choice.is_none() {
@@ -927,6 +933,9 @@ fn puzzle_chrome(
 			commands.entity(root).add_child(child);
 		}
 	}
+	if desk.controls.blocked() {
+		return;
+	}
 	let vs = windows
 		.iter()
 		.next()
@@ -944,8 +953,11 @@ fn puzzle_chrome(
 	let Some(btn) = command else {
 		return;
 	};
-	desk.cancel_tap();
+	if !matches!(btn, PuzzleBtn::Tips) {
+		desk.cancel_tap();
+	}
 	match btn {
+		PuzzleBtn::Tips => desk.controls.help = true,
 		PuzzleBtn::Home => {
 			leave.write(LeaveMatch);
 		}
@@ -967,6 +979,8 @@ fn puzzle_chrome(
 			if let (PuzzleBtn::Deal, Some(i)) = (btn, &mut play.deal) {
 				*i = (*i + 1) % crate::puzzle::crown::DEALS;
 			}
+			desk.controls.undo_used =
+				matches!(btn, PuzzleBtn::Retry) && play.history.entries.len() > 1;
 			retry_puzzle(&mut play, &cfg.0);
 			camera::fit_now(&mut cam, &play, &layout, vs);
 		}
@@ -980,6 +994,7 @@ fn puzzle_chrome(
 					.is_some_and(|h| h.game.status() == play.game.status())
 			{
 				play.history.entries.pop();
+				desk.controls.undo_used = true;
 			}
 			if let Some(last) = play.history.entries.last() {
 				play.game = last.game.clone();
@@ -1019,6 +1034,7 @@ fn despawn_match_hud(
 			Or<(
 				With<desk::Chrome>,
 				With<PuzzleHudRoot>,
+				With<tips::Card>,
 				With<DynamicView>,
 				With<camera::BoardRoot>,
 			)>,

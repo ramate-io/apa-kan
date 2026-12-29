@@ -49,6 +49,7 @@ fn publish_snapshot(
 	mut frames: Local<u32>,
 	windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 	desk: Res<super::Desk>,
+	tips: Res<super::tips::Tips>,
 	prefs: Res<super::Preferences>,
 	screen: Res<State<AppScreen>>,
 	shell: Res<crate::shell::ShellState>,
@@ -113,6 +114,8 @@ fn publish_snapshot(
 		}
 	}
 	if *screen.get() == AppScreen::Match {
+		out.insert("control_tip".into(), desk.controls.topic.map(|t| format!("{t:?}")).into());
+		out.insert("control_touch".into(), tips.touch.into());
 		out.insert("match".into(), match_snapshot(&play, &cfg, &layout, &cam, &cameras));
 	}
 	write(&serde_json::Value::Object(out).to_string());

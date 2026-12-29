@@ -23,7 +23,7 @@ use crate::divisions::{Division, Ladder, Outcome};
 use crate::host::HostConfig;
 use crate::platform::{open_url, replace_browser_route, IncomingUrl};
 use crate::route::{DeepLink, Route};
-use crate::ui::{Preferences, UiFont};
+use crate::ui::{tips, Preferences, UiFont};
 use crate::visual::RimStyle;
 
 /// Resolved deploy host (public URL, API URL, external links). See [`crate::host`].
@@ -147,6 +147,7 @@ struct ShellRoot(ShellPage);
 
 #[derive(Component, Clone, Copy)]
 enum ShellBtn {
+	SwipeHelp,
 	Lesson(Learn),
 	Page(ShellPage),
 	Opponent(OpponentKind),
@@ -211,6 +212,7 @@ pub fn plugin(app: &mut App) {
 		.insert_resource(shell)
 		.init_resource::<HostRes>()
 		.init_resource::<DivisionMatch>()
+		.init_resource::<tips::Carousel>()
 		.add_message::<StartMatch>()
 		.add_message::<LeaveMatch>()
 		.add_systems(OnExit(AppScreen::Shell), despawn_root)
@@ -218,6 +220,7 @@ pub fn plugin(app: &mut App) {
 			Update,
 			(
 				puzzles::sync,
+				tips::carousel,
 				handle_clicks,
 				apply_deep_links,
 				rebuild_if_needed,
@@ -229,7 +232,12 @@ pub fn plugin(app: &mut App) {
 		);
 }
 
-fn despawn_root(mut commands: Commands, roots: Query<Entity, With<Frame>>) {
+fn despawn_root(
+	mut commands: Commands,
+	roots: Query<Entity, With<Frame>>,
+	mut carousel: ResMut<tips::Carousel>,
+) {
+	*carousel = tips::Carousel::default();
 	for e in &roots {
 		commands.entity(e).despawn();
 	}
@@ -409,6 +417,7 @@ impl Swipe {
 
 #[allow(clippy::too_many_arguments)]
 fn handle_clicks(
+	mut carousel: ResMut<tips::Carousel>,
 	mut shell: ResMut<ShellState>,
 	mut start: MessageWriter<StartMatch>,
 	base: Res<LobbyConfig>,
@@ -424,6 +433,12 @@ fn handle_clicks(
 	mouse: Res<ButtonInput<MouseButton>>,
 	keys: Res<ButtonInput<KeyCode>>,
 ) {
+	if carousel.blocked {
+		*swipe = Swipe::default();
+		wheel.clear();
+		touches.clear();
+		return;
+	}
 	let Ok((mut scroll, bounds)) = roots.single_mut() else { return };
 	let mut offset = scroll.y;
 	for ev in wheel.read() {
@@ -444,9 +459,15 @@ fn handle_clicks(
 		scroll.y = offset;
 	}
 	let learning = shell.learn.screen != Screen::Closed;
-	let browsing = !learning && shell.page == ShellPage::Puzzles;
+	let browsing = shell.can_browse_puzzles();
 	let mut keyboard = None;
 	if browsing {
+		if keys.any_just_pressed([KeyCode::F1, KeyCode::Slash])
+			&& buttons.iter().any(|(btn, ..)| matches!(btn, ShellBtn::SwipeHelp))
+		{
+			carousel.request = true;
+			return;
+		}
 		if keys.any_just_pressed([KeyCode::Tab, KeyCode::ArrowDown, KeyCode::ArrowUp]) {
 			let mut order = buttons
 				.iter()
@@ -584,7 +605,9 @@ fn handle_clicks(
 		None
 	};
 	if let Some(btn) = action {
-		shell.puzzles.focus = None;
+		if !matches!(btn, ShellBtn::SwipeHelp) {
+			shell.puzzles.focus = None;
+		}
 		if crate::remote::ranked::searching() {
 			if matches!(btn, ShellBtn::Play | ShellBtn::Page(_) | ShellBtn::Review(false)) {
 				crate::remote::ranked::cancel();
@@ -602,6 +625,7 @@ fn handle_clicks(
 			return;
 		}
 		match btn {
+			ShellBtn::SwipeHelp => carousel.request = true,
 			ShellBtn::Lesson(a) => {
 				let old = shell.learn.screen;
 				shell.lesson_action(a);
@@ -625,6 +649,7 @@ fn handle_clicks(
 				scroll.y = 0.;
 			}
 			ShellBtn::Puzzle(action) => {
+				carousel.browsed = matches!(action, puzzles::PuzzleAction::Spotlight(_));
 				shell.puzzles.apply(action);
 				if !matches!(action, puzzles::PuzzleAction::Spotlight(_)) {
 					scroll.y = 0.;
@@ -806,6 +831,10 @@ fn focus_outline(
 pub(crate) struct LessonControl(pub Learn);
 
 impl ShellState {
+	pub(crate) fn can_browse_puzzles(&self) -> bool {
+		self.learn.screen == Screen::Closed && self.page == ShellPage::Puzzles
+	}
+
 	fn rebuild_practice(&mut self) {
 		self.practice = match self.learn.screen {
 			Screen::Lesson(course, step) => Some(Practice::new(course, step)),

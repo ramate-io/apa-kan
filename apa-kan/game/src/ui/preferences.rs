@@ -18,14 +18,14 @@ fn path(key: &str) -> Option<std::path::PathBuf> {
 	Some(dir.join("apa-kan").join(key))
 }
 
-fn read(key: &str) -> Option<String> {
+pub(super) fn read(key: &str) -> Option<String> {
 	#[cfg(target_arch = "wasm32")]
 	return crate::identity::local_get(key);
 	#[cfg(not(target_arch = "wasm32"))]
 	std::fs::read_to_string(path(key)?).ok()
 }
 
-fn write(key: &str, value: &str) {
+pub(super) fn write(key: &str, value: &str) {
 	#[cfg(target_arch = "wasm32")]
 	crate::identity::local_set(key, Some(value));
 	#[cfg(not(target_arch = "wasm32"))]

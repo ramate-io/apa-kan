@@ -11,6 +11,8 @@ pub use apa_kan_core::{
 
 pub mod characters;
 pub mod config;
+#[cfg(any(feature = "desktop", test))]
+mod control_tips;
 pub mod divisions;
 pub mod events;
 pub mod host;

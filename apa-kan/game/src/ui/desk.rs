@@ -8,6 +8,7 @@ mod book;
 mod draft;
 mod mobile;
 pub(super) use draft::PhoneDraft;
+pub(super) use mobile::RACK_SIZE;
 mod status;
 
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
@@ -222,6 +223,7 @@ enum Command {
 	Forward,
 	Live,
 	Inspect,
+	Controls,
 	Toggle,
 	Open(Panel),
 	Close,
@@ -244,6 +246,7 @@ pub(super) struct Piece {
 
 #[derive(Resource, Default)]
 pub(super) struct Desk {
+	pub(super) controls: tips::Visit,
 	panel: Panel,
 	page: usize,
 	inspecting: bool,
@@ -257,6 +260,9 @@ pub(super) struct Desk {
 	last_key: u64,
 }
 impl Desk {
+	pub fn idle(&self) -> bool {
+		self.press.is_none() && self.pending.is_none() && self.focus.is_none() && !self.inspecting
+	}
 	pub fn cancel_tap(&mut self) {
 		self.pending = None;
 		self.press = None;
@@ -1338,7 +1344,26 @@ impl Paint<'_, '_, '_> {
 						Justify::Left,
 					);
 				}
-				self.button(x, h * 0.735, w, "Switch character artwork", Command::Toggle, false);
+				if play.setup.is_none() && g.pattern_hold().is_none() && !g.status().is_over() {
+					self.button(x, h * 0.735, w * 0.44, "Controls", Command::Controls, false);
+					self.button(
+						x + w * 0.44,
+						h * 0.735,
+						w * 0.56,
+						"Switch artwork",
+						Command::Toggle,
+						false,
+					);
+				} else {
+					self.button(
+						x,
+						h * 0.735,
+						w,
+						"Switch character artwork",
+						Command::Toggle,
+						false,
+					);
+				}
 				if play.remote.as_ref().is_some_and(|r| r.ranked_over()) {
 					self.button(x, h * 0.86, w, "Back to lobby", Command::Leave, true);
 				} else {
@@ -1653,6 +1678,10 @@ impl Desk {
 				self.inspecting = !self.inspecting;
 				return;
 			}
+			Command::Controls => {
+				self.close();
+				self.controls.help = true;
+			}
 			Command::Toggle => {
 				prefs.characters = !prefs.characters;
 				self.close();
@@ -1741,6 +1770,15 @@ pub(super) fn handle_click(
 	touches: Res<Touches>,
 	mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
 ) {
+	if desk.controls.blocked() {
+		// Discard in-flight gestures, not the keyboard focus or selected tile.
+		desk.press = None;
+		desk.pending = None;
+		desk.swiped = false;
+		clicks.clear();
+		wheel.clear();
+		return;
+	}
 	let Some(window) = windows.iter().next() else { return };
 	// ButtonInput merges multiple clicks delivered between frames. Count the
 	// raw presses as well so a double-click never becomes a single game action.
@@ -1882,7 +1920,6 @@ pub(super) fn handle_click(
 		return;
 	};
 	if pressed {
-		desk.focus = None;
 		if cam.intro_active() {
 			cam.finish_intro(false);
 			desk.press = None;
@@ -1892,6 +1929,7 @@ pub(super) fn handle_click(
 		if solo && !desk.covered() && screen.y < 54. {
 			return;
 		}
+		desk.focus = None;
 		desk.swiped = false;
 		desk.press = Some((down.map_or(screen, |t| t.start_position()), now));
 	}
