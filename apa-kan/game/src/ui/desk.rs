@@ -1153,7 +1153,7 @@ impl Paint<'_, '_, '_> {
 				}
 				None if g.puzzle_goal() != crate::puzzle::Goal::Crown => {
 					let clue = if tile.braid_ring_count() > 0 {
-						"Match both braid colors"
+						"Match every braid strand"
 					} else if tile.bead_ring_count() > 0 {
 						"Match the beaded color"
 					} else if tile.zag_ring_count() > 0 {
@@ -1311,7 +1311,7 @@ impl Paint<'_, '_, '_> {
 				let keys = if rules.is_pattern() && play.setup.is_some() {
 					"Rosette costs one less. Other emblems cost one extra. Hold a tile to see its rings and cost."
 				} else if rules.is_pattern() {
-					"Orange marks a Hold. Blue can break it. Contact scores show +match or -pressure. Gold frames a Two Zag Zs change."
+					"Orange marks a Hold. Blue can break it. A diamond means no match, × means bead pressure and = means a tie."
 				} else if play.remote.is_some() {
 					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
 				} else {
@@ -1524,6 +1524,7 @@ pub(super) fn update_hud(
 	}
 	play.notice.as_ref().map(|n| &n.0).hash(&mut key);
 	preferences.characters.hash(&mut key);
+	preferences.rim_style.hash(&mut key);
 	g.status().is_over().hash(&mut key);
 	for p in [Player::One, Player::Two] {
 		g.remaining_ms(p).map(|ms| ms / 1000).hash(&mut key);

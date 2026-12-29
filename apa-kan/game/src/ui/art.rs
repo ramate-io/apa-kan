@@ -6,7 +6,7 @@ use bevy::prelude::*;
 
 use super::{camera, handle_click, refresh_view, DynamicView, PlayState, Preferences};
 use crate::characters::CharacterId;
-use crate::game::{CaptureMark, Player, Tile, TileColor};
+use crate::game::{Player, Tile, TileColor};
 use crate::visual;
 
 const ATLAS: &[u8] = include_bytes!("../../assets/character-atlas.png");
@@ -17,6 +17,7 @@ const CELL: f32 = 160.0;
 pub(super) struct TileArt {
 	atlas: Option<Handle<Image>>,
 	pub(super) characters: bool,
+	pub(super) rim_style: visual::RimStyle,
 	pub(super) solo: bool,
 }
 
@@ -33,14 +34,15 @@ pub(super) fn plugin(app: &mut App) {
 			None
 		}
 	};
-	app.insert_resource(TileArt { atlas, characters: false, solo: false })
+	app.insert_resource(TileArt { atlas, characters: false, rim_style: default(), solo: false })
 		.add_systems(Update, sync_art.after(handle_click).before(refresh_view));
 }
 
 fn sync_art(prefs: Res<Preferences>, play: Res<PlayState>, mut art: ResMut<TileArt>) {
 	let solo = play.game.rules().solo;
 	let characters = prefs.characters && art.atlas.is_some() && !solo;
-	if (characters, solo) != (art.characters, art.solo) {
+	if (characters, solo, prefs.rim_style) != (art.characters, art.solo, art.rim_style) {
+		art.rim_style = prefs.rim_style;
 		art.characters = characters;
 		art.solo = solo;
 	}
@@ -55,7 +57,12 @@ fn portrait_rect(id: CharacterId) -> Option<Rect> {
 
 impl TileArt {
 	pub(super) fn detail(&self) -> Self {
-		Self { atlas: self.atlas.clone(), solo: false, characters: self.atlas.is_some() }
+		Self {
+			atlas: self.atlas.clone(),
+			rim_style: self.rim_style,
+			solo: false,
+			characters: self.atlas.is_some(),
+		}
 	}
 
 	pub(super) fn portrait(&self, commands: &mut Commands, pos: Vec2, tile: Tile, radius: f32) {
@@ -79,7 +86,7 @@ impl TileArt {
 
 	pub(super) fn ring(&self, player: Player, color: TileColor) -> Color {
 		if self.solo {
-			super::rgb(visual::tile_rgb(color))
+			pigment(color, false)
 		} else {
 			pigment(color, player == Player::Two)
 		}
@@ -89,7 +96,10 @@ impl TileArt {
 pub(super) fn owner(player: Player) -> Color {
 	match player {
 		Player::One => Color::WHITE,
-		Player::Two => Color::srgb_u8(23, 47, 43),
+		Player::Two => {
+			let [r, g, b] = visual::DARK_BACK;
+			Color::srgb_u8(r, g, b)
+		}
 	}
 }
 
@@ -107,83 +117,15 @@ pub(crate) fn pigment(color: TileColor, dark: bool) -> Color {
 
 pub(crate) use crate::visual::ring_rgb as pigment_rgb;
 
-#[derive(Clone, Copy)]
-pub(super) struct ArcInk {
-	pub(super) solo: bool,
-	pub(super) one_ended: bool,
-}
-
-impl ArcInk {
-	pub(super) fn color(self, color: TileColor) -> Color {
-		if self.solo {
-			return pigment(color, true);
-		}
-		// A bright ring has a dark separator. A line on bare paper
-		// needs a deeper shade of the same hue to stay legible.
-		let [r, g, b] = match color {
-			TileColor::Green => [57, 107, 0],
-			TileColor::Blue => [34, 60, 193],
-			TileColor::Orange => [178, 71, 0],
-			TileColor::LavenderPink => [161, 11, 138],
-			TileColor::Teal => [0, 109, 122],
-			TileColor::Maroon => [120, 14, 43],
-		};
-		let ink = Srgba::rgb_u8(r, g, b);
-		// Keep the depth pass opaque. Lighten open-ended paths toward the
-		// paper without making overlapping strokes show through one another.
-		if self.one_ended {
-			ink.mix(&Srgba::rgb_u8(250, 248, 239), 0.20).into()
-		} else {
-			ink.into()
-		}
-	}
-}
-
 /// Minimal faces have an uninterrupted bottom rim. The emblem keeps a
 /// separate top slot, including when the center shows capture marks.
 pub(super) fn notches(tile: Tile, characters: bool) -> Vec<(f32, f32)> {
-	use std::f32::consts::FRAC_PI_2;
-	let mut result = Vec::with_capacity(2);
-	if characters {
-		let count = visual::capture_mark_count(tile);
-		let width = 32.0 + 25.0 * f32::from(count - 1);
-		result.push((-FRAC_PI_2, width.to_radians()));
-	}
-	if !tile.emblem.is_none() {
-		result.push((FRAC_PI_2, 44_f32.to_radians()));
-	}
-	result
+	visual::face_notches(tile, characters, visual::CAPTURE_DOWN_BEVY)
 }
 
 /// Capture marks keep their true kind and count in either location.
 pub(super) fn mark(tile: Tile, pos: Vec2, radius: f32, i: u8, on_rim: bool) -> Vec<[f32; 2]> {
-	let triangle = tile.capture == CaptureMark::Triangle;
-	let offset = f32::from(i) - f32::from(visual::capture_mark_count(tile) - 1) * 0.5;
-	let unit = radius / 35.0 * if !on_rim && tile.ring_strokes() == 3 { 0.90 } else { 1.0 };
-	let (center, right, up) = if on_rim {
-		let angle = (25.0 * offset).to_radians();
-		let up = Vec2::new(-angle.sin(), angle.cos());
-		(pos - up * (29.0 * unit), Vec2::new(up.y, -up.x), up)
-	} else {
-		let spacing = if triangle { 13.3 } else { 12.3 };
-		(pos + Vec2::X * (offset * spacing * unit), Vec2::X, Vec2::Y)
-	};
-	if triangle {
-		let half = unit * if on_rim { 4.9 } else { 5.6 };
-		let base = center - up * (half * 0.78);
-		return vec![
-			(center + up * (half * 1.1)).to_array(),
-			(base - right * half).to_array(),
-			(base + right * half).to_array(),
-		];
-	}
-	let r = unit * if on_rim { 4.0 } else { 4.75 };
-	(0..visual::TILE_MARK_DOT_SAMPLES)
-		.map(|j| {
-			let angle = std::f32::consts::TAU * j as f32 / visual::TILE_MARK_DOT_SAMPLES as f32;
-			(center + Vec2::from_angle(angle) * r).to_array()
-		})
-		.collect()
+	visual::face_mark(tile, pos.to_array(), radius, i, on_rim, visual::CAPTURE_DOWN_BEVY)
 }
 
 #[cfg(test)]

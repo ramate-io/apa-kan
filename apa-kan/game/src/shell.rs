@@ -24,6 +24,7 @@ use crate::host::HostConfig;
 use crate::platform::{open_url, replace_browser_route, IncomingUrl};
 use crate::route::{DeepLink, Route};
 use crate::ui::{Preferences, UiFont};
+use crate::visual::RimStyle;
 
 /// Resolved deploy host (public URL, API URL, external links). See [`crate::host`].
 #[derive(Resource, Clone, Debug, Default)]
@@ -157,6 +158,7 @@ enum ShellBtn {
 	Clock(ClockKind),
 	Review(bool),
 	Characters(bool),
+	Rims(RimStyle),
 	Direct(bool),
 	UseStarter,
 	Play,
@@ -240,11 +242,11 @@ fn rebuild_if_needed(
 	mut images: ResMut<Assets<Image>>,
 	mut library: Local<collection::Library>,
 	base: Res<LobbyConfig>,
-	mut last: Local<Option<(u64, bool, Vec2)>>,
+	mut last: Local<Option<(u64, Preferences, Vec2)>>,
 ) {
 	let Ok(window) = windows.single() else { return };
 	let size = window.resolution.size();
-	let key = (shell_fingerprint(&shell), prefs.characters, size);
+	let key = (shell_fingerprint(&shell), *prefs, size);
 	if *last == Some(key) && !roots.is_empty() {
 		return;
 	}
@@ -258,6 +260,7 @@ fn rebuild_if_needed(
 	for entity in &frames {
 		commands.entity(entity).despawn();
 	}
+	library.set_rim_style(prefs.rim_style);
 	if shell.learn.screen != Screen::Closed {
 		library.prepare(shell.practice.as_ref(), prefs.characters, &mut images);
 		lesson::build(
@@ -284,17 +287,10 @@ fn rebuild_if_needed(
 			library.prepare(None, true, &mut images);
 		}
 	}
-	page::build(
-		&mut commands,
-		&shell,
-		&host.0,
-		&font,
-		prefs.characters,
-		size,
-		offset,
-		&assets,
-		&library,
-	);
+	if shell.page == ShellPage::Settings {
+		library.prepare_rim_choices(prefs.characters, &mut images);
+	}
+	page::build(&mut commands, &shell, &host.0, &font, &prefs, size, offset, &assets, &library);
 }
 
 fn shell_fingerprint(shell: &ShellState) -> u64 {
@@ -567,6 +563,7 @@ fn handle_clicks(
 				}
 			}
 			ShellBtn::Characters(on) => prefs.characters = on,
+			ShellBtn::Rims(style) => prefs.rim_style = style,
 			ShellBtn::Direct(on) => crate::remote::set_direct(on),
 			ShellBtn::Review(on) => {
 				shell.review = on;

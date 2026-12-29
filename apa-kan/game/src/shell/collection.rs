@@ -63,7 +63,8 @@ pub(super) struct Library {
 	account: Option<apa_kan_account::AccountId>,
 	tiles: Vec<Entry>,
 	owned: Vec<apa_kan_view::OwnedSlot>,
-	practice: std::collections::HashMap<(Tile, bool), Handle<Image>>,
+	faces: std::collections::HashMap<(Tile, bool, RimStyle), Handle<Image>>,
+	rim_style: RimStyle,
 	pub(super) characters: bool,
 	atlas: Option<image::RgbaImage>,
 }
@@ -90,6 +91,66 @@ pub(super) fn saved_seeds() -> [u64; 2] {
 }
 
 impl Library {
+	pub(super) fn set_rim_style(&mut self, style: RimStyle) {
+		if self.rim_style != style {
+			self.rim_style = style;
+			// Rebuild the account gallery on its next visit. Lesson and settings
+			// thumbnails can coexist because the style is part of their key.
+			self.account = None;
+		}
+	}
+
+	fn render_face(
+		&mut self,
+		tile: Tile,
+		characters: bool,
+		style: RimStyle,
+		images: &mut Assets<Image>,
+	) -> Handle<Image> {
+		if characters && self.atlas.is_none() {
+			self.atlas = image::load_from_memory_with_format(
+				include_bytes!("../../assets/character-atlas.png"),
+				image::ImageFormat::Png,
+			)
+			.ok()
+			.map(|a| a.to_rgba8());
+		}
+		let face = crate::render::menu_face(tile, self.atlas.as_ref(), characters, style);
+		images.add(Image::from_dynamic(
+			image::DynamicImage::ImageRgba8(face),
+			true,
+			RenderAssetUsages::RENDER_WORLD,
+		))
+	}
+
+	fn prepare_face(&mut self, tile: Tile, style: RimStyle, images: &mut Assets<Image>) {
+		let key = (tile, self.characters, style);
+		if !self.faces.contains_key(&key) {
+			let image = self.render_face(tile, self.characters, style, images);
+			self.faces.insert(key, image);
+		}
+	}
+
+	// Show the same two-ring character on both choices so only the rim changes.
+	fn sample() -> Tile {
+		use crate::characters::CharacterId;
+		use crate::game::{CaptureMark, Player, TileColor};
+		Tile::with_rings(0, Player::One, &[TileColor::Blue, TileColor::Orange], 2, 2)
+			.with_capture(CaptureMark::Dot)
+			.with_character(CharacterId::parse("squib").unwrap_or_else(CharacterId::faceless))
+	}
+
+	pub(super) fn prepare_rim_choices(&mut self, characters: bool, images: &mut Assets<Image>) {
+		self.characters = characters;
+		for style in [RimStyle::Nested, RimStyle::Split] {
+			self.prepare_face(Self::sample(), style, images);
+		}
+	}
+
+	pub(super) fn rim_preview(&self, c: &mut Commands, style: RimStyle) -> Entity {
+		self.thumbnail(c, Self::sample(), style, 56.)
+	}
+
 	pub(super) fn prepare(
 		&mut self,
 		p: Option<&crate::tutorial::Practice>,
@@ -112,31 +173,16 @@ impl Library {
 				.collect()
 		};
 		for tile in tiles {
-			if self.practice.contains_key(&(tile, characters)) {
-				continue;
-			}
-			if self.atlas.is_none() {
-				self.atlas = Some(
-					image::load_from_memory_with_format(
-						include_bytes!("../../assets/character-atlas.png"),
-						image::ImageFormat::Png,
-					)
-					.unwrap_or_default()
-					.to_rgba8(),
-				);
-			}
-			let face = crate::render::menu_face(tile, self.atlas.as_ref(), characters);
-			let image = images.add(Image::from_dynamic(
-				image::DynamicImage::ImageRgba8(face),
-				true,
-				RenderAssetUsages::RENDER_WORLD,
-			));
-			self.practice.insert((tile, characters), image);
+			self.prepare_face(tile, self.rim_style, images);
 		}
 	}
 
 	pub(super) fn face_tile(&self, c: &mut Commands, tile: Tile, d: f32) -> Entity {
-		let handle = self.practice.get(&(tile, self.characters)).cloned().unwrap_or_default();
+		self.thumbnail(c, tile, self.rim_style, d)
+	}
+
+	fn thumbnail(&self, c: &mut Commands, tile: Tile, style: RimStyle, d: f32) -> Entity {
+		let handle = self.faces.get(&(tile, self.characters, style)).cloned().unwrap_or_default();
 		c.spawn((
 			ImageNode::new(handle),
 			Node { width: px(d), height: px(d), flex_shrink: 0., ..default() },
@@ -167,12 +213,6 @@ impl Library {
 					crate::deck::starter_decks(rules, saved_seeds())
 				})
 		};
-		let atlas = image::load_from_memory_with_format(
-			include_bytes!("../../assets/character-atlas.png"),
-			image::ImageFormat::Png,
-		)
-		.ok()
-		.map(|a| a.to_rgba8());
 		let manifest = crate::characters::CharacterLibrary::load().ok();
 		self.tiles = pool
 			.into_iter()
@@ -182,12 +222,7 @@ impl Library {
 					.and_then(|m| m.get_id(tile.character))
 					.map(|ch| ch.display_name.clone())
 					.unwrap_or_else(|| tile.character.as_str().to_owned());
-				let face = crate::render::menu_face(tile, atlas.as_ref(), true);
-				let image = images.add(Image::from_dynamic(
-					image::DynamicImage::ImageRgba8(face),
-					true,
-					RenderAssetUsages::RENDER_WORLD,
-				));
+				let image = self.render_face(tile, true, self.rim_style, images);
 				Entry { name, tile, image }
 			})
 			.collect();
@@ -563,4 +598,30 @@ pub(super) fn build(
 	};
 	c.entity(root).add_child(body);
 	root
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn settings_cache_distinct_rims_and_invalidate_the_deck_on_change() {
+		let mut images = Assets::<Image>::default();
+		let mut library = Library::default();
+		let sample = Library::sample();
+		for characters in [true, false] {
+			library.prepare_rim_choices(characters, &mut images);
+			let pixels = |style| {
+				let thumbnail = &library.faces[&(sample, characters, style)];
+				images.get(thumbnail.id()).unwrap().data.as_deref().unwrap()
+			};
+			assert!(pixels(RimStyle::Nested) != pixels(RimStyle::Split));
+		}
+		assert_eq!(library.faces.len(), 4);
+		library.account = Some(apa_kan_account::AccountId::from_bytes([1; 32]));
+		library.set_rim_style(RimStyle::Nested);
+		assert!(library.account.is_some());
+		library.set_rim_style(RimStyle::Split);
+		assert!(library.account.is_none());
+	}
 }

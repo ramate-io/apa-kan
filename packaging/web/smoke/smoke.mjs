@@ -645,15 +645,26 @@ async function offlineBotGame(browser) {
 		await clickButton(page, home.buttons.find((b) => b.label.startsWith("Home") || b.label.startsWith("Back")).label);
 	}
 	await clickButton(page, "Settings");
-	await waitSnap(page, (s) => s.buttons.some((b) => b.label.startsWith("Open license")), "Settings page");
+	const settings = await waitSnap(page, (s) => s.buttons.some((b) => b.label.startsWith("Open license")), "Settings page");
 	await shot(page, "05-settings");
+	const checkRims = !allowLegacyWeb() || "rim_style" in settings;
+	if (checkRims) {
+		if (settings.rim_style !== "nested") throw new Error("Fresh profiles should use nested bands");
+		await page.setViewportSize({ width: 320, height: 568 });
+		await waitSnap(page, s => s.viewport?.[0] === 320 && ["Nested bands", "Split rims"].every(
+			name => s.buttons.some(b => b.label === name && b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= 320 &&
+				b.y - b.h / 2 >= 0 && b.y + b.h / 2 <= 568 && b.h >= 44)), "mobile rim choices");
+		await clickButton(page, "Split rims");
+		await waitSnap(page, s => s.rim_style === "split" && s.characters, "split rims with characters");
+		await shot(page, "05b-settings-split");
+	}
 	await clickButton(page, "Minimal");
-	await waitSnap(page, (s) => !s.characters, "saving tile preference");
+	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split"), "independent display preferences");
 	// The shell normalizes the URL when leaving a match. Restore the test
 	// flag before reload so the next page publishes frame snapshots.
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
 	await reload(page);
-	await waitSnap(page, (s) => !s.characters, "saved tile preference after reload");
+	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split"), "saved display preferences after reload");
 	await ctx.close();
 }
 

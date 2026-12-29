@@ -45,38 +45,6 @@ fn rgba(color: Color) -> Rgba<u8> {
 	Rgba(color.to_srgba().to_u8_array())
 }
 
-// Preserve front/back order for braids and zigzags at crossings.
-#[derive(Default)]
-struct Layer {
-	strokes: Vec<(f32, Vec<[f64; 2]>, f32, Color)>,
-	beads: Vec<(Vec<[[f32; 2]; 3]>, Color)>,
-}
-impl contact::Surface for Layer {
-	fn stroke(&mut self, pts: &[[f64; 2]], width: f32, color: Color, z: f32) {
-		self.strokes.push((z, pts.to_vec(), width, color));
-	}
-	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: Color, _: f32) {
-		self.beads.push((tris.to_vec(), color));
-	}
-}
-impl Layer {
-	fn image(mut self, size: Vec2) -> Image {
-		let mut img = RgbaImage::new(size.x.ceil() as u32, size.y.ceil() as u32);
-		self.strokes.sort_by(|a, b| a.0.total_cmp(&b.0));
-		for (_, pts, width, color) in self.strokes {
-			render::stroke_polyline(&mut img, &pts, rgba(color), f64::from(width));
-		}
-		for (tris, color) in self.beads {
-			render::fill_tris(&mut img, &tris, rgba(color));
-		}
-		Image::from_dynamic(
-			image::DynamicImage::ImageRgba8(img),
-			true,
-			RenderAssetUsages::RENDER_WORLD,
-		)
-	}
-}
-
 pub(super) fn layer(
 	p: &Practice,
 	size: Vec2,
@@ -85,7 +53,7 @@ pub(super) fn layer(
 	diameter: f32,
 	preview: Option<(u8, Tile)>,
 ) -> Image {
-	let mut layer = Layer::default();
+	let mut layer = render::ContactLayer::new();
 	let puzzle = p.course == Course::Puzzle;
 	let rules = if puzzle { RuleSet::puzzle() } else { RuleSet::pattern_maker() };
 	let mut edge = |a, b, points: &[[f64; 2]]| {
@@ -95,6 +63,7 @@ pub(super) fn layer(
 		let unit = f64::from(width);
 		let scale = width * 27.;
 		let style = contact::Style {
+			tile_radius: diameter * 0.5,
 			width,
 			neutral_width: width * 0.75,
 			neutral: if puzzle { PAPER } else { SAGE },
@@ -104,7 +73,6 @@ pub(super) fn layer(
 			zag_amp: unit * 0.87,
 			scale,
 			teeth: (visual::polyline_length(points) / (unit * 3.)).clamp(6., 14.),
-			turns: visual::braid_turns_along(points, scale),
 		};
 		contact::draw(&mut layer, points, at(p, preview, a), at(p, preview, b), &rules, style);
 	};
@@ -129,7 +97,9 @@ pub(super) fn layer(
 			edge(a, b, &path);
 		}
 	}
-	layer.image(size)
+	let mut img = RgbaImage::new(size.x.ceil() as u32, size.y.ceil() as u32);
+	layer.paint(&mut img, rgba);
+	Image::from_dynamic(image::DynamicImage::ImageRgba8(img), true, RenderAssetUsages::RENDER_WORLD)
 }
 
 #[cfg(test)]

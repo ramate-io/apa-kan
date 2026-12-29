@@ -33,7 +33,7 @@ use crate::bench_log::{self, GameLog};
 use crate::board::NodeId;
 use crate::config::GameConfig;
 use crate::deck::{self, pick_from_pool, pick_plan, with_bench_caps, SetupConfig, SetupRecord};
-use crate::game::{Action, BudgetToken, CaptureDest, CaptureMark, Game, Player, RuleSet, Tile};
+use crate::game::{Action, BudgetToken, CaptureDest, Game, Player, RuleSet, Tile};
 use crate::platform::{replace_browser_route, IncomingUrl, PlatformPlugin};
 use crate::play_log;
 use crate::remote;
@@ -2039,7 +2039,10 @@ fn refresh_view(
 	mut meshes: ResMut<Assets<Mesh>>,
 	mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-	let fp = view_fingerprint(&play, &layout.0) ^ desk.draw_key() ^ u64::from(art.characters);
+	let fp = view_fingerprint(&play, &layout.0)
+		^ desk.draw_key()
+		^ u64::from(art.characters)
+		^ ((art.rim_style as u64) << 1);
 	if fp == play.fingerprint && (desk.covered() || existing.iter().next().is_some()) {
 		return;
 	}
@@ -2528,6 +2531,7 @@ fn spawn_arc(
 		to,
 		rules,
 		contact::Style {
+			tile_radius: layout.tile_radius,
 			width,
 			neutral_width: if rules.solo { width * 0.72 } else { width * 0.85 },
 			neutral: if rules.solo {
@@ -2541,26 +2545,8 @@ fn spawn_arc(
 			zag_amp: if active { f64::from(width * 0.52) } else { zag_amp },
 			scale: layout.scale,
 			teeth: visual::zag_teeth(arc),
-			turns: visual::braid_turns(arc),
 		},
 	);
-}
-
-fn spawn_braid_strand(
-	commands: &mut Commands,
-	meshes: &mut Assets<Mesh>,
-	materials: &mut Assets<ColorMaterial>,
-	pts: &[[f64; 2]],
-	phase: &[f64],
-	width: f32,
-	color: Color,
-	z_back: f32,
-	z_front: f32,
-) {
-	visual::for_braid_segments(pts, phase, |slice, front| {
-		let z = if front { z_front } else { z_back };
-		spawn_stroke(commands, meshes, materials, slice, width, color, z);
-	});
 }
 
 fn spawn_stroke(
@@ -2769,40 +2755,7 @@ fn spawn_tile(
 	art: &art::TileArt,
 	role: Option<crate::puzzle::opponents::Kind>,
 ) {
-	if art.solo {
-		if let Some(face) = puzzle_view::face(tile, role) {
-			for (index, (mut poly, ink)) in face.into_iter().enumerate() {
-				for pt in &mut poly {
-					*pt = (pos + radius * Vec2::from_array(*pt)).to_array();
-				}
-				spawn_filled_poly(
-					commands,
-					meshes,
-					materials,
-					&poly,
-					rgb(ink),
-					visual::Z_TILE + index as f32 * 0.01,
-				);
-			}
-			if highlight {
-				spawn_ring(
-					commands,
-					meshes,
-					materials,
-					pos,
-					radius * 1.08,
-					radius * 1.22,
-					rgb(visual::HIGHLIGHT_RGB),
-					visual::Z_HIGHLIGHT,
-				);
-			}
-			return;
-		}
-	}
-
-	let fill =
-		if art.solo { rgb(visual::owner_fill_rgb(tile.owner)) } else { art::owner(tile.owner) };
-	let primary = art.ring(tile.owner, tile.primary());
+	let fill = if art.solo { rgb(puzzle_view::backing(role)) } else { art::owner(tile.owner) };
 	let z = visual::Z_TILE;
 	let e = commands
 		.spawn((
@@ -2813,8 +2766,8 @@ fn spawn_tile(
 		))
 		.id();
 	camera::attach_view(commands, e);
-	let mut draw = visual::TileRingDraw::for_radius(radius);
-	if !art.solo {
+	let draw = visual::TileRingDraw::medallion(radius);
+	{
 		spawn_ring(
 			commands,
 			meshes,
@@ -2822,178 +2775,55 @@ fn spawn_tile(
 			pos,
 			radius * 0.96,
 			radius,
-			art::rim(tile.owner),
+			if art.solo { rgb(puzzle_view::backing(None)) } else { art::rim(tile.owner) },
 			z + 0.01,
 		);
-		draw = visual::TileRingDraw::medallion(radius, tile.owner == Player::Two);
 	}
-	let track_adjust = if art.solo { draw.stroke * 0.25 } else { 0. };
+
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_BEVY;
-	let notches = if art.solo {
-		visual::tile_notches(tile, down)
-	} else {
-		art::notches(tile, art.characters)
-	};
-	if !art.solo && tile.owner == Player::One {
-		let separator =
-			draw.separator([f64::from(pos.x), f64::from(pos.y)], radius, tile, &notches);
+	let notches = art::notches(tile, art.characters);
+	let rim = visual::RimPlan::new(
+		[pos.x.into(), pos.y.into()],
+		radius,
+		tile,
+		art.rim_style,
+		down,
+		&notches,
+	);
+	if art.characters {
+		art.portrait(commands, pos, tile, rim.portrait_radius);
+	}
+	for stroke in rim.strokes {
+		spawn_stroke_capped(
+			commands,
+			meshes,
+			materials,
+			&stroke.points,
+			stroke.width,
+			art.ring(tile.owner, stroke.color),
+			visual::Z_TILE_RING,
+		);
+	}
+	for (color, tris) in rim.beads {
 		spawn_filled_tris(
 			commands,
 			meshes,
 			materials,
-			&separator,
-			art::owner(Player::Two),
-			z + 0.05,
+			&tris,
+			art.ring(tile.owner, color),
+			visual::Z_TILE_RING,
 		);
 	}
-	if art.characters {
-		// Keep portraits inside every ring, including beads and zag peaks.
-		let fit = draw.character_fit_radius(tile, radius) - track_adjust;
-		art.portrait(commands, pos, tile, fit.min(radius * 0.67).max(0.0));
-	}
-	let strokes = tile.ring_strokes();
-	for k in 0..strokes {
-		if tile.stroke_is_braid(k) {
-			continue;
-		}
-		let r = draw.ring_radius(radius, k);
-		if r > 6.0 * draw.scale {
-			let color = tile.stroke_color(k);
-			let z = visual::Z_TILE_RING + f32::from(k) * 0.02;
-			let center = [f64::from(pos.x), f64::from(pos.y)];
-			if tile.stroke_is_zag(k) {
-				for zig in visual::zigzag_notched(
-					center,
-					f64::from(r - track_adjust),
-					f64::from(draw.zag_amp),
-					draw.zag_teeth,
-					&notches,
-				) {
-					spawn_stroke_capped(
-						commands,
-						meshes,
-						materials,
-						&zig,
-						draw.zag_stroke.max(0.45),
-						art.ring(tile.owner, color),
-						z,
-					);
-				}
-			} else if tile.stroke_is_bead(k) {
-				let bead_r = f64::from(draw.bead_r.max(0.7));
-				let pinch = if art.solo {
-					f64::from(visual::bead_pinch(bead_r as f32))
-				} else {
-					bead_r * 0.48
-				};
-				let rr = f64::from(r - track_adjust);
-				let color = art.ring(tile.owner, color);
-				let tris = visual::bead_chain_notched(
-					center,
-					rr,
-					draw.bead_count,
-					bead_r,
-					pinch,
-					visual::TILE_BEAD_SAMPLES,
-					&notches,
-				);
-				spawn_filled_tris(commands, meshes, materials, &tris, color, z);
-				let cap = (pinch as f32).max(0.4);
-				for rim in
-					visual::tile_ring_notched(center, rr, &notches, visual::TILE_BEAD_SAMPLES)
-				{
-					for p in [rim.first(), rim.last()].into_iter().flatten() {
-						let e = commands
-							.spawn((
-								DynamicView,
-								Mesh2d(meshes.add(Circle::new(cap))),
-								MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-								Transform::from_translation(
-									Vec2::new(p[0] as f32, p[1] as f32).extend(z),
-								),
-							))
-							.id();
-						camera::attach_view(commands, e);
-					}
-				}
-			} else {
-				for rim in visual::tile_ring_notched(
-					center,
-					f64::from(r - track_adjust),
-					&notches,
-					visual::TILE_RING_ARC_SAMPLES,
-				) {
-					spawn_stroke_capped(
-						commands,
-						meshes,
-						materials,
-						&rim,
-						draw.stroke.max(0.8),
-						art.ring(tile.owner, color),
-						z,
-					);
-				}
-			}
-		}
-	}
-	// A 1-slot braid (`allow_single_braids`) is one strand; `>= 2` left
-	// those singles ringless on the board and bench.
-	if tile.braid_ring_count() >= 1 {
-		let r = f64::from(draw.ring_radius(radius, 0) - track_adjust);
-		if r > 6.0 * f64::from(draw.scale) {
-			let center = [f64::from(pos.x), f64::from(pos.y)];
-			let amp = f64::from(draw.braid_amp);
-			let w = draw.braid_stroke.max(0.28);
-			for rim in visual::tile_ring_notched(center, r, &notches, draw.braid_samples) {
-				let sweep = visual::polyline_angular_sweep(&rim, center);
-				let turns = visual::tile_braid_turns(r) * sweep / (2.0 * std::f64::consts::PI);
-				for thread in visual::braid_threads(&rim, amp, turns, tile.braid_colors()) {
-					let color = art.ring(tile.owner, thread.color);
-					spawn_braid_strand(
-						commands,
-						meshes,
-						materials,
-						&thread.pts,
-						&thread.phase,
-						w,
-						color,
-						visual::Z_TILE_RING,
-						visual::Z_TILE_RING + 0.08,
-					);
-					let cap = (w * 0.5).max(0.28);
-					for p in [thread.pts.first(), thread.pts.last()].into_iter().flatten() {
-						let e = commands
-							.spawn((
-								DynamicView,
-								Mesh2d(meshes.add(Circle::new(cap))),
-								MeshMaterial2d(materials.add(ColorMaterial::from(color))),
-								Transform::from_translation(
-									Vec2::new(p[0] as f32, p[1] as f32)
-										.extend(visual::Z_TILE_RING + 0.08),
-								),
-							))
-							.id();
-						camera::attach_view(commands, e);
-					}
-				}
-			}
-		}
-	}
-	let mark_ink = if art.solo { primary } else { art::owner(tile.owner.other()) };
+	let mark_ink = if art.solo && role.is_some() {
+		Color::WHITE
+	} else if art.solo {
+		art::owner(Player::Two)
+	} else {
+		art::owner(tile.owner.other())
+	};
 	for i in 0..marks {
-		let poly = if art.solo {
-			draw.capture_mark_poly(
-				[pos.x, pos.y],
-				radius,
-				i,
-				marks,
-				down,
-				matches!(tile.capture, CaptureMark::Triangle),
-			)
-		} else {
-			art::mark(tile, pos, radius, i, art.characters)
-		};
+		let poly = art::mark(tile, pos, radius, i, art.characters);
 		spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
 	}
 	let up = [-down[0], -down[1]];

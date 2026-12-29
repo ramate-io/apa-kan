@@ -143,6 +143,7 @@ pub(super) fn button(
 	let link = matches!(style, Style::Link);
 	let arrow = link && matches!(label, "‹" | "›");
 	let selected = matches!(style, Style::Choice(true));
+	let rim = matches!(action, ShellBtn::Rims(_));
 
 	let paint = Paint {
 		normal: if primary {
@@ -168,6 +169,8 @@ pub(super) fn button(
 			action,
 			Node {
 				width: if choice || link { Val::Auto } else { percent(100) },
+				flex_direction: if rim { FlexDirection::Column } else { FlexDirection::Row },
+				row_gap: px(4),
 				flex_basis: if choice { px(0) } else { Val::Auto },
 				flex_grow: if choice { 1.0 } else { 0.0 },
 				flex_shrink: 0.0,
@@ -378,18 +381,38 @@ pub(super) fn split(c: &mut Commands, width: f32, a: Entity, b: Entity) -> Entit
 	section
 }
 
+fn rim_choices(
+	c: &mut Commands,
+	font: &UiFont,
+	library: &collection::Library,
+	selected: RimStyle,
+) -> Entity {
+	let group = c.spawn(column(6.)).id();
+	let title = caption(c, font, "Rim style");
+	let row = c.spawn(Node { column_gap: px(6), width: percent(100), ..default() }).id();
+	for (name, style) in [("Nested bands", RimStyle::Nested), ("Split rims", RimStyle::Split)] {
+		let btn = button(c, font, name, ShellBtn::Rims(style), Style::Choice(selected == style));
+		let image = library.rim_preview(c, style);
+		c.entity(btn).insert_child(0, image);
+		c.entity(row).add_child(btn);
+	}
+	c.entity(group).add_children(&[title, row]);
+	group
+}
+
 fn settings(
 	c: &mut Commands,
 	font: &UiFont,
 	shell: &ShellState,
 	host: &HostConfig,
-	characters: bool,
+	prefs: &Preferences,
+	library: &collection::Library,
 	width: f32,
 ) -> Entity {
 	let left = c.spawn(column(16.)).id();
 	let right = c.spawn(column(14.)).id();
 	let direct = crate::remote::direct_enabled();
-	let display="Minimal tiles show dots or triangles in the center. Hold or double-click a tile in play to inspect it.";
+	let display = "Hold or double-click a tile in play to inspect it.";
 	let privacy =
 		"Both players must opt in to direct previews. Your opponent may learn your IP address.";
 	let items = [
@@ -398,10 +421,11 @@ fn settings(
 			font,
 			"Tile display",
 			&[
-				("Characters", ShellBtn::Characters(true), characters),
-				("Minimal", ShellBtn::Characters(false), !characters),
+				("Characters", ShellBtn::Characters(true), prefs.characters),
+				("Minimal", ShellBtn::Characters(false), !prefs.characters),
 			],
 		),
+		rim_choices(c, font, library, prefs.rim_style),
 		copy(c, font, display, MUTED),
 		choices(
 			c,
@@ -441,7 +465,7 @@ pub(super) fn build(
 	shell: &ShellState,
 	host: &HostConfig,
 	font: &UiFont,
-	characters: bool,
+	prefs: &Preferences,
 	size: Vec2,
 	offset: Vec2,
 	assets: &AssetServer,
@@ -575,7 +599,7 @@ pub(super) fn build(
 		ShellPage::HeadToHead if shell.review => collection::review(c, font, shell, width, library),
 		ShellPage::HeadToHead => lobby::build(c, font, shell, width, library, assets),
 		ShellPage::Tiles => collection::build(c, font, shell, width, library, host),
-		ShellPage::Settings => settings(c, font, shell, host, characters, width),
+		ShellPage::Settings => settings(c, font, shell, host, prefs, library, width),
 	};
 	c.entity(content).add_child(view);
 }
