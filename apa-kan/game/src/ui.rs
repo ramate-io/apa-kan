@@ -1143,6 +1143,10 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 					play.warning = "That tile left this site in the last two actions.".into();
 					return;
 				}
+				if let Some(reason) = feedback::missed_landing(&play.game, from, node) {
+					play.warning = reason;
+					return;
+				}
 			}
 			_ => {}
 		}
@@ -1269,7 +1273,7 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 				}
 			}
 			if play.game.rules().solo && !outcome.removals.is_empty() {
-				play.notice = Some(("Captured tiles return to your hand.".into(), 2.4));
+				play.notice = Some((feedback::returned(&play.game, &outcome), 5.));
 			} else if !play.game.last_bot_moves().is_empty() {
 				play.notice = Some(("The red rival moved one step.".into(), 1.8));
 			}
@@ -2174,6 +2178,7 @@ fn refresh_view(
 		);
 	}
 
+	let focus = desk.focused_site(game, pieces.len());
 	for id in 0..board.node_count() as NodeId {
 		let p = world_v(layout, board.position(id));
 		let mark = visual::node_mark(game, id);
@@ -2255,6 +2260,18 @@ fn refresh_view(
 				mark,
 				palette,
 				game.crown_required_color(id),
+			);
+		}
+		if focus == Some(id) {
+			spawn_ring(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				p,
+				layout.tile_radius + 10.,
+				layout.tile_radius + 14.,
+				Color::WHITE,
+				visual::Z_HIGHLIGHT,
 			);
 		}
 		if game.rules().solo && add_targets.contains(&id) {

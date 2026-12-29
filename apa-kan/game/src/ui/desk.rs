@@ -389,6 +389,14 @@ impl Desk {
 		}
 		out
 	}
+	// Keep inspection order, then include every empty puzzle site. In
+	// particular, a wrong landing is just as reachable as a legal one.
+	pub fn focused_site(&self, game: &Game, pieces: usize) -> Option<NodeId> {
+		let index = self.focus?.checked_sub(pieces)?;
+		(0..game.board().node_count() as NodeId)
+			.filter(|&id| game.tile_at(id).is_none())
+			.nth(index)
+	}
 	pub fn highlighted(&self, i: usize) -> bool {
 		self.focus == Some(i) && self.enlarged.is_none()
 	}
@@ -1770,7 +1778,12 @@ pub(super) fn handle_click(
 			desk.pending = None;
 			let pieces = desk.pieces(&play, l, &layout);
 			if !pieces.is_empty() {
-				let n = pieces.len();
+				let empty = if solo {
+					play.game.board().node_count() - play.game.tiles().count()
+				} else {
+					0
+				};
+				let n = pieces.len() + empty;
 				if keys.just_pressed(KeyCode::Tab) {
 					let backwards =
 						keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
@@ -1779,6 +1792,23 @@ pub(super) fn handle_click(
 					} else {
 						desk.focus.map_or(0, |i| (i + 1) % n)
 					});
+				} else if solo
+					&& !keys.just_pressed(KeyCode::KeyI)
+					&& !desk.covered()
+					&& can_act(&play, &cfg)
+				{
+					if let Some(piece) = desk.focus.and_then(|i| pieces.get(i)) {
+						if puzzle_view::role(&play.game, piece.tile).is_some() {
+							desk.enlarged = Some(piece.tile);
+						} else {
+							let hud = if piece.board { cam.to_world(piece.pos) } else { piece.pos };
+							try_click(&mut play, &layout, hud, piece.pos);
+						}
+					} else if let Some(id) = desk.focused_site(&play.game, pieces.len()) {
+						let pos = world_v(&layout, play.game.board().position(id));
+						try_click(&mut play, &layout, cam.to_world(pos), pos);
+					}
+					desk.focus = None;
 				} else if let Some(piece) = desk.focus.and_then(|i| pieces.get(i)) {
 					desk.enlarged = Some(piece.tile);
 				} else if keys.just_pressed(KeyCode::KeyI) {
@@ -1905,6 +1935,17 @@ pub(super) fn handle_click(
 		item.pos.distance(point) <= item.r + 4.
 	});
 	if let Some(item) = hit {
+		if solo
+			&& play.game.board().name() == "Blue Crossing"
+			&& matches!(play.selection, Selection::Piece(_))
+			&& puzzle_view::role(&play.game, item.tile).is_some()
+			&& !long && !double
+			&& !desk.inspecting
+		{
+			play.warning = "The guardian counts as one step. Land on an empty site.".into();
+			desk.pending = None;
+			return;
+		}
 		if (solo && puzzle_view::role(&play.game, item.tile).is_some())
 			|| long || double
 			|| desk.inspecting

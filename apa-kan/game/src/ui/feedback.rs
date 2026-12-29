@@ -105,3 +105,42 @@ pub(super) fn contact(
 		.id();
 	camera::attach_view(commands, e);
 }
+
+/// Called only after MOVE, SWAP and return-window checks have rejected
+/// the tap. Never intercept a new placement or switching to another tile.
+pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<String> {
+	if !g.rules().solo || g.tile_at(to).is_some() || g.add_target_nodes().contains(&to) {
+		return None;
+	}
+	let tile = g.tile_at(from)?;
+	let message = if !g.move_is_supported(from, tile) {
+		format!(
+			"Needs help before leaving. Friendly neighbors {}/{}.",
+			g.support_count(from),
+			tile.n_rings - 1
+		)
+	} else if tile.dots == 2 && g.board().neighbors(from).contains(&to) {
+		"That’s one step. Two marks need exactly two steps.".into()
+	} else if tile.dots == 1 {
+		"One mark reaches an adjacent empty site.".into()
+	} else {
+		format!("Follow exactly {} steps to an empty site.", tile.dots)
+	};
+	Some(message)
+}
+
+/// Explain a real removal, including the contact that was decisive on
+/// the two avoidance boards. The immunity of guardians is unchanged.
+pub(super) fn returned(g: &Game, outcome: &ActionOutcome) -> String {
+	match (g.board().name(), outcome.removals.as_slice()) {
+		("Thorn Path" | "Dewdrop", [removed]) => {
+			let cause = if removed.bead_needed { "Unmatched bead" } else { "Zigzag hit" };
+			let defense = removed.matches.max(i32::from(removed.tile.n_rings));
+			format!(
+				"{cause} · {} pressure vs {defense} defense. Back in hand. Try Undo.",
+				removed.mismatches
+			)
+		}
+		_ => "Captured tiles return to your hand.".into(),
+	}
+}

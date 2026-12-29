@@ -179,6 +179,7 @@ fn match_snapshot(
 		"hold": play.game.pattern_hold().filter(|_|!over).map(|h|h.masks.iter().map(|m|m.nodes()).collect::<Vec<_>>()),
 		"status": format!("{status:?}"),
 		"log": play.log,
+		"notice": if play.game.rules().solo { play.notice.as_ref().map(|(text, _)| text) } else { None },
 		"warning": if drafting { "" } else { play.warning.as_str() },
 		"selection": if drafting || provisional {String::new()} else {format!("{:?}", play.selection)},
 		"provisional": provisional,
