@@ -127,7 +127,10 @@ export async function controls(browser, helpers) {
 			if (touch) {
 				await page.setViewportSize({width:844,height:390});
 				await wait(s => s.viewport[0] === 844 && s.control_tip === "Pan", "rotate tip");
-				checkToolbar(await settle());
+				const rotated = await settle();
+				checkToolbar(rotated);
+				const panTip = rotated.buttons.find(b => b.label === "Drag to pan ×");
+				assert(panTip && panTip.x - panTip.w / 2 > 844 / 2 + 100, "tip over landscape board");
 				await capture("landscape");
 				await page.setViewportSize(viewport);
 				await wait(s => s.viewport[0] === 390 && s.control_tip === "Pan", "restore portrait");

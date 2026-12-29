@@ -154,6 +154,8 @@ SMOKE_URL=http://127.0.0.1:4173 SMOKE_TUTORIAL_ONLY=1 SMOKE_TUTORIAL=handoff nod
 - To run a group independently, replace `SMOKE_TUTORIAL=handoff` with `SMOKE_PLAYLISTS=1` for the two tracks, `SMOKE_CONTROLS=1` for keyboard, camera and tips, `SMOKE_HOLD=1` for local draft and phone focus, or `SMOKE_PUZZLES=1` for the six earlier Beginner and Intermediate boards. Omit `SMOKE_TUTORIAL_ONLY` to also exercise the timed bot match and historical puzzle routes.
 - See the [walkthrough](../../docs/tutorial/README.md) for local save behavior and the [puzzle proofs](../../docs/puzzle-bounds.md) for exact moves and counts. After changing catalog order or art, regenerate the cover sheet with `cargo test --locked -p apa-kan --no-default-features --lib puzzle_atlas -- --ignored` and rerun the catalog test.
 
+To review the puzzle header and inline tips, compare `playlist-phone-inspect-tip.png` with `playlist-phone-inspect-selected.png`. The pointer must remain on the guardian while a tile is selected and placed. Check `controls-phone-landscape.png` for a clear board center and visible toolbar after rotation. In `controls-desktop-fit-tip.png` the pointer targets Recenter. The restored view should keep the original score and hand.
+
 Ship the full web bundle, including the signing worker. The desktop, browser
 and mobile clients use HTTP writes and WebSocket commits. The 1.5 second
 poll is reserved for outages. Both seats must opt in to direct previews.

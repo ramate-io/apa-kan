@@ -61,6 +61,7 @@ pub(super) fn device(
 #[derive(Default)]
 pub(super) struct Visit {
 	pub help: bool,
+	pub in_header: bool,
 	pub topic: Option<Topic>,
 	pub input: Input,
 	pub undo_used: bool,
@@ -399,6 +400,7 @@ pub(super) fn input(
 		}
 		.position(l, anchor(topic, &desk, &play, &layout, &cam, &toolbar))
 	});
+	desk.controls.in_header = next.is_some_and(|card| card.in_header(l));
 	render(&mut commands, &font, &cards, next, &tips.rim);
 }
 

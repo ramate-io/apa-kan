@@ -34,6 +34,10 @@ pub(super) struct Placement {
 }
 
 impl Card {
+	pub(super) fn in_header(self, l: desk::Layout) -> bool {
+		self.solo && (self.placement.origin.y as f32) < l.puzzle_viewport().min.y
+	}
+
 	fn copy(self) -> (&'static str, f32) {
 		if self.menu {
 			return if self.touch {
@@ -70,13 +74,30 @@ impl Card {
 		let center = anchor.map(|a| a.center()).unwrap_or(bounds.center());
 		let clamp = |p: Vec2| p.min(limit).max(Vec2::splat(MARGIN));
 		let mut pointer = None;
-		let mut pos = if bounds.width() >= 900. && !self.menu {
-			Vec2::new(bounds.max.x - size.x - 24., center.y - HEIGHT * 0.5)
+		// Pick the larger gutter around the fitted board. In landscape
+		// the bottom edge can run right through the playable center.
+		let controls = if !self.manual {
+			0.
+		} else if self.solo {
+			46.
 		} else {
-			Vec2::new(
-				center.x - size.x * 0.5,
-				bounds.max.y - HEIGHT - 10. - if self.manual { 46. } else { 0. },
-			)
+			68.
+		};
+		let edge = bounds.max.y.min(l.h - MARGIN);
+		let bottom = edge - HEIGHT - 10. - controls;
+		let side = bounds.max.x - size.x - 24.;
+		let mut pos = if !self.menu && bounds.width() > bounds.height() {
+			let y = if side < bounds.center().x + bounds.height() * 0.5 {
+				bounds.min.y + 10.
+			} else {
+				(bounds.center().y - HEIGHT * 0.5).min(bottom)
+			};
+			Vec2::new(side, y.max(bounds.min.y + 6.))
+		} else if self.solo && !self.menu && l.w < 765. && bottom < l.h * 0.5 + l.w * 0.5 - 10. {
+			// On a short portrait screen borrow the title row, as for Fit.
+			Vec2::new((l.w - size.x) * 0.5, 64.)
+		} else {
+			Vec2::new(bounds.center().x - size.x * 0.5, bottom)
 		};
 		if let Some(a) = anchor {
 			let left = Vec2::new(a.min.x - TAIL - size.x, center.y - HEIGHT * 0.5);
@@ -106,9 +127,13 @@ impl Card {
 		let tools = self.manual.then(|| {
 			let width = (l.w - 2. * MARGIN).min(316.);
 			let x = (bounds.max.x - width - 14.).max(MARGIN);
-			let bottom = bounds.max.y - 46.;
+			let bottom = edge - 46.;
 			let top = bounds.min.y + 6.;
-			let y = if pos.y + HEIGHT > bottom - 2. && pos.x + size.x > x { top } else { bottom };
+			let y = if pos.y + HEIGHT > edge - controls - 2. && pos.x + size.x > x {
+				top
+			} else {
+				bottom
+			};
 			Vec2::new(x, y).round().as_ivec2()
 		});
 		self.placement = Placement {
@@ -281,6 +306,23 @@ mod tests {
 			assert!(p.pointer.is_some() && p.tools.is_none());
 			if w == 390. {
 				assert!(label.max.x < target.min.x);
+			}
+		}
+	}
+
+	#[test]
+	fn pan_tip_uses_the_margin_after_rotation_and_the_title_on_short_phones() {
+		for (w, h) in [(844., 390.), (667., 375.), (320., 640.), (390., 844.)] {
+			let l = desk::Layout::new(w, h);
+			let p = tip(Topic::Pan, true).position(l, None).placement;
+			let label = Rect::from_corners(p.origin.as_vec2(), (p.origin + p.size).as_vec2());
+			let v = l.board_viewport(true);
+			let board =
+				Rect::from_center_size(v.center(), Vec2::splat(v.size().min_element() - 36.));
+			assert!(label.intersect(board).is_empty());
+			assert!(label.max.y <= p.tools.unwrap().y as f32);
+			if w > h {
+				assert!(label.min.x > board.max.x);
 			}
 		}
 	}

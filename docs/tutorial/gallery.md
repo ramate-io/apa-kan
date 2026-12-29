@@ -2,6 +2,26 @@
 
 These frames show the optimized WebGL game running in Chromium. Phone views use touch emulation at 390 × 844 or 320 × 640 with a landscape rotation. Open any frame at full resolution. The [walkthrough](README.md) explains the exercises and the [puzzle proofs](../puzzle-bounds.md) give the exact moves.
 
+## Puzzle tips
+
+Try moving a tile, zooming or using the toolbar while a tip is visible. The rim and label disappear when you perform the suggested action or dismiss the tip. Opening Help adds controls for browsing and preferences.
+
+| Automatic zoom tip | Manual Help |
+|---|---|
+| [![Crown Ascent with the zoom tip to the right of the tree.](gallery/desktop-automatic.png)](gallery/desktop-automatic.png) | [![An upward pointer identifies Recenter in the ivory toolbar.](gallery/desktop-recenter.png)](gallery/desktop-recenter.png) |
+
+| In play | Tile selected | More actions |
+|---|---|---|
+| [![The orange tip points to the guardian on Blue Crossing.](gallery/playlist-phone-inspect-tip.png)](gallery/playlist-phone-inspect-tip.png) | [![The tip stays beside the guardian with the gold landing and move instruction visible.](gallery/playlist-phone-inspect-selected.png)](gallery/playlist-phone-inspect-selected.png) | [![The second toolbar row replaces the first and leaves the board open.](gallery/playlist-phone-more.png)](gallery/playlist-phone-more.png) |
+
+| Fit on a phone | Recenter on desktop |
+|---|---|
+| [![The pointer sits below Fit.](gallery/controls-phone-fit-tip.png)](gallery/controls-phone-fit-tip.png) | [![The pointer follows Recenter while the camera is zoomed.](gallery/controls-desktop-fit-tip.png)](gallery/controls-desktop-fit-tip.png) |
+
+| Narrow phone | Landscape |
+|---|---|
+| [![The Undo tip fits below the toolbar on a 320 × 640 screen.](gallery/phone-narrow-undo.png)](gallery/phone-narrow-undo.png) | [![Blue Crossing after dismissal and rotation to 844 × 390.](gallery/phone-landscape.png)](gallery/phone-landscape.png) |
+
 ## First moves
 
 The player moves an ivory tile before answering any questions. A failed landing keeps the tile selected.
@@ -61,7 +81,7 @@ The same blue hit meets one ring, two rings and then another single. The readout
 
 | Occupied site | Zigzag | Bead |
 |---|---|---|
-| [![The guardian counts as a step, not a landing.](gallery/playlist-phone-crossing-miss.png)](gallery/playlist-phone-crossing-miss.png) | [![One hit returns the blue tile to hand.](gallery/playlist-phone-thorn-capture.png)](gallery/playlist-phone-thorn-capture.png) | [![The unmatched bead returns to hand. Undo is available.](gallery/playlist-phone-dew-capture.png)](gallery/playlist-phone-dew-capture.png) |
+| [![The guardian counts as a step. Land beyond it.](gallery/playlist-phone-crossing-miss.png)](gallery/playlist-phone-crossing-miss.png) | [![One hit returns the blue tile to hand.](gallery/playlist-phone-thorn-capture.png)](gallery/playlist-phone-thorn-capture.png) | [![The unmatched bead returns to hand. Undo is available.](gallery/playlist-phone-dew-capture.png)](gallery/playlist-phone-dew-capture.png) |
 
 | Track complete | Shared scores |
 |---|---|
@@ -71,16 +91,24 @@ The same blue hit meets one ring, two rings and then another single. The readout
 
 | Pinch | Zoom | Pan |
 |---|---|---|
-| [![The pinch diagram appears after the camera settles.](gallery/controls-phone-zoom-tip.png)](gallery/controls-phone-zoom-tip.png) | [![Crown Ascent after spreading two fingers.](gallery/controls-phone-zoomed.png)](gallery/controls-phone-zoomed.png) | [![The same view after dragging the board.](gallery/controls-phone-panned.png)](gallery/controls-phone-panned.png) |
+| [![Pinch guidance appears after the camera settles.](gallery/controls-phone-zoom-tip.png)](gallery/controls-phone-zoom-tip.png) | [![Crown Ascent after spreading two fingers.](gallery/controls-phone-zoomed.png)](gallery/controls-phone-zoomed.png) | [![The same view after dragging the board.](gallery/controls-phone-panned.png)](gallery/controls-phone-panned.png) |
 
 | Fit | Inspection | Keyboard |
 |---|---|---|
 | [![Fit restores the full board.](gallery/controls-phone-restored.png)](gallery/controls-phone-restored.png) | [![Long-press instructions with independent tip settings.](gallery/controls-phone-inspect-tip.png)](gallery/controls-phone-inspect-tip.png) | [![Focus ring on the gold start at 320 pixels wide.](gallery/keyboard-narrow-focus.png)](gallery/keyboard-narrow-focus.png) |
 
-| Pan help | Rotate with Help open |
+| Pan help | Selection |
 |---|---|
-| [![Pan instructions while the green bench tile remains selected.](gallery/controls-phone-pan-tip.png)](gallery/controls-phone-pan-tip.png) | [![The same card in landscape names the wider Recenter button.](gallery/controls-phone-landscape.png)](gallery/controls-phone-landscape.png) |
+| [![Pan instructions while the green bench tile remains selected.](gallery/controls-phone-pan-tip.png)](gallery/controls-phone-pan-tip.png) | [![The ivory tile was placed without dismissing the inspection tip.](gallery/phone-placed.png)](gallery/phone-placed.png) |
 
-| Swipe | Head-to-Head | Fit in play |
-|---|---|---|
-| [![Featured help explains the swipe and arrow controls.](gallery/controls-phone-carousel.png)](gallery/controls-phone-carousel.png) | [![The focus control changes when a Hold is active.](gallery/controls-phone-focus-tip.png)](gallery/controls-phone-focus-tip.png) | [![Fit after a local match pinch.](gallery/controls-phone-fit-match.png)](gallery/controls-phone-fit-match.png) |
+| Mouse wheel | Recenter |
+|---|---|
+| [![Zoomed view after scrolling.](gallery/controls-desktop-zoomed.png)](gallery/controls-desktop-zoomed.png) | [![Restored desktop view, with the original turn and score.](gallery/controls-desktop-restored.png)](gallery/controls-desktop-restored.png) |
+
+| Swipe | Fit in play |
+|---|---|
+| [![Featured help explains the swipe and arrow controls.](gallery/controls-phone-carousel.png)](gallery/controls-phone-carousel.png) | [![Fit after a local match pinch.](gallery/controls-phone-fit-match.png)](gallery/controls-phone-fit-match.png) |
+
+| Focus tile |
+|---|
+| [![The camera moves to open home sites with the tile still selected.](gallery/developed-focus.png)](gallery/developed-focus.png) |

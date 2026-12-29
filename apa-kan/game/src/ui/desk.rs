@@ -261,10 +261,6 @@ pub(super) struct Desk {
 	last_key: u64,
 }
 impl Desk {
-	fn toolbar_tip(&self) -> bool {
-		use crate::control_tips::Topic;
-		matches!(self.controls.topic, Some(Topic::Fit | Topic::Undo))
-	}
 	pub fn idle(&self) -> bool {
 		self.press.is_none() && self.pending.is_none() && self.focus.is_none() && !self.inspecting
 	}
@@ -415,7 +411,7 @@ impl Desk {
 		use std::hash::{Hash, Hasher};
 		let mut h = std::collections::hash_map::DefaultHasher::new();
 		self.panel.hash(&mut h);
-		self.toolbar_tip().hash(&mut h);
+		self.controls.in_header.hash(&mut h);
 		self.page.hash(&mut h);
 		self.focus.hash(&mut h);
 		self.enlarged.map(|t| t.id).hash(&mut h);
@@ -1426,9 +1422,9 @@ impl Paint<'_, '_, '_> {
 		} else {
 			28.
 		};
-		// The toolbar pointer occupies the title slot on a phone. On a
+		// A header tip occupies the title slot on a phone. On a
 		// wider screen the title and counters share the left side instead.
-		let pointer = self.desk.toolbar_tip();
+		let pointer = self.desk.controls.in_header;
 		if !pointer || !compact {
 			self.text(pad, y, w, title_size, title, INK, true, Justify::Left);
 		}
@@ -1456,7 +1452,7 @@ impl Paint<'_, '_, '_> {
 		} else {
 			y + 5.
 		};
-		if !(pointer && short && compact) {
+		if !(pointer && short) {
 			self.text(
 				pad,
 				stats_y,
