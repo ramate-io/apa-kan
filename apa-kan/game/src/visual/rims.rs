@@ -116,6 +116,19 @@ impl RimPlan {
 						}
 						result.beads.push((color, tris));
 					}
+					RingType::Braid if split && n == 1 => {
+						// Single Crest: a smooth central rise between two shoulders.
+						// Fit just one shoulder on each short side of a mark or emblem.
+						let cycles = if len < 0.6 * sweep { 1. } else { 2. };
+						let points = (0..=128)
+							.map(|j| {
+								let angle = a + len * f64::from(j) / 128.;
+								let wave = (TAU * cycles * (angle - a) / len).cos();
+								point(angle, middle + width * 0.405 * wave)
+							})
+							.collect();
+						result.strokes.push(Stroke { color, width: (width * 0.57) as f32, points });
+					}
 					RingType::Braid => {
 						let swaps = if n == 2 { 2 } else { 6 };
 						let span = (5.4 * pitch * swaps as f64 / (sweep * middle)).min(1.);
@@ -189,6 +202,36 @@ mod tests {
 	use crate::visual::{face_mark, face_notches, CAPTURE_DOWN_BEVY, CAPTURE_DOWN_IMAGE};
 	use RingType::*;
 	use TileColor::*;
+
+	#[test]
+	fn split_single_braid_has_one_interior_crest_and_clears_the_marks() {
+		for down in [CAPTURE_DOWN_BEVY, CAPTURE_DOWN_IMAGE] {
+			for reversed in [false, true] {
+				let mut parts = [(Blue, Braid), (Orange, Zag)];
+				if reversed {
+					parts.reverse();
+				}
+				let tile = Tile::with_typed_rings(1, Player::One, &parts, 2, 2);
+				for characters in [false, true] {
+					let gaps = face_notches(tile, characters, down);
+					let plan = RimPlan::new([0.; 2], 20., tile, RimStyle::Split, down, &gaps);
+					let interrupted = reversed && characters;
+					let blue: Vec<_> = plan.strokes.iter().filter(|s| s.color == Blue).collect();
+					assert_eq!(blue.len(), if interrupted { 2 } else { 1 });
+					for stroke in blue {
+						let radii: Vec<_> =
+							stroke.points.iter().map(|[x, y]| x.hypot(*y)).collect();
+						let crests =
+							radii.windows(3).filter(|p| p[0] < p[1] && p[1] > p[2]).count();
+						assert_eq!(crests, usize::from(!interrupted));
+						if interrupted {
+							assert!(stroke.points.iter().all(|[x, _]| x.abs() > 5.));
+						}
+					}
+				}
+			}
+		}
+	}
 
 	#[test]
 	fn mixed_rims_leave_room_for_marks_and_show_each_color() {
