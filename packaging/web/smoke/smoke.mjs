@@ -230,6 +230,38 @@ async function clickButton(page, label) {
 	await waitSnap(page, n => n.tick > s.tick + 1, "button press " + label);
 }
 
+// Watch the game's release update itself. Wall-clock time includes browser
+// scheduling and varies considerably with software rendering on CI.
+async function immediateTile(page, press, kind) {
+	if (allowLegacyWeb()) return press();
+	await page.evaluate(edge => {
+		const canvas = document.querySelector("#bevy-canvas");
+		window.tileResponse = null;
+		let start;
+		canvas.addEventListener(edge === "pressed" ? "pointerdown" : "pointerup",
+			() => { start = performance.now(); }, {once: true, capture: true});
+		const observer = new MutationObserver(() => {
+			const {input, match} = JSON.parse(canvas.dataset.apakanSmoke);
+			if (start === undefined || !input?.[edge]) return;
+			observer.disconnect();
+			window.tileResponse = {ms: performance.now() - start, selection: match.selection, log: match.log, ...input};
+		});
+		observer.observe(canvas, {attributes: true, attributeFilter: ["data-apakan-smoke"]});
+	}, kind === "Hold" ? "pressed" : "released");
+	await press();
+	await page.waitForFunction(() => window.tileResponse, null, {timeout: 15000});
+	const result = await page.evaluate(() => window.tileResponse);
+	log(kind + " pointer event to game update " + Math.round(result.ms) + " ms");
+	if (kind === "Hold") {
+		if (!result.halo || result.selection !== "None") throw Error("Missing press feedback or premature selection");
+	} else if (kind !== "Draft" && !result.selection.startsWith(kind)) {
+		throw Error(kind + " did not respond on release");
+	}
+	// A draft pick adds one tray copy. Board selections only change overlays.
+	if (result.new_faces > (kind === "Draft" ? 1 : 0)) throw Error(kind + " rebuilt unchanged tile faces");
+	return result;
+}
+
 // Click one legal human action (setup pick, confirm, or a board move).
 async function humanAction(page, name, timeout = 90_000) {
 	const end = Date.now() + timeout;
@@ -580,6 +612,11 @@ async function offlineBotGame(browser) {
 	await clickButton(page, "Close");
 	const unchanged = await waitSnap(page, (s) => !s.details, "closing draft details");
 	if (draft.match.log !== unchanged.match.log) throw new Error("double-click changed the draft");
+	if (!allowLegacyWeb()) {
+		const result = await immediateTile(page, () => page.mouse.click(...draft.match.clicks[0]), "Draft");
+		if (result.log === draft.match.log) throw Error("Draft pick was deferred");
+		log("Draft responded on release and reused existing faces");
+	}
 	// Setup picks + confirm, then a few board moves; the bot answers between them.
 	let setupClicks = 0;
 	while ((await snap(page))?.match?.setup && setupClicks < 40) {
@@ -598,7 +635,7 @@ async function offlineBotGame(browser) {
 	const ready = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first human action");
 	const [x, y] = ready.match.clicks[0];
 	await page.mouse.move(x, y);
-	await page.mouse.down();
+	await immediateTile(page, () => page.mouse.down(), "Hold");
 	await waitSnap(page, (s) => s.details, "tile details after holding");
 	await page.mouse.up();
 	await shot(page, "03b-inspect");
@@ -927,7 +964,7 @@ async function puzzleRoute(page, index, stops, touch = false) {
 		const to = stops[i];
 		const { match: m } = await snap(page);
 		const from = i === 0 ? m.hand[index] : m.nodes[stops[i - 1]];
-		await press(from);
+		await immediateTile(page, () => press(from), i === 0 ? "Bench" : "Piece");
 		const selected = await waitSnap(page, (s) => s.match?.selection?.startsWith(i === 0 ? "Bench" : "Piece"), "select puzzle tile");
 		await press(selected.match.nodes[to]);
 		const after = await waitSnap(page, (s) => s.match?.moves === m.moves + 1, "apply puzzle action");
