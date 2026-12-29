@@ -26,12 +26,14 @@ pub(super) enum Focus {
 	Menu(PuzzleAction),
 	Play(Choice),
 	Practice,
+	SwipeHelp,
 }
 
 impl Focus {
 	pub(super) fn from_button(btn: ShellBtn) -> Option<Self> {
 		match btn {
 			ShellBtn::PlayPuzzle(choice) => Some(Self::Play(choice)),
+			ShellBtn::SwipeHelp => Some(Self::SwipeHelp),
 			ShellBtn::Puzzle(action) => Some(Self::Menu(action)),
 			ShellBtn::Lesson(Learn::Start(crate::tutorial::Course::Basics)) => Some(Self::Practice),
 			_ => None,
@@ -41,6 +43,7 @@ impl Focus {
 		match self {
 			Self::Play(choice) => ShellBtn::PlayPuzzle(choice),
 			Self::Menu(action) => ShellBtn::Puzzle(action),
+			Self::SwipeHelp => ShellBtn::SwipeHelp,
 			Self::Practice => ShellBtn::Lesson(Learn::Start(crate::tutorial::Course::Basics)),
 		}
 	}
@@ -239,19 +242,32 @@ fn spotlight(
 ) -> Entity {
 	let puzzle = &PUZZLES[i];
 	let wide = width >= 720.;
+	let compact = width < 320.;
 	let row = commands
 		.spawn((
 			Node {
 				flex_direction: if wide { FlexDirection::Row } else { FlexDirection::Column },
 				align_items: AlignItems::Center,
-				padding: UiRect::vertical(px(if wide { 28. } else { 16. })),
+				padding: UiRect::vertical(px(if wide {
+					28.
+				} else if compact {
+					10.
+				} else {
+					16.
+				})),
 				border: UiRect::bottom(px(1)),
 				..column(12.)
 			},
 			BorderColor::all(RULE),
 		))
 		.id();
-	let size = if wide { (width * 0.35).min(404.) } else { (width * 0.61).min(234.) };
+	let size = if wide {
+		(width * 0.35).min(404.)
+	} else if compact {
+		width * 0.53
+	} else {
+		(width * 0.61).min(234.)
+	};
 	let frame = commands
 		.spawn(Node {
 			width: percent(if wide { 50. } else { 100. }),
@@ -267,7 +283,13 @@ fn spotlight(
 			width: percent(if wide { 46. } else { 100. }),
 			margin: if wide { UiRect::left(percent(4)) } else { default() },
 			align_items: if wide { AlignItems::Start } else { AlignItems::Center },
-			..column(if wide { 14. } else { 8. })
+			..column(if wide {
+				14.
+			} else if compact {
+				5.
+			} else {
+				8.
+			})
 		})
 		.id();
 	let intro = commands
@@ -335,7 +357,8 @@ fn pager(
 	let prev = button(commands, font, "‹", steps.previous, Style::Link);
 	let count = caption(commands, font, &format!("{} of {}", current + 1, PUZZLES.len()));
 	let next = button(commands, font, "›", steps.next, Style::Link);
-	commands.entity(row).add_children(&[prev, count, next]);
+	let help = button(commands, font, "Help", ShellBtn::SwipeHelp, Style::Link);
+	commands.entity(row).add_children(&[prev, count, next, help]);
 	row
 }
 
