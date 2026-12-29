@@ -13,28 +13,28 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		name: "Sprout",
 		hint: "First Steps · Par 2",
 		goal: "Move to the green flower.",
-		extent: 4.85,
+		extent: 4.1,
 	},
 	Puzzle {
 		key: "stones",
 		name: "Stepping Stones",
 		hint: "First Steps · Par 2",
 		goal: "Cross two steps in one move.",
-		extent: 4.85,
+		extent: 4.1,
 	},
 	Puzzle {
 		key: "fork",
 		name: "The Fork",
 		hint: "First Steps · Par 3",
 		goal: "Choose the path to the flower.",
-		extent: 4.85,
+		extent: 4.1,
 	},
 	Puzzle {
 		key: "colors",
 		name: "Two Colors",
 		hint: "First Steps · Par 4",
 		goal: "Match each tile to its flower.",
-		extent: 4.85,
+		extent: 4.1,
 	},
 	Puzzle {
 		key: "bloom",
@@ -145,7 +145,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "dew",
 		name: "Dewdrop",
 		hint: "One New Rule · Par 4",
-		goal: "Match the bead to avoid a hit.",
+		goal: "Reach both goals without losing the bead.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -174,10 +174,12 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 			("A matching tile counts as a step.", "Cross the tile and land on an empty site.")
 		}
 		"beside" => ("A double ring needs a helper.", "Move the single ring into place first."),
-		"exchange" => ("One plain ring can start a swap.", "Try swapping onto the pink flower."),
+		"exchange" => {
+			("A plain single can start a swap.", "Swap from a flower to move the double ring.")
+		}
 		"thorn" => ("A blue zigzag hits blue rings.", "Which path stays clear of the guardian?"),
 		"dew" => ("An unmatched bead adds pressure.", "Keep the bead away from green."),
-		"weave" => ("A braid needs both colors.", "Look for a tile that can link both sides."),
+		"weave" => ("A braid needs both colors.", "Match blue and green on the same tile."),
 		_ => return None,
 	})
 }
