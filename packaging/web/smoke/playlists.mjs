@@ -1,0 +1,178 @@
+// Real touch input on the compiled canvas. Each route starts with a
+// compacted hand index or "board", followed by zero-based sites.
+import assert from "node:assert/strict";
+
+const first = [
+	["sprout", "Sprout", 2, [[0,0,1]]],
+	["stones", "Stepping Stones", 2, [[0,0,2]]],
+	["fork", "The Fork", 3, [[0,0,1,3]]],
+	["colors", "Two Colors", 4, [[0,0,1], [0,0,2]]],
+	["bloom", "First Bloom", 4, [[0,0,3], [0,0,4]]],
+];
+const rules = [
+	["crossing", "Blue Crossing", 2, [[0,0,2]]],
+	["beside", "Side by Side", 4, [[0,0,1], [0,0,2]]],
+	["exchange", "Change Places", 5, [[0,0], [0,1,2,0,3]]],
+	["thorn", "Thorn Path", 3, [[0,0,2,3]]],
+	["dew", "Dewdrop", 4, [[0,0,2], [0,0,1]]],
+	["weave", "Woven Bridge", 5, [[0,0,1], [0,0,2], [0,0]]],
+];
+const has = (s, label) => s.buttons.some(b => b.label === label);
+const best = (s, name, moves) => s.buttons.filter(b =>
+	b.label.startsWith(name) && b.label.includes(moves + " moves")).length === 1;
+
+export async function playlists(browser, helpers) {
+	await run(browser, helpers, false);
+	await run(browser, helpers, true);
+}
+
+async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, puzzleRoute}, blocked) {
+	const viewport = blocked ? {width:320, height:640} : {width:390, height:844};
+	const page = await browser.newPage({viewport, hasTouch:true, isMobile:true});
+	const profile = blocked ? "narrow" : "phone";
+	watch(page, "playlist-" + profile);
+	const wait = (test, msg) => waitSnap(page, test, "playlist " + msg);
+	const tap = label => tapPhoneButton(page, label);
+	const capture = label => shot(page, "playlist-" + profile + "-" + label);
+	const route = (index, ...stops) => puzzleRoute(page, index, stops, true);
+
+	// Account IDs depend on the host. Seed a historical score when Bevy
+	// first reads its own profile. Leave account storage untouched.
+	await page.addInitScript(deny => {
+		for (const method of ["getItem", "setItem"]) {
+			const original = Storage.prototype[method];
+			Storage.prototype[method] = function(key, ...args) {
+				if (deny && /^ododo\.(puzzles|playlist)\.v1\./.test(key)) {
+					throw new DOMException("Storage blocked", "SecurityError");
+				}
+				if (!deny && method === "getItem" && key.startsWith("ododo.puzzles.v1.") &&
+					!sessionStorage.getItem("seeded")) {
+					this.setItem(key, '{"crown":36}');
+					sessionStorage.setItem("seeded", "1");
+				}
+				return original.call(this, key, ...args);
+			};
+		}
+	}, blocked);
+
+	async function opening(key, name) {
+		const start = await wait(s => s.match?.board === name && !s.match.intro && !s.match.moves, name);
+		if (key === "crossing") {
+			await wait(s => s.control_tip === "Inspect" && has(s, "Got it"), "first guardian");
+			await capture("inspect-tip");
+			await tap("Got it");
+			await wait(s => !s.control_tip, "dismiss inspection tip");
+		}
+		const ready = await wait(s => s.frame > start.frame + 8 && has(s, "Back"), name + " ready");
+		assert(!has(ready, "Got it") && !has(ready, "Next") && !ready.match.moves);
+		await capture(key + "-opening");
+	}
+
+	async function won(moves, next) {
+		const s = await wait(s => s.match?.over && has(s, "Next") === next && has(s, "Retry"), "result");
+		assert.match(s.match.status, /^Won .*winner: One, reason: (Crown|Pattern)/);
+		assert.equal(s.match.moves, moves);
+	}
+
+	async function solve([key, name, par, routes], next) {
+		await opening(key, name);
+		if (key === "stones" || key === "crossing") {
+			// A rejected tap must keep the selected tile ready to move.
+			await route(0,0);
+			await page.touchscreen.tap(...(await snap(page)).match.nodes[0]);
+			const selected = await wait(s => s.match.selection === "Piece(0)", name + " select");
+			await page.touchscreen.tap(...selected.match.nodes[1]);
+			const reason = key === "stones" ? "exactly two steps" : "guardian counts as one step";
+			const wrong = await wait(s => s.match.warning.includes(reason), name + " missed landing");
+			assert.equal(wrong.match.moves, 1);
+			assert.equal(wrong.match.selection, "Piece(0)");
+			await capture(key + "-miss");
+			await page.touchscreen.tap(...wrong.match.nodes[2]);
+		} else if (key === "thorn" || key === "dew") {
+			await route(0,0);
+			const placed = (await snap(page)).match;
+			await route("board",0,1);
+			const cause = key === "thorn" ? "Zigzag hit" : "Unmatched bead";
+			const lost = await wait(s => s.match.notice?.startsWith(cause), name + " capture");
+			assert.match(lost.match.notice, /1 pressure vs 1 defense.*Back in hand/);
+			assert.equal(lost.match.hand.length, placed.hand.length + 1);
+			await capture(key + "-capture");
+			await tap("Undo");
+			const undone = await wait(s => s.match.moves === 1, name + " undo");
+			assert.deepEqual(undone.match.hand, placed.hand);
+			assert.equal(undone.match.turn, placed.turn);
+			await route("board", ...routes[0].slice(1));
+			for (const rest of routes.slice(1)) await route(...rest);
+		} else {
+			if (key === "fork") {
+				await route(0,0,2);
+				await capture("fork-detour");
+				await route("board",2,4,3);
+				await won(4, true);
+				await capture("fork-over-par");
+				await tap("Retry");
+				await wait(s => !s.match.over && !s.match.moves, "retry The Fork");
+			}
+			if (key === "beside") {
+				await tap("Hint");
+				const hint = await wait(s => s.match.notice?.startsWith("Hint · "), "optional clue");
+				assert(!hint.match.moves && !hint.control_tip);
+				await capture("beside-hint");
+			}
+			for (const r of routes) await route(...r);
+		}
+		await won(par, next);
+		await capture(key + "-solved");
+	}
+
+	try {
+		await load(page, "/", "playlist-" + profile);
+		await tap("Skip tutorial");
+		await tap("Puzzles");
+		await tap("Skip");
+		await wait(s => has(s, "Sprout") && has(s, "Featured"), "new player selection");
+		await tap("Playlists");
+		await wait(s => has(s, "Start First Steps") && has(s, "Start One New Rule"), "both cards");
+		await capture("cards");
+		await tap("Start First Steps");
+		await solve(first[0], true);
+		if (blocked) {
+			await tap("Back");
+			await wait(s => has(s, "Continue First Steps") && best(s, "Sprout", 2), "session score");
+			await capture("denied-storage");
+			await tap("Continue First Steps");
+			await opening("stones", "Stepping Stones");
+			return;
+		}
+		for (const track of [first, rules]) {
+			for (const [i, board] of track.entries()) {
+				if (board === first[0]) continue;
+				await tap(i ? "Next" : "Start One New Rule");
+				await solve(board, i + 1 < track.length);
+			}
+			await tap("Back");
+			const title = track === first ? "First Steps" : "One New Rule";
+			await wait(s => has(s, "Replay " + title) && has(s, "All playlists"), title + " completed");
+			await capture(track === first ? "first-steps" : "one-new-rule");
+			await tap("All playlists");
+		}
+		await wait(s => has(s, "Replay First Steps") && has(s, "Replay One New Rule") &&
+			has(s, "Continue Beginner"), "shared First Bloom result");
+		await tap("Replay First Steps");
+		await wait(s => s.match?.board === "Sprout" && !s.match.moves, "replay from first board");
+		await tap("Back");
+		await wait(s => has(s, "All playlists"), "playlist after replay");
+		await page.evaluate(() => history.replaceState(null, "", "/?smoke=1#/puzzles"));
+		await reload(page);
+		await tap("Completed");
+		await wait(s => [...first, ...rules].every(([, name, par]) => best(s, name, par)) &&
+			best(s, "Crown Ascent", 36), "eleven personal bests and old Crown score");
+		await capture("completed");
+		log("Both playlists passed, including over-par replay, Undo and saved scores");
+	} catch (error) {
+		await capture("failed").catch(() => {});
+		throw error;
+	} finally {
+		await page.close();
+	}
+}
