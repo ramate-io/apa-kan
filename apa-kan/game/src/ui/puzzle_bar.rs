@@ -85,14 +85,16 @@ impl PuzzleHudRoot {
 				Node {
 					position_type: PositionType::Absolute,
 					left: px(pad),
-					right: px(pad),
+					width: px(w - 2. * pad),
 					top: px(7),
 					height: px(49),
 					align_items: AlignItems::Center,
 					justify_content: if narrow {
 						JustifyContent::SpaceBetween
-					} else {
+					} else if self.more {
 						JustifyContent::FlexEnd
+					} else {
+						JustifyContent::FlexStart
 					},
 					border: UiRect::bottom(px(1)),
 					..default()
@@ -152,10 +154,6 @@ impl PuzzleHudRoot {
 						height: px(44),
 						min_width: px(44),
 						flex_shrink: 0.,
-						margin: UiRect {
-							right: if action == Home && !narrow { Val::Auto } else { px(0) },
-							..default()
-						},
 						padding: UiRect::horizontal(px(if narrow {
 							2.
 						} else if w < 980. {
@@ -178,6 +176,10 @@ impl PuzzleHudRoot {
 			}
 			c.entity(button).add_child(text);
 			c.entity(root).add_child(button);
+			if !narrow && action == Home {
+				let spacer = c.spawn(Node { flex_grow: 1., ..default() }).id();
+				c.entity(root).add_child(spacer);
+			}
 		}
 	}
 }

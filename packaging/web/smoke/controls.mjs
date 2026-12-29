@@ -9,6 +9,15 @@ const game = s => {
 };
 const camera = s => [s.match.zoom, ...s.match.pan];
 
+function checkToolbar(s) {
+	const [width] = s.viewport;
+	for (const label of ["Puzzles", "Undo", width < 765 ? "Fit" : "Recenter", "Help", "•••"]) {
+		const b = s.buttons.find(b => b.label === label);
+		assert(b && b.w >= 44 && b.x - b.w / 2 >= 7 && b.x + b.w / 2 <= width - 7,
+			label + " outside puzzle header at " + width);
+	}
+}
+
 export async function controls(browser, helpers) {
 	const { watch, load, reload, waitSnap, snap, shot, tapPhoneButton, clickButton, log } = helpers;
 	for (const touch of [true, false]) {
@@ -39,6 +48,7 @@ export async function controls(browser, helpers) {
 			const initial = await tip("Zoom");
 			assert(!initial.match.intro && !initial.match.moves);
 			assert.equal(initial.control_touch, touch);
+			checkToolbar(initial);
 			await capture("zoom-tip");
 			// Start the actual gesture with the tip still on screen. It must
 			// zoom, teach that control and close without touching the hand.
@@ -117,6 +127,7 @@ export async function controls(browser, helpers) {
 			if (touch) {
 				await page.setViewportSize({width:844,height:390});
 				await wait(s => s.viewport[0] === 844 && s.control_tip === "Pan", "rotate tip");
+				checkToolbar(await settle());
 				await capture("landscape");
 				await page.setViewportSize(viewport);
 				await wait(s => s.viewport[0] === 390 && s.control_tip === "Pan", "restore portrait");

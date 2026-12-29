@@ -225,22 +225,17 @@ fn anchor(
 			let center = Vec2::new(l.w, l.h) * 0.5;
 			desk.pieces(play, l, layout)
 				.into_iter()
+				// A pointer above the hand would obscure the move instruction.
+				// Keep it on a visible board piece, or use the unanchored tip.
+				.filter(|p| p.board)
 				.filter_map(|p| {
-					let (pos, r) = if p.board {
-						(cam.to_world(p.pos), p.r * cam.view.zoom)
-					} else {
-						(p.pos, p.r)
-					};
+					let pos = cam.to_world(p.pos);
+					let r = p.r * cam.view.zoom;
 					let screen = center + Vec2::new(pos.x, -pos.y);
-					if p.board && !viewport.contains(screen) {
+					if !viewport.contains(screen) {
 						return None;
 					}
-					let priority = (
-						p.selected,
-						p.board && p.tile.owner == Player::Two,
-						p.tile.n_rings > 1,
-						p.board,
-					);
+					let priority = (p.selected, p.tile.owner == Player::Two, p.tile.n_rings > 1);
 					Some((priority, Rect::from_center_size(screen, Vec2::splat(2. * r))))
 				})
 				.max_by_key(|(key, _)| *key)

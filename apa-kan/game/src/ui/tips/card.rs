@@ -64,7 +64,7 @@ impl Card {
 		} else {
 			l.board_viewport(self.solo)
 		};
-		let size = Vec2::new(self.copy().1.min(l.w - 2. * MARGIN), HEIGHT);
+		let size = Vec2::new(self.copy().1.min(l.w - 2. * MARGIN).max(32.), HEIGHT);
 		let viewport = Vec2::new(l.w, l.h);
 		let limit = viewport - size - Vec2::splat(MARGIN);
 		let center = anchor.map(|a| a.center()).unwrap_or(bounds.center());
@@ -83,7 +83,7 @@ impl Card {
 			let right = Vec2::new(a.max.x + TAIL, left.y);
 			let below = Vec2::new(center.x - size.x * 0.5, a.max.y + TAIL);
 			let above = Vec2::new(below.x, a.min.y - TAIL - HEIGHT);
-			// Favor a lateral label for on-board tiles. A hand tile, Fit or
+			// Favor a lateral label for on-board tiles. Fit and
 			// Undo must have a vertical pointer so adjacent controls stay clear.
 			let on_board = self.topic == Topic::Inspect && bounds.contains(center);
 			if on_board && left.x >= MARGIN {

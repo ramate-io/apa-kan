@@ -64,8 +64,20 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			const bubble = before.buttons.find(b => b.label === "Hold to inspect ×");
 			const [x, y] = before.match.nodes[1];
 			assert(Math.abs(bubble.y - y) < 4 && bubble.x + bubble.w / 2 < x);
+			// Play through the tip. It must stay on the guardian and leave the
+			// instruction above the selected hand tile unobstructed.
+			await page.touchscreen.tap(...before.match.hand[0]);
+			const picked = await wait(s => s.match.selection === "Bench(0)", "select with tip visible");
+			await wait(s => s.frame > picked.frame + 4, "settled guardian pointer");
+			const active = await snap(page);
+			assert.deepEqual(active.buttons.find(b => b.label === bubble.label), bubble);
+			await capture("inspect-selected");
+			await page.touchscreen.tap(...active.match.nodes[0]);
+			await wait(s => s.match.moves === 1 && s.control_tip === "Inspect", "place with tip visible");
 			await tap("Hold to inspect ×");
-			const closed = await wait(s => !s.control_tip, "dismiss inspection tip");
+			await wait(s => !s.control_tip && s.match.moves === 1, "close without changing play");
+			await tap("Undo");
+			const closed = await wait(s => !s.control_tip && !s.match.moves, "undo placement");
 			assert(!closed.details && !closed.match.moves && closed.match.selection === "None");
 		}
 		const ready = await wait(s => s.frame > start.frame + 8 && has(s, "Playlist"), name + " ready");
