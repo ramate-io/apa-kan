@@ -1,5 +1,7 @@
 # Learn by playing
 
+[Open the rendered walkthrough and puzzle gallery](gallery.md)
+
 On a fresh profile, open Ododo at the root. On the web, finish the account screen first or choose offline play on a standalone build. **Learn the basics** starts with one tile. **Choose a mode tutorial** opens Puzzles, Head-to-Head and Tactics. **Skip tutorial** leaves both games available on the first visit to their menus.
 
 ## Try it
