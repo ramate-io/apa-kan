@@ -19,6 +19,7 @@
 // #bevy-canvas[data-apakan-smoke] when the URL has ?smoke (see
 // apa-kan/game/src/ui/smoke.rs). We read button rects and legal-move click
 // points from it and click with real mouse events.
+import { controls, keyboardPuzzle } from "./controls.mjs";
 import { tutorial } from "./tutorial.mjs";
 import { chromium } from "playwright";
 import fs from "node:fs";
@@ -428,6 +429,7 @@ async function phoneCamera(page) {
 		await waitSnap(page, s=>s.frame > released.frame+4 && s.match.zoom>1.05,"match pinch");
 		await tapPhoneButton(page,"Fit");
 		await waitSnap(page, s=>s.match.zoom===1,"fit match");
+		await shot(page, "controls-phone-fit-match");
 		await tapPhoneButton(page,"Last move");
 		await waitSnap(page, s=>s.match.zoom>1,"last move");
 		await shot(page,"developed-last-move");
@@ -941,6 +943,7 @@ async function openPuzzle(page, name) {
 async function puzzlePath(browser) {
 	const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 	watch(page, "puzzle-path");
+	await hideTips(page);
 	await load(page, "/", "puzzle-path");
 	await tapPhoneButton(page, "Skip tutorial");
 	await tapPhoneButton(page, "Puzzles");
@@ -982,10 +985,18 @@ async function puzzlePath(browser) {
 	await page.close();
 }
 
+// Regression profiles use the persisted opt-out. The controls and
+// playlist profiles exercise the first-visit behavior separately.
+async function hideTips(page) {
+	await page.addInitScript(() => localStorage.setItem("ododo.controls.v1",
+		JSON.stringify({hidden: true, seen: []})));
+}
+
 async function puzzleGrove(browser) {
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const page = await ctx.newPage();
 	watch(page, "puzzle");
+	await hideTips(page);
 	await load(page, "/", "puzzle-home");
     const legacy = await legacyWeb(page);
     if (!legacy) await dismiss(page);
@@ -1220,9 +1231,18 @@ async function rankedMatch(browser) {
 
 let code = 0;
 try {
+	const helpers = {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, clickButton, puzzleRoute};
 	if (process.env.SMOKE_PUZZLES === "1") await puzzlePath(browser);
+	if (process.env.SMOKE_CONTROLS === "1" || process.env.SMOKE_TUTORIAL === "all") {
+		await keyboardPuzzle(browser, helpers);
+		await controls(browser, helpers);
+	}
+	if (process.env.SMOKE_PLAYLISTS === "1" || process.env.SMOKE_TUTORIAL === "all") {
+		const { playlists } = await import("./playlists.mjs");
+		await playlists(browser, helpers);
+	}
 	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
-	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, {watch, load, reload, waitSnap, shot, log});
+	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, helpers);
 	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);

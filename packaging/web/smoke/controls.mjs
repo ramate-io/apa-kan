@@ -1,0 +1,174 @@
+// Exercise Bevy's real input pipeline. Only a saved display preference and
+// denied storage are simulated. The camera and match change through input.
+import assert from "node:assert/strict";
+
+const key = "ododo.controls.v1";
+const game = s => {
+	const { board, turn, moves, status, selection, log, player, puzzle_progress, hand } = s.match;
+	return { board, turn, moves, status, selection, log, player, puzzle_progress, hand };
+};
+const camera = s => [s.match.zoom, ...s.match.pan];
+
+export async function controls(browser, helpers) {
+	const { watch, load, reload, waitSnap, snap, shot, tapPhoneButton, clickButton, log } = helpers;
+	for (const touch of [true, false]) {
+		const name = touch ? "phone" : "desktop";
+		const viewport = touch ? {width: 390, height: 844} : {width: 1280, height: 800};
+		const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
+		watch(page, "controls-" + name);
+		const wait = (pred, description) => waitSnap(page, pred, name + " " + description);
+		const settle = async () => {
+			const before = await snap(page);
+			return wait(s => s.frame > before.frame + 8, "settled input");
+		};
+		const tip = topic => wait(s => s.control_tip === topic, "control tip " + topic);
+		const capture = label => shot(page, "controls-" + name + "-" + label);
+		const press = label => (touch ? tapPhoneButton : clickButton)(page, label);
+		const saved = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+		const cdp = await page.context().newCDPSession(page);
+		const finger = (type, points) => cdp.send("Input.dispatchTouchEvent", {
+			type, touchPoints: points.map(([x,y], id) => ({ x,y,id })),
+		});
+		try {
+			// Use the ordinary menu so the device is identified by real input.
+			await load(page, "/", name);
+			await press("Skip tutorial");
+			await press("Puzzles");
+			await press("Skip");
+			await page.goto(new URL("#/puzzles?play=crown", page.url()).href);
+			const initial = await tip("Zoom");
+			assert(!initial.match.intro && !initial.match.moves);
+			assert.equal(initial.control_touch, touch);
+			await capture("zoom-tip");
+			// The scrim must eat a selection, a wheel event and a shortcut.
+			const [x, y] = initial.match.hand[0];
+			if (touch) await page.touchscreen.tap(x, y);
+			else await page.mouse.click(x, y);
+			await page.mouse.move(viewport.width / 2, viewport.height / 2);
+			await page.mouse.wheel(0, -400);
+			await page.keyboard.press("KeyR");
+			const blocked = await settle();
+			assert.equal(blocked.control_tip, "Zoom");
+			assert.deepEqual(camera(blocked), camera(initial));
+			assert.deepEqual(game(blocked), game(initial));
+			if (touch) await press("Try it");
+			else await page.keyboard.press("Enter");
+			await tip(null);
+			const closed = await settle();
+			assert.deepEqual(game(closed), game(initial));
+			assert((await saved()).seen.includes("zoom"));
+			if (touch) {
+				await finger("touchStart", [[155,410],[235,410]]);
+				await settle();
+				for (const d of [10,30,55,80]) {
+					await finger("touchMove", [[155-d,410],[235+d,410]]);
+					await page.waitForTimeout(150);
+				}
+				// Lift just one finger and move the survivor before releasing.
+				await finger("touchMove", [[75,410]]);
+				await finger("touchMove", [[100,420]]);
+				await finger("touchEnd", []);
+			} else {
+				await page.mouse.wheel(0, -500);
+			}
+			const zoomed = await wait(s => s.match.zoom > initial.match.zoom * 1.03, "zoom in");
+			assert.deepEqual(game(zoomed), game(initial));
+			await capture("zoomed");
+			if (touch) {
+				await finger("touchStart", [[180,400]]);
+				await settle();
+				await finger("touchMove", [[212,416]]);
+				await settle();
+				await finger("touchMove", [[246,450]]);
+				await settle();
+				await finger("touchEnd", []);
+			} else {
+				await page.mouse.down({button:"right"});
+				await settle();
+				await page.mouse.move(735,465,{steps:8});
+				await settle();
+				await page.mouse.up({button:"right"});
+			}
+			const panned = await wait(s => s.match.pan.some((n,i) => Math.abs(n - zoomed.match.pan[i]) > 2), "pan after zoom");
+			assert.deepEqual(game(panned), game(initial));
+			assert(!panned.control_tip);
+			await capture("panned");
+			await press(touch ? "Fit" : "Recenter");
+			const fit = await wait(s => camera(s).every((n,i) => Math.abs(n - camera(initial)[i]) < 0.03), "restored view");
+			assert.deepEqual(game(fit), game(initial));
+			await capture("restored");
+			if (touch) {
+				await finger("touchStart", [[x,y]]);
+				await finger("touchCancel", []);
+				assert.deepEqual(game(await settle()), game(initial));
+				await page.touchscreen.tap(x,y);
+			} else {
+				await page.mouse.click(x,y);
+			}
+			const selected = await wait(s => s.match.selection === "Bench(0)", "select before Help");
+			await press("Help");
+			await tip("Zoom");
+			await press("Next tip");
+			await tip("Pan");
+			await capture("pan-tip");
+			if (touch) {
+				await page.setViewportSize({width:844,height:390});
+				await wait(s => s.viewport[0] === 844 && s.control_tip === "Pan", "rotate tip");
+				await capture("landscape");
+				await page.setViewportSize(viewport);
+				await wait(s => s.viewport[0] === 390 && s.control_tip === "Pan", "restore portrait");
+			}
+			await press("Next tip");
+			await tip("Inspect");
+			await capture("inspect-tip");
+			await press("Hide automatic tips");
+			await tip(null);
+			assert.deepEqual(game(await settle()), game(selected));
+			assert((await saved()).hidden);
+			await reload(page);
+			await wait(s => s.match?.board === "Crown Ascent" && !s.match.intro, "direct link after reload");
+			await page.waitForTimeout(750);
+			assert(!(await settle()).control_tip);
+			await page.keyboard.press("Slash");
+			await tip("Zoom");
+			await press("Reset tips");
+			await tip(null);
+			assert(!(await saved())?.hidden);
+			log("control tips " + name + " passed");
+		} catch (error) {
+			await capture("failed").catch(() => {});
+			throw error;
+		} finally {
+			await page.close();
+		}
+	}
+}
+
+export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot}) {
+	const page = await browser.newPage({ viewport: {width:320,height:640} });
+	watch(page, "keyboard");
+	try {
+		await load(page, "/#/puzzles?play=sprout", "keyboard");
+		const opened = await waitSnap(page, s => s.match?.board === "Sprout" && !s.match.intro, "keyboard opening");
+		async function key(code) {
+			const before = await snap(page);
+			await page.keyboard.press(code);
+			const after = await waitSnap(page, s => s.frame > before.frame + 4, "keyboard " + code);
+			assert(!after.control_tip);
+			assert.deepEqual(camera(after), camera(opened));
+			return after;
+		}
+		for (const [i, expected] of ["Bench(0)", "None", "Piece(0)", "None"].entries()) {
+			await key("Tab");
+			if (i % 2) await key("Tab");
+			if (i === 1) await shot(page, "keyboard-narrow-focus");
+			const after = await key("Enter");
+			assert.equal(after.match.selection, expected);
+			assert.equal(after.match.moves, Math.floor((i+1)/2));
+		}
+		assert((await snap(page)).match.status.startsWith("Won"));
+		await shot(page, "keyboard-narrow-solved");
+	} finally {
+		await page.close();
+	}
+}

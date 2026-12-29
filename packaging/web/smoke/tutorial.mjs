@@ -8,7 +8,7 @@ const desktop = { width: 1400, height: 830 };
 const phone = { width: 390, height: 844 };
 const narrow = { width: 320, height: 640 };
 const key = "ododo.tutorial.v1";
-const match = (s, id) => s.buttons.find(b => b.action === id || b.label.trim() === id);
+const match = (s, id) => s.buttons.find(b => b.action === id) ?? s.buttons.find(b => b.label.trim() === id);
 
 async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, viewport, url, test) {
 	const touch = viewport !== desktop;
@@ -20,6 +20,9 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		if (!["GET", "HEAD", "OPTIONS"].includes(r.method())) writes.push(r.method());
 	});
 	page.on("websocket", () => writes.push("websocket"));
+	if (name === "narrow") {
+		await page.addInitScript(() => localStorage.setItem("apakan.rims.v1", "split"));
+	}
 	if (name === "blocked") {
 		// Deny preference access without blocking the separate account handoff.
         await page.addInitScript(k => {
@@ -339,6 +342,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 			const before = data();
 			return () => data() === before;
 		}, key);
+		assert.equal((await button("Start(Basics)")).rim_style, name === "narrow" ? "split" : "nested");
 		await capture("00-welcome");
 		await basics();
 		if (name === "phone") {
@@ -460,7 +464,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		const opened = await wait(s => s.match?.board === "Sprout" && !s.match.intro, "real Sprout");
 		assert(!opened.tutorial && !opened.match.moves && !match(opened, "Got it"));
 		await capture("04-real-puzzle");
-		await page.evaluate(() => history.replaceState(null, "", location.pathname + location.search));
+		await page.evaluate(() => history.replaceState(null, "", location.pathname + "?smoke=1"));
 		await reload(page);
 		await tap("Help");
 		await tap("Start(Basics)");
@@ -512,13 +516,13 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 async function evidence(browser) {
 	const out = path.resolve(process.env.SMOKE_OUT || "smoke-out");
 	const files = fs.readdirSync(out).filter(f =>
-		/^tutorial-(desktop|phone|narrow)-\d\d-[a-z-]+\.png$/.test(f)).sort();
+		/^(tutorial|controls|keyboard|playlist|learn|developed)-[a-zA-Z0-9-]+\.png$/.test(f)).sort();
 	if (!files.length) return;
 	const ids = ["01-first-move", "03-first-steps", "17-capture-pressure", "20-leaves", "23-rival-fan", "27-hold"];
 	const cards = summaryOnly => files.map(file => {
 		const [, size, id, ...words] = file.slice(0, -4).split("-");
-		const title = [size, ...words].join(" ");
-		if (summaryOnly && (size === "narrow" || !ids.includes([id, ...words].join("-")))) return "";
+		const title = file.slice(0, -4).replaceAll("-", " ");
+		if (summaryOnly && (!["phone", "desktop"].includes(size) || !ids.includes([id, ...words].join("-")))) return "";
 		const src = summaryOnly ? "data:image/png;base64," + fs.readFileSync(path.join(out, file), "base64") : file;
 		return `<a href="${file}"><img alt="${title}" src="${src}">${title}</a>`;
 	}).join("\n");
@@ -531,7 +535,7 @@ main {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px)
 a {text-align:center; color:#076f62; text-transform:capitalize}
 img {display:block; width:100%; height:250px; object-fit:contain; margin-bottom:6px}
 @media print { main {grid-template-columns:repeat(3,1fr)} }
-</style><h1>Ododo · Learn by playing</h1><main>${cards(summaryOnly)}</main></html>`;
+</style><h1>Ododo · Learn by playing</h1><p>Chromium WebGL captures. Phone and narrow views use touch emulation. Open any image for the full resolution.</p><main>${cards(summaryOnly)}</main></html>`;
 	fs.writeFileSync(path.join(out, "tutorial.html"), galleryHtml(false));
 	if (files.every(f => f.startsWith("tutorial-narrow-"))) return;
 	const gallery = await browser.newPage({ viewport: { width: 1440, height: 720 } });
