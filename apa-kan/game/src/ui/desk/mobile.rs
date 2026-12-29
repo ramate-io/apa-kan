@@ -100,7 +100,11 @@ impl Layout {
 		if solo {
 			self.h - 43.
 		} else {
-			self.seat_top(p) + Self::name_height(self.h) + Self::row_height(self.w, self.h) / 2.
+			// Center the silhouette including its raised cap in the row and 4px gutter.
+			self.seat_top(p)
+				+ Self::name_height(self.h)
+				+ Self::row_height(self.w, self.h) * 0.56
+				+ 2.
 		}
 	}
 
@@ -124,7 +128,7 @@ impl Layout {
 		let x = self.w / 2. + ((i - first) as f32 - (len - 1) as f32 / 2.) * step;
 		let y = self.rack_y(p, solo);
 		let r =
-			(step * 0.445).min(if solo { 32. } else { Self::row_height(self.w, self.h) * 0.46 });
+			(step * 0.445).min(if solo { 32. } else { Self::row_height(self.w, self.h) * 0.445 });
 		Some((self.world(Vec2::new(x, y)), r))
 	}
 
@@ -255,7 +259,10 @@ mod tests {
 							let y = h * 0.5 - pos.y;
 							let x = w * 0.5 + pos.x;
 							assert!(r >= 24. && x - r >= GUTTER && x + r <= w - GUTTER);
-							assert!(y + r <= l.viewport().min.y || y - r >= l.viewport().max.y);
+							let top = y - r * (1. + 2. * apa_kan_tile_art::eclipse::RISE);
+							assert!(top >= l.seat_top(player) + Layout::name_height(h));
+							assert!(y + r <= l.seat_top(player) + Layout::seat_height(w, h));
+							assert!(y + r <= l.viewport().min.y || top >= l.viewport().max.y);
 							visible += 1;
 						}
 						assert_eq!(visible, 1);

@@ -26,7 +26,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "sprout",
 		name: "Sprout",
 		hint: "First Steps · Par 2",
-		goal: "Move to the green flower.",
+		goal: "Move to the flower.",
 		extent: 4.1,
 	},
 	Puzzle {
@@ -191,7 +191,7 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 		"exchange" => {
 			("A plain single can start a swap.", "Swap from a flower to move the double ring.")
 		}
-		"thorn" => ("A blue zigzag hits blue rings.", "Which path stays clear of the guardian?"),
+		"thorn" => ("Blue zigzags hit blue rings.", "Which path stays clear of the guardian?"),
 		"dew" => ("An unmatched bead adds pressure.", "Keep the bead away from green."),
 		"weave" => ("A braid needs both colors.", "Match blue and green on the same tile."),
 		_ => return None,

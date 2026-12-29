@@ -15,6 +15,7 @@ name = "apa-kan-admin"
 path = "src/main.rs"
 
 [dependencies]
+apa-kan-tile-art.workspace = true
 apa-kan-account = { workspace = true }
 apa-kan-core = { workspace = true }
 apa-kan-tx = { workspace = true }

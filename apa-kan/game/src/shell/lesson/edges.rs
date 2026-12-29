@@ -37,7 +37,7 @@ pub(super) fn join_label(p: &Practice, preview: Option<(u8, Tile)>, id: u8) -> &
 		(_, false, _) => "Orange",
 		(0, true, visual::ArcBody::Solid { .. }) => "Green match",
 		(_, true, visual::ArcBody::Solid { .. }) => "Orange match",
-		_ => "Mismatch",
+		_ => "Neutral",
 	}
 }
 
@@ -51,28 +51,16 @@ pub(super) fn layer(
 	centers: &[Vec2],
 	project: impl Fn(f32, f32) -> Vec2,
 	diameter: f32,
+	palette: crate::visual::RingPalette,
 	preview: Option<(u8, Tile)>,
 ) -> Image {
 	let mut layer = render::ContactLayer::new();
 	let puzzle = p.course == Course::Puzzle;
 	let rules = if puzzle { RuleSet::puzzle() } else { RuleSet::pattern_maker() };
 	let mut edge = |a, b, points: &[[f64; 2]]| {
-		// Short illustrated edges and the denser rosette use the same
-		// proportions, with a smaller pitch than full-sized board meshes.
-		let width = (diameter * 0.047).clamp(1.4, 3.4);
-		let unit = f64::from(width);
-		let scale = width * 27.;
 		let style = contact::Style {
-			tile_radius: diameter * 0.5,
-			width,
-			neutral_width: width * 0.75,
-			neutral: if puzzle { PAPER } else { SAGE },
-			stripe_off: unit * 0.65,
-			hitch_r: unit * 1.95,
-			braid_amp: unit,
-			zag_amp: unit * 0.87,
-			scale,
-			teeth: (visual::polyline_length(points) / (unit * 3.)).clamp(6., 14.),
+			palette,
+			..contact::Style::new(diameter * 0.5, if puzzle { PAPER } else { SAGE })
 		};
 		contact::draw(&mut layer, points, at(p, preview, a), at(p, preview, b), &rules, style);
 	};
@@ -123,7 +111,7 @@ mod tests {
 		assert!(matches!(contact(&p, 0, 1).body, ArcBody::Solid { thick: false, .. }));
 		p.input(Action::Hand(0));
 		assert!(matches!(contact(&p, 1, 2).body, ArcBody::Hitch { .. }));
-		assert_eq!(join_label(&p, preview(&p), 2), "Mismatch");
+		assert_eq!(join_label(&p, preview(&p), 2), "Neutral");
 		p.input(Action::Site(1));
 		assert!(!p.solved);
 		assert_eq!(p.lesson.pieces, before);

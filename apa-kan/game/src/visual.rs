@@ -5,9 +5,14 @@
 //! the color of each circular-arc edge.
 
 pub(crate) mod contact;
-mod rims;
-pub(crate) use rims::RimPlan;
-pub use rims::RimStyle;
+use apa_kan_tile_art::weave_lane;
+pub use apa_kan_tile_art::RingPalette;
+#[cfg(any(test, feature = "desktop"))]
+pub(crate) use apa_kan_tile_art::DARK_BACK;
+pub use apa_kan_tile_art::{
+	capture_mark_count, circle_polyline, down_angle, BraidDepth, RimStyle, CAPTURE_DOWN_BEVY,
+	CAPTURE_DOWN_IMAGE, TILE_EMBLEM_NOTCH, TILE_MARK_DOT_SAMPLES,
+};
 
 use std::f64::consts::PI;
 
@@ -22,11 +27,9 @@ use crate::game::{
 pub const PREV_TILE_RADIUS_PX: f32 = 22.0;
 pub const PREV_SCALE: f32 = 210.0;
 
-/// Doubled tile radius in board units (`2 * 22 / 210`), then 1.1× so tiles
-/// read larger on the board and in the deck without overlapping neighbors.
-/// Closest inner-ring nodes are ~0.5858 apart.
-pub const TILE_SIZE_SCALE: f32 = 1.1;
-pub const TILE_RADIUS_UNITS: f32 = (PREV_TILE_RADIUS_PX / PREV_SCALE) * 2.0 * TILE_SIZE_SCALE;
+/// At fit zoom the closest pair of sites is 0.586 apart. Leave room
+/// for the raised emblem as well as the two rims.
+pub const TILE_RADIUS_UNITS: f32 = 0.26;
 
 /// Empty-node radius in board units; not doubled, so tiles stay the focus.
 pub const NODE_RADIUS_UNITS: f32 = 8.0 / PREV_SCALE;
@@ -368,12 +371,8 @@ pub const TILE_RING_NOTCH_1: f32 = 64.0 * std::f32::consts::PI / 180.0;
 pub const TILE_RING_NOTCH_2: f32 = 72.0 * std::f32::consts::PI / 180.0;
 /// Notch for 3 marks (~80°), wide enough that marks do not overlap the ends.
 pub const TILE_RING_NOTCH_3: f32 = 80.0 * std::f32::consts::PI / 180.0;
-/// Top emblem notch (~70°). Wide enough for two vertical zags or a moon.
-pub const TILE_EMBLEM_NOTCH: f32 = 70.0 * std::f32::consts::PI / 180.0;
 /// Samples along an open tile-ring arc.
 pub const TILE_RING_ARC_SAMPLES: u32 = 96;
-/// Samples around a capture-dot warped through tile polar coordinates.
-pub const TILE_MARK_DOT_SAMPLES: u32 = 28;
 /// Samples along each triangle edge so the sides follow the tile arc.
 pub const TILE_MARK_TRI_EDGE_SAMPLES: u32 = 10;
 
@@ -762,6 +761,8 @@ pub enum ArcBody {
 		zag_a: bool,
 		zag_b: bool,
 	},
+	/// A full stack of three different normal rings.
+	Triple([TileColor; 3]),
 	/// No normal-channel connection line. Used when only zag, braid, and/or
 	/// bead lanes fire, or a one-ended special-only edge.
 	Hidden,
@@ -809,7 +810,13 @@ impl ArcPaint {
 	}
 
 	pub fn has_normal_lane(self) -> bool {
-		matches!(self.body, ArcBody::Solid { .. } | ArcBody::Stripes { .. } | ArcBody::Hitch { .. })
+		matches!(
+			self.body,
+			ArcBody::Solid { .. }
+				| ArcBody::Stripes { .. }
+				| ArcBody::Triple(_)
+				| ArcBody::Hitch { .. }
+		)
 	}
 
 	pub fn has_zag_lane(self) -> bool {
@@ -919,9 +926,8 @@ impl ArcPaint {
 	pub fn keep_extremum_lanes(mut self, ch: EdgeChannels) -> Self {
 		let (m, x) = ch.extremum_score();
 		if m == 0 && x == 0 {
-			// A plain mismatch has no pressure in Developed C, but the
-			// two ring colors still meet at a diamond. A real scoring tie
-			// (e.g. a match canceled by a bead) stays visually quiet.
+			// Keep the underlying channels for inspection. The board renders
+			// both zero-score cases as tile-specific halves and an open circle.
 			self.body = match self.body {
 				ArcBody::Hitch { from, to }
 					if ch.match_candidates() == 0 && from[0].is_some() && to[0].is_some() =>
@@ -943,7 +949,7 @@ impl ArcPaint {
 		if m > x {
 			let match_k = ch.max_match_kind();
 			self.body = match self.body {
-				ArcBody::Solid { .. } | ArcBody::Stripes { .. }
+				ArcBody::Solid { .. } | ArcBody::Stripes { .. } | ArcBody::Triple(_)
 					if match_k == Some(ChannelKind::Normal) =>
 				{
 					self.body
@@ -1319,6 +1325,17 @@ fn two_ended(a: Tile, b: Tile, mode: ZagMismatchCount) -> ArcPaint {
 	two_ended_with(a, b, mode, true, BraidScoring::Current)
 }
 
+// All three slots must be normal and distinct. Keep the original
+// ordering on the arc and never count a bead as a second solid lane.
+fn triple_match(a: Tile, b: Tile) -> Option<[TileColor; 3]> {
+	if a.normal_ring_count() != 3 || b.normal_ring_count() != 3 {
+		return None;
+	}
+	let [x, y, z] = *a.ring_colors() else { return None };
+	(x != y && y != z && x != z && [x, y, z].iter().all(|c| b.ring_colors().contains(c)))
+		.then_some([x, y, z])
+}
+
 fn two_ended_with(
 	a: Tile,
 	b: Tile,
@@ -1351,6 +1368,8 @@ fn two_ended_with(
 		} else {
 			ArcBody::Neutral
 		}
+	} else if let Some(colors) = triple_match(a, b) {
+		ArcBody::Triple(colors)
 	} else if fold_beads && a.folded_normal_channel_matches(b) {
 		match matched_normal_colors(a, b) {
 			[Some(color), None] => ArcBody::Solid { color, thick: true },
@@ -1441,11 +1460,12 @@ fn contact_paint(
 			let ch = EdgeChannels::between(a, b, rules);
 			let mut paint = paint.keep_extremum_lanes(ch);
 			let mark = match ch.extremum_score() {
-				(0, 0) if ch.match_candidates() > 0 => Some(Mark::Cancelled),
-				(0, 0) => Some(Mark::Miss),
-				(0, _) if ch.max_mismatch_kind() == Some(ChannelKind::Bead) => {
-					paint.bead_match = None;
-					Some(Mark::BeadPressure)
+				(0, 0) => Some(Mark::Neutral),
+				(0, _) => {
+					if ch.max_mismatch_kind() == Some(ChannelKind::Bead) {
+						paint.bead_match = None;
+					}
+					Some(Mark::Mismatch)
 				}
 				_ => None,
 			};
@@ -1484,6 +1504,7 @@ fn one_ended_with(tile: Tile, on_from: bool, fold_beads: bool, braid: BraidScori
 		}
 		[] => ArcBody::Hidden,
 		[c] => ArcBody::Solid { color: *c, thick: false },
+		[a, b, c] if tile.normal_ring_count() == 3 => ArcBody::Triple([*a, *b, *c]),
 		[a, b, ..] => ArcBody::Stripes { a: *a, b: *b, zag_a: false, zag_b: false },
 	};
 	let braid_lane = if tile.braid_ring_count() >= braid_min {
@@ -1504,35 +1525,6 @@ fn one_ended_with(tile: Tile, on_from: bool, fold_beads: bool, braid: BraidScori
 		paint.beads_to = beads;
 	}
 	paint
-}
-
-/// Filled piece of an emblem. New emblems add a match arm in
-/// [`TileRingDraw::emblem_glyph`].
-#[derive(Clone, Debug)]
-pub enum EmblemFill {
-	Tris(Vec<[[f32; 2]; 3]>),
-	Poly(Vec<[f32; 2]>),
-}
-
-/// Stroked polyline of an emblem, in the same units as [`TileRingDraw::zag_stroke`].
-#[derive(Clone, Debug)]
-pub struct EmblemStroke {
-	pub pts: Vec<[f32; 2]>,
-	pub width: f32,
-}
-
-/// Drawable parts of one emblem. Keep this the single extension point so a
-/// later emblem only needs a new `Emblem` variant and a match arm.
-#[derive(Clone, Debug, Default)]
-pub struct EmblemGlyph {
-	pub fills: Vec<EmblemFill>,
-	pub strokes: Vec<EmblemStroke>,
-}
-
-impl EmblemGlyph {
-	pub fn empty() -> Self {
-		Self::default()
-	}
 }
 
 /// Stroke counts and radii for concentric tile rings, including zag amplitude
@@ -1681,163 +1673,6 @@ impl TileRingDraw {
 		}
 	}
 
-	/// Rigid frame of the emblem slot: tile center, mid-angle, radius.
-	/// Glyphs sit in the top notch, fully inside the disc; the pair rotates
-	/// with the tile as a unit (no per-stroke polar fan along the rim).
-	pub fn emblem_frame(
-		self,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> ([f32; 2], f32, f32) {
-		let mid = down_angle(up);
-		let half = self.emblem_half_extent();
-		let pad = (0.80 * self.scale).max(0.55);
-		let rho = (tile_radius - half - pad).max(tile_radius * 0.42);
-		(tile_center, mid, rho)
-	}
-
-	/// Outer-circle radius of the two-circle moon. Kept smaller than a ring-gap
-	/// so the top slot does not eat the center character disc.
-	pub fn crescent_radius(self) -> f32 {
-		let stroke = self.zag_stroke.max(0.55);
-		(self.gap * 1.08).max(stroke * 2.05)
-	}
-
-	fn emblem_half_extent(self) -> f32 {
-		let stroke = self.zag_stroke.max(0.55);
-		let zag_h = stroke * 2.20;
-		(self.crescent_radius() * 0.92).max(zag_h + stroke * 0.45)
-	}
-
-	/// Bowl outline of the crescent (no star/rays). Opening along `up`.
-	pub fn crescent_poly(
-		self,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> Vec<[f32; 2]> {
-		let (origin, theta, rho) = self.emblem_frame(tile_center, tile_radius, up);
-		crescent_on_arc(origin, theta, rho, self.crescent_radius())
-	}
-
-	/// Strip triangles for the two-circle bowl (a centroid fan would fill the bite).
-	pub fn crescent_tris(
-		self,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> Vec<[[f32; 2]; 3]> {
-		let (origin, theta, rho) = self.emblem_frame(tile_center, tile_radius, up);
-		crescent_tris_on_arc(origin, theta, rho, self.crescent_radius())
-	}
-
-	/// Small filled dot in the bowl's opening.
-	pub fn crescent_dot_poly(
-		self,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> Vec<[f32; 2]> {
-		let (origin, theta, rho) = self.emblem_frame(tile_center, tile_radius, up);
-		crescent_dot_on_arc(origin, theta, rho, self.crescent_radius())
-	}
-
-	/// Two identical parallel upright zigzags (lightning / `>` over `<`).
-	pub fn two_zag_z_polys(
-		self,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> [Vec<[f32; 2]>; 2] {
-		let (origin, theta, rho) = self.emblem_frame(tile_center, tile_radius, up);
-		let stroke = self.zag_stroke.max(0.55);
-		let h = stroke * 2.20;
-		let w = stroke * 0.70;
-		let sep = w + stroke * 1.00;
-		[
-			zag_zigzag_upright(origin, theta, rho, h, w, -sep),
-			zag_zigzag_upright(origin, theta, rho, h, w, sep),
-		]
-	}
-
-	/// Chambered diamond: concave-sided outline with a cross that splits
-	/// four chambers. Upright in the slot (+n toward the rim).
-	pub fn blocker_strokes(
-		self,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> Vec<EmblemStroke> {
-		let (origin, theta, rho) = self.emblem_frame(tile_center, tile_radius, up);
-		let unit = self.crescent_radius();
-		let h = unit * 0.98;
-		let w = unit * 0.86;
-		let width = (self.zag_stroke * 0.36).max(0.45);
-		chambered_diamond_local(h, w)
-			.into_iter()
-			.map(|pts| EmblemStroke { pts: emblem_place(origin, theta, rho, &pts), width })
-			.collect()
-	}
-
-	/// Eight overlapping outlined rings matching the board's generating-circle
-	/// motif (`d == petal_r`). Unfilled: tile face shows through.
-	pub fn rosette_strokes(
-		self,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> Vec<EmblemStroke> {
-		let (origin, theta, rho) = self.emblem_frame(tile_center, tile_radius, up);
-		let unit = self.crescent_radius();
-		let petal_r = unit * 0.40;
-		let d = petal_r;
-		let width = (self.zag_stroke * 0.30).max(0.45);
-		eight_petal_local(petal_r, d)
-			.into_iter()
-			.map(|pts| EmblemStroke { pts: emblem_place(origin, theta, rho, &pts), width })
-			.collect()
-	}
-
-	/// All drawable parts of `emblem`. New kinds add a match arm here.
-	pub fn emblem_glyph(
-		self,
-		emblem: Emblem,
-		tile_center: [f32; 2],
-		tile_radius: f32,
-		up: [f32; 2],
-	) -> EmblemGlyph {
-		match emblem {
-			Emblem::None => EmblemGlyph::empty(),
-			Emblem::CrescentMoon => EmblemGlyph {
-				fills: vec![
-					EmblemFill::Tris(self.crescent_tris(tile_center, tile_radius, up)),
-					EmblemFill::Poly(self.crescent_dot_poly(tile_center, tile_radius, up)),
-				],
-				strokes: Vec::new(),
-			},
-			Emblem::TwoZagZs => {
-				let width = (self.zag_stroke * 0.82).max(0.45);
-				EmblemGlyph {
-					fills: Vec::new(),
-					strokes: self
-						.two_zag_z_polys(tile_center, tile_radius, up)
-						.into_iter()
-						.map(|pts| EmblemStroke { pts, width })
-						.collect(),
-				}
-			}
-			Emblem::Blocker => EmblemGlyph {
-				fills: Vec::new(),
-				strokes: self.blocker_strokes(tile_center, tile_radius, up),
-			},
-			Emblem::Rosette => EmblemGlyph {
-				fills: Vec::new(),
-				strokes: self.rosette_strokes(tile_center, tile_radius, up),
-			},
-		}
-	}
-
 	/// Inscribed radius for a centered character medallion.
 	///
 	/// Preview-only: fits inside the innermost *drawn* ring (zag/bead/braid
@@ -1864,10 +1699,7 @@ impl TileRingDraw {
 		let pad = (0.85 * self.scale).max(0.75);
 		let mut fit = rr - bulge - pad;
 		if tile.emblem != Emblem::None {
-			let half = self.emblem_half_extent();
-			let e_pad = (0.55 * self.scale).max(0.4);
-			let emblem_inner = tile_radius - 2.0 * half - e_pad;
-			fit = fit.min(emblem_inner - pad);
+			fit = fit.min(tile_radius * 0.62 - pad);
 		}
 		let marks = capture_mark_count(tile);
 		let mark_r = self.capture_mark_r(tile_radius, marks);
@@ -1882,11 +1714,6 @@ impl TileRingDraw {
 	}
 }
 
-/// Screen-down in Bevy world coordinates (+Y up).
-pub const CAPTURE_DOWN_BEVY: [f32; 2] = [0.0, -1.0];
-/// Screen-down in PNG image coordinates (+Y down).
-pub const CAPTURE_DOWN_IMAGE: [f32; 2] = [0.0, 1.0];
-
 /// Bottom notch width so rings open like a C. Wider for more marks.
 pub fn tile_ring_notch(count: u8) -> f32 {
 	match count.max(1) {
@@ -1894,10 +1721,6 @@ pub fn tile_ring_notch(count: u8) -> f32 {
 		2 => TILE_RING_NOTCH_2,
 		_ => TILE_RING_NOTCH_3,
 	}
-}
-
-pub fn down_angle(down: [f32; 2]) -> f32 {
-	down[1].atan2(down[0])
 }
 
 #[cfg(test)]
@@ -1928,226 +1751,6 @@ fn capture_dot_on_arc(origin: [f32; 2], theta: f32, rho: f32, r: f32) -> Vec<[f3
 		.map(|i| {
 			let a = TAU * i as f32 / n as f32;
 			polar_local_to_world(origin, theta, rho, r * a.cos(), r * a.sin())
-		})
-		.collect()
-}
-
-fn crescent_on_arc(origin: [f32; 2], theta: f32, rho: f32, r: f32) -> Vec<[f32; 2]> {
-	let (outer, inner) = crescent_arcs(origin, theta, rho, r);
-	let mut out = outer;
-	out.extend(inner.into_iter().rev());
-	out
-}
-
-/// Thin bowl: outer disc minus a similar disc offset toward +n (opening up).
-/// Local +n is the emblem `up`; the bowl is rigid, not polar-warped along the arc.
-fn crescent_bowl_local(r: f32) -> (Vec<[f32; 2]>, Vec<[f32; 2]>) {
-	let n = TILE_MARK_DOT_SAMPLES.max(20);
-	let outer_r = r;
-	let inner_r = r * 0.93;
-	let offset = r * 0.40;
-	let c0 = [0.0_f32, 0.0_f32];
-	let c1 = [0.0, offset];
-	let Some((p, q)) = circle_circle_hits(c0, outer_r, c1, inner_r) else {
-		return (Vec::new(), Vec::new());
-	};
-	let back = [0.0, -outer_r];
-	let terminator = [0.0, c1[1] - inner_r];
-	let mut outer = sample_circle_arc(c0, outer_r, p, q, back, n);
-	let mut inner = sample_circle_arc(c1, inner_r, p, q, terminator, n);
-	center_local_pair(&mut outer, &mut inner);
-	(outer, inner)
-}
-
-fn crescent_arcs(origin: [f32; 2], theta: f32, rho: f32, r: f32) -> (Vec<[f32; 2]>, Vec<[f32; 2]>) {
-	let (outer, inner) = crescent_bowl_local(r);
-	(emblem_place(origin, theta, rho, &outer), emblem_place(origin, theta, rho, &inner))
-}
-
-fn crescent_dot_on_arc(origin: [f32; 2], theta: f32, rho: f32, r: f32) -> Vec<[f32; 2]> {
-	use std::f32::consts::TAU;
-	let (outer, inner) = crescent_bowl_local(r);
-	if inner.is_empty() || outer.is_empty() {
-		return Vec::new();
-	}
-	let lip_n = inner.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
-	let horn_n = inner.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
-	let dot_n = lip_n + (horn_n - lip_n) * 0.68;
-	let dr = r * 0.15;
-	let samples = TILE_MARK_DOT_SAMPLES.max(12);
-	let local: Vec<[f32; 2]> = (0..samples)
-		.map(|i| {
-			let a = TAU * i as f32 / samples as f32;
-			[dr * a.cos(), dot_n + dr * a.sin()]
-		})
-		.collect();
-	emblem_place(origin, theta, rho, &local)
-}
-
-fn emblem_place(origin: [f32; 2], theta: f32, rho: f32, pts: &[[f32; 2]]) -> Vec<[f32; 2]> {
-	pts.iter()
-		.map(|p| emblem_local_to_world(origin, theta, rho, p[0], p[1]))
-		.collect()
-}
-
-fn crescent_tris_on_arc(origin: [f32; 2], theta: f32, rho: f32, r: f32) -> Vec<[[f32; 2]; 3]> {
-	let (outer, inner) = crescent_arcs(origin, theta, rho, r);
-	let mut tris = Vec::with_capacity(outer.len().saturating_sub(1) * 2);
-	for i in 0..outer.len().saturating_sub(1) {
-		tris.push([outer[i], outer[i + 1], inner[i]]);
-		tris.push([inner[i], outer[i + 1], inner[i + 1]]);
-	}
-	tris
-}
-
-fn wrap_tau(a: f32) -> f32 {
-	use std::f32::consts::TAU;
-	((a % TAU) + TAU) % TAU
-}
-
-fn circle_circle_hits(
-	c0: [f32; 2],
-	r0: f32,
-	c1: [f32; 2],
-	r1: f32,
-) -> Option<([f32; 2], [f32; 2])> {
-	let dx = c1[0] - c0[0];
-	let dy = c1[1] - c0[1];
-	let d = dx.hypot(dy);
-	if d < 1e-5 || d > r0 + r1 || d < (r0 - r1).abs() {
-		return None;
-	}
-	let a = (d * d + r0 * r0 - r1 * r1) / (2.0 * d);
-	let h = (r0 * r0 - a * a).max(0.0).sqrt();
-	let mx = c0[0] + a * dx / d;
-	let my = c0[1] + a * dy / d;
-	let px = -dy / d * h;
-	let py = dx / d * h;
-	Some(([mx + px, my + py], [mx - px, my - py]))
-}
-
-fn sample_circle_arc(
-	c: [f32; 2],
-	radius: f32,
-	from: [f32; 2],
-	to: [f32; 2],
-	via: [f32; 2],
-	n: u32,
-) -> Vec<[f32; 2]> {
-	let a0 = (from[1] - c[1]).atan2(from[0] - c[0]);
-	let a1 = (to[1] - c[1]).atan2(to[0] - c[0]);
-	let av = (via[1] - c[1]).atan2(via[0] - c[0]);
-	let ccw_span = wrap_tau(a1 - a0);
-	let via_span = wrap_tau(av - a0);
-	let span = if via_span <= ccw_span + 1e-4 { ccw_span } else { -(wrap_tau(a0 - a1)) };
-	(0..=n)
-		.map(|i| {
-			let a = a0 + span * i as f32 / n as f32;
-			[c[0] + radius * a.cos(), c[1] + radius * a.sin()]
-		})
-		.collect()
-}
-
-fn center_local_pair(a: &mut [[f32; 2]], b: &mut [[f32; 2]]) {
-	let mut min_s = f32::INFINITY;
-	let mut max_s = f32::NEG_INFINITY;
-	let mut min_n = f32::INFINITY;
-	let mut max_n = f32::NEG_INFINITY;
-	for p in a.iter().chain(b.iter()) {
-		min_s = min_s.min(p[0]);
-		max_s = max_s.max(p[0]);
-		min_n = min_n.min(p[1]);
-		max_n = max_n.max(p[1]);
-	}
-	let ds = -0.5 * (min_s + max_s);
-	let dn = -0.5 * (min_n + max_n);
-	for p in a.iter_mut().chain(b.iter_mut()) {
-		p[0] += ds;
-		p[1] += dn;
-	}
-}
-
-/// Rigid `(s, n)` → world: `+n` along the emblem radial, `+s` 90° CCW.
-/// Same first-order frame as polar, without fanning each stroke along the rim.
-fn emblem_local_to_world(origin: [f32; 2], theta: f32, rho: f32, s: f32, n: f32) -> [f32; 2] {
-	let (ct, st) = (theta.cos(), theta.sin());
-	[origin[0] + (rho + n) * ct - s * st, origin[1] + (rho + n) * st + s * ct]
-}
-
-fn zag_zigzag_upright(
-	origin: [f32; 2],
-	theta: f32,
-	rho: f32,
-	h: f32,
-	w: f32,
-	s_off: f32,
-) -> Vec<[f32; 2]> {
-	// Vertical lightning: top-left, down-right, down-left, down-right (`>` over `<`).
-	[[-w + s_off, h], [w + s_off, h / 3.0], [-w + s_off, -h / 3.0], [w + s_off, -h]]
-		.into_iter()
-		.map(|p| emblem_local_to_world(origin, theta, rho, p[0], p[1]))
-		.collect()
-}
-
-fn quad_bezier(p0: [f32; 2], c: [f32; 2], p1: [f32; 2], n: u32) -> Vec<[f32; 2]> {
-	(0..=n)
-		.map(|i| {
-			let t = i as f32 / n as f32;
-			let u = 1.0 - t;
-			[
-				u * u * p0[0] + 2.0 * u * t * c[0] + t * t * p1[0],
-				u * u * p0[1] + 2.0 * u * t * c[1] + t * t * p1[1],
-			]
-		})
-		.collect()
-}
-
-/// Concave diamond outline plus a centered cross. Local +n is up in the slot.
-fn chambered_diamond_local(h: f32, w: f32) -> Vec<Vec<[f32; 2]>> {
-	let n = [0.0, h];
-	let e = [w, 0.0];
-	let s = [0.0, -h];
-	let west = [-w, 0.0];
-	let k = 0.48;
-	let samples = 10;
-	let mut outline = Vec::new();
-	for (a, b) in [(n, e), (e, s), (s, west), (west, n)] {
-		let ctrl = [(a[0] + b[0]) * 0.5 * k, (a[1] + b[1]) * 0.5 * k];
-		let mut seg = quad_bezier(a, ctrl, b, samples);
-		if !outline.is_empty() {
-			seg.remove(0);
-		}
-		outline.extend(seg);
-	}
-	if let Some(first) = outline.first().copied() {
-		outline.push(first);
-	}
-	let inset = 0.58;
-	let cross_v = vec![[0.0, h * inset], [0.0, -h * inset]];
-	let cross_h = vec![[-w * inset, 0.0], [w * inset, 0.0]];
-	vec![outline, cross_v, cross_h]
-}
-
-/// Eight overlapping circles, one along +n, matching the board's 8-circle
-/// rosette. Closed polylines so they stroke as rings. The board uses
-/// `d == petal_r` (each generating circle passes through the origin).
-fn eight_petal_local(petal_r: f32, d: f32) -> Vec<Vec<[f32; 2]>> {
-	use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
-	let n = TILE_MARK_DOT_SAMPLES.max(20);
-	(0..8)
-		.map(|k| {
-			let a = FRAC_PI_2 + k as f32 * FRAC_PI_4;
-			let c = [d * a.cos(), d * a.sin()];
-			let mut pts: Vec<[f32; 2]> = (0..n)
-				.map(|i| {
-					let t = TAU * i as f32 / n as f32;
-					[c[0] + petal_r * t.cos(), c[1] + petal_r * t.sin()]
-				})
-				.collect();
-			if let Some(first) = pts.first().copied() {
-				pts.push(first);
-			}
-			pts
 		})
 		.collect()
 }
@@ -2199,32 +1802,42 @@ pub fn polygon_triangles(pts: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
 	out
 }
 
-pub fn capture_mark_count(tile: Tile) -> u8 {
-	tile.dots.clamp(1, 3)
-}
-
-/// Presentation only. Never feed these colors back into the generator.
-pub(crate) fn ring_rgb(color: TileColor, dark: bool) -> [u8; 3] {
-	let [light, deep] = match color {
-		TileColor::Green => [[128, 232, 37], [163, 216, 90]],
-		TileColor::Blue => [[64, 109, 255], [147, 170, 255]],
-		TileColor::Orange => [[255, 144, 8], [255, 180, 74]],
-		TileColor::LavenderPink => [[255, 116, 239], [242, 165, 240]],
-		TileColor::Teal => [[0, 194, 207], [67, 225, 220]],
-		TileColor::Maroon => [[215, 22, 64], [250, 113, 133]],
-	};
-	if dark {
-		deep
-	} else {
-		light
-	}
-}
-
+/// Resolve only authored lesson copy. User names, transaction data and the
+/// words for the board's gold destinations and pink swaps are left alone.
 #[cfg(any(test, feature = "desktop"))]
-pub(crate) const DARK_BACK: [u8; 3] = [23, 47, 43];
+pub(crate) fn ring_text(palette: RingPalette, text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	// Substitute whole words once. In Orchid, for instance, orange becomes
+	// pink while the pink slot itself becomes orange.
+	for part in text.split_inclusive(|c: char| !c.is_ascii_alphabetic() && c != '-') {
+		let word = part.trim_end_matches(|c: char| !c.is_ascii_alphabetic() && c != '-');
+		let Some(slot) = TileColor::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(word))
+		else {
+			out.push_str(part);
+			continue;
+		};
+		let name = palette.name(slot);
+		let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
+		if vowel && out.ends_with(" a ") {
+			out.pop();
+			out.push_str("n ");
+		} else if !vowel && out.ends_with(" an ") {
+			out.truncate(out.len() - 2);
+			out.push(' ');
+		}
+		if word.starts_with(char::is_uppercase) {
+			out.push(name.as_bytes()[0].to_ascii_uppercase() as char);
+			out.push_str(&name[1..]);
+		} else {
+			out.push_str(name);
+		}
+		out.push_str(&part[word.len()..]);
+	}
+	out
+}
 
 pub fn tile_rgb(color: TileColor) -> [f32; 3] {
-	color.rgb()
+	RingPalette::default().rgb(color).map(|c| f32::from(c) / 255.)
 }
 
 pub fn rgb8(rgb: [f32; 3]) -> [u8; 3] {
@@ -2990,13 +2603,6 @@ pub fn zigzag_polyline(centerline: &[[f64; 2]], amplitude: f64, teeth: f64) -> V
 	zigzag_alongside(centerline, 0.0, amplitude, teeth)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BraidDepth {
-	Back,
-	Underpass,
-	Front,
-}
-
 /// The geometry of one colored strand.
 #[derive(Clone, Debug)]
 pub struct BraidThread {
@@ -3007,17 +2613,6 @@ pub struct BraidThread {
 
 pub fn braid_strand_count(colors: [Option<TileColor>; 3]) -> usize {
 	colors.iter().filter(|c| c.is_some()).count()
-}
-
-/// Closed circle used as a braid centerline (last point repeats the first).
-pub fn circle_polyline(center: [f64; 2], radius: f64, samples: u32) -> Vec<[f64; 2]> {
-	let n = samples.max(8);
-	let mut pts = Vec::with_capacity(n as usize + 1);
-	for i in 0..=n {
-		let ang = f64::from(i) / f64::from(n) * 2.0 * PI;
-		pts.push([center[0] + radius * ang.cos(), center[1] + radius * ang.sin()]);
-	}
-	pts
 }
 
 /// Open circular arc, `sweep` radians from `from` (not closed).
@@ -3049,61 +2644,6 @@ pub fn tile_ring_arc(
 	let mid = f64::from(down_angle(down));
 	let half = f64::from(notch) * 0.5;
 	circle_arc_polyline(center, radius, mid + half, 2.0 * PI - f64::from(notch), samples)
-}
-
-/// Use the same mark spacing on the board, in menus and in lessons.
-pub(crate) fn face_mark(
-	tile: Tile,
-	pos: [f32; 2],
-	radius: f32,
-	i: u8,
-	on_rim: bool,
-	down: [f32; 2],
-) -> Vec<[f32; 2]> {
-	let triangle = tile.capture == CaptureMark::Triangle;
-	let marks = capture_mark_count(tile);
-	let offset = f32::from(i) - f32::from(marks - 1) * 0.5;
-	let scale = match (on_rim, marks, tile.ring_strokes()) {
-		(false, 3, 3) => 0.63,
-		(false, 2, 3) => 0.92,
-		(false, 3, 2) => 0.89,
-		_ => 1.,
-	};
-	let unit = radius * scale / 35.;
-	let angle = if on_rim { (25. * offset).to_radians() } else { 0. };
-	let (sin, cos) = angle.sin_cos();
-	let x = if on_rim { 0. } else { offset * if triangle { 13.3 } else { 12.3 } };
-	let y = if on_rim { 29. } else { 0. };
-	let point = |dx: f32, dy: f32| {
-		[
-			pos[0] + unit * ((x + dx) * cos + (y + dy) * sin),
-			pos[1] + unit * down[1] * ((y + dy) * cos - (x + dx) * sin),
-		]
-	};
-	if triangle {
-		let half = if on_rim { 4.9 } else { 5.6 };
-		return vec![point(0., -1.1 * half), point(-half, 0.78 * half), point(half, 0.78 * half)];
-	}
-	let r = if on_rim { 4.0 } else { 4.75 };
-	(0..TILE_MARK_DOT_SAMPLES)
-		.map(|j| {
-			let a = std::f32::consts::TAU * j as f32 / TILE_MARK_DOT_SAMPLES as f32;
-			point(r * a.cos(), r * a.sin())
-		})
-		.collect()
-}
-
-pub(crate) fn face_notches(tile: Tile, characters: bool, down: [f32; 2]) -> Vec<(f32, f32)> {
-	let mut result = Vec::with_capacity(2);
-	if characters {
-		let count = capture_mark_count(tile);
-		let width = 32.0 + 25.0 * f32::from(count - 1);
-		result.push((down_angle(down), width.to_radians()));
-	}
-	if !tile.emblem.is_none() {
-		result.push((-down_angle(down), 44_f32.to_radians()));
-	}
-	result
 }
 
 /// Capture-mark notch at the bottom plus an emblem notch at the top when the
@@ -3238,10 +2778,9 @@ pub fn braid_threads(
 		return Vec::new();
 	}
 	let length = polyline_length(centerline);
-	// At phone scale a short contact has room for one crossover. A longer
-	// contact can carry two. Never pack a full repeating weave into a stub.
-	let pairs = if length > amplitude * 15. { 2 } else { 1 };
-	let swaps = pairs * if count == 3 { 2 } else { 1 };
+	// Use one crossing per pair, even on long arcs. Three threads
+	// need two swaps so the outside strand passes both neighbors.
+	let swaps = if count == 3 { 2 } else { 1 };
 	// Keep the underpass local to the crossing even on a long arc.
 	let pitch = 2. * amplitude / (count - 1).max(1) as f64;
 	let span = (5.4 * pitch * swaps as f64 / length.max(1e-6)).clamp(0.1, 1.);
@@ -3266,41 +2805,6 @@ pub fn braid_threads(
 			BraidThread { pts, phase, color }
 		})
 		.collect()
-}
-
-/// Position in parallel tracks, with one adjacent pair trading places per
-/// interval. Six swaps close a three-strand circular braid, two close a pair.
-fn weave_lane(slot: usize, count: usize, t: f64, swaps: usize, span: f64) -> (f64, BraidDepth) {
-	use BraidDepth::*;
-	if count == 1 {
-		return ((t * swaps as f64 * 2. * PI).sin() * 0.7, Front);
-	}
-	let progress = t.clamp(0., 1.) * swaps as f64;
-	let step = (progress.floor() as usize).min(swaps - 1);
-	let mut lane = slot;
-	for k in 0..step {
-		let left = k % (count - 1);
-		if lane == left {
-			lane += 1;
-		} else if lane == left + 1 {
-			lane -= 1;
-		}
-	}
-	let left = step % (count - 1);
-	let mut at = lane as f64;
-	let mut depth = Back;
-	if lane == left || lane == left + 1 {
-		let u = (progress - step as f64 - 0.5) / span;
-		let ease = 0.5 + 0.5 * (u.clamp(-0.32, 0.32) * PI / 0.64).sin();
-		at += if lane == left { ease } else { -ease };
-		// The outside track passes over its neighbor.
-		if lane == 0 || (left > 0 && lane == count - 1) {
-			depth = Front;
-		} else if u.abs() < 0.19 {
-			depth = Underpass;
-		}
-	}
-	(at * 2. / (count - 1) as f64 - 1., depth)
 }
 
 pub fn for_braid_segments(
@@ -3557,6 +3061,7 @@ pub fn zag_lane_inner(body: ArcBody, stripe_off: f64, hitch_r: f64) -> f64 {
 	match body {
 		ArcBody::Hitch { .. } => hitch_r.max(stripe_off) + spacing,
 		ArcBody::Stripes { .. } | ArcBody::Solid { .. } => stripe_off + spacing,
+		ArcBody::Triple(_) => stripe_off * 2. + spacing,
 		ArcBody::Hidden | ArcBody::Neutral => spacing,
 	}
 }
@@ -4461,10 +3966,19 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn tiles_are_scaled_from_the_doubled_radius() {
-		let prev = (PREV_TILE_RADIUS_PX / PREV_SCALE) * 2.0;
-		assert!((TILE_RADIUS_UNITS - prev * TILE_SIZE_SCALE).abs() < 1e-6);
-		assert!((TILE_SIZE_SCALE - 1.1).abs() < 1e-6);
+	fn tutorial_color_words_track_rings_without_recoloring_destinations() {
+		assert_eq!(
+			ring_text(
+				RingPalette::Mosaic,
+				"Green and blue. Find a green ring and an orange ring.\nTap gold."
+			),
+			"Emerald and lapis. Find an emerald ring and a gold ring.\nTap gold."
+		);
+		assert_eq!(
+			ring_text(RingPalette::Orchid, "Orange / lavender-pink, greenish"),
+			"Pink / orange, greenish"
+		);
+		assert_eq!(ring_text(RingPalette::Fresco, "Blue bead"), "Berry bead");
 	}
 
 	#[test]
@@ -4475,8 +3989,11 @@ mod tests {
 		assert!((min_d - 0.5858).abs() < 0.01, "closest node spacing changed: {min_d}");
 		let diameter = f64::from(TILE_RADIUS_UNITS) * 2.0;
 		assert!(diameter < min_d, "tile diameter {diameter} collides at min spacing {min_d}");
-		let gap = min_d - diameter;
-		assert!(gap > 0.12, "expected a comfortable gap, got {gap} (min_d={min_d})");
+		let cap = f64::from(TILE_RADIUS_UNITS * apa_kan_tile_art::eclipse::RISE);
+		assert!(diameter + cap < min_d, "raised emblem collides with its neighbor");
+		for arc in board.arcs() {
+			assert!(polyline_length(&arc.sample(24)) - diameter > 0.22);
+		}
 	}
 
 	#[test]
@@ -5542,8 +5059,10 @@ mod tests {
 				if matches!(paint.body, ArcBody::Hitch { .. }) && paint.zag_count() > 0 {
 					hitch_with_zag += 1;
 				}
-				if matches!(paint.body, ArcBody::Solid { .. } | ArcBody::Stripes { .. })
-					&& paint.zag_count() > 0
+				if matches!(
+					paint.body,
+					ArcBody::Solid { .. } | ArcBody::Stripes { .. } | ArcBody::Triple(_)
+				) && paint.zag_count() > 0
 				{
 					stripe_with_zag += 1;
 				}
@@ -5565,6 +5084,12 @@ mod tests {
 						if packed_color_count(cols_a) >= 2 && packed_color_count(cols_b) >= 2 {
 							multi_color_hitch += 1;
 						}
+					}
+				}
+				ArcBody::Triple(_) => {
+					stripes += 1;
+					if from.is_some() && to.is_some() {
+						two_ended_stripes += 1;
 					}
 				}
 				ArcBody::Stripes { zag_a, zag_b, .. } => {
@@ -6070,8 +5595,6 @@ mod tests {
 	#[test]
 	fn emblem_notch_opens_the_top_of_the_ring() {
 		use crate::game::{Emblem, Player, Tile, TileColor};
-		let r = 22.0;
-		let draw = TileRingDraw::for_radius(r);
 		let moon =
 			Tile::mono(1, Player::One, TileColor::Green, 1, 2).with_emblem(Emblem::CrescentMoon);
 		let zs = Tile::mono(1, Player::One, TileColor::Orange, 1, 2).with_emblem(Emblem::TwoZagZs);
@@ -6095,136 +5618,10 @@ mod tests {
 				);
 			}
 		}
-		let glyph = draw.emblem_glyph(Emblem::CrescentMoon, [0.0, 0.0], r, up);
-		assert_eq!(glyph.fills.len(), 2, "bowl strip plus a filled dot");
-		assert!(glyph.strokes.is_empty(), "crescent is filled, not stroked");
-		let poly = draw.crescent_poly([0.0, 0.0], r, up);
-		assert!(poly.len() > 12, "crescent is a two-circle bowl");
-		let tris = draw.crescent_tris([0.0, 0.0], r, up);
-		assert!(tris.len() > 16, "crescent is a C strip, not a fan-filled disc");
-		let mut dist_sum = 0.0f32;
-		let mut min_x = f32::INFINITY;
-		let mut max_x = f32::NEG_INFINITY;
-		let mut min_y = f32::INFINITY;
-		let mut max_y = f32::NEG_INFINITY;
-		let mut max_hyp = 0.0f32;
-		let mut back_y = f32::INFINITY;
-		for p in &poly {
-			let hyp = p[0].hypot(p[1]);
-			dist_sum += hyp;
-			max_hyp = max_hyp.max(hyp);
-			assert!(p[1] > 0.0, "crescent sits at the top of the tile in Bevy coords");
-			min_x = min_x.min(p[0]);
-			max_x = max_x.max(p[0]);
-			min_y = min_y.min(p[1]);
-			max_y = max_y.max(p[1]);
-			if p[1] < back_y {
-				back_y = p[1];
-			}
-		}
-		assert!(dist_sum / poly.len() as f32 > r * 0.4);
-		assert!(max_hyp < r - 0.2, "crescent stays inside the tile, max={max_hyp} r={r}");
-		assert!(
-			max_y - min_y > draw.crescent_radius() * 0.85,
-			"bowl fills the notch, height={} r={}",
-			max_y - min_y,
-			draw.crescent_radius()
+		assert_eq!(
+			apa_kan_tile_art::face_notches(zs, false, down),
+			vec![(down_angle(up), TILE_EMBLEM_NOTCH)]
 		);
-		assert!(max_x > 0.0 && min_x < 0.0, "bowl is symmetric about the vertical");
-		assert!(max_y > back_y + (max_y - min_y) * 0.35, "horns point up, above the bowl back");
-		let dot = draw.crescent_dot_poly([0.0, 0.0], r, up);
-		assert!(dot.len() > 8, "a small filled dot sits in the opening");
-		let (dx, dy) = {
-			let n = dot.len() as f32;
-			(dot.iter().map(|p| p[0]).sum::<f32>() / n, dot.iter().map(|p| p[1]).sum::<f32>() / n)
-		};
-		assert!(dx.abs() < r * 0.08, "dot is centered above the bowl, dx={dx}");
-		assert!(dy > back_y, "dot sits above the bowl back");
-		assert!(dy < max_y + r * 0.05, "dot stays inside the horns, dy={dy} max_y={max_y}");
-		for p in &dot {
-			assert!(p[0].hypot(p[1]) < r - 0.2, "dot stays inside the tile");
-		}
-		let zigs = draw.two_zag_z_polys([0.0, 0.0], r, up);
-		assert_eq!(zigs.len(), 2);
-		assert_eq!(zigs[0].len(), zigs[1].len());
-		assert!(zigs[0].len() >= 4, "each zag is an angular polyline");
-		let d0 = [zigs[1][0][0] - zigs[0][0][0], zigs[1][0][1] - zigs[0][0][1]];
-		for i in 0..zigs[0].len() {
-			let d = [zigs[1][i][0] - zigs[0][i][0], zigs[1][i][1] - zigs[0][i][1]];
-			assert!(
-				(d[0] - d0[0]).abs() < 1e-4 && (d[1] - d0[1]).abs() < 1e-4,
-				"zags are identical up to a shared translation, i={i} d={d:?} d0={d0:?}"
-			);
-		}
-		for zig in &zigs {
-			let mut min_zx = f32::INFINITY;
-			let mut max_zx = f32::NEG_INFINITY;
-			let mut min_zy = f32::INFINITY;
-			let mut max_zy = f32::NEG_INFINITY;
-			for p in zig {
-				let hyp = p[0].hypot(p[1]);
-				assert!(p[1] > 0.0, "zag glyphs sit at the top, p={p:?}");
-				assert!(
-					hyp + draw.zag_stroke * 0.5 < r - 0.15,
-					"zag stroke stays inside the tile, hyp={hyp} r={r}"
-				);
-				min_zx = min_zx.min(p[0]);
-				max_zx = max_zx.max(p[0]);
-				min_zy = min_zy.min(p[1]);
-				max_zy = max_zy.max(p[1]);
-			}
-			assert!(max_zy - min_zy > max_zx - min_zx, "each zag is taller than wide");
-		}
-		let zs_notches = tile_notches(zs, down);
-		assert_eq!(zs_notches.len(), 2);
-	}
-
-	#[test]
-	fn blocker_and_rosette_glyphs_fit_the_emblem_slot() {
-		use crate::game::{Emblem, Player, Tile, TileColor};
-		let r = 22.0;
-		let draw = TileRingDraw::for_radius(r);
-		let down = CAPTURE_DOWN_BEVY;
-		let up = [-down[0], -down[1]];
-		let wall = Tile::mono(1, Player::One, TileColor::Green, 1, 2).with_emblem(Emblem::Blocker);
-		let rose = Tile::mono(1, Player::One, TileColor::Orange, 1, 2).with_emblem(Emblem::Rosette);
-		assert_eq!(tile_notches(wall, down).len(), 2);
-		assert_eq!(tile_notches(rose, down).len(), 2);
-		let blocker = draw.emblem_glyph(Emblem::Blocker, [0.0, 0.0], r, up);
-		assert!(blocker.fills.is_empty(), "Blocker is an outlined lattice");
-		assert_eq!(blocker.strokes.len(), 3, "diamond outline plus a two-arm cross");
-		assert!(blocker.strokes[0].pts.len() > 16, "concave diamond is a sampled outline");
-		for stroke in &blocker.strokes {
-			for p in &stroke.pts {
-				assert!(p[1] > 0.0, "Blocker sits at the top of the tile, p={p:?}");
-				assert!(
-					p[0].hypot(p[1]) + stroke.width * 0.5 < r - 0.15,
-					"Blocker stays inside the tile, p={p:?} r={r}"
-				);
-			}
-		}
-		let outline = &blocker.strokes[0].pts;
-		let max_n = outline.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
-		let min_n = outline.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
-		let max_s = outline.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
-		let min_s = outline.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
-		assert!(max_n - min_n > max_s - min_s, "diamond is taller than wide (upright)");
-		let rosette = draw.emblem_glyph(Emblem::Rosette, [0.0, 0.0], r, up);
-		assert!(rosette.fills.is_empty(), "Rosette is outlined, unfilled rings");
-		assert_eq!(rosette.strokes.len(), 8, "eight generating circles");
-		for stroke in &rosette.strokes {
-			assert!(stroke.pts.len() >= 16, "each ring is a sampled circle");
-			let first = stroke.pts.first().copied();
-			let last = stroke.pts.last().copied();
-			assert_eq!(first, last, "each ring is a closed polyline");
-			for p in &stroke.pts {
-				assert!(p[1] > 0.0, "rosette sits at the top, p={p:?}");
-				assert!(
-					p[0].hypot(p[1]) + stroke.width * 0.5 < r - 0.15,
-					"rosette stays inside the tile, p={p:?} r={r}"
-				);
-			}
-		}
 	}
 
 	#[test]
@@ -6262,7 +5659,6 @@ mod tests {
 		let blob = close.capture_mark_r(close_r, 1);
 		assert!(blob <= close_r * 0.11 + 1e-3, "close-up 1-marks stay capped, r={blob}");
 		assert!(blob > close_r * 0.05, "capped 1-marks remain visible, r={blob}");
-		assert!(draw.crescent_radius() < draw.gap * 1.15, "emblem slot is smaller than a ring gap");
 	}
 
 	#[test]

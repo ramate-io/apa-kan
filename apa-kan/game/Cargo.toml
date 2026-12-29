@@ -35,6 +35,7 @@ name = "apa-kan-analyze"
 path = "src/bin/analyze.rs"
 
 [dependencies]
+apa-kan-tile-art.workspace = true
 apa-kan-net = { path = "../net", optional = true, features = ["host", "webrtc"] }
 web-time = { version="1", optional=true }
 ehttp = { version = "0.7", optional = true }

@@ -12,13 +12,14 @@ members = [
   "apa-kan/server",
   "apa-kan/smoke",
   "apa-kan/store",
+  "apa-kan/tile-art",
   "apa-kan/tx",
   "apa-kan/view",
   "apa-kan/web-account",
 ]
 
 [workspace.package]
-version = "0.4.7"
+version = "0.4.8"
 edition = "2021"
 license = "LICENSE.md" 
 authors = ["Ramate LLC"]
@@ -32,6 +33,7 @@ apa-kan-account = { path = "apa-kan/account" }
 apa-kan-core = { path = "apa-kan/core" }
 apa-kan-ledger = { path = "apa-kan/ledger" }
 apa-kan-store = { path = "apa-kan/store" }
+apa-kan-tile-art = { path = "apa-kan/tile-art" }
 apa-kan-tx = { path = "apa-kan/tx" }
 apa-kan-view = { path = "apa-kan/view" }
 aes-gcm = "0.10"

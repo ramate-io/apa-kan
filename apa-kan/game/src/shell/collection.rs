@@ -52,10 +52,29 @@ impl Browser {
 	}
 }
 
+#[derive(Default)]
+struct Face {
+	large: Handle<Image>,
+	small: Option<Handle<Image>>,
+}
+
+impl Face {
+	fn spawn(&self, c: &mut Commands, tile: Tile, d: f32) -> Entity {
+		let image = self.small.as_ref().filter(|_| d < 61.).unwrap_or(&self.large);
+		let height =
+			if tile.emblem.is_none() { d } else { d * (1. + apa_kan_tile_art::eclipse::RISE) };
+		c.spawn((
+			ImageNode::new(image.clone()),
+			Node { width: px(d), height: px(height), flex_shrink: 0., ..default() },
+		))
+		.id()
+	}
+}
+
 struct Entry {
 	name: String,
 	tile: Tile,
-	image: Handle<Image>,
+	image: Face,
 }
 
 #[derive(Default)]
@@ -63,8 +82,9 @@ pub(super) struct Library {
 	account: Option<apa_kan_account::AccountId>,
 	tiles: Vec<Entry>,
 	owned: Vec<apa_kan_view::OwnedSlot>,
-	faces: std::collections::HashMap<(Tile, bool, RimStyle), Handle<Image>>,
+	faces: std::collections::HashMap<(Tile, bool, RimStyle), Face>,
 	rim_style: RimStyle,
+	pub(super) palette: RingPalette,
 	pub(super) characters: bool,
 	atlas: Option<image::RgbaImage>,
 }
@@ -100,13 +120,23 @@ impl Library {
 		}
 	}
 
+	pub(super) fn set_palette(&mut self, palette: RingPalette) {
+		if self.palette != palette {
+			self.palette = palette;
+			// Drop old textures instead of retaining four galleries of identical tiles.
+			self.faces.clear();
+			self.tiles.clear();
+			self.account = None;
+		}
+	}
+
 	fn render_face(
 		&mut self,
 		tile: Tile,
 		characters: bool,
 		style: RimStyle,
 		images: &mut Assets<Image>,
-	) -> Handle<Image> {
+	) -> Face {
 		if characters && self.atlas.is_none() {
 			self.atlas = image::load_from_memory_with_format(
 				include_bytes!("../../assets/character-atlas.png"),
@@ -115,12 +145,25 @@ impl Library {
 			.ok()
 			.map(|a| a.to_rgba8());
 		}
-		let face = crate::render::menu_face(tile, self.atlas.as_ref(), characters, style);
-		images.add(Image::from_dynamic(
-			image::DynamicImage::ImageRgba8(face),
-			true,
-			RenderAssetUsages::RENDER_WORLD,
-		))
+		let mut render = |d| {
+			let face = crate::render::menu_face_at(
+				tile,
+				self.atlas.as_ref(),
+				characters,
+				style,
+				self.palette,
+				d,
+			);
+			images.add(Image::from_dynamic(
+				image::DynamicImage::ImageRgba8(face),
+				true,
+				RenderAssetUsages::RENDER_WORLD,
+			))
+		};
+		Face {
+			large: render(192.),
+			small: matches!(tile.emblem, Emblem::TwoZagZs | Emblem::Rosette).then(|| render(40.)),
+		}
 	}
 
 	fn prepare_face(&mut self, tile: Tile, style: RimStyle, images: &mut Assets<Image>) {
@@ -182,12 +225,10 @@ impl Library {
 	}
 
 	fn thumbnail(&self, c: &mut Commands, tile: Tile, style: RimStyle, d: f32) -> Entity {
-		let handle = self.faces.get(&(tile, self.characters, style)).cloned().unwrap_or_default();
-		c.spawn((
-			ImageNode::new(handle),
-			Node { width: px(d), height: px(d), flex_shrink: 0., ..default() },
-		))
-		.id()
+		self.faces
+			.get(&(tile, self.characters, style))
+			.unwrap_or(&Face::default())
+			.spawn(c, tile, d)
 	}
 	pub(super) fn deck_name(&self) -> &'static str {
 		if self.owned.is_empty() {
@@ -230,11 +271,8 @@ impl Library {
 	}
 
 	pub(super) fn face(&self, c: &mut Commands, i: usize, d: f32) -> Entity {
-		c.spawn((
-			ImageNode::new(self.tiles[i].image.clone()),
-			Node { width: px(d), height: px(d), flex_shrink: 0., ..default() },
-		))
-		.id()
+		let entry = &self.tiles[i];
+		entry.image.spawn(c, entry.tile, d)
 	}
 }
 
@@ -383,20 +421,14 @@ fn description(c: &mut Commands, font: &UiFont, lib: &Library, i: usize, small: 
 		.enumerate()
 		.map(|(j, color)| {
 			if t.ring_type_at(j).is_normal() {
-				color.name().to_owned()
+				lib.palette.name(*color).to_owned()
 			} else {
-				format!("{} {}", color.name(), t.ring_type_at(j).name())
+				format!("{} {}", lib.palette.name(*color), t.ring_type_at(j).name())
 			}
 		})
 		.collect::<Vec<_>>()
 		.join("  ·  ");
-	let emblem = match t.emblem {
-		Emblem::None => "No emblem",
-		Emblem::Rosette => "Rosette",
-		Emblem::CrescentMoon => "Crescent Moon",
-		Emblem::TwoZagZs => "Two Zag Zs",
-		Emblem::Blocker => "Blocker",
-	};
+	let emblem = if t.emblem.is_none() { "No emblem" } else { t.emblem.display_name() };
 	let marks = format!(
 		"{} {}{}   ·   {}",
 		t.dots,
@@ -613,7 +645,7 @@ mod tests {
 			library.prepare_rim_choices(characters, &mut images);
 			let pixels = |style| {
 				let thumbnail = &library.faces[&(sample, characters, style)];
-				images.get(thumbnail.id()).unwrap().data.as_deref().unwrap()
+				images.get(thumbnail.large.id()).unwrap().data.as_deref().unwrap()
 			};
 			assert!(pixels(RimStyle::Nested) != pixels(RimStyle::Split));
 		}

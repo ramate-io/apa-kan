@@ -20,6 +20,10 @@ Choose **Explore all placements** in the lobby, or open **Patterns** during the 
 
 **Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
 
+**Settings → Ring palette** starts on Mosaic. Try Bright, Orchid or Fresco with either rim style. The colors are the same on white and Pine pieces. Your choice stays on this device and leaves your deck and the rules unchanged.
+
+A half arc shows what a tile can do toward an empty site. An uninterrupted path between tiles means a match. An open diamond marks a winning mismatch and a circle means zero. Select a tile to focus on its contacts. In puzzles, a translucent wash keeps the artwork visible under the paths.
+
 Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect in Head-to-Head. In solo puzzles, Tab also reaches empty sites. Press I on a tile to inspect it, or Enter or Space to play. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
 
 ### Playing on a phone
@@ -34,9 +38,11 @@ Choose **Puzzles**, select a tile from your hand and place it on a gold starting
 
 Each extra ring needs a different friendly neighbor at the starting site. The contact must match or tie from the moving tile’s side. A single plain ring can start a swap with an adjacent friendly tile. After a move or swap, each displaced tile must wait two more actions before returning to its previous site.
 
+The color names below use the default Mosaic palette.
+
 | Board | Challenge | Par |
 | --- | --- | --- |
-| Sprout | Move one step to the green flower. | 2 |
+| Sprout | Move one step to the flower. | 2 |
 | Stepping Stones | Count the middle site on a two-step walk. | 2 |
 | The Fork | Choose the path that reaches the flower. | 3 |
 | Two Colors | Match two tiles to their flowers in either order. | 4 |
@@ -44,15 +50,15 @@ Each extra ring needs a different friendly neighbor at the starting site. The co
 | Blue Crossing | Count the occupied site as a step. | 2 |
 | Side by Side | Help the double ring leave the gold site. | 4 |
 | Change Places | Swap adjacent tiles to reach the flowers. | 5 |
-| Thorn Path | Keep clear of the blue zigzag. | 3 |
+| Thorn Path | Keep clear of the lapis zigzag. | 3 |
 | Dewdrop | Keep the bead beside a compatible color. | 4 |
 | Woven Bridge | Complete a braid to connect both lanterns. | 5 |
-| Twin Buds | Leave the green helper beside the double ring until the double ring moves. | 5 |
+| Twin Buds | Leave the emerald helper beside the double ring until the double ring moves. | 5 |
 | Lantern Brook | Connect the lanterns with a chain of three tiles. | 6 |
-| Heron Ford | Cross the guardian on its plain blue ring and reach three flowers. | 7 |
+| Heron Ford | Cross the guardian on its plain lapis ring and reach three flowers. | 7 |
 | Sun Fan | Arrange two helpers for the triple ring on each move. | 8 |
 | Star Halo | Link four tiles in a loop around the star. | 9 |
-| Lily Delta | Reach four lilies. Use teal to pass the left guardian and blue to pass the right. Give the orange and blue tile a helper at each stop. | 16 |
+| Lily Delta | Reach four lilies. Use sky to pass the left guardian and lapis to pass the right. Give the gold and lapis tile a helper at each stop. | 16 |
 | Moon Bridge | Join the two lanterns with one unbranched chain of five tiles. | 12 |
 | Firefly Ring | Close one six-tile loop around the firefly. A loop off to one side leaves the firefly outside. | 13 |
 | Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
@@ -79,7 +85,7 @@ To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock
 
 **Make a formation and keep its exact sites through one opposing reply.** Each player has 55 winning sets on Rosette 8. Long Crescent has 24, Twins 12, Crown 5, Double Triangle 5, Wheel 4 and Fan 5. Your own home sites never count. P1 starts on 17–20 and P2 on 5–8. The other player's home sites can count. If you make several formations, keeping any one of the original sets wins.
 
-**Build an eleven-tile bench.** Both players secretly choose seven tiles from their mixed collections of 27. Reveal together, then choose four more from the remaining tiles. Each seven must have at least one legal completion. Each tile costs its physical ring count, plus one for Crescent Moon, Two Zag Zs or Blocker, minus one for Rosette, with a floor of zero. Spend at most 17 points. Count every physical ring toward its color limit of five and every zag, braid or bead toward its own type limit of six. A discounted ring still counts. Reserve tiles stay out of play.
+**Build an eleven-tile bench.** Both players secretly choose seven tiles from their mixed collections of 27. Reveal together, then choose four more from the remaining tiles. Each seven must have at least one legal completion. Each tile costs its physical ring count, plus one for Crescent Moon, Carving or Blocker, minus one for Rosette, with a floor of zero. Spend at most 17 points. Count every physical ring toward its color limit of five and every zag, braid or bead toward its own type limit of six. A discounted ring still counts. Reserve tiles stay out of play.
 
 **Take one action.** Alternate from the start. Each player owes three opening ADDs while legal.
 
@@ -90,7 +96,7 @@ To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock
 
 A tile may not land on a site it left in either of the last two completed actions, even after changing owners. This applies to both tiles in a swap. Every action ages the restriction.
 
-**Resolve contacts.** On each printed arc, compare the strongest match and strongest mismatch. Only the stronger magnitude scores, in full. A tie scores zero. A normal color matching a non-zag gives one. The largest fulfilled exact braid gives its size, including one-slot braids. Failed normals and braids contribute zero. A matched bead gives one and unmatched beads contribute their combined count to mismatch. Sum hitting zags on both ends. When this sum is positive, Two Zag Zs at either end increases it by one for both tiles, once per arc. Count both printed arcs between the center and an inner site.
+**Resolve contacts.** On each printed arc, compare the strongest match and strongest mismatch. Only the stronger magnitude scores, in full. A tie scores zero. A normal color matching a non-zag gives one. The largest fulfilled exact braid gives its size, including one-slot braids. Failed normals and braids contribute zero. A matched bead gives one and unmatched beads contribute their combined count to mismatch. Sum hitting zags on both ends. When this sum is positive, Carving at either end increases it by one for both tiles, once per arc. Count both printed arcs between the center and an inner site.
 
 Add up matches and mismatches separately for each tile. Mismatch reaching both total match and physical ring count overwhelms it. For Crescent Moon with exactly one occupied neighbor, mismatch must strictly exceed both. Check the landing site and neighbors, or both such areas for a swap. Remove casualties simultaneously. A triangle action discards enemy losses and sends friendly losses to the graveyard. A circle reverses this. Then simultaneously flip each surviving tile surrounded entirely by enemies. Flips do not cascade.
 

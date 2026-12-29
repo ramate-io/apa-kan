@@ -296,6 +296,7 @@ pub(super) fn camera_input(
 	layout: Res<UiLayout>,
 	touches: Res<Touches>,
 	mut desk: ResMut<super::Desk>,
+	mut last_viewport: Local<Option<[f32; 2]>>,
 ) {
 	let blocked = desk.controls.input == Input::Blocked;
 	let pinching = desk.controls.input == Input::Pinch;
@@ -318,8 +319,12 @@ pub(super) fn camera_input(
 	let puzzle = play.game.rules().solo;
 	let l = super::desk::Layout::new(layout.width, layout.height);
 	let in_board = |p: Vec2| l.board_viewport(puzzle).contains(p);
+	// Pinching also changes the tile radius in UiLayout. Only a change
+	// in viewport dimensions should reset the player's zoom and pan.
+	let size = [layout.width, layout.height];
+	let resized = last_viewport.replace(size) != Some(size);
 	if !puzzle {
-		if layout.is_changed() {
+		if resized {
 			cam.view = CameraView::identity();
 		}
 		if let Some(target) = desk.zoom.take() {

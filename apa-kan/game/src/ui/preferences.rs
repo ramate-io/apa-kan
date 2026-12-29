@@ -1,13 +1,15 @@
 //! Local display preferences. Nothing here changes a deck, turn or server transaction.
-use crate::visual::RimStyle;
+use crate::visual::{RimStyle, RingPalette};
 use bevy::prelude::*;
 
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Preferences {
 	pub characters: bool,
 	pub rim_style: RimStyle,
+	pub palette: RingPalette,
 }
 const CHARACTERS: &str = "apakan.characters.v1";
+const PALETTE: &str = "ododo.palette.v1";
 const RIMS: &str = "apakan.rims.v1";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,8 +42,9 @@ pub(super) fn write(key: &str, value: &str) {
 }
 
 impl Preferences {
-	fn from_storage(characters: Option<&str>, rims: Option<&str>) -> Self {
+	fn from_storage(characters: Option<&str>, rims: Option<&str>, palette: Option<&str>) -> Self {
 		Self {
+			palette: RingPalette::from_label(palette.unwrap_or_default()),
 			characters: characters != Some("false"),
 			rim_style: if rims == Some("split") { RimStyle::Split } else { RimStyle::Nested },
 		}
@@ -57,7 +60,11 @@ impl Preferences {
 
 impl Default for Preferences {
 	fn default() -> Self {
-		Self::from_storage(read(CHARACTERS).as_deref(), read(RIMS).as_deref())
+		Self::from_storage(
+			read(CHARACTERS).as_deref(),
+			read(RIMS).as_deref(),
+			read(PALETTE).as_deref(),
+		)
 	}
 }
 
@@ -67,6 +74,7 @@ pub(super) fn save(prefs: Res<Preferences>) {
 	}
 	write(CHARACTERS, if prefs.characters { "true" } else { "false" });
 	write(RIMS, prefs.rim_name());
+	write(PALETTE, prefs.palette.label());
 }
 
 #[cfg(test)]
@@ -76,7 +84,8 @@ mod tests {
 	#[test]
 	fn old_character_setting_and_unknown_rims_preserve_nested_bands() {
 		for rims in [None, Some("future")] {
-			let prefs = Preferences::from_storage(Some("false"), rims);
+			let prefs = Preferences::from_storage(Some("false"), rims, None);
+			assert_eq!(prefs.palette, RingPalette::Mosaic);
 			assert!(!prefs.characters);
 			assert_eq!(prefs.rim_style, RimStyle::Nested);
 		}
@@ -86,13 +95,17 @@ mod tests {
 	fn rim_choice_round_trips_independently_of_character_display() {
 		for rim_style in [RimStyle::Nested, RimStyle::Split] {
 			for characters in [true, false] {
-				let prefs = Preferences { characters, rim_style };
-				let read = Preferences::from_storage(
-					Some(&characters.to_string()),
-					Some(prefs.rim_name()),
-				);
-				assert_eq!(read.characters, characters);
-				assert_eq!(read.rim_style, rim_style);
+				for palette in RingPalette::ALL {
+					let prefs = Preferences { characters, rim_style, palette };
+					let read = Preferences::from_storage(
+						Some(&characters.to_string()),
+						Some(prefs.rim_name()),
+						Some(prefs.palette.label()),
+					);
+					assert_eq!(read.characters, characters);
+					assert_eq!(read.rim_style, rim_style);
+					assert_eq!(read.palette, palette);
+				}
 			}
 		}
 	}

@@ -1,6 +1,6 @@
 # Puzzle checks after Developed C
 
-All 23 deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Two Zag Zs rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
+All 23 deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Carving rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
 
 Puzzle opponents cannot be swapped. A guardian stays in place. After each successful nonwinning action a patrol moves if it can. This response is part of the same action. Captured player tiles return to their owner. Heron Ford’s guardian admits blue through its plain ring and blocks orange with its zigzag. Lily Delta’s guardians have blue and pink zigzags. The Peacock Court patrol has an orange zigzag. Their plain rings allow compatible tiles through.
 
@@ -95,4 +95,4 @@ With consent, give a new player a fresh profile and ask them to reach a flower, 
 
 ## Tactics
 
-Choose **Tactics** from the mode tutorial chooser or **Tutorials**. The five steps cover the last draft pick, the shared graveyard, a two-color braid, a bead tie and a Two Zag Zs trade. The exercise uses disposable positions and stores progress separately. Run the compiled web test with the existing smoke driver and `SMOKE_TUTORIAL=tactics SMOKE_TUTORIAL_ONLY=1`.
+Choose **Tactics** from the mode tutorial chooser or **Tutorials**. The five steps cover the last draft pick, the shared graveyard, a two-color braid, a bead tie and a Carving trade. The exercise uses disposable positions and stores progress separately. Run the compiled web test with the existing smoke driver and `SMOKE_TUTORIAL=tactics SMOKE_TUTORIAL_ONLY=1`.

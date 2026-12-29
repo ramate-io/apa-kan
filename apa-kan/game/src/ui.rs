@@ -140,6 +140,7 @@ pub fn run_app(cfg: GameConfig) {
 			sync_layout,
 			tips::input,
 			handle_click,
+			desk::press_feedback,
 			tick_capture_light,
 			bot_turn,
 			tick_clock,
@@ -978,6 +979,8 @@ fn despawn_match_hud(
 			Without<ChildOf>,
 			Or<(
 				With<desk::Chrome>,
+				With<desk::PressHalo>,
+				With<TileFace>,
 				With<PuzzleHudRoot>,
 				With<tips::Card>,
 				With<DynamicView>,
@@ -992,6 +995,7 @@ fn despawn_match_hud(
 }
 
 fn sync_layout(
+	cam: Res<camera::BoardCamera>,
 	windows: Query<&Window>,
 	mut layout: ResMut<UiLayout>,
 	mut play: ResMut<PlayState>,
@@ -1011,6 +1015,11 @@ fn sync_layout(
 		next.tile_radius = next.scale * 0.60;
 		next.spawn_radius = next.scale * 0.30;
 		next.node_radius = next.scale * 0.19;
+	} else if play.game.rules().is_pattern() {
+		// Reserve extra space for the two center contacts when zoomed in.
+		// Use a few steps to avoid rebuilding the board on every pinch event.
+		let step = ((cam.view.zoom - 1.) * 5.).round().clamp(0., 5.);
+		next.tile_radius *= 1. - step * 0.038;
 	}
 	if layout.0 != next {
 		layout.0 = next;
@@ -1105,13 +1114,20 @@ fn complete_setup_if_ready(play: &mut PlayState, time_control: Option<crate::clo
 	begin_play_log(play);
 }
 
-fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos: Vec2) {
+/// Resolve a tap once. Selections are UI changes, while a returned action
+/// would spend a move and can require a double-click guard.
+fn click_action(
+	play: &mut PlayState,
+	layout: &ViewLayout,
+	hud_pos: Vec2,
+	board_pos: Vec2,
+) -> Option<Action> {
 	let current = play.game.current_player();
 	let pos = hud_pos;
 	if let Some(idx) = hit_bench(play, layout, current, pos) {
 		match play.selection {
 			Selection::Spawn(node) => {
-				attempt_add(play, idx, node);
+				return Some(Action::Add { bench_index: idx, node });
 			}
 			_ => {
 				play.selection = Selection::Bench(idx);
@@ -1119,13 +1135,13 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 				update_add_warning(play);
 			}
 		}
-		return;
+		return None;
 	}
 	if !desk::Layout::new(layout.width, layout.height)
 		.board_viewport(play.game.rules().solo)
 		.contains(Vec2::new(hud_pos.x + layout.width / 2., layout.height / 2. - hud_pos.y))
 	{
-		return;
+		return None;
 	}
 	if let Some(node) = hit_node(&play.game, layout, board_pos) {
 		match play.selection {
@@ -1138,17 +1154,14 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 						|| visual::node_mark(&play.game, node) != visual::NodeMark::Plain
 							&& visual::node_mark(&play.game, node) != visual::NodeMark::Center) =>
 			{
-				attempt_add(play, idx, node);
-				return;
+				return Some(Action::Add { bench_index: idx, node });
 			}
 			Selection::Piece(from) => {
 				if play.game.legal_destinations(from).contains(&node) {
-					apply_action(play, Action::Move { from, to: node });
-					return;
+					return Some(Action::Move { from, to: node });
 				}
 				if play.game.legal_swap_partners(from).contains(&node) {
-					apply_action(play, Action::Swap { from, to: node });
-					return;
+					return Some(Action::Swap { from, to: node });
 				}
 				if play.game.rules().developed_movement()
 					&& play
@@ -1157,11 +1170,11 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 						.is_some_and(|t| play.game.no_return_blocks(t.id, node))
 				{
 					play.warning = "That tile left this site in the last two actions.".into();
-					return;
+					return None;
 				}
 				if let Some(reason) = feedback::missed_landing(&play.game, from, node) {
 					play.warning = reason;
-					return;
+					return None;
 				}
 			}
 			_ => {}
@@ -1170,24 +1183,22 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 			if !play.game.rules().is_pattern()
 				&& play.game.legal_converts().contains(&Action::Convert { node })
 			{
-				apply_action(play, Action::Convert { node });
-				return;
+				return Some(Action::Convert { node });
 			}
 			if !play.game.rules().is_pattern()
 				&& play.game.legal_claims().contains(&Action::Claim { node })
 			{
-				apply_action(play, Action::Claim { node });
-				return;
+				return Some(Action::Claim { node });
 			}
 			if tile.owner == current {
 				play.selection = Selection::Piece(node);
 				play.warning.clear();
-				return;
+				return None;
 			}
 		} else if play.game.add_target_nodes().contains(&node) {
 			play.selection = Selection::Spawn(node);
 			update_add_warning(play);
-			return;
+			return None;
 		} else if let visual::NodeMark::TeamSpawn(team) = visual::node_mark(&play.game, node) {
 			play.selection = Selection::None;
 			play.warning = if team == current {
@@ -1195,15 +1206,12 @@ fn try_click(play: &mut PlayState, layout: &ViewLayout, hud_pos: Vec2, board_pos
 			} else {
 				format!("Site {node} belongs to {}. Add at home.", team.label())
 			};
-			return;
+			return None;
 		}
 	}
 	play.selection = Selection::None;
 	play.warning.clear();
-}
-
-fn attempt_add(play: &mut PlayState, bench_index: usize, node: NodeId) {
-	apply_action(play, Action::Add { bench_index, node });
+	None
 }
 
 fn apply_action(play: &mut PlayState, action: Action) {
@@ -2028,7 +2036,7 @@ fn draw_capture_light(
 			.id();
 		camera::attach_view(commands, e);
 		if game.tile_at(node).is_none() {
-			spawn_tile(commands, meshes, materials, p, tile, false, false, r, art, None);
+			spawn_tile(commands, meshes, materials, p, tile, r, art, None);
 		}
 		spawn_ring(
 			commands,
@@ -2053,6 +2061,20 @@ fn draw_capture_light(
 	}
 }
 
+/// One root per visible face. Its children own the actual mesh, material and
+/// sprite handles. Selection and capture glows are separate, short-lived views.
+#[derive(Component, Clone, Copy, PartialEq)]
+struct TileFace {
+	tile: Tile,
+	radius: f32,
+	board: bool,
+	solo: bool,
+	role: Option<crate::puzzle::opponents::Kind>,
+	characters: bool,
+	palette: visual::RingPalette,
+	rim_style: visual::RimStyle,
+}
+
 fn refresh_view(
 	desk: Res<Desk>,
 	art: Res<art::TileArt>,
@@ -2060,7 +2082,8 @@ fn refresh_view(
 	mut play: ResMut<PlayState>,
 	layout: Res<UiLayout>,
 	font: Res<UiFont>,
-	existing: Query<Entity, With<DynamicView>>,
+	existing: Query<(Entity, Option<&ChildOf>), With<DynamicView>>,
+	mut faces: Query<(Entity, &TileFace, &mut Transform)>,
 	board_root: Query<Entity, With<camera::BoardRoot>>,
 	mut meshes: ResMut<Assets<Mesh>>,
 	mut materials: ResMut<Assets<ColorMaterial>>,
@@ -2068,7 +2091,8 @@ fn refresh_view(
 	let fp = view_fingerprint(&play, &layout.0)
 		^ desk.draw_key()
 		^ u64::from(art.characters)
-		^ ((art.rim_style as u64) << 1);
+		^ ((art.rim_style as u64) << 1)
+		^ ((art.palette as u64) << 2);
 	if fp == play.fingerprint && (desk.covered() || existing.iter().next().is_some()) {
 		return;
 	}
@@ -2077,8 +2101,10 @@ fn refresh_view(
 		play.stamp_board = false;
 		remote::stamp("display");
 	}
-	for e in existing.iter() {
-		commands.entity(e).try_despawn();
+	for (e, parent) in &existing {
+		if !parent.is_some_and(|p| faces.contains(p.parent())) {
+			commands.entity(e).try_despawn();
+		}
 	}
 	let root = board_root.iter().next().unwrap_or_else(|| {
 		commands
@@ -2098,22 +2124,70 @@ fn refresh_view(
 	if play.setup.is_none() && desk.show_board() {
 		l.mask_board(&mut commands, game);
 	}
-	for (i, item) in pieces.iter().enumerate().filter(|(_, t)| !t.board) {
-		let flash =
-			live && !desk.covered() && play.flash.highlights_tile(item.tile.id, CaptureDest::Bench);
-		spawn_tile(
-			&mut commands,
-			&mut meshes,
-			&mut materials,
-			item.pos,
-			item.tile,
-			item.selected || desk.highlighted(i),
-			flash,
-			item.r,
-			&art,
-			None,
-		);
+	// Consume each old instance at most once. The same tile can be visible
+	// in both gallery and picks. Drop unused roots even on early returns.
+	let mut unused: Vec<_> = faces.iter_mut().collect();
+	for (i, item) in pieces.iter().enumerate() {
+		let face = TileFace {
+			tile: item.tile,
+			radius: item.r,
+			board: item.board,
+			solo: art.solo,
+			characters: art.characters,
+			role: if art.solo && item.board { puzzle_view::role(game, item.tile) } else { None },
+			palette: art.palette,
+			rim_style: art.rim_style,
+		};
+		let parent = item.board.then_some(root);
+		let position = item.pos.extend(0.);
+		if let Some(index) = unused.iter().position(|(_, key, _)| **key == face) {
+			let (_, _, mut transform) = unused.swap_remove(index);
+			if transform.translation != position {
+				transform.translation = position;
+			}
+		} else {
+			let entity = commands
+				.spawn((face, Transform::from_translation(position), Visibility::Visible))
+				.id();
+			if let Some(board) = parent {
+				commands.entity(board).add_child(entity);
+			}
+			camera::set_board_parent(Some(entity));
+			spawn_tile(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				Vec2::ZERO,
+				item.tile,
+				item.r,
+				&art,
+				face.role,
+			);
+		}
+		camera::set_board_parent(parent);
+		if item.selected || desk.highlighted(i) {
+			let scale = visual::TileRingDraw::medallion(item.r).scale;
+			spawn_ring(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				item.pos,
+				item.r + 2. * scale,
+				item.r + 5. * scale,
+				if art.solo { rgb(visual::HIGHLIGHT_RGB) } else { Color::srgb_u8(14, 111, 102) },
+				visual::Z_HIGHLIGHT,
+			);
+		} else if !item.board
+			&& live && !desk.covered()
+			&& play.flash.highlights_tile(item.tile.id, CaptureDest::Bench)
+		{
+			spawn_capture_glow(&mut commands, &mut meshes, &mut materials, item.pos, item.r);
+		}
 	}
+	for (entity, _, _) in unused {
+		commands.entity(entity).despawn();
+	}
+	camera::set_board_parent(None);
 	desk.draw_dialog(&mut commands, &mut meshes, &mut materials, l, &art, game);
 	if play.setup.is_some() || !desk.show_board() {
 		return;
@@ -2180,11 +2254,15 @@ fn refresh_view(
 				&mut meshes,
 				&mut materials,
 				&poly.tris,
-				rgb(poly.color),
+				rgb(poly.color).with_alpha(poly.opacity),
 				poly.z,
 			);
 		}
 	}
+	let focus = match play.selection {
+		Selection::Piece(n) if live && game.rules().developed_contacts() => Some(n),
+		_ => None,
+	};
 	for arc in board.arcs() {
 		spawn_arc(
 			&mut commands,
@@ -2194,9 +2272,10 @@ fn refresh_view(
 			arc,
 			game.tile_at(arc.from),
 			game.tile_at(arc.to),
-			board.center(),
+			focus,
 			game.rules(),
 			palette,
+			art.palette,
 		);
 	}
 
@@ -2281,7 +2360,7 @@ fn refresh_view(
 				board.name() == "Crown Ascent",
 				mark,
 				palette,
-				game.crown_required_color(id),
+				game.crown_required_color(id).map(|c| art::pigment(art.palette, c)),
 			);
 		}
 		if focus == Some(id) {
@@ -2391,21 +2470,23 @@ fn refresh_view(
 		}
 	}
 
-	for (i, t) in pieces.iter().enumerate().filter(|(_, t)| t.board) {
-		spawn_tile(
-			&mut commands,
-			&mut meshes,
-			&mut materials,
-			t.pos,
-			t.tile,
-			t.selected || desk.highlighted(i),
-			false,
-			t.r,
-			&art,
-			if art.solo { puzzle_view::role(game, t.tile) } else { None },
-		);
-	}
 	for (id, _) in game.tiles() {
+		if focus.is_some_and(|n| id != n && !board.neighbors(n).contains(&id))
+			&& !swap_partners.contains(&id)
+			&& !dests.contains(&id)
+		{
+			let veil = if art.solo { Color::srgb_u8(26, 55, 64) } else { desk::PAPER };
+			spawn_ring(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				world_v(layout, board.position(id)),
+				0.,
+				layout.tile_radius,
+				veil.with_alpha(0.45),
+				visual::Z_HIGHLIGHT - 0.1,
+			);
+		}
 		let claim = !game.rules().is_pattern()
 			&& game.opponent_kind(id).is_none()
 			&& game.rules().capture_mode.allows_claim()
@@ -2419,9 +2500,10 @@ fn refresh_view(
 	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
 	// A half position shows the tiles about to be captured, lit, and the cause.
 	if game.rules().developed_contacts() {
-		let active = light.map(|(l, _)| l).or(pending);
-		for arc in board.arcs() {
-			feedback::contact(&mut commands, &font, layout, game, arc, play.selection, active);
+		if let Some(active) = light.map(|(l, _)| l).or(pending) {
+			for arc in board.arcs() {
+				feedback::contact(&mut commands, &font, layout, game, arc, active);
+			}
 		}
 	}
 	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {
@@ -2449,7 +2531,7 @@ fn spawn_empty_node(
 	tree: bool,
 	mark: visual::NodeMark,
 	palette: Option<crate::game::BoardPalette>,
-	crown_color: Option<crate::game::TileColor>,
+	crown_color: Option<Color>,
 ) {
 	let r = match mark {
 		visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => layout.spawn_radius,
@@ -2490,7 +2572,7 @@ fn spawn_empty_node(
 				.spawn((
 					DynamicView,
 					Mesh2d(meshes.add(Circle::new((layout.scale * 0.102).max(3.5)))),
-					MeshMaterial2d(materials.add(ColorMaterial::from(rgb(visual::tile_rgb(need))))),
+					MeshMaterial2d(materials.add(ColorMaterial::from(need))),
 					Transform::from_translation(pos.extend(visual::Z_NODE + 0.1)),
 				))
 				.id();
@@ -2524,9 +2606,10 @@ fn spawn_arc(
 	arc: &crate::board::ArcEdge,
 	from: Option<Tile>,
 	to: Option<Tile>,
-	center: NodeId,
+	focus: Option<NodeId>,
 	rules: &crate::game::RuleSet,
 	palette: Option<crate::game::BoardPalette>,
+	inks: visual::RingPalette,
 ) {
 	let samples = arc.sample(visual::ARC_SAMPLES);
 	let pts: Vec<[f64; 2]> = samples
@@ -2536,55 +2619,19 @@ fn spawn_arc(
 			[f64::from(w[0]), f64::from(w[1])]
 		})
 		.collect();
-	// Distinguish the playable connections from the illustration even at fit zoom.
-	let active = rules.solo && (from.is_some() || to.is_some());
-	let width = if rules.solo {
-		(layout.scale * 0.067).max(2.4)
+	let neutral = if rules.solo {
+		rgb(visual::board_arc_rgb(palette))
 	} else {
-		(layout.tile_radius * 0.078).max(1.65)
+		Color::srgb_u8(165, 192, 178)
 	};
-	let stripe_off = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.stripe_off_center)
-	} else {
-		f64::from(layout.stripe_off)
-	};
-	let hitch_r = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.hitch_r_center)
-	} else {
-		f64::from(layout.hitch_r)
-	};
-	let braid_amp = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.braid_amp_center)
-	} else {
-		f64::from(layout.braid_amp)
-	};
-	let zag_amp = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.zag_amp_center)
-	} else {
-		f64::from(layout.zag_amp)
-	};
+	let opacity = if focus.is_some_and(|n| n != arc.from && n != arc.to) { 0.3 } else { 1. };
 	contact::draw(
-		&mut contact::World(commands, meshes, materials, if active { width * 0.9 } else { 0. }),
+		&mut contact::World(commands, meshes, materials, opacity),
 		&pts,
 		from,
 		to,
 		rules,
-		contact::Style {
-			tile_radius: layout.tile_radius,
-			width,
-			neutral_width: if rules.solo { width * 0.72 } else { width * 0.85 },
-			neutral: if rules.solo {
-				rgb(visual::board_arc_rgb(palette))
-			} else {
-				Color::srgb_u8(178, 198, 187)
-			},
-			stripe_off: if active { f64::from(width * 0.73) } else { stripe_off },
-			hitch_r,
-			braid_amp: if active { f64::from(width * 0.96) } else { braid_amp },
-			zag_amp: if active { f64::from(width * 0.52) } else { zag_amp },
-			scale: layout.scale,
-			teeth: visual::zag_teeth(arc),
-		},
+		contact::Style { palette: inks, ..contact::Style::new(layout.tile_radius, neutral) },
 	);
 }
 
@@ -2700,9 +2747,11 @@ fn polyline_mesh(pts: &[[f64; 2]], width: f32) -> Mesh {
 	let mut normals: Vec<[f32; 3]> = Vec::with_capacity(n * 2);
 	let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(n * 2);
 	let mut indices: Vec<u32> = Vec::with_capacity((n.saturating_sub(1)) * 6);
+	// Reuse the same join normal on both ends of an outlined marker.
+	let closed = n > 2 && pts[0] == pts[n - 1];
 	for i in 0..n {
-		let prev = if i == 0 { pts[0] } else { pts[i - 1] };
-		let next = if i + 1 == n { pts[i] } else { pts[i + 1] };
+		let prev = if i == 0 { pts[if closed { n - 2 } else { 0 }] } else { pts[i - 1] };
+		let next = if i + 1 == n { pts[if closed { 1 } else { i }] } else { pts[i + 1] };
 		let dx = next[0] - prev[0];
 		let dy = next[1] - prev[1];
 		let len = (dx * dx + dy * dy).sqrt().max(1e-9);
@@ -2788,8 +2837,6 @@ fn spawn_tile(
 	materials: &mut Assets<ColorMaterial>,
 	pos: Vec2,
 	tile: Tile,
-	highlight: bool,
-	just_captured: bool,
 	radius: f32,
 	art: &art::TileArt,
 	role: Option<crate::puzzle::opponents::Kind>,
@@ -2805,7 +2852,6 @@ fn spawn_tile(
 		))
 		.id();
 	camera::attach_view(commands, e);
-	let draw = visual::TileRingDraw::medallion(radius);
 	{
 		spawn_ring(
 			commands,
@@ -2819,17 +2865,14 @@ fn spawn_tile(
 		);
 	}
 
-	let marks = visual::capture_mark_count(tile);
-	let down = visual::CAPTURE_DOWN_BEVY;
-	let notches = art::notches(tile, art.characters);
-	let rim = visual::RimPlan::new(
-		[pos.x.into(), pos.y.into()],
+	let layout = apa_kan_tile_art::FaceLayout {
+		characters: art.characters,
+		rim_style: art.rim_style,
+		diameter: 2. * radius,
 		radius,
-		tile,
-		art.rim_style,
-		down,
-		&notches,
-	);
+	};
+	let apa_kan_tile_art::FacePlan { rim, marks, cap } =
+		layout.plan(tile, [pos.x.into(), pos.y.into()], radius, visual::CAPTURE_DOWN_BEVY);
 	if art.characters {
 		art.portrait(commands, pos, tile, rim.portrait_radius);
 	}
@@ -2840,7 +2883,7 @@ fn spawn_tile(
 			materials,
 			&stroke.points,
 			stroke.width,
-			art.ring(tile.owner, stroke.color),
+			art::pigment(art.palette, stroke.color),
 			visual::Z_TILE_RING,
 		);
 	}
@@ -2850,7 +2893,7 @@ fn spawn_tile(
 			meshes,
 			materials,
 			&tris,
-			art.ring(tile.owner, color),
+			art::pigment(art.palette, color),
 			visual::Z_TILE_RING,
 		);
 	}
@@ -2861,48 +2904,16 @@ fn spawn_tile(
 	} else {
 		art::owner(tile.owner.other())
 	};
-	for i in 0..marks {
-		let poly = art::mark(tile, pos, radius, i, art.characters);
+	for poly in marks {
 		spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
 	}
-	let up = [-down[0], -down[1]];
-	let glyph = draw.emblem_glyph(tile.emblem, [pos.x, pos.y], radius, up);
-	for fill in glyph.fills {
-		match fill {
-			visual::EmblemFill::Tris(tris) => {
-				spawn_filled_tris(commands, meshes, materials, &tris, mark_ink, visual::Z_TILE_DOT);
-			}
-			visual::EmblemFill::Poly(poly) => {
-				spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
-			}
-		}
-	}
-	for stroke in glyph.strokes {
-		let pts: Vec<[f64; 2]> =
-			stroke.pts.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-		spawn_stroke_capped(
-			commands,
-			meshes,
-			materials,
-			&pts,
-			stroke.width.max(0.7),
-			mark_ink,
-			visual::Z_TILE_DOT,
-		);
-	}
-	if highlight {
-		spawn_ring(
-			commands,
-			meshes,
-			materials,
-			pos,
-			radius + 2.0 * draw.scale,
-			radius + 5.0 * draw.scale,
-			if art.solo { rgb(visual::HIGHLIGHT_RGB) } else { Color::srgb_u8(14, 111, 102) },
-			visual::Z_HIGHLIGHT,
-		);
-	} else if just_captured {
-		spawn_capture_glow(commands, meshes, materials, pos, radius);
+	if let Some(cap) = cap {
+		// Cover the old circular rim and any selection/capture halo at twelve o'clock.
+		let z = visual::Z_HIGHLIGHT + 0.06;
+		spawn_filled_poly(commands, meshes, materials, &cap.backing, fill, z);
+		let rim = if art.solo { rgb(puzzle_view::backing(None)) } else { art::rim(tile.owner) };
+		spawn_stroke_capped(commands, meshes, materials, &cap.border, cap.width, rim, z + 0.01);
+		spawn_filled_tris(commands, meshes, materials, &cap.ink, mark_ink, z + 0.02);
 	}
 }
 
