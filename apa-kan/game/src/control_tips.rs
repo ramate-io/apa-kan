@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 pub(crate) enum Topic {
 	Zoom,
 	Pan,
+	Fit,
 	Inspect,
 	Swipe,
 	Undo,

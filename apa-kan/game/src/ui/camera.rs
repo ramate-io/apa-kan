@@ -296,7 +296,6 @@ pub(super) fn camera_input(
 	layout: Res<UiLayout>,
 	touches: Res<Touches>,
 	mut desk: ResMut<super::Desk>,
-	mut tips: ResMut<super::tips::Tips>,
 ) {
 	let blocked = desk.controls.input == Input::Blocked;
 	let pinching = desk.controls.input == Input::Pinch;
@@ -334,6 +333,7 @@ pub(super) fn camera_input(
 	tick_intro(&mut cam, time.delta_secs());
 	if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
 		if puzzle {
+			desk.controls.performed = Some(Topic::Fit);
 			fit_now(&mut cam, &play, &layout, vs);
 		} else {
 			cam.view = CameraView::identity();
@@ -472,11 +472,11 @@ pub(super) fn camera_input(
 	}
 	if !cam.intro_active() {
 		if (before.zoom - cam.view.zoom).abs() > f32::EPSILON {
-			tips.used(Topic::Zoom);
+			desk.controls.performed = Some(Topic::Zoom);
 		} else if before.pan != cam.view.pan
 			&& (cam.dragging || touches.iter().count() == 1 || pan_dir != Vec2::ZERO)
 		{
-			tips.used(Topic::Pan);
+			desk.controls.performed = Some(Topic::Pan);
 		}
 	}
 }

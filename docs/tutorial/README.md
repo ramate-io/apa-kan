@@ -30,7 +30,7 @@ The existing `ododo.tutorial.v1` save keeps the welcome choice and each course�
 
 ## Play a real board
 
-Choose **Play First Steps** at the end of First moves, or open **Puzzles → Playlists**. Start a track or view its boards to skip ahead. A win updates one best score for that board. First Bloom appears in First Steps and Beginner, so a single win advances both. **Next** follows the track you entered. **Back** returns to that track. Direct links work independently.
+Choose **Play First Steps** at the end of First moves, or open **Puzzles → Playlists**. Start a track or view its boards to skip ahead. A win updates one best score for that board. First Bloom appears in First Steps and Beginner, so a single win advances both. **Next** follows the track you entered. **Playlist** returns to that track. Direct links work independently.
 
 In solo puzzles, Tab and Shift+Tab cycle through tiles and empty sites. Press Enter or Space to select or play, I to inspect a focused tile, F to fit the board, U to undo and R to retry. On a teaching board, G shows a clue. Press N after solving to continue when **Next** is available.
 
@@ -38,7 +38,11 @@ See [proofs and playable routes](../puzzle-bounds.md) for the full playlist orde
 
 ## Finding the controls
 
-Open **Help** on a puzzle or **••• → Controls** in a match. Press **/** or **F1** to use the keyboard. Browse with the left and right arrows or **Next tip**. Tab moves focus. Enter activates the focused button. **Got it**, **Try it** and Escape close the card. Start a new gesture after closing it. On Featured, use Help beside the counter for the swipe diagram.
+The ivory header keeps the puzzle objective and score together. Use **Undo** for a single step or **Retry** for a fresh attempt. On phones, **•••** opens a second row of actions in the same space. **Playlist** or **Puzzles** returns to the list.
+
+When a tip is active, a burnt-orange rim frames the window. Play continues. Try the gesture immediately, select a tile or use the toolbar. Performing the suggested action clears its tip. Tap the orange label or its **×** to dismiss it, or press Escape. On Blue Crossing, the inspection pointer follows the guardian as you move the camera.
+
+Open **Help** on a puzzle (under **•••** if needed) or **••• → Controls** in a match. Press **/** or **F1** to use the keyboard. Browse with the left and right arrows or **Next tip**. Tab moves focus and Enter activates the focused control. On Featured, open Help beside the counter and swipe or use the arrows while the tip is visible.
 
 Sprout and Stepping Stones stay uninterrupted. On later solo boards a settled camera, an unfamiliar tile or an overflowing hand can prompt one tip. The game remembers dismissals and successful controls. **Hide automatic tips** keeps manual Help available. **Reset tips** in board Help resets only `ododo.controls.v1`. It leaves lessons, decks and scores alone. If local storage is unavailable the preference lasts until the game closes.
 

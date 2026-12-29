@@ -58,13 +58,18 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 	async function opening(key, name) {
 		const start = await wait(s => s.match?.board === name && !s.match.intro && !s.match.moves, name);
 		if (key === "crossing") {
-			await wait(s => s.control_tip === "Inspect" && has(s, "Got it"), "first guardian");
+			await wait(s => s.control_tip === "Inspect" && has(s, "Hold to inspect ×"), "first guardian");
 			await capture("inspect-tip");
-			await tap("Got it");
-			await wait(s => !s.control_tip, "dismiss inspection tip");
+			const before = await snap(page);
+			const bubble = before.buttons.find(b => b.label === "Hold to inspect ×");
+			const [x, y] = before.match.nodes[1];
+			assert(Math.abs(bubble.y - y) < 4 && bubble.x + bubble.w / 2 < x);
+			await tap("Hold to inspect ×");
+			const closed = await wait(s => !s.control_tip, "dismiss inspection tip");
+			assert(!closed.details && !closed.match.moves && closed.match.selection === "None");
 		}
-		const ready = await wait(s => s.frame > start.frame + 8 && has(s, "Back"), name + " ready");
-		assert(!has(ready, "Got it") && !has(ready, "Next") && !ready.match.moves);
+		const ready = await wait(s => s.frame > start.frame + 8 && has(s, "Playlist"), name + " ready");
+		assert(!ready.control_tip && !has(ready, "Next") && !ready.match.moves);
 		await capture(key + "-opening");
 	}
 
@@ -114,6 +119,10 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 				await wait(s => !s.match.over && !s.match.moves, "retry The Fork");
 			}
 			if (key === "beside") {
+				await tap("•••");
+				await wait(s => has(s, "Retry") && has(s, "Help"), "secondary toolbar");
+				await capture("more");
+				await tap("Close");
 				await tap("Hint");
 				const hint = await wait(s => s.match.notice?.startsWith("Hint · "), "optional clue");
 				assert(!hint.match.moves && !hint.control_tip);
@@ -137,7 +146,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await tap("Start First Steps");
 		await solve(first[0], true);
 		if (blocked) {
-			await tap("Back");
+			await tap("Playlist");
 			await wait(s => has(s, "Continue First Steps") && best(s, "Sprout", 2), "session score");
 			await capture("denied-storage");
 			await tap("Continue First Steps");
@@ -150,7 +159,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 				await tap(i ? "Next" : "Start One New Rule");
 				await solve(board, i + 1 < track.length);
 			}
-			await tap("Back");
+			await tap("Playlist");
 			const title = track === first ? "First Steps" : "One New Rule";
 			await wait(s => has(s, "Replay " + title) && has(s, "All playlists"), title + " completed");
 			await capture(track === first ? "first-steps" : "one-new-rule");
@@ -160,7 +169,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			has(s, "Continue Beginner"), "shared First Bloom result");
 		await tap("Replay First Steps");
 		await wait(s => s.match?.board === "Sprout" && !s.match.moves, "replay from first board");
-		await tap("Back");
+		await tap("Playlist");
 		await wait(s => has(s, "All playlists"), "playlist after replay");
 		await page.evaluate(() => history.replaceState(null, "", "/?smoke=1#/puzzles"));
 		await reload(page);

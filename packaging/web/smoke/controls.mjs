@@ -40,23 +40,10 @@ export async function controls(browser, helpers) {
 			assert(!initial.match.intro && !initial.match.moves);
 			assert.equal(initial.control_touch, touch);
 			await capture("zoom-tip");
-			// The scrim must eat a selection, a wheel event and a shortcut.
+			// Start the actual gesture with the tip still on screen. It must
+			// zoom, teach that control and close without touching the hand.
 			const [x, y] = initial.match.hand[0];
-			if (touch) await page.touchscreen.tap(x, y);
-			else await page.mouse.click(x, y);
 			await page.mouse.move(viewport.width / 2, viewport.height / 2);
-			await page.mouse.wheel(0, -400);
-			await page.keyboard.press("KeyR");
-			const blocked = await settle();
-			assert.equal(blocked.control_tip, "Zoom");
-			assert.deepEqual(camera(blocked), camera(initial));
-			assert.deepEqual(game(blocked), game(initial));
-			if (touch) await press("Try it");
-			else await page.keyboard.press("Enter");
-			await tip(null);
-			const closed = await settle();
-			assert.deepEqual(game(closed), game(initial));
-			assert((await saved()).seen.includes("zoom"));
 			if (touch) {
 				await finger("touchStart", [[155,410],[235,410]]);
 				await settle();
@@ -74,6 +61,8 @@ export async function controls(browser, helpers) {
 			}
 			const zoomed = await wait(s => s.match.zoom > initial.match.zoom * 1.03, "zoom in");
 			assert.deepEqual(game(zoomed), game(initial));
+			await tip(null);
+			assert((await saved()).seen.includes("zoom"));
 			await capture("zoomed");
 			if (touch) {
 				await finger("touchStart", [[180,400]]);
@@ -94,7 +83,17 @@ export async function controls(browser, helpers) {
 			assert.deepEqual(game(panned), game(initial));
 			assert(!panned.control_tip);
 			await capture("panned");
+			// Explicit Help stays live too. Follow its pointer to the real
+			// toolbar control while the board is off-center.
+			await press("Help");
+			await tip("Zoom");
+			await press("Next tip");
+			await tip("Pan");
+			await press("Next tip");
+			await tip("Fit");
+			await capture("fit-tip");
 			await press(touch ? "Fit" : "Recenter");
+			await tip(null);
 			const fit = await wait(s => camera(s).every((n,i) => Math.abs(n - camera(initial)[i]) < 0.03), "restored view");
 			assert.deepEqual(game(fit), game(initial));
 			await capture("restored");
@@ -122,6 +121,8 @@ export async function controls(browser, helpers) {
 				await page.setViewportSize(viewport);
 				await wait(s => s.viewport[0] === 390 && s.control_tip === "Pan", "restore portrait");
 			}
+			await press("Next tip");
+			await tip("Fit");
 			await press("Next tip");
 			await tip("Inspect");
 			await capture("inspect-tip");
@@ -168,7 +169,7 @@ export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot
 		await page.keyboard.press("ArrowLeft");
 		await waitSnap(page, s => s.control_tip === "Undo", "keyboard Undo help");
 		await shot(page, "controls-narrow-undo");
-		for (let i = 0; i < 3; i++) {
+		for (let i = 0; i < 2; i++) {
 			const before = await snap(page);
 			await page.keyboard.press("Tab");
 			await waitSnap(page, s => s.frame > before.frame + 4, "tab through Help");

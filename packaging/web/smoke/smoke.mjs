@@ -308,16 +308,18 @@ async function verifyMenuSwipes(page) {
 		const left = 55, right = width - left;
 		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "Sprout"), "puzzle menu");
 		await page.keyboard.press("Slash");
-		await waitSnap(page, s => find(s, "Got it"), "carousel controls");
+		await waitSnap(page, s => find(s, "Swipe or tap the arrows ×"), "carousel controls");
 		await shot(page, "controls-phone-carousel");
-		const covered = await drag(265, right, left, 277);
-		if (!find(covered, "Sprout")) throw Error("Swipe leaked through Help");
-		await tapPhoneButton(page, "Got it");
-		await waitSnap(page, s => !find(s, "Got it"), "close carousel Help");
+		const browsed = await drag(265, right, left, 277);
+		if (!find(browsed, "Stepping Stones") || find(browsed, "Swipe or tap the arrows ×")) {
+			throw Error("Swipe did not page and dismiss the inline tip");
+		}
+		await tapPhoneButton(page, "‹");
+		await waitSnap(page, s => find(s, "Sprout"), "previous arrow");
 		await tapPhoneButton(page, "›");
 		await waitSnap(page, s => find(s, "Stepping Stones"), "next arrow");
 		await tapPhoneButton(page, "‹");
-		await waitSnap(page, s => find(s, "Sprout"), "previous arrow");
+		await waitSnap(page, s => find(s, "Sprout"), "back to first board");
 		const next = await drag(265, right, left, 277);
 		if (!find(next, "Stepping Stones") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
 			throw Error("Spotlight swipe failed or scrolled the page");
@@ -460,7 +462,7 @@ async function phoneCamera(page) {
 		await page.keyboard.press("ArrowLeft");
 		await waitSnap(page, s => s.control_tip === "Focus", "match focus controls");
 		await shot(page, "controls-phone-focus-tip");
-		await tapPhoneButton(page, "Got it");
+		await tapPhoneButton(page, "Fit, last move or focus tile ×");
 		await waitSnap(page, s => !s.control_tip, "dismiss match controls");
 		const closed = await waitSnap(page, s=>s.buttons.some(b=>b.label==="Fit"), "return from phone help");
 		if (closed.match.turn !== initial.match.turn || closed.match.selection !== "Bench(0)") {
@@ -998,7 +1000,7 @@ async function puzzlePath(browser) {
 		const m = (await snap(page)).match;
 		if (!m.over || !m.status.startsWith("Won") || m.moves !== i + 4) throw Error(name + " failed at par");
 		await shot(page, "learn-" + i + "-solved");
-		await tapPhoneButton(page, "Home");
+		await tapPhoneButton(page, "Puzzles");
 		await waitSnap(page, s => s.screen === "shell" && s.buttons.some(b => b.label === "Completed"), "catalog");
 	}
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
@@ -1067,8 +1069,10 @@ async function puzzleGrove(browser) {
 	await shot(page, "24-puzzle-play");
 	await clickButton(page, "Undo");
 	await waitSnap(page, (s) => s.match?.moves === 3 && !s.match.crown_filled, "undo last step");
+	await clickButton(page, "•••");
 	await clickButton(page, "Next deal");
 	await waitSnap(page, (s) => s.match?.deal === 2 && s.match.moves === 0, "second deal");
+	await clickButton(page, "•••");
 	await clickButton(page, "Give up");
 	await waitSnap(page, (s) => s.match?.over, "puzzle fail");
 	await shot(page, "25-puzzle-fail");
@@ -1081,7 +1085,7 @@ async function puzzleGrove(browser) {
 		["Lily Delta", "27-delta", 9, 1, [0, 5, 14, 22]],
 		["Peacock Court", "28-plume", 9, 0, [4, 6, 23]],
 	]) {
-		await clickButton(page, "Home");
+		await clickButton(page, "Puzzles");
 		const shell = await waitSnap(page, (s) => s.screen === "shell" && s.buttons.length, "back to shell");
 		if (!shell.buttons.some((b) => b.label.startsWith(board))) await clickButton(page, "Puzzles");
 		await openPuzzle(page, board);

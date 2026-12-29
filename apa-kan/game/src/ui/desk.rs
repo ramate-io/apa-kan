@@ -12,10 +12,10 @@ pub(super) use mobile::RACK_SIZE;
 mod status;
 
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
-const INK: Color = Color::srgb(0.078, 0.18, 0.169);
+pub(super) const INK: Color = Color::srgb(0.078, 0.18, 0.169);
 const MUTED: Color = Color::srgb_u8(58, 84, 78);
-const RULE: Color = Color::srgb(0.76, 0.81, 0.76);
-const TEAL: Color = Color::srgb_u8(6, 99, 87);
+pub(super) const RULE: Color = Color::srgb(0.76, 0.81, 0.76);
+pub(super) const TEAL: Color = Color::srgb_u8(6, 99, 87);
 pub(super) const GOLD: Color = Color::srgb(0.99, 0.79, 0.39);
 const RUST: Color = Color::srgb(0.62, 0.26, 0.1);
 
@@ -247,6 +247,7 @@ pub(super) struct Piece {
 #[derive(Resource, Default)]
 pub(super) struct Desk {
 	pub(super) controls: tips::Visit,
+	pub(super) more: bool,
 	panel: Panel,
 	page: usize,
 	inspecting: bool,
@@ -260,6 +261,10 @@ pub(super) struct Desk {
 	last_key: u64,
 }
 impl Desk {
+	fn toolbar_tip(&self) -> bool {
+		use crate::control_tips::Topic;
+		matches!(self.controls.topic, Some(Topic::Fit | Topic::Undo))
+	}
 	pub fn idle(&self) -> bool {
 		self.press.is_none() && self.pending.is_none() && self.focus.is_none() && !self.inspecting
 	}
@@ -410,6 +415,7 @@ impl Desk {
 		use std::hash::{Hash, Hasher};
 		let mut h = std::collections::hash_map::DefaultHasher::new();
 		self.panel.hash(&mut h);
+		self.toolbar_tip().hash(&mut h);
 		self.page.hash(&mut h);
 		self.focus.hash(&mut h);
 		self.enlarged.map(|t| t.id).hash(&mut h);
@@ -1399,7 +1405,7 @@ impl Paint<'_, '_, '_> {
 		let l = self.l;
 		let compact = l.w < 765.;
 		let short = l.h < 480.;
-		let y = if compact { 51. } else { 7. };
+		let y = if short { 57. } else { 61. };
 		use crate::puzzle::Goal;
 		let (filled, total) = g.puzzle_progress();
 		let label = match g.puzzle_goal() {
@@ -1411,10 +1417,21 @@ impl Paint<'_, '_, '_> {
 		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
 		let won = crate::puzzle::is_puzzle_win(g.status());
 		let title = if won { "Puzzle complete" } else { g.board().name() };
-		let pad = if compact { 14. } else { 22. };
+		let pad = if compact { 18. } else { 22. };
 		let w = l.w - 2. * pad;
-		let title_size = if compact { 24. } else { 30. };
-		self.text(pad, y, w, title_size, title, PAPER, true, Justify::Left);
+		let title_size = if short {
+			21.
+		} else if compact {
+			26.
+		} else {
+			28.
+		};
+		// The toolbar pointer occupies the title slot on a phone. On a
+		// wider screen the title and counters share the left side instead.
+		let pointer = self.desk.toolbar_tip();
+		if !pointer || !compact {
+			self.text(pad, y, w, title_size, title, INK, true, Justify::Left);
+		}
 		let mut stats = format!(
 			"{label} {filled}/{total}  ·  {moves} move{}",
 			if moves == 1 { "" } else { "s" }
@@ -1432,8 +1449,25 @@ impl Paint<'_, '_, '_> {
 		} else {
 			16.
 		};
-		let stats_y = y + title_size + 4.;
-		self.text(pad, stats_y, w, fs, stats, GOLD, false, Justify::Left);
+		let stats_y = if pointer && compact {
+			112.
+		} else if compact || (pointer && !short) {
+			y + title_size + 2.
+		} else {
+			y + 5.
+		};
+		if !(pointer && short && compact) {
+			self.text(
+				pad,
+				stats_y,
+				w,
+				fs,
+				stats,
+				TEAL,
+				false,
+				if compact || (pointer && !short) { Justify::Left } else { Justify::Right },
+			);
+		}
 		let guidance = crate::puzzle_catalog::guidance(g.board().name());
 		let objective = if let Some((rule, _)) = guidance {
 			rule
@@ -1457,8 +1491,24 @@ impl Paint<'_, '_, '_> {
 				},
 			}
 		};
-		if !short {
-			self.text(pad, stats_y + fs + 6., w, fs, objective, PAPER, false, Justify::Left);
+		if !short && !pointer {
+			let wide = l.w >= 1100.;
+			self.text(
+				if wide { pad + 240. } else { pad },
+				if wide {
+					y + 6.
+				} else if compact {
+					stats_y + fs + 6.
+				} else {
+					y + 29.
+				},
+				if wide { w - 594. } else { w },
+				if compact { fs } else { fs - 1. },
+				objective,
+				MUTED,
+				false,
+				Justify::Left,
+			);
 		}
 		let note = if won && g.puzzle_goal() != Goal::Crown {
 			if par.is_some_and(|p| moves <= p as usize) {
@@ -1583,7 +1633,7 @@ pub(super) fn update_hud(
 		g.remaining_ms(p).map(|ms| ms / 1000).hash(&mut key);
 	}
 	let k = key.finish();
-	if desk.last_key == k && existing.iter().next().is_some() {
+	if !layout.is_changed() && desk.last_key == k && existing.iter().next().is_some() {
 		return;
 	}
 	desk.last_key = k;
@@ -1795,6 +1845,9 @@ pub(super) fn handle_click(
 	let now = time.elapsed_secs_f64();
 	let solo = play.game.rules().solo;
 	let l = Layout::new(layout.width, layout.height);
+	if desk.more && keys.just_pressed(KeyCode::Escape) {
+		return;
+	}
 	if keys.just_pressed(KeyCode::Escape) {
 		desk.press = None;
 		desk.pending = None;
@@ -1931,7 +1984,7 @@ pub(super) fn handle_click(
 			return;
 		}
 		// The puzzle toolbar is handled by Bevy buttons.
-		if solo && !desk.covered() && screen.y < 54. {
+		if solo && !desk.covered() && screen.y < l.puzzle_viewport().min.y {
 			return;
 		}
 		desk.focus = None;

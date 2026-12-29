@@ -1,5 +1,5 @@
-//! Contextual control help. Run before click handling. Clocks, bots, networking,
-//! effects and the renderer continue updating while a card owns input.
+//! Inline control tips. Only input aimed at a tip is consumed. The camera,
+//! board and toolbar stay live, including during keyboard Help.
 use super::*;
 use crate::control_tips::{Board, Guard, Input, Learned, Topic};
 use bevy::input::mouse::MouseWheel;
@@ -12,15 +12,20 @@ const KEY: &str = "ododo.controls.v1";
 pub(crate) struct Tips {
 	learned: Learned,
 	pub touch: bool,
+	rim: Handle<Image>,
 }
 
-impl Default for Tips {
-	fn default() -> Self {
+impl FromWorld for Tips {
+	fn from_world(world: &mut World) -> Self {
 		#[cfg(target_arch = "wasm32")]
 		let touch = web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0);
 		#[cfg(not(target_arch = "wasm32"))]
 		let touch = cfg!(any(target_os = "android", target_os = "ios"));
-		Self { learned: Learned::read(preferences::read(KEY).as_deref()), touch }
+		Self {
+			rim: card::rim(&mut world.resource_mut::<Assets<Image>>()),
+			learned: Learned::read(preferences::read(KEY).as_deref()),
+			touch,
+		}
 	}
 }
 
@@ -59,6 +64,7 @@ pub(super) struct Visit {
 	pub topic: Option<Topic>,
 	pub input: Input,
 	pub undo_used: bool,
+	pub performed: Option<Topic>,
 	guard: Guard,
 	offered: bool,
 	settled: f32,
@@ -114,9 +120,15 @@ impl Visit {
 		touches: &Touches,
 		pointer: bool,
 	) -> Option<Control> {
-		let controls = Control::order(self.manual);
+		let controls = Control::ORDER;
 		if keys.just_pressed(KeyCode::Escape) {
-			Some(Control::GotIt)
+			Some(Control::Close)
+		} else if !self.manual {
+			if self.input == Input::Open && pointer {
+				clicked(clicks, touches)
+			} else {
+				None
+			}
 		} else if keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) {
 			Some(controls[self.focus])
 		} else if keys.any_just_pressed([KeyCode::Tab, KeyCode::ArrowDown, KeyCode::ArrowUp]) {
@@ -135,7 +147,11 @@ impl Visit {
 
 	fn navigate(&mut self, solo: bool, phone: bool, overflow: bool, back: bool) {
 		use Topic::*;
-		let mut order = vec![Zoom, Pan, Inspect];
+		let mut order = vec![Zoom, Pan];
+		if solo {
+			order.push(Fit);
+		}
+		order.push(Inspect);
 		if overflow {
 			order.push(Swipe);
 		}
@@ -159,28 +175,78 @@ pub(crate) struct Card {
 	touch: bool,
 	hidden: bool,
 	solo: bool,
-	phone: bool,
-	narrow: bool,
-	short: bool,
+	placement: card::Placement,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
-	GotIt,
-	Try,
+	Close,
 	Next,
 	Hide,
 	Reset,
 }
 
 impl Control {
-	fn order(manual: bool) -> &'static [Self] {
-		use Control::*;
-		if manual {
-			&[GotIt, Try, Next, Hide, Reset]
-		} else {
-			&[GotIt, Try, Hide]
+	const ORDER: &'static [Self] = &[Self::Close, Self::Next, Self::Hide, Self::Reset];
+}
+
+// A long press over a tip must never reach the tile underneath it. Guard from
+// the press, even when a hybrid device reports a different mouse position.
+fn pressing_tip(
+	clicks: &Query<(&Control, Ref<Interaction>, &ComputedNode, &UiGlobalTransform)>,
+	touches: &Touches,
+) -> bool {
+	touches.iter().chain(touches.iter_just_released()).any(|t| {
+		clicks.iter().any(|(_, _, node, xf)| {
+			node.contains_point(*xf, t.start_position() / node.inverse_scale_factor())
+		})
+	})
+}
+
+fn anchor(
+	topic: Topic,
+	desk: &Desk,
+	play: &PlayState,
+	layout: &UiLayout,
+	cam: &camera::BoardCamera,
+	toolbar: &Query<(&PuzzleBtn, &ComputedNode, &UiGlobalTransform)>,
+) -> Option<Rect> {
+	let l = desk::Layout::new(layout.width, layout.height);
+	let solo = play.game.rules().solo;
+	match topic {
+		Topic::Fit | Topic::Undo => {
+			let target = if topic == Topic::Fit { PuzzleBtn::Recenter } else { PuzzleBtn::Undo };
+			let (_, n, xf) = toolbar.iter().find(|(b, ..)| **b == target)?;
+			let scale = n.inverse_scale_factor();
+			Some(Rect::from_center_size(xf.translation * scale, n.size() * scale))
 		}
+		Topic::Inspect => {
+			let viewport = l.board_viewport(solo);
+			let center = Vec2::new(l.w, l.h) * 0.5;
+			desk.pieces(play, l, layout)
+				.into_iter()
+				.filter_map(|p| {
+					let (pos, r) = if p.board {
+						(cam.to_world(p.pos), p.r * cam.view.zoom)
+					} else {
+						(p.pos, p.r)
+					};
+					let screen = center + Vec2::new(pos.x, -pos.y);
+					if p.board && !viewport.contains(screen) {
+						return None;
+					}
+					let priority = (
+						p.selected,
+						p.board && p.tile.owner == Player::Two,
+						p.tile.n_rings > 1,
+						p.board,
+					);
+					Some((priority, Rect::from_center_size(screen, Vec2::splat(2. * r))))
+				})
+				.max_by_key(|(key, _)| *key)
+				.map(|(_, rect)| rect)
+		}
+		_ => None,
 	}
 }
 
@@ -207,6 +273,7 @@ pub(super) fn input(
 	time: Res<Time<Real>>,
 	clicks: Query<(&Control, Ref<Interaction>, &ComputedNode, &UiGlobalTransform)>,
 	cards: Query<(Entity, &Card)>,
+	toolbar: Query<(&PuzzleBtn, &ComputedNode, &UiGlobalTransform)>,
 ) {
 	let game = &play.game;
 	let solo = game.rules().solo;
@@ -217,17 +284,18 @@ pub(super) fn input(
 			.any(|p| (!solo || p == Player::One) && game.bench(p).len() > desk::RACK_SIZE);
 	let queued = play.remote.as_ref().is_some_and(|r| r.session.queued().is_some());
 	let available = !desk.covered() && help_available(&play, queued);
-	let idle = desk.idle()
+	let idle = !desk.more
+		&& desk.idle()
 		&& play.selection == Selection::None
 		&& play.light.is_none()
 		&& play.notice.is_none()
 		&& play.warning.is_empty();
 	if desk.enlarged.is_some() {
-		tips.used(Topic::Inspect);
+		desk.controls.performed = Some(Topic::Inspect);
 	}
 	if play.rack_page != desk.controls.pages {
 		desk.controls.pages = play.rack_page;
-		tips.used(Topic::Swipe);
+		desk.controls.performed = Some(Topic::Swipe);
 	}
 	let active = touches.iter().count();
 	let contacts = active + touches.iter_just_released().count();
@@ -242,23 +310,29 @@ pub(super) fn input(
 	wheel.clear();
 	let v = &mut desk.controls;
 	if std::mem::take(&mut v.undo_used) {
-		tips.used(Topic::Undo);
+		v.performed = Some(Topic::Undo);
 	}
 	v.input = v.guard.frame(contacts, touches.any_just_canceled(), held);
 	let manual =
 		std::mem::take(&mut v.help) || keys.any_just_pressed([KeyCode::F1, KeyCode::Slash]);
 	let ready = !cam.fit_pending && !cam.intro_active() && !layout.is_changed();
-	if available && manual && !ready {
-		// A request during the intro waits for the board to settle.
-		v.help = true;
+	if let Some(performed) = v.performed.take() {
+		tips.used(performed);
+		if v.topic == Some(performed) {
+			v.topic = None;
+		}
 	}
-	if v.topic.is_some() {
-		let action = if available {
-			v.action(&keys, &clicks, &touches, !layout.is_changed())
+	if !available || (solo && game.status().is_over() && !v.manual) {
+		v.topic = None;
+	}
+	if available && manual {
+		if ready {
+			v.open(Topic::Zoom, true);
 		} else {
-			// A new Hold, queued reply or result always wins over manual Help.
-			Some(Control::GotIt)
-		};
+			v.help = true;
+		}
+	} else if v.topic.is_some() {
+		let action = v.action(&keys, &clicks, &touches, !layout.is_changed());
 		if let Some(action) = action {
 			if action == Control::Next {
 				v.navigate(solo, l.phone, overflow, keys.just_pressed(KeyCode::ArrowLeft));
@@ -273,12 +347,14 @@ pub(super) fn input(
 				tips.save();
 			}
 			v.guard.consume();
+			v.input = Input::Blocked;
+		} else if v.input == Input::Open
+			&& (pressing_tip(&clicks, &touches)
+				|| (v.manual
+					&& keys.any_just_pressed([KeyCode::Tab, KeyCode::ArrowDown, KeyCode::ArrowUp])))
+		{
+			v.input = Input::Blocked;
 		}
-		v.input = Input::Blocked;
-	} else if available && manual && ready {
-		v.open(Topic::Zoom, true);
-		v.input = Input::Blocked;
-		v.guard.consume();
 	} else if !v.offered
 		&& available
 		&& solo
@@ -305,7 +381,6 @@ pub(super) fn input(
 			};
 			if let Some(topic) = tips.learned.offer(&board) {
 				v.open(topic, false);
-				v.input = Input::Blocked;
 			}
 		}
 	} else {
@@ -315,19 +390,21 @@ pub(super) fn input(
 	if (v.topic == Some(Topic::Swipe) && !overflow) || (v.topic == Some(Topic::Focus) && !l.phone) {
 		v.open(Topic::Zoom, true);
 	}
-	let next = v.topic.map(|topic| Card {
-		menu: false,
-		topic,
-		focus: v.focus,
-		manual: v.manual,
-		touch: tips.touch,
-		hidden: tips.learned.hidden,
-		solo,
-		phone: l.phone,
-		narrow: layout.width < 765.,
-		short: layout.height < 440.,
+	let v = &desk.controls;
+	let next = v.topic.map(|topic| {
+		Card {
+			menu: false,
+			topic,
+			focus: v.focus,
+			manual: v.manual,
+			touch: tips.touch,
+			hidden: tips.learned.hidden,
+			solo,
+			placement: default(),
+		}
+		.position(l, anchor(topic, &desk, &play, &layout, &cam, &toolbar))
 	});
-	render(&mut commands, &font, &cards, next);
+	render(&mut commands, &font, &cards, next, &tips.rim);
 }
 
 fn render(
@@ -335,6 +412,7 @@ fn render(
 	font: &UiFont,
 	cards: &Query<(Entity, &Card)>,
 	next: Option<Card>,
+	rim: &Handle<Image>,
 ) {
 	for (entity, card) in cards.iter() {
 		if Some(*card) == next {
@@ -343,12 +421,11 @@ fn render(
 		commands.entity(entity).despawn();
 	}
 	if let Some(card) = next {
-		card::draw(commands, font, card);
+		card::draw(commands, font, card, rim);
 	}
 }
 
-/// Featured has its own horizontal pager and no board camera. Its Help
-/// button shares the swipe diagram, never an unsolicited onboarding card.
+/// Featured has its own pager. Its swipe tooltip is only shown on request.
 #[derive(Resource, Default)]
 pub(crate) struct Carousel {
 	pub request: bool,
@@ -372,6 +449,7 @@ pub(crate) fn carousel(
 	cards: Query<(Entity, &Card)>,
 ) {
 	if std::mem::take(&mut menu.browsed) {
+		menu.visit.topic = None;
 		tips.used(Topic::Swipe);
 	}
 	let requested = std::mem::take(&mut menu.request);
@@ -387,38 +465,34 @@ pub(crate) fn carousel(
 	if !shell.can_browse_puzzles() {
 		v.topic = None;
 	} else if v.topic.is_some() {
-		if let Some(action) =
-			v.action(&keys, &clicks, &touches, true).filter(|&a| a != Control::Next)
-		{
-			if action == Control::Hide {
-				tips.learned.hidden = !tips.learned.hidden;
-				tips.save();
-			} else {
-				tips.used(Topic::Swipe);
-			}
+		if v.action(&keys, &clicks, &touches, true).is_some() {
+			tips.used(Topic::Swipe);
 			v.topic = None;
 			v.guard.consume();
+			v.input = Input::Blocked;
+		} else if pressing_tip(&clicks, &touches) {
+			v.input = Input::Blocked;
 		}
-		v.input = Input::Blocked;
 	} else if requested {
 		v.open(Topic::Swipe, false);
-		v.input = Input::Blocked;
-		v.guard.consume();
 	}
-	let next = v.topic.map(|topic| Card {
-		menu: true,
-		topic,
-		focus: v.focus,
-		manual: false,
-		touch: tips.touch,
-		hidden: tips.learned.hidden,
-		solo: true,
-		phone: false,
-		narrow: false,
-		short: windows.iter().any(|w| w.height() < 440.),
+	let Some(window) = windows.iter().next() else { return };
+	let l = desk::Layout::new(window.width(), window.height());
+	let next = v.topic.map(|topic| {
+		Card {
+			menu: true,
+			topic,
+			focus: v.focus,
+			manual: false,
+			touch: tips.touch,
+			hidden: tips.learned.hidden,
+			solo: true,
+			placement: default(),
+		}
+		.position(l, None)
 	});
 	menu.blocked = shell.can_browse_puzzles() && v.blocked();
-	render(&mut commands, &font, &cards, next);
+	render(&mut commands, &font, &cards, next, &tips.rim);
 }
 
 #[cfg(test)]

@@ -55,8 +55,13 @@ impl Layout {
 	}
 
 	pub(in crate::ui) fn puzzle_viewport(&self) -> Rect {
-		let top = if self.w < 765. { 132. } else { 100. };
-		let (header, footer) = if self.h < 480. { (top - 22., 118.) } else { (top, 132.) };
+		let header = match (self.w < 765., self.h < 480.) {
+			(true, false) => 147.,
+			(true, true) => 110.,
+			(false, true) => 90.,
+			(false, false) => 112.,
+		};
+		let footer = if self.h < 480. { 118. } else { 132. };
 		Rect::new(0., header, self.w, self.h - footer)
 	}
 
@@ -84,7 +89,7 @@ impl Layout {
 			if size.min_element() > 0. {
 				c.spawn((
 					DynamicView,
-					Sprite::from_color(color, size),
+					Sprite::from_color(if point.y < v.min.y { PAPER } else { color }, size),
 					Transform::from_translation(self.world(point).extend(-50.)),
 				));
 			}

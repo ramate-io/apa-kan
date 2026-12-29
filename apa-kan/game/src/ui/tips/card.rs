@@ -1,219 +1,297 @@
+//! The rim is a single nine-slice. Only the compact tooltip and its
+//! optional Help controls receive pointer events.
 use super::*;
+use bevy::ui::widget::NodeImageMode;
+use bevy::ui::FocusPolicy;
 
+const ORANGE: Color = Color::srgb_u8(181, 65, 10);
 const TEAL: Color = Color::srgb_u8(6, 99, 87);
-const INK: Color = Color::srgb_u8(20, 46, 43);
-const MINT: Color = Color::srgb_u8(217, 237, 220);
-const OCHRE: Color = Color::srgb_u8(160, 91, 10);
+const HEIGHT: f32 = 44.;
+const MARGIN: f32 = 12.;
+const TAIL: f32 = 11.;
+
+pub(super) fn rim(images: &mut Assets<Image>) -> Handle<Image> {
+	// Square outer corners. The transparent opening starts 7px in and
+	// follows a 22px quarter circle. Only the curved edge is antialiased.
+	let img = image::RgbaImage::from_fn(64, 64, |x, y| {
+		let inset = Vec2::new(x.min(63 - x) as f32, y.min(63 - y) as f32);
+		let d = (Vec2::splat(28.5) - inset).max(Vec2::ZERO).length();
+		image::Rgba([198, 76, 12, ((d - 21.5).clamp(0., 1.) * 255.) as u8])
+	});
+	images.add(Image::from_dynamic(
+		image::DynamicImage::ImageRgba8(img),
+		true,
+		RenderAssetUsages::RENDER_WORLD,
+	))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Placement {
+	origin: IVec2,
+	size: IVec2,
+	pointer: Option<IVec2>,
+	tools: Option<IVec2>,
+}
 
 impl Card {
-	fn copy(self) -> (&'static str, &'static str) {
+	fn copy(self) -> (&'static str, f32) {
 		if self.menu {
-			return (
-				"More puzzles",
-				if self.touch {
-					"Swipe left or right across the featured board, or tap the arrows beside the count."
-				} else {
-					"Click the arrows beside the count to browse featured puzzles."
-				},
-			);
+			return if self.touch {
+				("Swipe or tap the arrows", 226.)
+			} else {
+				("Use the arrows to browse", 238.)
+			};
 		}
 		match (self.topic, self.touch) {
-			(Topic::Zoom, true) => ("Pinch to zoom", "Spread two fingers on the board to zoom in. Pinch to zoom out."),
-			(Topic::Zoom, false) => ("Zoom the board", "Scroll the mouse wheel over the board to zoom in or out."),
-			(Topic::Pan, true) if self.solo && !self.narrow =>
-				("Look around", "Drag the zoomed board. Tap Recenter to see the whole puzzle."),
-			(Topic::Pan, true) if self.solo || self.phone =>
-				("Look around", "Drag the zoomed board. Tap Fit to see the whole board."),
-			(Topic::Pan, true) => ("Look around", "Drag with one finger to move around the zoomed board."),
-			(Topic::Pan, false) => ("Look around", "Drag with the right mouse button to pan. Press F to fit the board."),
-			(Topic::Inspect, true) => ("See the rings", "Press and hold a tile to inspect it. Tap Close when you’re done."),
-			(Topic::Inspect, false) => ("See the rings", "Double-click a tile to inspect it, or focus it with Tab and press I."),
-			(Topic::Swipe, true) => ("More tiles", "Swipe across the hand to see more tiles, or tap the side arrows."),
-			(Topic::Swipe, false) => ("More tiles", "Click the arrows beside the hand to see more tiles."),
-			(Topic::Undo, true) => ("Try another move", "Undo steps back one move. Retry restarts this puzzle."),
-			(Topic::Undo, false) => ("Try another move", "Undo (Z) steps back one move. Retry (R) restarts this puzzle."),
-			(Topic::Focus, _) => ("Find the action", "Fit shows the board. Last move finds the latest play. Focus tile follows your selection or becomes Focus Hold during a Hold."),
+			(Topic::Zoom, true) => ("Pinch to zoom", 154.),
+			(Topic::Zoom, false) => ("Scroll to zoom", 154.),
+			(Topic::Pan, true) => ("Drag to pan", 142.),
+			(Topic::Pan, false) => ("Right-drag to pan", 188.),
+			(Topic::Fit, _) => ("Fit the whole board", 194.),
+			(Topic::Inspect, true) => ("Hold to inspect", 144.),
+			(Topic::Inspect, false) => ("Double-click to inspect", 222.),
+			(Topic::Swipe, true) => ("Swipe to see more tiles", 225.),
+			(Topic::Swipe, false) => ("Use the arrows for more tiles", 265.),
+			(Topic::Undo, true) => ("Undo one move. Retry restarts.", 278.),
+			(Topic::Undo, false) => ("Undo (Z) or restart (R)", 222.),
+			(Topic::Focus, _) => ("Fit, last move or focus tile", 245.),
 		}
+	}
+
+	pub(super) fn position(mut self, l: desk::Layout, anchor: Option<Rect>) -> Self {
+		let bounds = if self.menu {
+			Rect::new(0., 56., l.w, l.h - 64.)
+		} else {
+			l.board_viewport(self.solo)
+		};
+		let size = Vec2::new(self.copy().1.min(l.w - 2. * MARGIN), HEIGHT);
+		let viewport = Vec2::new(l.w, l.h);
+		let limit = viewport - size - Vec2::splat(MARGIN);
+		let center = anchor.map(|a| a.center()).unwrap_or(bounds.center());
+		let clamp = |p: Vec2| p.min(limit).max(Vec2::splat(MARGIN));
+		let mut pointer = None;
+		let mut pos = if bounds.width() >= 900. && !self.menu {
+			Vec2::new(bounds.max.x - size.x - 24., center.y - HEIGHT * 0.5)
+		} else {
+			Vec2::new(
+				center.x - size.x * 0.5,
+				bounds.max.y - HEIGHT - 10. - if self.manual { 46. } else { 0. },
+			)
+		};
+		if let Some(a) = anchor {
+			let left = Vec2::new(a.min.x - TAIL - size.x, center.y - HEIGHT * 0.5);
+			let right = Vec2::new(a.max.x + TAIL, left.y);
+			let below = Vec2::new(center.x - size.x * 0.5, a.max.y + TAIL);
+			let above = Vec2::new(below.x, a.min.y - TAIL - HEIGHT);
+			// Favor a lateral label for on-board tiles. A hand tile, Fit or
+			// Undo must have a vertical pointer so adjacent controls stay clear.
+			let on_board = self.topic == Topic::Inspect && bounds.contains(center);
+			if on_board && left.x >= MARGIN {
+				pos = clamp(left);
+				pointer = Some(pos + Vec2::new(size.x, HEIGHT * 0.5));
+			} else if on_board && right.x <= limit.x {
+				pos = clamp(right);
+				pointer = Some(pos + Vec2::new(0., HEIGHT * 0.5));
+			} else {
+				let up = above.y >= bounds.min.y
+					&& (center.y >= bounds.center().y || below.y + HEIGHT > bounds.max.y);
+				pos = clamp(if up { above } else { below });
+				pointer = Some(Vec2::new(
+					center.x.clamp(pos.x + 16., pos.x + size.x - 16.),
+					pos.y + if up { HEIGHT } else { 0. },
+				));
+			}
+		}
+		pos = clamp(pos);
+		let tools = self.manual.then(|| {
+			let width = (l.w - 2. * MARGIN).min(316.);
+			let x = (bounds.max.x - width - 14.).max(MARGIN);
+			let bottom = bounds.max.y - 46.;
+			let top = bounds.min.y + 6.;
+			let y = if pos.y + HEIGHT > bottom - 2. && pos.x + size.x > x { top } else { bottom };
+			Vec2::new(x, y).round().as_ivec2()
+		});
+		self.placement = Placement {
+			origin: pos.round().as_ivec2(),
+			size: size.as_ivec2(),
+			pointer: pointer.map(|v| v.round().as_ivec2()),
+			tools,
+		};
+		self
 	}
 }
 
-fn label(
-	c: &mut Commands,
-	font: &UiFont,
-	title: bool,
-	size: f32,
-	text: &str,
-	ink: Color,
-) -> Entity {
-	c.spawn((
-		Text::new(text),
-		if title { ui_title_font(font, size) } else { ui_text_font(font, size) },
-		TextLayout::justify(Justify::Center),
-		TextColor(ink),
-		Node { max_width: percent(100), ..default() },
-	))
-	.id()
+fn area(point: IVec2) -> Node {
+	Node {
+		position_type: PositionType::Absolute,
+		left: px(point.x as f32),
+		top: px(point.y as f32),
+		..default()
+	}
 }
 
-pub(super) fn draw(c: &mut Commands, font: &UiFont, card: Card) {
-	let scrim = c
+fn label(c: &mut Commands, font: &UiFont, caption: &str, size: f32, color: Color) -> Entity {
+	c.spawn((Text::new(caption), ui_text_font(font, size), TextColor(color), TextLayout::no_wrap()))
+		.id()
+}
+
+pub(super) fn draw(c: &mut Commands, font: &UiFont, card: Card, rim: &Handle<Image>) {
+	let root = c
 		.spawn((
 			card,
 			Node {
 				position_type: PositionType::Absolute,
 				width: percent(100),
 				height: percent(100),
-				align_items: AlignItems::Center,
-				justify_content: JustifyContent::Center,
+				..default()
+			},
+			ImageNode {
+				image: rim.clone(),
+				image_mode: NodeImageMode::Sliced(TextureSlicer {
+					border: BorderRect::all(30.),
+					..default()
+				}),
 				..default()
 			},
 			GlobalZIndex(100),
-			bevy::ui::FocusPolicy::Block,
-			BackgroundColor(Color::srgba(0.025, 0.10, 0.11, 0.64)),
+			FocusPolicy::Pass,
 		))
 		.id();
 	if card.menu {
-		c.entity(scrim).insert(DespawnOnExit(AppScreen::Shell));
+		c.entity(root).insert(DespawnOnExit(AppScreen::Shell));
 	}
-	let short = card.short;
-	let body = c
+	let Placement { origin, size, pointer, tools } = card.placement;
+	if let Some(tip) = pointer {
+		let tail = c
+			.spawn((
+				Node { width: px(14), height: px(14), ..area(tip - IVec2::splat(7)) },
+				UiTransform::from_rotation(Rot2::degrees(45.)),
+				BackgroundColor(ORANGE),
+				FocusPolicy::Pass,
+			))
+			.id();
+		c.entity(root).add_child(tail);
+	}
+	let close = c
 		.spawn((
+			Button,
+			Control::Close,
 			Node {
-				width: percent(94),
-				max_width: px(396),
-				padding: UiRect::axes(px(12), px(if short { 7 } else { 18 })),
-				flex_direction: FlexDirection::Column,
+				width: px(size.x as f32),
+				height: px(HEIGHT),
+				border_radius: BorderRadius::all(px(9)),
+				padding: UiRect::horizontal(px(11)),
 				align_items: AlignItems::Center,
-				row_gap: px(if short { 4 } else { 10 }),
-				border_radius: BorderRadius::all(px(16)),
-				..default()
+				justify_content: JustifyContent::SpaceBetween,
+				..area(origin)
 			},
-			BackgroundColor(desk::PAPER),
+			BackgroundColor(ORANGE),
 		))
 		.id();
-	c.entity(scrim).add_child(body);
-	let (heading, copy) = card.copy();
-	let title = label(c, font, true, if short { 23. } else { 28. }, heading, INK);
-	let drawing = diagram(c, card);
-	let message = label(c, font, false, if short { 14. } else { 16. }, copy, INK);
-	c.entity(body).add_children(&[title, drawing, message]);
-	if !card.solo {
-		let warning = label(c, font, false, 13., "Game and clocks keep running.", OCHRE);
-		c.entity(body).add_child(warning);
-	}
-	let controls = Control::order(card.manual);
-	for row in controls.chunks(if card.manual { 3 } else { 2 }) {
-		let group = c
-			.spawn(Node {
-				flex_direction: FlexDirection::Row,
-				justify_content: JustifyContent::Center,
-				column_gap: px(4),
-				width: percent(100),
-				..default()
-			})
+	let caption = label(c, font, card.copy().0, 14., Color::WHITE);
+	let cross = label(c, font, "×", 22., Color::WHITE);
+	c.entity(close).add_children(&[caption, cross]);
+	c.entity(root).add_child(close);
+	if let Some(point) = tools {
+		let bar = c
+			.spawn((
+				Node {
+					width: px(316),
+					max_width: Val::Percent(92.),
+					height: px(42),
+					justify_content: JustifyContent::SpaceEvenly,
+					border_radius: BorderRadius::all(px(8)),
+					..area(point)
+				},
+				BackgroundColor(desk::PAPER),
+			))
 			.id();
-		c.entity(body).add_child(group);
-		for &action in row {
-			let main = action == Control::GotIt;
-			let selected = controls[card.focus] == action;
-			let caption = match action {
-				Control::GotIt => "Got it",
-				Control::Try => "Try it",
+		c.entity(root).add_child(bar);
+		for (i, &control) in Control::ORDER.iter().enumerate().skip(1) {
+			let text = match control {
 				Control::Next => "Next tip",
 				Control::Hide if card.hidden => "Show automatic tips",
 				Control::Hide => "Hide automatic tips",
 				Control::Reset => "Reset tips",
+				Control::Close => continue,
 			};
-			let text = label(c, font, false, 14., caption, if main { desk::PAPER } else { TEAL });
+			let selected = card.focus == i;
+			let caption = label(c, font, text, 13., if selected { Color::WHITE } else { TEAL });
 			let button = c
 				.spawn((
 					Button,
-					action,
+					control,
 					Node {
+						height: percent(100),
 						flex_grow: 1.,
 						align_items: AlignItems::Center,
 						justify_content: JustifyContent::Center,
-						min_height: px(if short { 38 } else { 44 }),
-						border_radius: BorderRadius::all(px(9)),
-						border: UiRect::all(px(2)),
+						border_radius: BorderRadius::all(px(7)),
 						..default()
 					},
-					BorderColor::all(if selected { OCHRE } else { Color::NONE }),
-					BackgroundColor(if main { TEAL } else { MINT }),
+					BackgroundColor(if selected { TEAL } else { Color::NONE }),
 				))
-				.add_child(text)
+				.add_child(caption)
 				.id();
-			c.entity(group).add_child(button);
+			c.entity(bar).add_child(button);
+		}
+		if !card.solo {
+			let warning = label(c, font, "Game and clocks keep running.", 13., desk::INK);
+			c.entity(warning).insert((
+				Node {
+					top: px(-22),
+					position_type: PositionType::Absolute,
+					padding: UiRect::horizontal(px(6)),
+					..default()
+				},
+				BackgroundColor(desk::PAPER),
+			));
+			c.entity(bar).add_child(warning);
 		}
 	}
 }
 
-// Static diagrams stay legible with reduced motion and on a paused frame.
-// Rounded strokes form the finger pads, mouse wheel and direction arrows.
-fn diagram(c: &mut Commands, card: Card) -> Entity {
-	let root = c
-		.spawn((
-			Node { width: px(168), height: px(54), border_radius: BorderRadius::MAX, ..default() },
-			BackgroundColor(MINT),
-		))
-		.id();
-	let mut mark = |x: f32, y: f32, w: f32, h: f32, angle: f32, color| {
-		let part = c
-			.spawn((
-				Node {
-					position_type: PositionType::Absolute,
-					left: px(x - w / 2.),
-					top: px(y - h / 2.),
-					width: px(w),
-					height: px(h),
-					border_radius: BorderRadius::MAX,
-					..default()
-				},
-				UiTransform::from_rotation(Rot2::degrees(angle)),
-				BackgroundColor(color),
-			))
-			.id();
-		c.entity(root).add_child(part);
-	};
-	let mouse = !card.touch && matches!(card.topic, Topic::Pan | Topic::Zoom | Topic::Inspect);
-	let pinch = card.touch && card.topic == Topic::Zoom;
-	if mouse {
-		mark(84., 27., 28., 42., 0., TEAL);
-		mark(84., 27., 23., 37., 0., desk::PAPER);
-		let x = match card.topic {
-			Topic::Pan => 90.,
-			Topic::Inspect => 78.,
-			_ => 84.,
-		};
-		mark(x, 18., 6., 14., 0., OCHRE);
-	} else if pinch || matches!(card.topic, Topic::Inspect | Topic::Pan | Topic::Swipe) {
-		let offsets: &[f32] = if pinch { &[-1., 1.] } else { &[0.] };
-		for &dx in offsets {
-			mark(84. + dx * 20., 18., 26., 26., 0., TEAL);
-			mark(84. + dx * 20., 18., 21., 21., 0., desk::PAPER);
-			mark(84. + dx * 17., 31., 14., 33., dx * 14., OCHRE);
-			mark(84. + dx * 17., 31., 10., 29., dx * 14., desk::GOLD);
-		}
-	} else {
-		for r in [30., 21., 10.] {
-			mark(84., 27., r, r, 0., if r == 21. { desk::PAPER } else { TEAL });
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn tip(topic: Topic, manual: bool) -> Card {
+		Card {
+			menu: false,
+			topic,
+			focus: 0,
+			manual,
+			touch: true,
+			hidden: false,
+			solo: true,
+			placement: default(),
 		}
 	}
-	for sign in [-1., 1.] {
-		if card.topic == Topic::Undo && sign > 0. {
-			continue;
-		}
-		let x = 84. + sign * 62.;
-		if card.topic == Topic::Inspect {
-			for dy in [-1., 0., 1.] {
-				mark(84. + sign * 31., 27. + dy * 11., 10., 3., sign * dy * 32., TEAL);
-			}
-		} else {
-			mark(x - sign * 10., 27., 22., 3., 0., TEAL);
-			for dy in [-1., 1.] {
-				mark(x - sign * 4., 27. + dy * 4., 14., 3., -sign * dy * 45., TEAL);
+
+	#[test]
+	fn anchor_leaves_the_guardian_and_edge_gutters_clear() {
+		for (w, h) in [(320., 640.), (390., 844.), (844., 390.), (1280., 800.)] {
+			let l = desk::Layout::new(w, h);
+			let target = Rect::from_center_size(Vec2::new(w, h) * 0.5, Vec2::splat(44.));
+			let p = tip(Topic::Inspect, false).position(l, Some(target)).placement;
+			let label = Rect::from_corners(p.origin.as_vec2(), (p.origin + p.size).as_vec2());
+			assert!(label.min.x >= MARGIN && label.max.x <= w - MARGIN);
+			assert!(label.min.y >= MARGIN && label.max.y <= h - MARGIN);
+			assert!(label.intersect(target).is_empty());
+			assert!(p.pointer.is_some() && p.tools.is_none());
+			if w == 390. {
+				assert!(label.max.x < target.min.x);
 			}
 		}
 	}
-	root
+
+	#[test]
+	fn toolbar_pointer_clears_the_button_and_stays_inside_the_window() {
+		let l = desk::Layout::new(320., 640.);
+		let target = Rect::new(66., 9., 112., 53.);
+		let p = tip(Topic::Undo, true).position(l, Some(target)).placement;
+		assert!(p.origin.x >= 12 && p.origin.x + p.size.x <= 308);
+		assert!(p.origin.y > 53 && p.origin.y + p.size.y <= 112);
+		assert_eq!(p.pointer, Some(IVec2::new(89, p.origin.y)));
+	}
 }
