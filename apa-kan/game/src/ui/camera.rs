@@ -179,7 +179,9 @@ fn begin_intro(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout) {
 	cam.view = spawn;
 	cam.follow = None;
 	cam.fit_pending = false;
-	if cam.cfg.intro_hold_secs <= 0.0 && cam.cfg.intro_zoom_secs <= 0.0 {
+	if crate::puzzle_catalog::guidance(play.game.board().name()).is_some()
+		|| cam.cfg.intro_hold_secs <= 0.0 && cam.cfg.intro_zoom_secs <= 0.0
+	{
 		cam.view = full;
 		cam.intro = Intro::Off;
 		return;

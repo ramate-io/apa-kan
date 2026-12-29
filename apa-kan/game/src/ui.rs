@@ -805,11 +805,15 @@ fn setup_camera(mut commands: Commands) {
 }
 
 #[derive(Component)]
-struct PuzzleHudRoot;
+struct PuzzleHudRoot {
+	won: bool,
+}
 
 #[derive(Component, Clone, Copy)]
 enum PuzzleBtn {
 	Home,
+	Next,
+	Hint,
 	Recenter,
 	Undo,
 	Deal,
@@ -817,11 +821,15 @@ enum PuzzleBtn {
 	GiveUp,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn puzzle_chrome(
+	mut shell: ResMut<shell::ShellState>,
+	base: Res<shell::LobbyConfig>,
+	mut start: MessageWriter<StartMatch>,
 	mut leave: MessageWriter<LeaveMatch>,
 	mut commands: Commands,
 	font: Res<UiFont>,
-	existing: Query<Entity, With<PuzzleHudRoot>>,
+	existing: Query<(Entity, &PuzzleHudRoot)>,
 	mut desk: ResMut<Desk>,
 	mut clicks: Query<(&Interaction, &PuzzleBtn), Changed<Interaction>>,
 	cfg: Res<ConfigRes>,
@@ -831,22 +839,26 @@ fn puzzle_chrome(
 	windows: Query<&Window>,
 	keys: Res<ButtonInput<KeyCode>>,
 ) {
-	if !play.game.rules().solo || desk.covered() {
-		for e in &existing {
+	let active = play.game.rules().solo && !desk.covered();
+	let won = crate::puzzle::is_puzzle_win(play.game.status());
+	let rebuild =
+		layout.is_changed() || existing.iter().next().is_none_or(|(_, hud)| hud.won != won);
+	if !active || rebuild {
+		for (e, _) in &existing {
 			commands.entity(e).despawn();
 		}
+	}
+	if !active {
 		return;
 	}
-	if layout.is_changed() {
-		for e in &existing {
-			commands.entity(e).despawn();
-		}
-	}
-	let narrow = layout.width < 525.;
-	if layout.is_changed() || existing.iter().next().is_none() {
+	let choice = shell.playlist_choice(play.game.board().name()).filter(|_| play.from_shell);
+	let next = won && choice.is_some_and(|c| c.next().is_some());
+	let hint = crate::puzzle_catalog::guidance(play.game.board().name()).filter(|_| !won);
+	let narrow = layout.width < 765.;
+	if rebuild {
 		let root = commands
 			.spawn((
-				PuzzleHudRoot,
+				PuzzleHudRoot { won },
 				Node {
 					position_type: PositionType::Absolute,
 					top: Val::Px(8.0),
@@ -858,15 +870,29 @@ fn puzzle_chrome(
 			))
 			.id();
 		for (btn, label) in [
-			(PuzzleBtn::Home, "Home"),
+			(
+				PuzzleBtn::Home,
+				if choice.is_none() {
+					"Home"
+				} else if narrow {
+					"Back"
+				} else {
+					"Back to playlist"
+				},
+			),
 			(PuzzleBtn::Recenter, if narrow { "Fit" } else { "Recenter" }),
 			(PuzzleBtn::Undo, "Undo"),
 			(PuzzleBtn::Retry, "Retry"),
+			(PuzzleBtn::Next, "Next"),
+			(PuzzleBtn::Hint, "Hint"),
 			(PuzzleBtn::Deal, if narrow { "Deal" } else { "Next deal" }),
 			(PuzzleBtn::GiveUp, "Give up"),
 		] {
 			if (matches!(btn, PuzzleBtn::Deal) && play.deal.is_none())
-				|| (narrow && matches!(btn, PuzzleBtn::GiveUp))
+				|| (matches!(btn, PuzzleBtn::Next) && !next)
+				|| (matches!(btn, PuzzleBtn::Hint) && hint.is_none())
+				|| ((narrow || layout.width < 925. && choice.is_some())
+					&& matches!(btn, PuzzleBtn::GiveUp))
 			{
 				continue;
 			}
@@ -876,7 +902,13 @@ fn puzzle_chrome(
 					btn,
 					Node {
 						padding: UiRect::axes(
-							Val::Px(if narrow { 8. } else { 10. }),
+							Val::Px(if layout.width < 360. {
+								5.
+							} else if narrow {
+								8.
+							} else {
+								10.
+							}),
 							Val::Px(11.0),
 						),
 						border_radius: BorderRadius::all(Val::Px(4.0)),
@@ -903,6 +935,8 @@ fn puzzle_chrome(
 	let command = clicks
 		.iter_mut()
 		.find_map(|(i, b)| (*i == Interaction::Pressed).then_some(*b))
+		.or_else(|| (next && keys.just_pressed(KeyCode::KeyN)).then_some(PuzzleBtn::Next))
+		.or_else(|| (hint.is_some() && keys.just_pressed(KeyCode::KeyG)).then_some(PuzzleBtn::Hint))
 		.or_else(|| keys.just_pressed(KeyCode::KeyR).then_some(PuzzleBtn::Retry))
 		.or_else(|| {
 			keys.any_just_pressed([KeyCode::KeyZ, KeyCode::KeyU]).then_some(PuzzleBtn::Undo)
@@ -914,6 +948,19 @@ fn puzzle_chrome(
 	match btn {
 		PuzzleBtn::Home => {
 			leave.write(LeaveMatch);
+		}
+		PuzzleBtn::Next => {
+			if next {
+				if let Some(request) = shell.next_puzzle(&play.game, &base.0) {
+					*desk = Desk::default();
+					start.write(request);
+				}
+			}
+		}
+		PuzzleBtn::Hint => {
+			if let Some((_, clue)) = hint {
+				play.notice = Some((format!("Hint · {clue}"), 5.));
+			}
 		}
 		PuzzleBtn::Recenter => camera::fit_now(&mut cam, &play, &layout, vs),
 		PuzzleBtn::Retry | PuzzleBtn::Deal => {
@@ -1251,6 +1298,9 @@ fn apply_action_with_stats(play: &mut PlayState, action: Action, stats: Option<S
 	};
 	match play.game.apply(action) {
 		Ok(outcome) => {
+			if play.game.rules().solo {
+				play.notice = None;
+			}
 			if let Some(notice) = feedback::effects(&play.game, &outcome) {
 				play.notice = Some(notice);
 			} else if !play.game.rules().solo {
@@ -1826,6 +1876,9 @@ fn handle_leave_match(
 		return;
 	}
 	let mut route = Route::Home;
+	if play.from_shell && play.game.rules().solo {
+		lobby.back_to_playlist(play.game.board().name());
+	}
 	if let Some(mut r) = play.remote.take() {
 		if r.ranked.is_some() {
 			lobby.ranked_lobby(r.id.starts_with("rank-v1-2-"));

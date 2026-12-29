@@ -1409,23 +1409,28 @@ impl Paint<'_, '_, '_> {
 		};
 		let stats_y = y + title_size + 4.;
 		self.text(pad, stats_y, w, fs, stats, GOLD, false, Justify::Left);
-		let objective = match g.board().name() {
-			"First Bloom" => "Match the centers of both flowers.",
-			"Twin Buds" => "Move the double ring with a helper.",
-			"Lantern Brook" => "Link three tiles between the lanterns.",
-			"Heron Ford" => "Cross the guardian to fill three flowers.",
-			"Sun Fan" => "Move the triple ring with two helpers.",
-			"Star Halo" => "Link four tiles around the star.",
-			"Moon Bridge" => "Link five tiles from lantern to lantern.",
-			"Firefly Ring" => "Link six tiles around the firefly.",
-			"Lily Delta" => "Reach the four lilies past the guardians.",
-			"Peacock Court" => "Fill five feathers. The red rival moves.",
-			"Crown Ascent" => "Match a ring to each leaf’s color.",
-			_ => match g.puzzle_goal() {
-				Goal::Crown => "Match the color of each goal.",
-				Goal::Bridge { .. } => "Connect the ends with a chain of tiles.",
-				Goal::Loop => "Connect the tiles in a closed loop.",
-			},
+		let guidance = crate::puzzle_catalog::guidance(g.board().name());
+		let objective = if let Some((rule, _)) = guidance {
+			rule
+		} else {
+			match g.board().name() {
+				"First Bloom" => "Match the centers of both flowers.",
+				"Twin Buds" => "Move the double ring with a helper.",
+				"Lantern Brook" => "Link three tiles between the lanterns.",
+				"Heron Ford" => "Cross the guardian to fill three flowers.",
+				"Sun Fan" => "Move the triple ring with two helpers.",
+				"Star Halo" => "Link four tiles around the star.",
+				"Moon Bridge" => "Link five tiles from lantern to lantern.",
+				"Firefly Ring" => "Link six tiles around the firefly.",
+				"Lily Delta" => "Reach the four lilies past the guardians.",
+				"Peacock Court" => "Fill five feathers. The red rival moves.",
+				"Crown Ascent" => "Match a ring to each leaf’s color.",
+				_ => match g.puzzle_goal() {
+					Goal::Crown => "Match the color of each goal.",
+					Goal::Bridge { .. } => "Connect the ends with a chain of tiles.",
+					Goal::Loop => "Connect the tiles in a closed loop.",
+				},
+			}
 		};
 		if !short {
 			self.text(pad, stats_y + fs + 6., w, fs, objective, PAPER, false, Justify::Left);
@@ -1446,6 +1451,10 @@ impl Paint<'_, '_, '_> {
 			}
 		} else if g.status().is_over() {
 			"Run ended. Undo or retry the puzzle.".into()
+		} else if let Some((hint, _)) =
+			play.notice.as_ref().filter(|(text, _)| text.starts_with("Hint · "))
+		{
+			hint.clone()
 		} else if !play.warning.is_empty() && !play.warning.starts_with("Selected ") {
 			events::friendly_error(&play.warning)
 		} else if let Selection::Piece(node) = play.selection {
@@ -1456,6 +1465,12 @@ impl Paint<'_, '_, '_> {
 			msg.clone()
 		} else if moves == 0 || matches!(play.selection, Selection::Spawn(_)) {
 			"Pick a tile below and place it on gold.".into()
+		} else if let Some((rule, _)) = guidance {
+			if short {
+				rule.into()
+			} else {
+				crate::puzzle_catalog::by_name(g.board().name()).map_or(rule, |p| p.goal).into()
+			}
 		} else if moves == 1 && g.board().name() == "First Bloom" {
 			"Tap your tile, then the matching flower.".into()
 		} else {

@@ -1,5 +1,8 @@
 //! Painted puzzle backgrounds. The board owns the paths, goals and sockets so
 //! that a level edit moves the corresponding parts of the illustration too.
+mod first_steps;
+mod one_rule;
+
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::{
@@ -34,6 +37,11 @@ pub(super) fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point>
 pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let board = game.board();
 	let mut art = match board.name() {
+		"Sprout" | "Stepping Stones" | "The Fork" | "Two Colors" => {
+			first_steps::paint(layout, game)
+		}
+		"Blue Crossing" | "Side by Side" | "Change Places" | "Thorn Path" | "Dewdrop"
+		| "Woven Bridge" => one_rule::paint(layout, game),
 		"First Bloom" | "Twin Buds" | "Heron Ford" | "Lantern Brook" | "Sun Fan" | "Star Halo" => {
 			garden(layout, game)
 		}

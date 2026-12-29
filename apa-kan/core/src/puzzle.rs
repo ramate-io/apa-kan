@@ -200,6 +200,16 @@ impl PuzzleSpec {
 			"" | "crown" | "crown-ascent" | "grove" | "grove-ascent" | "default" => {
 				return Ok(Self::grove().clone());
 			}
+			"sprout" => include_str!("../puzzles/sprout.toml"),
+			"stones" | "stepping-stones" => include_str!("../puzzles/stones.toml"),
+			"fork" | "the-fork" => include_str!("../puzzles/fork.toml"),
+			"colors" | "two-colors" => include_str!("../puzzles/colors.toml"),
+			"crossing" | "blue-crossing" => include_str!("../puzzles/crossing.toml"),
+			"beside" | "side-by-side" => include_str!("../puzzles/beside.toml"),
+			"exchange" | "change-places" => include_str!("../puzzles/exchange.toml"),
+			"thorn" | "thorn-path" => include_str!("../puzzles/thorn.toml"),
+			"dew" | "dewdrop" => include_str!("../puzzles/dew.toml"),
+			"weave" | "woven-bridge" => include_str!("../puzzles/weave.toml"),
 			"bloom" | "first-bloom" => include_str!("../puzzles/bloom.toml"),
 			"twin" | "twin-buds" => include_str!("../puzzles/twin.toml"),
 			"brook" | "lantern-brook" => include_str!("../puzzles/brook.toml"),
@@ -777,3 +787,5 @@ dots = 2
 
 #[cfg(test)]
 mod minimum;
+#[cfg(test)]
+mod verify;
