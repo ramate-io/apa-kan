@@ -86,7 +86,12 @@ pub(super) fn lesson(exercise: Basic) -> Lesson {
 				l.hint = "The bead needs green on the other tile.";
 				l.success = "The green bead matches. Equal matches on one contact count once.";
 			} else {
+				// Use two braids here. A plain blue ring would create its
+				// own positive contact even with an incomplete braid.
 				neighbor.ring_type[..2].fill(RingType::Braid);
+				for candidate in &mut l.hand {
+					candidate.ring_type[..2].fill(RingType::Braid);
+				}
 				l.title = "Complete the braid";
 				l.task = "A braid needs its full set of colors.\n\nMake a positive link on gold.";
 				l.hint = "Find both blue and green on the same tile.";
