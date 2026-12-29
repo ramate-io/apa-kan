@@ -1305,12 +1305,11 @@ mod tests {
 	#[test]
 	#[ignore = "regenerates assets/puzzle-atlas.png"]
 	fn puzzle_atlas() {
-		const CELL: u32 = 448;
+		use crate::puzzle_catalog::{atlas_origin, atlas_size, CELL, PUZZLES};
 		let canvas = CELL * 2;
 		let radius = canvas as f32 / 2.;
-		use crate::puzzle_catalog::PUZZLES;
-		let rows = (PUZZLES.len() as u32 + 1).div_ceil(3);
-		let mut atlas = RgbaImage::new(3 * CELL, rows * CELL);
+		let (width, height) = atlas_size();
+		let mut atlas = RgbaImage::new(width, height);
 		for (i, puzzle) in PUZZLES.iter().enumerate() {
 			let key = puzzle.key;
 			let extent = puzzle.extent;
@@ -1339,13 +1338,8 @@ mod tests {
 			}
 			let thumb =
 				image::imageops::resize(&img, CELL, CELL, image::imageops::FilterType::Triangle);
-			let pos = i as i64;
-			image::imageops::replace(
-				&mut atlas,
-				&thumb,
-				(pos % 3) * i64::from(CELL),
-				(pos / 3) * i64::from(CELL),
-			);
+			let (x, y) = atlas_origin(i);
+			image::imageops::replace(&mut atlas, &thumb, i64::from(x), i64::from(y));
 		}
 		// Use the spare cell for the fine radial ticks around the featured board.
 		let mut rim = RgbaImage::new(canvas, canvas);
@@ -1367,13 +1361,8 @@ mod tests {
 			}
 		}
 		let rim = image::imageops::resize(&rim, CELL, CELL, image::imageops::FilterType::Triangle);
-		let last = PUZZLES.len() as u32;
-		image::imageops::replace(
-			&mut atlas,
-			&rim,
-			i64::from((last % 3) * CELL),
-			i64::from((last / 3) * CELL),
-		);
+		let (x, y) = atlas_origin(PUZZLES.len());
+		image::imageops::replace(&mut atlas, &rim, i64::from(x), i64::from(y));
 		atlas.save("assets/puzzle-atlas.png").unwrap();
 	}
 

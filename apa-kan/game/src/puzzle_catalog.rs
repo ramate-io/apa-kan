@@ -1,4 +1,18 @@
 //! One order for the menu, saved scores and illustrated atlas.
+pub(crate) const CELL: u32 = 448;
+const COLUMNS: u32 = 3;
+
+pub(crate) fn atlas_origin(index: usize) -> (u32, u32) {
+	let i = index as u32;
+	((i % COLUMNS) * CELL, (i / COLUMNS) * CELL)
+}
+
+#[cfg(test)]
+pub(crate) fn atlas_size() -> (u32, u32) {
+	// Reserve the first cell after the last puzzle for the medallion rim.
+	(COLUMNS * CELL, atlas_origin(PUZZLES.len()).1 + CELL)
+}
+
 pub(crate) struct Puzzle {
 	pub key: &'static str,
 	pub name: &'static str,
@@ -353,12 +367,19 @@ mod tests {
 		use crate::puzzle::PuzzleSpec;
 		let atlas = image::load_from_memory(include_bytes!("../assets/puzzle-atlas.png"))
 			.map_err(|e| e.to_string())?;
-		assert_eq!(atlas.width(), 3 * 448);
-		assert_eq!(atlas.height(), (PUZZLES.len() as u32 + 1).div_ceil(3) * 448);
-		for p in PUZZLES {
+		assert_eq!((atlas.width(), atlas.height()), atlas_size());
+		let mut covers = HashSet::new();
+		let layout = crate::visual::ViewLayout::from_window(CELL as f32, CELL as f32);
+		for (i, p) in PUZZLES.iter().enumerate() {
 			let spec = PuzzleSpec::load(p.key)?;
 			assert_eq!(spec.name, p.name);
-			assert_eq!(spec.build_game()?.board().name(), p.name);
+			let game = spec.build_game()?;
+			assert_eq!(game.board().name(), p.name);
+			assert!(!crate::puzzle_view::art(&layout, &game).is_empty(), "{}", p.name);
+			let (x, y) = atlas_origin(i);
+			let cover = atlas.crop_imm(x, y, CELL, CELL).into_rgba8();
+			assert_eq!(cover.get_pixel(CELL / 2, CELL / 2).0[3], 255, "{}", p.name);
+			assert!(covers.insert(cover.into_raw()), "duplicate cover for {}", p.name);
 			if let Some(par) = spec.par {
 				if p.key != "crown" {
 					assert!(p.hint.ends_with(&format!("Par {par}")), "{}", p.name);

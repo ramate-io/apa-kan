@@ -4,7 +4,9 @@ use crate::ui::{ui_text_font, ui_title_font};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::puzzle_catalog::{index_of, Choice, Playlist, Scores, FIRST_STEPS, PLAYLISTS, PUZZLES};
+use crate::puzzle_catalog::{
+	atlas_origin, index_of, Choice, Playlist, Scores, CELL, FIRST_STEPS, PLAYLISTS, PUZZLES,
+};
 
 #[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -170,12 +172,13 @@ pub(super) fn register(app: &mut App) {
 }
 
 fn cover(commands: &mut Commands, atlas: &Handle<Image>, i: usize, size: f32) -> Entity {
-	let origin = Vec2::new((i % 3) as f32, (i / 3) as f32) * 448.;
+	let (x, y) = atlas_origin(i);
+	let origin = Vec2::new(x as f32, y as f32);
 	commands
 		.spawn((
 			ImageNode {
 				image: atlas.clone(),
-				rect: Some(Rect::from_corners(origin, origin + Vec2::splat(448.))),
+				rect: Some(Rect::from_corners(origin, origin + Vec2::splat(CELL as f32))),
 				..default()
 			},
 			Node { width: px(size), height: px(size), flex_shrink: 0., ..default() },
