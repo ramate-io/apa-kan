@@ -42,7 +42,7 @@ The ivory header keeps the puzzle objective and score together. Use **Undo** for
 
 When a tip is active, a burnt-orange rim frames the window. Play continues. Try the gesture immediately, select a tile or use the toolbar. Performing the suggested action clears its tip. Tap the orange label or its **×** to dismiss it, or press Escape. On Blue Crossing, the inspection pointer follows the guardian as you move the camera.
 
-Open **Help** on a puzzle (under **•••** if needed) or **••• → Controls** in a match. Press **/** or **F1** to use the keyboard. Browse with the left and right arrows or **Next tip**. Tab moves focus and Enter activates the focused control. On Featured, open Help beside the counter and swipe or use the arrows while the tip is visible.
+Open **Help** on a puzzle (under **•••** if needed) or **••• → Controls** in a match. Press **/** or **F1** to use the keyboard. Select the small chevron on the orange Help tip for **Next tip**, **Hide automatic tips** or **Reset tips**. Tap the chevron again or press Escape to fold the menu. A tap outside it still reaches the game. Use the left and right arrows to browse directly, or press Down to open the menu, Up or Down to move and Enter to choose. On Featured, open Help beside the counter and swipe or use the arrows while the tip is visible.
 
 Sprout and Stepping Stones stay uninterrupted. On later solo boards a settled camera, an unfamiliar tile or an overflowing hand can prompt one tip. The game remembers dismissals and successful controls. **Hide automatic tips** keeps manual Help available. **Reset tips** in board Help resets only `ododo.controls.v1`. It leaves lessons, decks and scores alone. If local storage is unavailable the preference lasts until the game closes.
 

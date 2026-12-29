@@ -59,6 +59,7 @@ fn publish_snapshot(
 		&UiGlobalTransform,
 		Option<&Children>,
 		Option<&crate::shell::LessonControl>,
+		Option<&Name>,
 	)>,
 	texts: Query<&Text>,
 	play: Res<PlayState>,
@@ -85,7 +86,7 @@ fn publish_snapshot(
 	}
 	out.insert("frame".into(), (*frames).into());
 	let mut list = Vec::new();
-	for (_, node, xf, children, learn) in &buttons {
+	for (_, node, xf, children, learn, name) in &buttons {
 		let label: String = children
 			.into_iter()
 			.flat_map(|cs| cs.iter())
@@ -93,6 +94,7 @@ fn publish_snapshot(
 			.map(|t| t.0.clone())
 			.collect::<Vec<_>>()
 			.join(" ");
+		let label = if label.is_empty() { name.map_or("", Name::as_str) } else { &label };
 		let s = node.inverse_scale_factor();
 		let c = xf.translation * s;
 		let size = node.size() * s;

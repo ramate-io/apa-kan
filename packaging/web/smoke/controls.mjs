@@ -33,6 +33,24 @@ export async function controls(browser, helpers) {
 		const tip = topic => wait(s => s.control_tip === topic, "control tip " + topic);
 		const capture = label => shot(page, "controls-" + name + "-" + label);
 		const press = label => (touch ? tapPhoneButton : clickButton)(page, label);
+		const button = (s, label) => s.buttons.find(b => b.label === label);
+		const openOptions = async () => {
+			const closed = await wait(s => button(s, "Tip options") && !button(s, "Next tip"), "collapsed tip");
+			assert(!button(closed, "Hide automatic tips") && !button(closed, "Reset tips"));
+			await press("Tip options");
+			const open = await wait(s => button(s, "Reset tips"), "tip dropdown");
+			assert.equal(open.control_tip, closed.control_tip);
+			assert.deepEqual(game(open), game(closed));
+			for (const label of ["Next tip", "Hide automatic tips", "Reset tips"]) {
+				const b = button(open, label);
+				assert(b && b.h >= 44 && b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= open.viewport[0]);
+				assert(b.y - b.h / 2 >= 0 && b.y + b.h / 2 <= open.viewport[1]);
+			}
+		};
+		const choose = async label => {
+			await openOptions();
+			await press(label);
+		};
 		const saved = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
 		const cdp = await page.context().newCDPSession(page);
 		const finger = (type, points) => cdp.send("Input.dispatchTouchEvent", {
@@ -97,11 +115,14 @@ export async function controls(browser, helpers) {
 			// toolbar control while the board is off-center.
 			await press("Help");
 			await tip("Zoom");
-			await press("Next tip");
+			await choose("Next tip");
 			await tip("Pan");
-			await press("Next tip");
+			await choose("Next tip");
 			await tip("Fit");
 			await capture("fit-tip");
+			await openOptions();
+			await capture("options");
+			// An outside press still reaches the toolbar in the same gesture.
 			await press(touch ? "Fit" : "Recenter");
 			await tip(null);
 			const fit = await wait(s => camera(s).every((n,i) => Math.abs(n - camera(initial)[i]) < 0.03), "restored view");
@@ -121,9 +142,13 @@ export async function controls(browser, helpers) {
 			const selected = await wait(s => s.match.selection === "Bench(0)", "select before Help");
 			await press("Help");
 			await tip("Zoom");
-			await press("Next tip");
+			await choose("Next tip");
 			await tip("Pan");
 			await capture("pan-tip");
+			await openOptions();
+			await capture("pan-options");
+			await press("Tip options");
+			await wait(s => s.control_tip === "Pan" && !button(s, "Next tip"), "collapse without dismissal");
 			if (touch) {
 				await page.setViewportSize({width:844,height:390});
 				await wait(s => s.viewport[0] === 844 && s.control_tip === "Pan", "rotate tip");
@@ -135,12 +160,12 @@ export async function controls(browser, helpers) {
 				await page.setViewportSize(viewport);
 				await wait(s => s.viewport[0] === 390 && s.control_tip === "Pan", "restore portrait");
 			}
-			await press("Next tip");
+			await choose("Next tip");
 			await tip("Fit");
-			await press("Next tip");
+			await choose("Next tip");
 			await tip("Inspect");
 			await capture("inspect-tip");
-			await press("Hide automatic tips");
+			await choose("Hide automatic tips");
 			await tip(null);
 			assert.deepEqual(game(await settle()), game(selected));
 			assert((await saved()).hidden);
@@ -150,7 +175,7 @@ export async function controls(browser, helpers) {
 			assert(!(await settle()).control_tip);
 			await page.keyboard.press("Slash");
 			await tip("Zoom");
-			await press("Reset tips");
+			await choose("Reset tips");
 			await tip(null);
 			assert(!(await saved())?.hidden);
 			log("control tips " + name + " passed");
@@ -183,15 +208,23 @@ export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot
 		await page.keyboard.press("ArrowLeft");
 		await waitSnap(page, s => s.control_tip === "Undo", "keyboard Undo help");
 		await shot(page, "controls-narrow-undo");
-		for (let i = 0; i < 2; i++) {
-			const before = await snap(page);
-			await page.keyboard.press("Tab");
-			await waitSnap(page, s => s.frame > before.frame + 4, "tab through Help");
-		}
+		const has = (s, label) => s.buttons.some(b => b.label === label);
+		const collapsed = await snap(page);
+		await page.keyboard.press("Tab");
+		await waitSnap(page, s => s.frame > collapsed.frame + 4 && has(s, "Tip options") && !has(s, "Next tip"), "collapsed options");
+		await page.keyboard.press("Enter");
+		const menu = await waitSnap(page, s => has(s, "Hide automatic tips"), "open with Enter");
+		await shot(page, "controls-narrow-options");
+		await page.keyboard.press("ArrowDown");
+		await waitSnap(page, s => s.frame > menu.frame + 4, "focus Hide");
 		await page.keyboard.press("Enter");
 		await waitSnap(page, s => s.control_tip === null, "hide tips without storage");
 		await page.keyboard.press("Slash");
-		await waitSnap(page, s => s.buttons.some(b => b.label === "Show automatic tips"), "session preference");
+		await waitSnap(page, s => s.control_tip === "Zoom" && !has(s, "Show automatic tips"), "collapsed after reopening");
+		await page.keyboard.press("ArrowDown");
+		await waitSnap(page, s => has(s, "Show automatic tips"), "session preference");
+		await page.keyboard.press("Escape");
+		await waitSnap(page, s => s.control_tip === "Zoom" && !has(s, "Next tip"), "Escape folds dropdown");
 		await page.keyboard.press("Escape");
 		await waitSnap(page, s => s.control_tip === null, "keyboard dismiss");
 		async function key(code) {

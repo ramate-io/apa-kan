@@ -9,6 +9,9 @@ const TEAL: Color = Color::srgb_u8(6, 99, 87);
 const HEIGHT: f32 = 44.;
 const MARGIN: f32 = 12.;
 const TAIL: f32 = 11.;
+const MENU_WIDTH: f32 = 176.;
+const MENU_HEIGHT: f32 = HEIGHT * Control::ITEMS.len() as f32;
+const CLOCK_NOTE: f32 = 22.;
 
 pub(super) fn rim(images: &mut Assets<Image>) -> Handle<Image> {
 	// Square outer corners. The transparent opening starts 7px in and
@@ -56,7 +59,7 @@ impl Card {
 			(Topic::Inspect, false) => ("Double-click to inspect", 222.),
 			(Topic::Swipe, true) => ("Swipe to see more tiles", 225.),
 			(Topic::Swipe, false) => ("Use the arrows for more tiles", 265.),
-			(Topic::Undo, true) => ("Undo one move. Retry restarts.", 278.),
+			(Topic::Undo, true) => ("Undo a move. Retry restarts.", 248.),
 			(Topic::Undo, false) => ("Undo (Z) or restart (R)", 222.),
 			(Topic::Focus, _) => ("Fit, last move or focus tile", 245.),
 		}
@@ -68,7 +71,8 @@ impl Card {
 		} else {
 			l.board_viewport(self.solo)
 		};
-		let size = Vec2::new(self.copy().1.min(l.w - 2. * MARGIN).max(32.), HEIGHT);
+		let width = self.copy().1 + if self.manual { HEIGHT } else { 0. };
+		let size = Vec2::new(width.min(l.w - 2. * MARGIN).max(32.), HEIGHT);
 		let viewport = Vec2::new(l.w, l.h);
 		let limit = viewport - size - Vec2::splat(MARGIN);
 		let center = anchor.map(|a| a.center()).unwrap_or(bounds.center());
@@ -76,15 +80,9 @@ impl Card {
 		let mut pointer = None;
 		// Pick the larger gutter around the fitted board. In landscape
 		// the bottom edge can run right through the playable center.
-		let controls = if !self.manual {
-			0.
-		} else if self.solo {
-			46.
-		} else {
-			68.
-		};
+		let note = if self.manual && !self.solo { CLOCK_NOTE } else { 0. };
 		let edge = bounds.max.y.min(l.h - MARGIN);
-		let bottom = edge - HEIGHT - 10. - controls;
+		let bottom = edge - HEIGHT - 10. - note;
 		let side = bounds.max.x - size.x - 24.;
 		let mut pos = if !self.menu && bounds.width() > bounds.height() {
 			let y = if side < bounds.center().x + bounds.height() * 0.5 {
@@ -124,15 +122,16 @@ impl Card {
 			}
 		}
 		pos = clamp(pos);
-		let tools = self.manual.then(|| {
-			let width = (l.w - 2. * MARGIN).min(316.);
-			let x = (bounds.max.x - width - 14.).max(MARGIN);
-			let bottom = edge - 46.;
-			let top = bounds.min.y + 6.;
-			let y = if pos.y + HEIGHT > edge - controls - 2. && pos.x + size.x > x {
-				top
+		let tools = self.focus.expanded().then(|| {
+			// Keep the tip and its pointer stationary while the options open.
+			let x = (pos.x + size.x - MENU_WIDTH).max(MARGIN);
+			let below = pos.y + HEIGHT + note + 4.;
+			let above = pos.y - MENU_HEIGHT - 4.;
+			let points_down = pointer.is_some_and(|tip| tip.y == pos.y + HEIGHT);
+			let y = if above >= MARGIN && (points_down || below + MENU_HEIGHT > l.h - MARGIN) {
+				above
 			} else {
-				bottom
+				below
 			};
 			Vec2::new(x, y).round().as_ivec2()
 		});
@@ -197,82 +196,135 @@ pub(super) fn draw(c: &mut Commands, font: &UiFont, card: Card, rim: &Handle<Ima
 			.id();
 		c.entity(root).add_child(tail);
 	}
-	let close = c
+	let tip = c
 		.spawn((
-			Button,
-			Control::Close,
 			Node {
 				width: px(size.x as f32),
 				height: px(HEIGHT),
 				border_radius: BorderRadius::all(px(9)),
-				padding: UiRect::horizontal(px(11)),
-				align_items: AlignItems::Center,
-				justify_content: JustifyContent::SpaceBetween,
 				..area(origin)
 			},
 			BackgroundColor(ORANGE),
 		))
 		.id();
+	c.entity(root).add_child(tip);
+	let close = c
+		.spawn((
+			Button,
+			Control::Close,
+			Node {
+				flex_grow: 1.,
+				height: percent(100),
+				padding: UiRect::horizontal(px(11)),
+				align_items: AlignItems::Center,
+				justify_content: JustifyContent::SpaceBetween,
+				..default()
+			},
+		))
+		.id();
 	let caption = label(c, font, card.copy().0, 14., Color::WHITE);
 	let cross = label(c, font, "×", 22., Color::WHITE);
 	c.entity(close).add_children(&[caption, cross]);
-	c.entity(root).add_child(close);
-	if let Some(point) = tools {
-		let bar = c
+	c.entity(tip).add_child(close);
+	if !card.manual {
+		return;
+	}
+	// Draw the chevron with strokes so it works with every UI font.
+	let caret = c
+		.spawn((
+			Button,
+			Control::Options,
+			Name::new("Tip options"),
+			Node {
+				width: px(HEIGHT),
+				height: px(HEIGHT),
+				flex_shrink: 0.,
+				border_radius: BorderRadius::right(px(9)),
+				..default()
+			},
+			BackgroundColor(if card.focus == Control::Close {
+				Color::NONE
+			} else {
+				Color::srgba(0., 0., 0., 0.16)
+			}),
+		))
+		.id();
+	c.entity(tip).add_child(caret);
+	let divider = c
+		.spawn((
+			Node { width: px(1), height: px(22), ..area(IVec2::new(0, 11)) },
+			BackgroundColor(Color::srgba(1., 1., 1., 0.42)),
+		))
+		.id();
+	c.entity(caret).add_child(divider);
+	for sign in [-1, 1] {
+		let angle = if tools.is_some() { 40. } else { -40. };
+		let stroke = c
 			.spawn((
 				Node {
-					width: px(316),
-					max_width: Val::Percent(92.),
-					height: px(42),
-					justify_content: JustifyContent::SpaceEvenly,
-					border_radius: BorderRadius::all(px(8)),
-					..area(point)
+					width: px(9),
+					height: px(2),
+					border_radius: BorderRadius::MAX,
+					..area(IVec2::new(18 + sign * 3, 21))
 				},
-				BackgroundColor(desk::PAPER),
+				UiTransform::from_rotation(Rot2::degrees(angle * sign as f32)),
+				BackgroundColor(Color::WHITE),
 			))
 			.id();
-		c.entity(root).add_child(bar);
-		for (i, &control) in Control::ORDER.iter().enumerate().skip(1) {
-			let text = match control {
-				Control::Next => "Next tip",
-				Control::Hide if card.hidden => "Show automatic tips",
-				Control::Hide => "Hide automatic tips",
-				Control::Reset => "Reset tips",
-				Control::Close => continue,
-			};
-			let selected = card.focus == i;
-			let caption = label(c, font, text, 13., if selected { Color::WHITE } else { TEAL });
-			let button = c
-				.spawn((
-					Button,
-					control,
-					Node {
-						height: percent(100),
-						flex_grow: 1.,
-						align_items: AlignItems::Center,
-						justify_content: JustifyContent::Center,
-						border_radius: BorderRadius::all(px(7)),
-						..default()
-					},
-					BackgroundColor(if selected { TEAL } else { Color::NONE }),
-				))
-				.add_child(caption)
-				.id();
-			c.entity(bar).add_child(button);
-		}
-		if !card.solo {
-			let warning = label(c, font, "Game and clocks keep running.", 13., desk::INK);
-			c.entity(warning).insert((
+		c.entity(caret).add_child(stroke);
+	}
+	if !card.solo {
+		let warning = label(c, font, "Game and clocks keep running.", 13., desk::INK);
+		c.entity(warning).insert((
+			Node {
+				height: px(CLOCK_NOTE),
+				padding: UiRect::horizontal(px(6)),
+				..area(origin + IVec2::new(0, size.y))
+			},
+			BackgroundColor(desk::PAPER),
+		));
+		c.entity(root).add_child(warning);
+	}
+	let Some(point) = tools else { return };
+	let menu = c
+		.spawn((
+			Node {
+				width: px(MENU_WIDTH),
+				height: px(MENU_HEIGHT),
+				flex_direction: FlexDirection::Column,
+				border_radius: BorderRadius::all(px(8)),
+				..area(point)
+			},
+			BackgroundColor(desk::PAPER),
+		))
+		.id();
+	c.entity(root).add_child(menu);
+	for control in Control::ITEMS {
+		let text = match control {
+			Control::Next => "Next tip",
+			Control::Hide if card.hidden => "Show automatic tips",
+			Control::Hide => "Hide automatic tips",
+			Control::Reset => "Reset tips",
+			_ => continue,
+		};
+		let selected = card.focus == control;
+		let caption = label(c, font, text, 14., if selected { Color::WHITE } else { TEAL });
+		let button = c
+			.spawn((
+				Button,
+				control,
 				Node {
-					top: px(-22),
-					position_type: PositionType::Absolute,
-					padding: UiRect::horizontal(px(6)),
+					height: px(HEIGHT),
+					padding: UiRect::horizontal(px(12)),
+					align_items: AlignItems::Center,
+					border_radius: BorderRadius::all(px(7)),
 					..default()
 				},
-				BackgroundColor(desk::PAPER),
-			));
-			c.entity(bar).add_child(warning);
-		}
+				BackgroundColor(if selected { TEAL } else { Color::NONE }),
+			))
+			.add_child(caption)
+			.id();
+		c.entity(menu).add_child(button);
 	}
 }
 
@@ -284,7 +336,7 @@ mod tests {
 		Card {
 			menu: false,
 			topic,
-			focus: 0,
+			focus: Control::Close,
 			manual,
 			touch: true,
 			hidden: false,
@@ -320,9 +372,30 @@ mod tests {
 			let board =
 				Rect::from_center_size(v.center(), Vec2::splat(v.size().min_element() - 36.));
 			assert!(label.intersect(board).is_empty());
-			assert!(label.max.y <= p.tools.unwrap().y as f32);
+			assert!(p.tools.is_none());
 			if w > h {
 				assert!(label.min.x > board.max.x);
+			}
+		}
+	}
+
+	#[test]
+	fn dropdown_fits_above_or_below_without_moving_the_tip() {
+		for (w, h) in [(320., 640.), (390., 844.), (844., 390.), (1280., 800.)] {
+			let l = desk::Layout::new(w, h);
+			for topic in [Topic::Pan, Topic::Undo, Topic::Zoom] {
+				let target = (topic == Topic::Undo).then_some(Rect::new(66., 9., 112., 53.));
+				let mut card = tip(topic, true).position(l, target);
+				let closed = card.placement;
+				assert!(closed.tools.is_none());
+				card.focus = Control::Next;
+				let open = card.position(l, target).placement;
+				assert_eq!(closed.origin, open.origin);
+				let start = open.tools.unwrap().as_vec2();
+				let end = start + Vec2::new(MENU_WIDTH, MENU_HEIGHT);
+				assert!(start.min_element() >= MARGIN);
+				assert!(end.x <= w - MARGIN && end.y <= h - MARGIN);
+				assert!(start.y >= open.origin.y as f32 + HEIGHT || end.y <= open.origin.y as f32);
 			}
 		}
 	}

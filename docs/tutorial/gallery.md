@@ -4,7 +4,7 @@ These frames show the optimized WebGL game running in Chromium. Phone views use 
 
 ## Puzzle tips
 
-Try moving a tile, zooming or using the toolbar while a tip is visible. The rim and label disappear when you perform the suggested action or dismiss the tip. Opening Help adds controls for browsing and preferences.
+Try moving a tile, zooming or using the toolbar while a tip is visible. The rim and label disappear when you perform the suggested action or dismiss the tip. Open Help and select the chevron on the tip to browse or change preferences.
 
 | Automatic zoom tip | Manual Help |
 |---|---|

@@ -72,7 +72,7 @@ pub(super) struct Visit {
 	checked_zoom: Option<f32>,
 	pages: [usize; 2],
 	manual: bool,
-	focus: usize,
+	focus: Control,
 }
 
 /// Bevy prefers the mouse cursor when a hybrid device reports both.
@@ -109,7 +109,7 @@ impl Visit {
 
 	fn open(&mut self, topic: Topic, manual: bool) {
 		self.topic = Some(topic);
-		self.focus = 0;
+		self.focus = Control::Close;
 		self.manual = manual;
 		self.offered = true;
 	}
@@ -121,9 +121,8 @@ impl Visit {
 		touches: &Touches,
 		pointer: bool,
 	) -> Option<Control> {
-		let controls = Control::ORDER;
 		if keys.just_pressed(KeyCode::Escape) {
-			Some(Control::Close)
+			Some(if self.focus.expanded() { Control::Options } else { Control::Close })
 		} else if !self.manual {
 			if self.input == Input::Open && pointer {
 				clicked(clicks, touches)
@@ -131,11 +130,11 @@ impl Visit {
 				None
 			}
 		} else if keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) {
-			Some(controls[self.focus])
+			Some(self.focus)
 		} else if keys.any_just_pressed([KeyCode::Tab, KeyCode::ArrowDown, KeyCode::ArrowUp]) {
 			let back = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
 				|| keys.just_pressed(KeyCode::ArrowUp);
-			self.focus = (self.focus + if back { controls.len() - 1 } else { 1 }) % controls.len();
+			self.focus = self.focus.step(back, keys.just_pressed(KeyCode::Tab));
 			None
 		} else if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::ArrowRight]) {
 			Some(Control::Next)
@@ -171,7 +170,7 @@ impl Visit {
 pub(crate) struct Card {
 	menu: bool,
 	topic: Topic,
-	focus: usize,
+	focus: Control,
 	manual: bool,
 	touch: bool,
 	hidden: bool,
@@ -179,16 +178,36 @@ pub(crate) struct Card {
 	placement: card::Placement,
 }
 
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(crate) enum Control {
+	#[default]
 	Close,
+	Options,
 	Next,
 	Hide,
 	Reset,
 }
 
 impl Control {
-	const ORDER: &'static [Self] = &[Self::Close, Self::Next, Self::Hide, Self::Reset];
+	const ITEMS: [Self; 3] = [Self::Next, Self::Hide, Self::Reset];
+
+	// The menu is open exactly while an item has focus. This also keeps
+	// hidden actions out of the keyboard cycle.
+	fn expanded(self) -> bool {
+		Self::ITEMS.contains(&self)
+	}
+
+	fn step(self, back: bool, tab: bool) -> Self {
+		use Control::*;
+		match (self, back) {
+			(Close, _) if tab => Options,
+			(Options, _) if tab => Close,
+			(Close | Options | Next, true) => Reset,
+			(Close | Options | Reset, false) | (Hide, true) => Next,
+			(Next, false) | (Reset, true) => Hide,
+			(Hide, false) => Reset,
+		}
+	}
 }
 
 // A long press over a tip must never reach the tile underneath it. Guard from
@@ -330,7 +349,9 @@ pub(super) fn input(
 	} else if v.topic.is_some() {
 		let action = v.action(&keys, &clicks, &touches, !layout.is_changed());
 		if let Some(action) = action {
-			if action == Control::Next {
+			if action == Control::Options {
+				v.focus = if v.focus.expanded() { Control::Options } else { Control::Next };
+			} else if action == Control::Next {
 				v.navigate(solo, l.phone, overflow, keys.just_pressed(KeyCode::ArrowLeft));
 			} else if let Some(topic) = v.topic.take() {
 				match action {
@@ -350,6 +371,11 @@ pub(super) fn input(
 					&& keys.any_just_pressed([KeyCode::Tab, KeyCode::ArrowDown, KeyCode::ArrowUp])))
 		{
 			v.input = Input::Blocked;
+		} else if v.focus.expanded()
+			&& (mouse.get_just_pressed().next().is_some() || touches.any_just_pressed())
+		{
+			// An outside press folds the menu without swallowing the move.
+			v.focus = Control::Close;
 		}
 	} else if !v.offered
 		&& available
@@ -495,6 +521,20 @@ pub(crate) fn carousel(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn tip_options_keep_hidden_items_out_of_the_tab_order() {
+		use Control::*;
+		assert_eq!(Close.step(false, true), Options);
+		assert_eq!(Options.step(false, true), Close);
+		assert!(!Options.expanded());
+		assert_eq!(Options.step(false, false), Next);
+		assert_eq!(Next.step(true, false), Reset);
+		assert_eq!(Reset.step(true, true), Hide);
+		let mut visit = Visit { focus: Hide, ..default() };
+		visit.navigate(true, true, false, false);
+		assert!(!visit.focus.expanded());
+	}
 
 	#[test]
 	fn replay_tracks_only_controls_on_this_surface() {
