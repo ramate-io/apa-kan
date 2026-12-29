@@ -305,14 +305,14 @@ async function verifyMenuSwipes(page) {
 	};
 	try {
 		const left = 55, right = width - left;
-		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "First Bloom"), "puzzle menu");
+		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "Sprout"), "puzzle menu");
 		const next = await drag(265, right, left, 277);
-		if (!find(next, "Twin Buds") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
+		if (!find(next, "Stepping Stones") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
 			throw Error("Spotlight swipe failed or scrolled the page");
 		}
 		const play = find(next, "Play puzzle");
 		const back = await drag(play.y, play.x, right);
-		if (!find(back, "First Bloom")) throw Error("Swiping over Play started a game or missed the previous puzzle");
+		if (!find(back, "Sprout")) throw Error("Swiping over Play started a game or missed the previous puzzle");
 
 		await tapPhoneButton(page, "Head-to-Head");
 		await dismiss(page, "Duel");
@@ -945,6 +945,10 @@ async function puzzlePath(browser) {
 	await tapPhoneButton(page, "Skip tutorial");
 	await tapPhoneButton(page, "Puzzles");
 	await tapPhoneButton(page, "Skip");
+	for (const title of ["Stepping Stones", "The Fork", "Two Colors", "First Bloom"]) {
+		await tapPhoneButton(page, "›");
+		await waitSnap(page, s => s.buttons.some(b => b.label === title), title);
+	}
 	// Each route uses the current hand index or a site on the board.
 	const boards = [
 		["First Bloom", [[0,0,3], [0,0,4]]],
