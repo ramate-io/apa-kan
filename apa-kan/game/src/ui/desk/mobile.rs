@@ -254,7 +254,7 @@ mod tests {
 							let y = h * 0.5 - pos.y;
 							let x = w * 0.5 + pos.x;
 							assert!(r >= 24. && x - r >= GUTTER && x + r <= w - GUTTER);
-							let top = y - r * (1. + 2. * visual::eclipse::RISE);
+							let top = y - r * (1. + 2. * apa_kan_tile_art::eclipse::RISE);
 							assert!(top >= l.seat_top(player) + Layout::name_height(h));
 							assert!(y + r <= l.seat_top(player) + Layout::seat_height(w, h));
 							assert!(y + r <= l.viewport().min.y || top >= l.viewport().max.y);

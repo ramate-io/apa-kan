@@ -1,5 +1,5 @@
 //! Presentation-only ink, medallions and marks. The engine's frozen RGB
-//! values also feed character assignment, so the two palettes live here.
+//! values also feed character assignment, so the tile renderer keeps its own palette.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -105,7 +105,10 @@ pub(super) fn owner(player: Player) -> Color {
 
 pub(super) fn rim(player: Player) -> Color {
 	match player {
-		Player::One => Color::srgb_u8(22, 47, 43),
+		Player::One => {
+			let [r, g, b] = apa_kan_tile_art::LIGHT_RIM;
+			Color::srgb_u8(r, g, b)
+		}
 		Player::Two => Color::srgb_u8(23, 44, 44),
 	}
 }
@@ -117,23 +120,13 @@ pub(crate) fn pigment(color: TileColor, dark: bool) -> Color {
 
 pub(crate) use crate::visual::ring_rgb as pigment_rgb;
 
-/// Minimal faces have an uninterrupted bottom rim. The emblem keeps a
-/// separate top slot, including when the center shows capture marks.
-pub(super) fn notches(tile: Tile, characters: bool) -> Vec<(f32, f32)> {
-	visual::face_notches(tile, characters, visual::CAPTURE_DOWN_BEVY)
-}
-
-/// Capture marks keep their true kind and count in either location.
-pub(super) fn mark(tile: Tile, pos: Vec2, radius: f32, i: u8, on_rim: bool) -> Vec<[f32; 2]> {
-	visual::face_mark(tile, pos.to_array(), radius, i, on_rim, visual::CAPTURE_DOWN_BEVY)
-}
-
 #[cfg(test)]
 mod tests {
 	#![allow(clippy::unwrap_used)]
 	use super::*;
 	use crate::characters::CharacterLibrary;
 	use crate::game::Emblem;
+	use apa_kan_tile_art::{face_mark, face_notches, CAPTURE_DOWN_BEVY};
 
 	#[test]
 	fn atlas_has_a_frame_for_each_painted_id() {
@@ -153,14 +146,14 @@ mod tests {
 	#[test]
 	fn minimal_mode_only_opens_the_emblem_slot() {
 		let tile = Tile::with_rings(1, Player::One, &[TileColor::Blue], 1, 3);
-		assert!(notches(tile, false).is_empty());
-		assert_eq!(notches(tile, true).len(), 1);
+		assert!(face_notches(tile, false, CAPTURE_DOWN_BEVY).is_empty());
+		assert_eq!(face_notches(tile, true, CAPTURE_DOWN_BEVY).len(), 1);
 		let moon = tile.with_emblem(Emblem::CrescentMoon);
-		assert_eq!(notches(moon, false).len(), 1);
-		assert_eq!(notches(moon, true).len(), 2);
+		assert_eq!(face_notches(moon, false, CAPTURE_DOWN_BEVY).len(), 1);
+		assert_eq!(face_notches(moon, true, CAPTURE_DOWN_BEVY).len(), 2);
 		for i in 0..3 {
 			for rim in [true, false] {
-				for p in mark(moon, Vec2::ZERO, 35.0, i, rim) {
+				for p in face_mark(moon, [0.; 2], 35.0, i, rim, CAPTURE_DOWN_BEVY) {
 					assert!(Vec2::from_array(p).length() < if rim { 35.0 } else { 20.0 });
 				}
 			}

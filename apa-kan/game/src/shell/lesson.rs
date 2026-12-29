@@ -779,7 +779,7 @@ fn medallion(
 	d: f32,
 ) {
 	let face = lib.face_tile(c, tile, d);
-	let rise = if tile.emblem.is_none() { 0. } else { d * crate::visual::eclipse::RISE };
+	let rise = if tile.emblem.is_none() { 0. } else { d * apa_kan_tile_art::eclipse::RISE };
 	c.entity(face)
 		.insert(centered(pos - Vec2::Y * rise * 0.5, Vec2::new(d, d + rise)));
 	c.entity(parent).add_child(face);

@@ -6,16 +6,16 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 type Point = [f32; 2];
 type Triangles = Vec<[Point; 3]>;
 
-pub(crate) struct Eclipse {
+pub struct Eclipse {
 	pub backing: Vec<Point>,
 	pub border: Vec<[f64; 2]>,
 	pub width: f32,
 	pub ink: Triangles,
 }
 
-pub(crate) const RISE: f32 = 0.125;
+pub const RISE: f32 = 0.125;
 
-pub(crate) fn plan(
+pub fn plan(
 	emblem: Emblem,
 	center: Point,
 	radius: f32,

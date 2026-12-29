@@ -24,14 +24,11 @@
 .ledger a:not(.btn):hover{text-decoration:underline}
 .tile-character{font-size:18px;font-weight:600;gap:17px}
 .tile-character button{flex-shrink:0;border-radius:50%}
-.tile-preview{display:grid;place-items:center;width:57px;aspect-ratio:1}
-.tile-preview svg,.tile-preview img{grid-area:1/1;width:100%;height:100%;min-width:0;min-height:0}
-.tile-preview{grid-template:100% / 100%}
-.tile-preview img{width:54%;height:54%;border-radius:50%;object-fit:contain}
-.tile-preview svg{overflow:visible}
-.tile-preview .fan-ribs{display:none}
-.tile-inspector .fan-ribs{display:inline}
-.tile-inspector .tile-preview{margin:26px auto 16px;width:min(56vw,230px)}
+.tile-preview{display:block;position:relative;width:57px}
+.tile-preview svg{display:block;width:100%;height:auto}
+.tile-preview img{position:absolute;left:50%;transform:translateX(-50%);aspect-ratio:1;height:auto;border-radius:50%;object-fit:contain}
+.tile-inspector .tile-preview{margin:0 auto 16px;width:min(56vw,230px)}
+.tile-placeholder{display:grid;place-items:center;min-height:44px;color:var(--muted)}
 .tile-inspector h3,.tile-inspector p{text-align:center}
 .tile-inspector p{margin-top:8px}
 .tile-inspector dl{border-top:1px solid var(--rule);margin:18px 0 0}

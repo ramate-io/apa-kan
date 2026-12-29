@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use apa_kan_tile_art::{self as art, FaceLayout, FacePlan};
 use image::{Rgba, RgbaImage};
 
 use crate::board::NodeId;
@@ -711,20 +712,22 @@ pub(crate) fn menu_face_at(
 		)
 	});
 	// Give the rim a smooth alpha mask.
-	let top = if tile.emblem.is_none() { 0 } else { (192. * visual::eclipse::RISE) as u32 };
-	let mut img = RgbaImage::from_fn(192, 192 + top, |x, y| {
-		let d = (x as f32 - 95.5).hypot(y as f32 - top as f32 - 95.5);
-		Rgba([22, 47, 43, ((96. - d).clamp(0., 1.) * 255.) as u8])
+	let radius = art::MENU_RADIUS;
+	let size = (radius * 2.) as u32;
+	let top = if tile.emblem.is_none() { 0 } else { (size as f32 * art::eclipse::RISE) as u32 };
+	let mut img = RgbaImage::from_fn(size, size + top, |x, y| {
+		let d = (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - top as f32 - radius);
+		let [r, g, b] = art::LIGHT_RIM;
+		Rgba([r, g, b, ((radius - d).clamp(0., 1.) * 255.) as u8])
 	});
-	let center = (96., 96. + f64::from(top));
-
+	let center = (f64::from(radius), f64::from(radius) + f64::from(top));
 	draw_face(
 		&mut img,
 		center,
-		91.,
+		f64::from(art::MENU_INNER),
 		tile,
 		portrait.as_ref(),
-		Some(FaceLayout { characters, rim_style, diameter, radius: 96. }),
+		Some(FaceLayout::menu(characters, rim_style, diameter)),
 		if tile.owner == Player::Two {
 			let [r, g, b] = visual::DARK_BACK;
 			Rgba([r, g, b, 255])
@@ -739,15 +742,6 @@ pub(crate) fn menu_face_at(
 	img
 }
 
-struct FaceLayout {
-	characters: bool,
-	rim_style: visual::RimStyle,
-	/// Display size determines the level of detail, even on a high-resolution texture.
-	diameter: f32,
-	/// Radius including the backing rim, in image pixels.
-	radius: f32,
-}
-
 #[allow(clippy::too_many_arguments)]
 fn draw_face(
 	img: &mut RgbaImage,
@@ -760,27 +754,32 @@ fn draw_face(
 	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
 ) {
 	fill_circle(img, c, r, paper);
-	let draw = if menu.is_some() {
-		visual::TileRingDraw::medallion(r as f32)
-	} else {
-		visual::TileRingDraw::for_radius(r as f32)
-	};
 	let primary = ink(tile.primary());
-	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
-	let FaceLayout { characters, rim_style, diameter, radius } =
-		*menu.as_ref().unwrap_or(&FaceLayout {
-			characters: false,
-			rim_style: Default::default(),
-			diameter: 2. * r as f32,
-			radius: r as f32,
-		});
-	let notches = if menu.is_some() {
-		visual::face_notches(tile, characters, down)
+	let FacePlan { rim, marks, cap } = if let Some(layout) = &menu {
+		layout.plan(tile, [c.0, c.1], r as f32, down)
 	} else {
-		visual::tile_notches(tile, down)
+		// Borderless board exports retain their polar, ring-colored marks.
+		let radius = r as f32;
+		let pos = [c.0 as f32, c.1 as f32];
+		let draw = visual::TileRingDraw::for_radius(radius);
+		let count = visual::capture_mark_count(tile);
+		let triangle = tile.capture == crate::game::CaptureMark::Triangle;
+		FacePlan {
+			rim: art::RimPlan::new(
+				[c.0, c.1],
+				radius,
+				tile,
+				Default::default(),
+				down,
+				&visual::tile_notches(tile, down),
+			),
+			marks: (0..count)
+				.map(|i| draw.capture_mark_poly(pos, radius, i, count, down, triangle))
+				.collect(),
+			cap: art::eclipse::plan(tile.emblem, pos, radius, [-down[0], -down[1]], 2. * radius),
+		}
 	};
-	let rim = visual::RimPlan::new([c.0, c.1], r as f32, tile, rim_style, down, &notches);
 	if let Some(art) = character {
 		blit_character_medallion(img, c, f64::from(rim.portrait_radius), art);
 	}
@@ -792,33 +791,18 @@ fn draw_face(
 	}
 	let ink = match (&menu, tile.owner) {
 		(None, _) => primary,
-		(_, Player::One) => Rgba([20, 46, 43, 255]),
-		(_, Player::Two) => Rgba([255, 255, 255, 255]),
+		(_, Player::One) => {
+			let [r, g, b] = art::LIGHT_MARK;
+			Rgba([r, g, b, 255])
+		}
+		(_, Player::Two) => Rgba([255; 4]),
 	};
-	for i in 0..marks {
-		let pos = [c.0 as f32, c.1 as f32];
-		let poly = if menu.is_some() {
-			visual::face_mark(tile, pos, r as f32, i, characters, down)
-		} else {
-			draw.capture_mark_poly(
-				pos,
-				r as f32,
-				i,
-				marks,
-				down,
-				tile.capture == crate::game::CaptureMark::Triangle,
-			)
-		};
+	for poly in marks {
 		fill_polygon(img, &poly, ink);
 	}
-	if let Some(cap) = visual::eclipse::plan(
-		tile.emblem,
-		[c.0 as f32, c.1 as f32],
-		radius,
-		[-down[0], -down[1]],
-		diameter,
-	) {
-		let dark = Rgba([22, 47, 43, 255]);
+	if let Some(cap) = cap {
+		let [r, g, b] = art::LIGHT_RIM;
+		let dark = Rgba([r, g, b, 255]);
 		let glyph = if paper[1] < 128 { Rgba([255; 4]) } else { dark };
 		fill_polygon(img, &cap.backing, paper);
 		// The border follows the backing in borderless board exports.

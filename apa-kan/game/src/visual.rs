@@ -5,10 +5,14 @@
 //! the color of each circular-arc edge.
 
 pub(crate) mod contact;
-pub(crate) mod eclipse;
-mod rims;
-pub(crate) use rims::RimPlan;
-pub use rims::RimStyle;
+pub(crate) use apa_kan_tile_art::ring_rgb;
+use apa_kan_tile_art::weave_lane;
+#[cfg(any(test, feature = "desktop"))]
+pub(crate) use apa_kan_tile_art::DARK_BACK;
+pub use apa_kan_tile_art::{
+	capture_mark_count, circle_polyline, down_angle, BraidDepth, RimStyle, CAPTURE_DOWN_BEVY,
+	CAPTURE_DOWN_IMAGE, TILE_EMBLEM_NOTCH, TILE_MARK_DOT_SAMPLES,
+};
 
 use std::f64::consts::PI;
 
@@ -369,12 +373,8 @@ pub const TILE_RING_NOTCH_1: f32 = 64.0 * std::f32::consts::PI / 180.0;
 pub const TILE_RING_NOTCH_2: f32 = 72.0 * std::f32::consts::PI / 180.0;
 /// Notch for 3 marks (~80°), wide enough that marks do not overlap the ends.
 pub const TILE_RING_NOTCH_3: f32 = 80.0 * std::f32::consts::PI / 180.0;
-/// Leave a little air between the ends of the rings and the raised cap.
-pub const TILE_EMBLEM_NOTCH: f32 = 62.0 * std::f32::consts::PI / 180.0;
 /// Samples along an open tile-ring arc.
 pub const TILE_RING_ARC_SAMPLES: u32 = 96;
-/// Samples around a capture-dot warped through tile polar coordinates.
-pub const TILE_MARK_DOT_SAMPLES: u32 = 28;
 /// Samples along each triangle edge so the sides follow the tile arc.
 pub const TILE_MARK_TRI_EDGE_SAMPLES: u32 = 10;
 
@@ -1694,11 +1694,6 @@ impl TileRingDraw {
 	}
 }
 
-/// Screen-down in Bevy world coordinates (+Y up).
-pub const CAPTURE_DOWN_BEVY: [f32; 2] = [0.0, -1.0];
-/// Screen-down in PNG image coordinates (+Y down).
-pub const CAPTURE_DOWN_IMAGE: [f32; 2] = [0.0, 1.0];
-
 /// Bottom notch width so rings open like a C. Wider for more marks.
 pub fn tile_ring_notch(count: u8) -> f32 {
 	match count.max(1) {
@@ -1706,10 +1701,6 @@ pub fn tile_ring_notch(count: u8) -> f32 {
 		2 => TILE_RING_NOTCH_2,
 		_ => TILE_RING_NOTCH_3,
 	}
-}
-
-pub fn down_angle(down: [f32; 2]) -> f32 {
-	down[1].atan2(down[0])
 }
 
 #[cfg(test)]
@@ -1790,30 +1781,6 @@ pub fn polygon_triangles(pts: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
 	}
 	out
 }
-
-pub fn capture_mark_count(tile: Tile) -> u8 {
-	tile.dots.clamp(1, 3)
-}
-
-/// Presentation only. Never feed these colors back into the generator.
-pub(crate) fn ring_rgb(color: TileColor, dark: bool) -> [u8; 3] {
-	let [light, deep] = match color {
-		TileColor::Green => [[128, 232, 37], [163, 216, 90]],
-		TileColor::Blue => [[64, 109, 255], [147, 170, 255]],
-		TileColor::Orange => [[255, 144, 8], [255, 180, 74]],
-		TileColor::LavenderPink => [[255, 116, 239], [242, 165, 240]],
-		TileColor::Teal => [[0, 194, 207], [67, 225, 220]],
-		TileColor::Maroon => [[215, 22, 64], [250, 113, 133]],
-	};
-	if dark {
-		deep
-	} else {
-		light
-	}
-}
-
-#[cfg(any(test, feature = "desktop"))]
-pub(crate) const DARK_BACK: [u8; 3] = [23, 47, 43];
 
 pub fn tile_rgb(color: TileColor) -> [f32; 3] {
 	color.rgb()
@@ -2582,13 +2549,6 @@ pub fn zigzag_polyline(centerline: &[[f64; 2]], amplitude: f64, teeth: f64) -> V
 	zigzag_alongside(centerline, 0.0, amplitude, teeth)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BraidDepth {
-	Back,
-	Underpass,
-	Front,
-}
-
 /// The geometry of one colored strand.
 #[derive(Clone, Debug)]
 pub struct BraidThread {
@@ -2599,17 +2559,6 @@ pub struct BraidThread {
 
 pub fn braid_strand_count(colors: [Option<TileColor>; 3]) -> usize {
 	colors.iter().filter(|c| c.is_some()).count()
-}
-
-/// Closed circle used as a braid centerline (last point repeats the first).
-pub fn circle_polyline(center: [f64; 2], radius: f64, samples: u32) -> Vec<[f64; 2]> {
-	let n = samples.max(8);
-	let mut pts = Vec::with_capacity(n as usize + 1);
-	for i in 0..=n {
-		let ang = f64::from(i) / f64::from(n) * 2.0 * PI;
-		pts.push([center[0] + radius * ang.cos(), center[1] + radius * ang.sin()]);
-	}
-	pts
 }
 
 /// Open circular arc, `sweep` radians from `from` (not closed).
@@ -2641,61 +2590,6 @@ pub fn tile_ring_arc(
 	let mid = f64::from(down_angle(down));
 	let half = f64::from(notch) * 0.5;
 	circle_arc_polyline(center, radius, mid + half, 2.0 * PI - f64::from(notch), samples)
-}
-
-/// Use the same mark spacing on the board, in menus and in lessons.
-pub(crate) fn face_mark(
-	tile: Tile,
-	pos: [f32; 2],
-	radius: f32,
-	i: u8,
-	on_rim: bool,
-	down: [f32; 2],
-) -> Vec<[f32; 2]> {
-	let triangle = tile.capture == CaptureMark::Triangle;
-	let marks = capture_mark_count(tile);
-	let offset = f32::from(i) - f32::from(marks - 1) * 0.5;
-	let scale = match (on_rim, marks, tile.ring_strokes()) {
-		(false, 3, 3) => 0.63,
-		(false, 2, 3) => 0.92,
-		(false, 3, 2) => 0.89,
-		_ => 1.,
-	};
-	let unit = radius * scale / 35.;
-	let angle = if on_rim { (25. * offset).to_radians() } else { 0. };
-	let (sin, cos) = angle.sin_cos();
-	let x = if on_rim { 0. } else { offset * if triangle { 13.3 } else { 12.3 } };
-	let y = if on_rim { 29. } else { 0. };
-	let point = |dx: f32, dy: f32| {
-		[
-			pos[0] + unit * ((x + dx) * cos + (y + dy) * sin),
-			pos[1] + unit * down[1] * ((y + dy) * cos - (x + dx) * sin),
-		]
-	};
-	if triangle {
-		let half = if on_rim { 4.9 } else { 5.6 };
-		return vec![point(0., -1.1 * half), point(-half, 0.78 * half), point(half, 0.78 * half)];
-	}
-	let r = if on_rim { 4.0 } else { 4.75 };
-	(0..TILE_MARK_DOT_SAMPLES)
-		.map(|j| {
-			let a = std::f32::consts::TAU * j as f32 / TILE_MARK_DOT_SAMPLES as f32;
-			point(r * a.cos(), r * a.sin())
-		})
-		.collect()
-}
-
-pub(crate) fn face_notches(tile: Tile, characters: bool, down: [f32; 2]) -> Vec<(f32, f32)> {
-	let mut result = Vec::with_capacity(2);
-	if characters {
-		let count = capture_mark_count(tile);
-		let width = 32.0 + 25.0 * f32::from(count - 1);
-		result.push((down_angle(down), width.to_radians()));
-	}
-	if !tile.emblem.is_none() {
-		result.push((-down_angle(down), TILE_EMBLEM_NOTCH));
-	}
-	result
 }
 
 /// Capture-mark notch at the bottom plus an emblem notch at the top when the
@@ -2858,41 +2752,6 @@ pub fn braid_threads(
 			BraidThread { pts, phase, color }
 		})
 		.collect()
-}
-
-/// Position in parallel tracks, with one adjacent pair trading places per
-/// interval. Six swaps close a three-strand circular braid, two close a pair.
-fn weave_lane(slot: usize, count: usize, t: f64, swaps: usize, span: f64) -> (f64, BraidDepth) {
-	use BraidDepth::*;
-	if count == 1 {
-		return ((t * swaps as f64 * 2. * PI).sin() * 0.7, Front);
-	}
-	let progress = t.clamp(0., 1.) * swaps as f64;
-	let step = (progress.floor() as usize).min(swaps - 1);
-	let mut lane = slot;
-	for k in 0..step {
-		let left = k % (count - 1);
-		if lane == left {
-			lane += 1;
-		} else if lane == left + 1 {
-			lane -= 1;
-		}
-	}
-	let left = step % (count - 1);
-	let mut at = lane as f64;
-	let mut depth = Back;
-	if lane == left || lane == left + 1 {
-		let u = (progress - step as f64 - 0.5) / span;
-		let ease = 0.5 + 0.5 * (u.clamp(-0.32, 0.32) * PI / 0.64).sin();
-		at += if lane == left { ease } else { -ease };
-		// The outside track passes over its neighbor.
-		if lane == 0 || (left > 0 && lane == count - 1) {
-			depth = Front;
-		} else if u.abs() < 0.19 {
-			depth = Underpass;
-		}
-	}
-	(at * 2. / (count - 1) as f64 - 1., depth)
 }
 
 pub fn for_braid_segments(
@@ -5685,7 +5544,10 @@ mod tests {
 				);
 			}
 		}
-		assert_eq!(face_notches(zs, false, down), vec![(down_angle(up), TILE_EMBLEM_NOTCH)]);
+		assert_eq!(
+			apa_kan_tile_art::face_notches(zs, false, down),
+			vec![(down_angle(up), TILE_EMBLEM_NOTCH)]
+		);
 	}
 
 	#[test]

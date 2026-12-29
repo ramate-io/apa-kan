@@ -2780,17 +2780,14 @@ fn spawn_tile(
 		);
 	}
 
-	let marks = visual::capture_mark_count(tile);
-	let down = visual::CAPTURE_DOWN_BEVY;
-	let notches = art::notches(tile, art.characters);
-	let rim = visual::RimPlan::new(
-		[pos.x.into(), pos.y.into()],
+	let layout = apa_kan_tile_art::FaceLayout {
+		characters: art.characters,
+		rim_style: art.rim_style,
+		diameter: 2. * radius,
 		radius,
-		tile,
-		art.rim_style,
-		down,
-		&notches,
-	);
+	};
+	let apa_kan_tile_art::FacePlan { rim, marks, cap } =
+		layout.plan(tile, [pos.x.into(), pos.y.into()], radius, visual::CAPTURE_DOWN_BEVY);
 	if art.characters {
 		art.portrait(commands, pos, tile, rim.portrait_radius);
 	}
@@ -2822,17 +2819,10 @@ fn spawn_tile(
 	} else {
 		art::owner(tile.owner.other())
 	};
-	for i in 0..marks {
-		let poly = art::mark(tile, pos, radius, i, art.characters);
+	for poly in marks {
 		spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
 	}
-	if let Some(cap) = visual::eclipse::plan(
-		tile.emblem,
-		[pos.x, pos.y],
-		radius,
-		[-down[0], -down[1]],
-		radius * 2.,
-	) {
+	if let Some(cap) = cap {
 		// Cover the old circular rim and any selection/capture halo at twelve o'clock.
 		let z = visual::Z_HIGHLIGHT + 0.06;
 		spawn_filled_poly(commands, meshes, materials, &cap.backing, fill, z);

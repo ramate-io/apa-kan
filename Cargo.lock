@@ -233,6 +233,7 @@ dependencies = [
  "apa-kan-account",
  "apa-kan-core",
  "apa-kan-net",
+ "apa-kan-tile-art",
  "apa-kan-tx",
  "apa-kan-view",
  "bevy",
@@ -282,6 +283,7 @@ version = "0.4.7"
 dependencies = [
  "apa-kan-account",
  "apa-kan-core",
+ "apa-kan-tile-art",
  "apa-kan-tx",
  "axum",
  "dioxus",
@@ -402,6 +404,13 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "apa-kan-tile-art"
+version = "0.4.7"
+dependencies = [
+ "apa-kan-core",
 ]
 
 [[package]]

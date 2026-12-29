@@ -62,7 +62,7 @@ impl Face {
 	fn spawn(&self, c: &mut Commands, tile: Tile, d: f32) -> Entity {
 		let image = self.small.as_ref().filter(|_| d < 61.).unwrap_or(&self.large);
 		let height =
-			if tile.emblem.is_none() { d } else { d * (1. + crate::visual::eclipse::RISE) };
+			if tile.emblem.is_none() { d } else { d * (1. + apa_kan_tile_art::eclipse::RISE) };
 		c.spawn((
 			ImageNode::new(image.clone()),
 			Node { width: px(d), height: px(height), flex_shrink: 0., ..default() },

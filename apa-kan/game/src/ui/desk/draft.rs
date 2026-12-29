@@ -928,7 +928,7 @@ mod tests {
 					assert_eq!(s.pages(g).0, page);
 					for (i, tile, (pos, r)) in s.cells(g) {
 						assert!(r >= 35.);
-						let top = h / 2. - pos.y - r * (1. + 2. * visual::eclipse::RISE);
+						let top = h / 2. - pos.y - r * (1. + 2. * apa_kan_tile_art::eclipse::RISE);
 						assert!(top > g.start && h / 2. - pos.y + r < g.end);
 						assert_eq!(s.draft_hit(l, pos), Some(i));
 						assert_eq!(s.pool_tiles()[i], tile);
