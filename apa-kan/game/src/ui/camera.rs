@@ -15,6 +15,7 @@ use apa_kan_core::camera::{
 
 use super::{PlayState, UiLayout};
 use crate::config::GameConfig;
+use crate::control_tips::{Input, Topic};
 use crate::shell::AppScreen;
 
 thread_local! {
@@ -133,6 +134,12 @@ fn slot_size(_play: &PlayState, layout: &UiLayout) -> [f32; 2] {
 	[(layout.width - 12.).max(80.), (layout.height - 2. * band).max(80.)]
 }
 
+pub(super) fn cropped(cam: &BoardCamera, play: &PlayState, layout: &UiLayout) -> bool {
+	let slot = slot_size(play, layout);
+	let size = board_aabb(play, layout).size();
+	(0..2).any(|axis| size[axis] * cam.view.zoom > slot[axis] + 1.)
+}
+
 pub fn fit_now(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout, _window: [f32; 2]) {
 	cam.intro = Intro::Off;
 	let bounds = board_aabb(play, layout);
@@ -179,7 +186,9 @@ fn begin_intro(cam: &mut BoardCamera, play: &PlayState, layout: &UiLayout) {
 	cam.view = spawn;
 	cam.follow = None;
 	cam.fit_pending = false;
-	if cam.cfg.intro_hold_secs <= 0.0 && cam.cfg.intro_zoom_secs <= 0.0 {
+	if crate::puzzle_catalog::guidance(play.game.board().name()).is_some()
+		|| cam.cfg.intro_hold_secs <= 0.0 && cam.cfg.intro_zoom_secs <= 0.0
+	{
 		cam.view = full;
 		cam.intro = Intro::Off;
 		return;
@@ -287,8 +296,19 @@ pub(super) fn camera_input(
 	layout: Res<UiLayout>,
 	touches: Res<Touches>,
 	mut desk: ResMut<super::Desk>,
+	mut last_viewport: Local<Option<[f32; 2]>>,
 ) {
-	if play.setup.is_some() || desk.covered() {
+	let blocked = desk.controls.input == Input::Blocked;
+	let pinching = desk.controls.input == Input::Pinch;
+	if play.setup.is_some() || desk.covered() || blocked || (pinching && touches.iter().count() < 2)
+	{
+		if blocked && layout.is_changed() {
+			if play.game.rules().solo {
+				fit_now(&mut cam, &play, &layout, window_size(&windows));
+			} else {
+				cam.view = CameraView::identity();
+			}
+		}
 		cam.pinch = None;
 		cam.last_cursor = None;
 		cam.dragging = false;
@@ -299,8 +319,12 @@ pub(super) fn camera_input(
 	let puzzle = play.game.rules().solo;
 	let l = super::desk::Layout::new(layout.width, layout.height);
 	let in_board = |p: Vec2| l.board_viewport(puzzle).contains(p);
+	// Pinching also changes the tile radius in UiLayout. Only a change
+	// in viewport dimensions should reset the player's zoom and pan.
+	let size = [layout.width, layout.height];
+	let resized = last_viewport.replace(size) != Some(size);
 	if !puzzle {
-		if layout.is_changed() {
+		if resized {
 			cam.view = CameraView::identity();
 		}
 		if let Some(target) = desk.zoom.take() {
@@ -314,6 +338,7 @@ pub(super) fn camera_input(
 	tick_intro(&mut cam, time.delta_secs());
 	if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
 		if puzzle {
+			desk.controls.performed = Some(Topic::Fit);
 			fit_now(&mut cam, &play, &layout, vs);
 		} else {
 			cam.view = CameraView::identity();
@@ -322,6 +347,7 @@ pub(super) fn camera_input(
 	if cam.intro_active() && skip_intro_requested(&keys, &mouse, &mut wheel, &touches) {
 		cam.finish_intro(false);
 	}
+	let before = cam.view;
 	let mut pan_dir = Vec2::ZERO;
 	if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::KeyH) {
 		pan_dir.x -= 1.0;
@@ -449,6 +475,15 @@ pub(super) fn camera_input(
 	} else if !cam.intro_active() {
 		clamp_now(&mut cam, &play, &layout);
 	}
+	if !cam.intro_active() {
+		if (before.zoom - cam.view.zoom).abs() > f32::EPSILON {
+			desk.controls.performed = Some(Topic::Zoom);
+		} else if before.pan != cam.view.pan
+			&& (cam.dragging || touches.iter().count() == 1 || pan_dir != Vec2::ZERO)
+		{
+			desk.controls.performed = Some(Topic::Pan);
+		}
+	}
 }
 
 fn tick_intro(cam: &mut BoardCamera, dt: f32) {
@@ -532,12 +567,17 @@ pub(super) fn apply_board_root(
 }
 
 pub(super) fn follow_placed(
+	desk: Res<super::Desk>,
 	time: Res<Time>,
 	mut cam: ResMut<BoardCamera>,
 	play: Res<PlayState>,
 	layout: Res<UiLayout>,
 ) {
-	if !play.game.rules().solo || !cam.cfg.follow_placed || cam.intro_active() {
+	if desk.controls.blocked()
+		|| !play.game.rules().solo
+		|| !cam.cfg.follow_placed
+		|| cam.intro_active()
+	{
 		return;
 	}
 	let Some(target) = cam.follow else {

@@ -909,6 +909,17 @@ impl Emblem {
 		}
 	}
 
+	/// Player-facing names are independent of tile identity and the wire format.
+	pub const fn display_name(self) -> &'static str {
+		match self {
+			Self::None => "None",
+			Self::CrescentMoon => "Crescent Moon",
+			Self::TwoZagZs => "Carving",
+			Self::Blocker => "Blocker",
+			Self::Rosette => "Rosette",
+		}
+	}
+
 	pub fn name(self) -> &'static str {
 		match self {
 			Self::None => "none",

@@ -1,5 +1,8 @@
 //! Painted puzzle backgrounds. The board owns the paths, goals and sockets so
 //! that a level edit moves the corresponding parts of the illustration too.
+mod first_steps;
+mod one_rule;
+
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::{
@@ -34,6 +37,11 @@ pub(super) fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point>
 pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let board = game.board();
 	let mut art = match board.name() {
+		"Sprout" | "Stepping Stones" | "The Fork" | "Two Colors" => {
+			first_steps::paint(layout, game)
+		}
+		"Blue Crossing" | "Side by Side" | "Change Places" | "Thorn Path" | "Dewdrop"
+		| "Woven Bridge" => one_rule::paint(layout, game),
 		"First Bloom" | "Twin Buds" | "Heron Ford" | "Lantern Brook" | "Sun Fan" | "Star Halo" => {
 			garden(layout, game)
 		}
@@ -42,28 +50,10 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 		"Moon Bridge" | "Firefly Ring" => crate::pattern_art::world_polygons(layout, game),
 		_ => return Vec::new(),
 	};
-	let pattern = game.puzzle_goal() != crate::puzzle::Goal::Crown;
-	let mut glow = ArtPoly::new([0.29, 0.96, 0.76], -0.35);
-	let mut backing = ArtPoly::new(INK, -0.4);
-	let mut trace = ArtPoly::new(
-		if board.name() == "Lily Delta" { [0.23, 0.56, 0.56] } else { [0.65, 0.41, 0.25] },
-		-0.3,
-	);
 	let mut ring = ArtPoly::new(INK, 0.2);
 	let mut socket = ArtPoly::new(CREAM, 0.25);
 	let mut gold = ArtPoly::new(GOLD, 0.25);
 	let mut well = ArtPoly::new(INK, 0.3);
-	for arc in board.arcs() {
-		let path = arc.sample(12);
-		if pattern && game.linked(arc.from, arc.to) {
-			// Leave a visible mint rim on both sides of a matching, outlined strand.
-			backing.line(layout, &path, 0.290, 0.290);
-			glow.line(layout, &path, 0.244, 0.244);
-		} else {
-			backing.line(layout, &path, 0.109, 0.109);
-		}
-		trace.line(layout, &path, 0.066, 0.066);
-	}
 	for (id, &center) in board.positions().iter().enumerate() {
 		if matches!(game.puzzle_goal(),crate::puzzle::Goal::Bridge{ends} if ends.contains(&(id as u8)))
 		{
@@ -81,10 +71,7 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			socket.disc(layout, center, 0.096);
 		}
 	}
-	if pattern {
-		art.push(glow);
-	}
-	art.extend([backing, trace, ring, socket, gold, well]);
+	art.extend([ring, socket, gold, well]);
 	art
 }
 

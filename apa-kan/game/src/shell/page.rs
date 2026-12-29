@@ -143,7 +143,7 @@ pub(super) fn button(
 	let link = matches!(style, Style::Link);
 	let arrow = link && matches!(label, "‹" | "›");
 	let selected = matches!(style, Style::Choice(true));
-	let rim = matches!(action, ShellBtn::Rims(_));
+	let stacked = matches!(action, ShellBtn::Rims(_) | ShellBtn::Palette(_));
 
 	let paint = Paint {
 		normal: if primary {
@@ -169,7 +169,7 @@ pub(super) fn button(
 			action,
 			Node {
 				width: if choice || link { Val::Auto } else { percent(100) },
-				flex_direction: if rim { FlexDirection::Column } else { FlexDirection::Row },
+				flex_direction: if stacked { FlexDirection::Column } else { FlexDirection::Row },
 				row_gap: px(4),
 				flex_basis: if choice { px(0) } else { Val::Auto },
 				flex_grow: if choice { 1.0 } else { 0.0 },
@@ -400,6 +400,44 @@ fn rim_choices(
 	group
 }
 
+fn palette_choices(c: &mut Commands, font: &UiFont, selected: RingPalette) -> Entity {
+	let group = c.spawn(column(6.)).id();
+	let title = caption(c, font, "Ring palette");
+	c.entity(group).add_child(title);
+	for pair in RingPalette::ALL.chunks(2) {
+		let row = c.spawn(Node { column_gap: px(6), width: percent(100), ..default() }).id();
+		for &palette in pair {
+			let btn = button(
+				c,
+				font,
+				palette.label(),
+				ShellBtn::Palette(palette),
+				Style::Choice(selected == palette),
+			);
+			let samples = c.spawn(Node { column_gap: px(4), ..default() }).id();
+			for color in crate::game::TileColor::ALL {
+				let [r, g, b] = palette.rgb(color);
+				let swatch = c
+					.spawn((
+						Node {
+							width: px(13),
+							height: px(13),
+							border_radius: BorderRadius::MAX,
+							..default()
+						},
+						BackgroundColor(Color::srgb_u8(r, g, b)),
+					))
+					.id();
+				c.entity(samples).add_child(swatch);
+			}
+			c.entity(btn).add_child(samples);
+			c.entity(row).add_child(btn);
+		}
+		c.entity(group).add_child(row);
+	}
+	group
+}
+
 fn settings(
 	c: &mut Commands,
 	font: &UiFont,
@@ -426,6 +464,7 @@ fn settings(
 			],
 		),
 		rim_choices(c, font, library, prefs.rim_style),
+		palette_choices(c, font, prefs.palette),
 		copy(c, font, display, MUTED),
 		choices(
 			c,

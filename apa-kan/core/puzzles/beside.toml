@@ -1,0 +1,45 @@
+name = "Side by Side"
+description = "Move the double ring with a matching helper beside it."
+par = 4
+
+[theme]
+name = "beside"
+background = [0.09, 0.18, 0.13]
+spawn = [1.0, 0.78, 0.38]
+crown = [1.0, 0.86, 0.55]
+node = [0.09, 0.18, 0.13]
+arc = [0.92, 0.94, 0.65]
+rim = [1.0, 0.92, 0.77]
+
+[board]
+name = "Side by Side"
+center = 0
+crowns = [1, 2]
+
+[board.spawns]
+open = [0]
+
+[board.geometry]
+kind = "graph"
+nodes = [[0, -2.3], [-2.15, 1.95], [2.15, 1.95]]
+edges = [[0, 1], [0, 2]]
+paths = [
+    [[0.0, -2.3], [-0.884, -1.641], [-1.538, -0.712], [-1.959, 0.484], [-2.15, 1.95]],
+    [[0.0, -2.3], [0.884, -1.641], [1.538, -0.712], [1.959, 0.484], [2.15, 1.95]],
+]
+
+[[crowns]]
+node = 1
+color = "green"
+
+[[crowns]]
+node = 2
+color = "orange"
+
+[[hand]]
+colors = ["green"]
+dots = 1
+
+[[hand]]
+colors = ["orange", "green"]
+dots = 1

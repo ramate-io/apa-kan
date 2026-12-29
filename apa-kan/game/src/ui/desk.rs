@@ -8,13 +8,14 @@ mod book;
 mod draft;
 mod mobile;
 pub(super) use draft::PhoneDraft;
+pub(super) use mobile::RACK_SIZE;
 mod status;
 
 pub(super) const PAPER: Color = Color::srgb(0.980, 0.973, 0.937);
-const INK: Color = Color::srgb(0.078, 0.18, 0.169);
+pub(super) const INK: Color = Color::srgb(0.078, 0.18, 0.169);
 const MUTED: Color = Color::srgb_u8(58, 84, 78);
-const RULE: Color = Color::srgb(0.76, 0.81, 0.76);
-const TEAL: Color = Color::srgb_u8(6, 99, 87);
+pub(super) const RULE: Color = Color::srgb(0.76, 0.81, 0.76);
+pub(super) const TEAL: Color = Color::srgb_u8(6, 99, 87);
 pub(super) const GOLD: Color = Color::srgb(0.99, 0.79, 0.39);
 const RUST: Color = Color::srgb(0.62, 0.26, 0.1);
 
@@ -153,7 +154,8 @@ impl Layout {
 				127.
 			}) * self.unit;
 		let row = index / cols;
-		let center = y + (row as f32 - (rows - 1) as f32 * 0.5) * (r * 2.18);
+		// A raised cap adds a quarter radius to the next row.
+		let center = y + (row as f32 - (rows - 1) as f32 * 0.5) * (r * 2.36);
 		let px = self.x + step * (0.5 + (index % cols) as f32);
 		(self.world(Vec2::new(px, center)), r)
 	}
@@ -222,6 +224,7 @@ enum Command {
 	Forward,
 	Live,
 	Inspect,
+	Controls,
 	Toggle,
 	Open(Panel),
 	Close,
@@ -244,6 +247,8 @@ pub(super) struct Piece {
 
 #[derive(Resource, Default)]
 pub(super) struct Desk {
+	pub(super) controls: tips::Visit,
+	pub(super) more: bool,
 	panel: Panel,
 	page: usize,
 	inspecting: bool,
@@ -253,12 +258,16 @@ pub(super) struct Desk {
 	press: Option<(Vec2, f64)>,
 	swiped: bool,
 	pub(super) zoom: Option<camera::Target>,
-	pending: Option<Tap>,
+	recent: Option<RecentTap>,
+	pressed_piece: Option<Piece>,
 	last_key: u64,
 }
 impl Desk {
+	pub fn idle(&self) -> bool {
+		self.press.is_none() && self.recent.is_none() && self.focus.is_none() && !self.inspecting
+	}
 	pub fn cancel_tap(&mut self) {
-		self.pending = None;
+		self.recent = None;
 		self.press = None;
 		self.focus = None;
 		self.inspecting = false;
@@ -312,8 +321,6 @@ impl Desk {
 				materials,
 				center,
 				tile,
-				false,
-				false,
 				r,
 				if art.solo { art } else { &detail },
 				puzzle_view::role(game, tile),
@@ -389,6 +396,14 @@ impl Desk {
 		}
 		out
 	}
+	// Keep inspection order, then include every empty puzzle site. In
+	// particular, a wrong landing is just as reachable as a legal one.
+	pub fn focused_site(&self, game: &Game, pieces: usize) -> Option<NodeId> {
+		let index = self.focus?.checked_sub(pieces)?;
+		(0..game.board().node_count() as NodeId)
+			.filter(|&id| game.tile_at(id).is_none())
+			.nth(index)
+	}
 	pub fn highlighted(&self, i: usize) -> bool {
 		self.focus == Some(i) && self.enlarged.is_none()
 	}
@@ -396,6 +411,7 @@ impl Desk {
 		use std::hash::{Hash, Hasher};
 		let mut h = std::collections::hash_map::DefaultHasher::new();
 		self.panel.hash(&mut h);
+		self.controls.in_header.hash(&mut h);
 		self.page.hash(&mut h);
 		self.focus.hash(&mut h);
 		self.enlarged.map(|t| t.id).hash(&mut h);
@@ -411,6 +427,7 @@ struct Paint<'a, 'w, 's> {
 	f: &'a UiFont,
 	desk: &'a mut Desk,
 	local: Option<Player>,
+	palette: visual::RingPalette,
 	l: Layout,
 }
 fn area(x: f32, y: f32, w: f32, h: f32) -> Node {
@@ -1102,7 +1119,7 @@ impl Paint<'_, '_, '_> {
 				.iter()
 				.enumerate()
 				.map(|(i, c)| {
-					let mut name = title(c.name());
+					let mut name = title(self.palette.name(*c));
 					if tile.ring_type_at(i) != crate::game::RingType::Normal {
 						name.push(' ');
 						name.push_str(tile.ring_type_at(i).name());
@@ -1117,11 +1134,7 @@ impl Paint<'_, '_, '_> {
 				tile.capture.name(),
 				if tile.dots == 1 { "" } else { "s" }
 			);
-			let emblem = match tile.emblem {
-				crate::game::Emblem::CrescentMoon => "Crescent moon".into(),
-				crate::game::Emblem::TwoZagZs => "Two Zag Zs".into(),
-				e => title(e.name()),
-			};
+			let emblem = tile.emblem.display_name().to_owned();
 			if play.setup.as_ref().is_some_and(|s| s.rules.is_pattern()) {
 				let delta = tile.emblem.cost();
 				let cost = format!(
@@ -1170,8 +1183,14 @@ impl Paint<'_, '_, '_> {
 				],
 				None => [("Rings", rings), ("Marks", marks), ("Emblem", emblem)],
 			};
-			for (i, (label, value)) in rows.into_iter().enumerate() {
-				let y = h * (0.655 + i as f32 * 0.106);
+			let scores = if g.rules().developed_contacts() && play.setup.is_none() {
+				feedback::contacts(g, tile).map(|s| ("Contacts", s))
+			} else {
+				None
+			};
+			let step = if scores.is_some() { 0.082 } else { 0.106 };
+			for (i, (label, value)) in rows.into_iter().chain(scores).enumerate() {
+				let y = h * (0.655 + i as f32 * step);
 				self.line(x, y, w, 1., RULE);
 				let fs = (h * 0.032).clamp(13., 20.);
 				self.text(x, y + h * 0.016, 84., fs, label, MUTED, false, Justify::Left);
@@ -1311,7 +1330,7 @@ impl Paint<'_, '_, '_> {
 				let keys = if rules.is_pattern() && play.setup.is_some() {
 					"Rosette costs one less. Other emblems cost one extra. Hold a tile to see its rings and cost."
 				} else if rules.is_pattern() {
-					"Orange marks a Hold. Blue can break it. A diamond means no match, × means bead pressure and = means a tie."
+					"Orange marks a Hold. Blue can break it. An open diamond means mismatch. A circle means zero."
 				} else if play.remote.is_some() {
 					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
 				} else {
@@ -1330,7 +1349,26 @@ impl Paint<'_, '_, '_> {
 						Justify::Left,
 					);
 				}
-				self.button(x, h * 0.735, w, "Switch character artwork", Command::Toggle, false);
+				if play.setup.is_none() && g.pattern_hold().is_none() && !g.status().is_over() {
+					self.button(x, h * 0.735, w * 0.44, "Controls", Command::Controls, false);
+					self.button(
+						x + w * 0.44,
+						h * 0.735,
+						w * 0.56,
+						"Switch artwork",
+						Command::Toggle,
+						false,
+					);
+				} else {
+					self.button(
+						x,
+						h * 0.735,
+						w,
+						"Switch character artwork",
+						Command::Toggle,
+						false,
+					);
+				}
 				if play.remote.as_ref().is_some_and(|r| r.ranked_over()) {
 					self.button(x, h * 0.86, w, "Back to lobby", Command::Leave, true);
 				} else {
@@ -1366,7 +1404,7 @@ impl Paint<'_, '_, '_> {
 		let l = self.l;
 		let compact = l.w < 765.;
 		let short = l.h < 480.;
-		let y = if compact { 51. } else { 7. };
+		let y = if short { 57. } else { 61. };
 		use crate::puzzle::Goal;
 		let (filled, total) = g.puzzle_progress();
 		let label = match g.puzzle_goal() {
@@ -1378,10 +1416,21 @@ impl Paint<'_, '_, '_> {
 		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
 		let won = crate::puzzle::is_puzzle_win(g.status());
 		let title = if won { "Puzzle complete" } else { g.board().name() };
-		let pad = if compact { 14. } else { 22. };
+		let pad = if compact { 18. } else { 22. };
 		let w = l.w - 2. * pad;
-		let title_size = if compact { 24. } else { 30. };
-		self.text(pad, y, w, title_size, title, PAPER, true, Justify::Left);
+		let title_size = if short {
+			21.
+		} else if compact {
+			26.
+		} else {
+			28.
+		};
+		// A header tip occupies the title slot on a phone. On a
+		// wider screen the title and counters share the left side instead.
+		let pointer = self.desk.controls.in_header;
+		if !pointer || !compact {
+			self.text(pad, y, w, title_size, title, INK, true, Justify::Left);
+		}
 		let mut stats = format!(
 			"{label} {filled}/{total}  ·  {moves} move{}",
 			if moves == 1 { "" } else { "s" }
@@ -1399,28 +1448,66 @@ impl Paint<'_, '_, '_> {
 		} else {
 			16.
 		};
-		let stats_y = y + title_size + 4.;
-		self.text(pad, stats_y, w, fs, stats, GOLD, false, Justify::Left);
-		let objective = match g.board().name() {
-			"First Bloom" => "Match the centers of both flowers.",
-			"Twin Buds" => "Move the double ring with a helper.",
-			"Lantern Brook" => "Link three tiles between the lanterns.",
-			"Heron Ford" => "Cross the guardian to fill three flowers.",
-			"Sun Fan" => "Move the triple ring with two helpers.",
-			"Star Halo" => "Link four tiles around the star.",
-			"Moon Bridge" => "Link five tiles from lantern to lantern.",
-			"Firefly Ring" => "Link six tiles around the firefly.",
-			"Lily Delta" => "Reach the four lilies past the guardians.",
-			"Peacock Court" => "Fill five feathers. The red rival moves.",
-			"Crown Ascent" => "Match a ring to each leaf’s color.",
-			_ => match g.puzzle_goal() {
-				Goal::Crown => "Match the color of each goal.",
-				Goal::Bridge { .. } => "Connect the ends with a chain of tiles.",
-				Goal::Loop => "Connect the tiles in a closed loop.",
-			},
+		let stats_y = if pointer && compact {
+			112.
+		} else if compact || (pointer && !short) {
+			y + title_size + 2.
+		} else {
+			y + 5.
 		};
-		if !short {
-			self.text(pad, stats_y + fs + 6., w, fs, objective, PAPER, false, Justify::Left);
+		if !(pointer && short) {
+			self.text(
+				pad,
+				stats_y,
+				w,
+				fs,
+				stats,
+				TEAL,
+				false,
+				if compact || (pointer && !short) { Justify::Left } else { Justify::Right },
+			);
+		}
+		let guidance = crate::puzzle_catalog::guidance(g.board().name());
+		let objective = if let Some((rule, _)) = guidance {
+			rule
+		} else {
+			match g.board().name() {
+				"First Bloom" => "Match the centers of both flowers.",
+				"Twin Buds" => "Move the double ring with a helper.",
+				"Lantern Brook" => "Link three tiles between the lanterns.",
+				"Heron Ford" => "Cross the guardian to fill three flowers.",
+				"Sun Fan" => "Move the triple ring with two helpers.",
+				"Star Halo" => "Link four tiles around the star.",
+				"Moon Bridge" => "Link five tiles from lantern to lantern.",
+				"Firefly Ring" => "Link six tiles around the firefly.",
+				"Lily Delta" => "Reach the four lilies past the guardians.",
+				"Peacock Court" => "Fill five feathers. The red rival moves.",
+				"Crown Ascent" => "Match a ring to each leaf’s color.",
+				_ => match g.puzzle_goal() {
+					Goal::Crown => "Match the color of each goal.",
+					Goal::Bridge { .. } => "Connect the ends with a chain of tiles.",
+					Goal::Loop => "Connect the tiles in a closed loop.",
+				},
+			}
+		};
+		if !short && !pointer {
+			let wide = l.w >= 1100.;
+			self.text(
+				if wide { pad + 240. } else { pad },
+				if wide {
+					y + 6.
+				} else if compact {
+					stats_y + fs + 6.
+				} else {
+					y + 29.
+				},
+				if wide { w - 594. } else { w },
+				if compact { fs } else { fs - 1. },
+				visual::ring_text(self.palette, objective),
+				MUTED,
+				false,
+				Justify::Left,
+			);
 		}
 		let note = if won && g.puzzle_goal() != Goal::Crown {
 			if par.is_some_and(|p| moves <= p as usize) {
@@ -1437,7 +1524,16 @@ impl Paint<'_, '_, '_> {
 				_ => "All goals matched.".into(),
 			}
 		} else if g.status().is_over() {
-			"Run ended. Undo or retry the puzzle.".into()
+			match g.board().name() {
+				"Side by Side" => "No helper beside the double ring. Try Undo.",
+				"Woven Bridge" => "Missing link. The braid needs both colors. Try Undo.",
+				_ => "Run ended. Undo or retry the puzzle.",
+			}
+			.into()
+		} else if let Some((hint, _)) =
+			play.notice.as_ref().filter(|(text, _)| text.starts_with("Hint · "))
+		{
+			visual::ring_text(self.palette, hint)
 		} else if !play.warning.is_empty() && !play.warning.starts_with("Selected ") {
 			events::friendly_error(&play.warning)
 		} else if let Selection::Piece(node) = play.selection {
@@ -1448,14 +1544,21 @@ impl Paint<'_, '_, '_> {
 			msg.clone()
 		} else if moves == 0 || matches!(play.selection, Selection::Spawn(_)) {
 			"Pick a tile below and place it on gold.".into()
+		} else if let Some((rule, _)) = guidance {
+			let text = if short {
+				rule
+			} else {
+				crate::puzzle_catalog::by_name(g.board().name()).map_or(rule, |p| p.goal)
+			};
+			visual::ring_text(self.palette, text)
 		} else if moves == 1 && g.board().name() == "First Bloom" {
 			"Tap your tile, then the matching flower.".into()
 		} else {
 			match g.board().name() {
 				"First Bloom" => "Each dot moves you one step.",
-				"Twin Buds" => "Keep the green tile beside the double ring.",
+				"Twin Buds" => "Keep the single ring beside the double ring.",
 				"Lantern Brook" => "A double ring can link two colors.",
-				"Heron Ford" => "Cross the guardian on its plain blue ring.",
+				"Heron Ford" => "Cross the guardian on its plain ring.",
 				"Sun Fan" => "Keep two helpers beside the triple ring.",
 				"Star Halo" => "Link each tile to two neighbors.",
 				_ if moves == 1 => "Select your tile. Each mark is one step.",
@@ -1525,12 +1628,13 @@ pub(super) fn update_hud(
 	play.notice.as_ref().map(|n| &n.0).hash(&mut key);
 	preferences.characters.hash(&mut key);
 	preferences.rim_style.hash(&mut key);
+	preferences.palette.hash(&mut key);
 	g.status().is_over().hash(&mut key);
 	for p in [Player::One, Player::Two] {
 		g.remaining_ms(p).map(|ms| ms / 1000).hash(&mut key);
 	}
 	let k = key.finish();
-	if desk.last_key == k && existing.iter().next().is_some() {
+	if !layout.is_changed() && desk.last_key == k && existing.iter().next().is_some() {
 		return;
 	}
 	desk.last_key = k;
@@ -1548,7 +1652,14 @@ pub(super) fn update_hud(
 			_ => None,
 		}
 	};
-	let mut paint = Paint { c: &mut commands, f: &font, desk: &mut desk, local, l };
+	let mut paint = Paint {
+		c: &mut commands,
+		f: &font,
+		desk: &mut desk,
+		local,
+		palette: preferences.palette,
+		l,
+	};
 	if paint.desk.covered() {
 		paint.panel(&play, &cfg);
 	} else if g.rules().solo {
@@ -1561,31 +1672,148 @@ pub(super) fn update_hud(
 	}
 }
 
-// Defer occupied-tile taps so inspecting an opponent cannot spend a claim,
-// a swap, a conversion or a draft pick. Abort stale taps after server updates.
-#[derive(Clone, Copy)]
-struct Tap {
-	pos: Vec2,
-	board: Vec2,
-	tile: u32,
+// The double-click window only delays actions that would spend a turn.
+// Draft picks and selections are already visible when a second tap arrives.
+const INSPECT_WINDOW: f64 = 0.34;
+
+struct RecentTap {
+	piece: Piece,
+	screen: Vec2,
 	time: f64,
 	turn: u32,
 	stage: Option<SetupStage>,
+	effect: TapEffect,
 }
 
-fn commit(play: &mut PlayState, l: &ViewLayout, cfg: &GameConfig, tap: Tap) {
-	if tap.turn != play.game.turn_count() || tap.stage != play.setup.as_ref().map(|s| s.stage) {
-		return;
+enum TapEffect {
+	InspectOnly,
+	Selection { prior: Selection, warning: String },
+	Draft { selected: Vec<usize>, phone: PhoneDraft, warning: String, log: String },
+	Guard(Action),
+}
+
+impl RecentTap {
+	fn current(&self, play: &PlayState) -> bool {
+		play.remote.is_none()
+			&& self.turn == play.game.turn_count()
+			&& self.stage == play.setup.as_ref().map(|s| s.stage)
 	}
-	if let Some(s) = &play.setup {
-		if play.remote.is_some() || s.actor_player().is_none_or(|p| cfg.actor(p).is_human()) {
-			try_click_setup(play, l, tap.pos);
-			complete_setup_if_ready(play, cfg.time_control);
+
+	fn finish(self, play: &mut PlayState, cfg: &GameConfig) {
+		if let TapEffect::Guard(action) = self.effect {
+			if self.current(play) && can_act(play, cfg) {
+				apply_action(play, action);
+			}
 		}
-	} else if !play.history.is_live() {
+	}
+
+	fn inspect(self, play: &mut PlayState) -> Tile {
+		match self.effect {
+			TapEffect::Selection { prior, warning } => {
+				play.selection = prior;
+				play.warning = warning;
+			}
+			TapEffect::Draft { selected, phone, warning, log } => {
+				if let Some(session) = &mut play.setup {
+					session.selected = selected;
+					session.phone = phone;
+					play.warning = warning;
+					play.log = log;
+				}
+			}
+			TapEffect::Guard(_) | TapEffect::InspectOnly => {}
+		}
+		self.piece.tile
+	}
+}
+
+fn tap_effect(
+	play: &mut PlayState,
+	l: &ViewLayout,
+	cfg: &GameConfig,
+	pos: Vec2,
+	board: Vec2,
+	inspectable: bool,
+) -> Option<TapEffect> {
+	let local_tile = inspectable && play.remote.is_none();
+	if let Some(s) = &play.setup {
+		if play.remote.is_none() && s.actor_player().is_some_and(|p| !cfg.actor(p).is_human()) {
+			return local_tile.then_some(TapEffect::InspectOnly);
+		}
+		let before = local_tile.then(|| TapEffect::Draft {
+			selected: s.selected.clone(),
+			phone: s.phone,
+			warning: play.warning.clone(),
+			log: play.log.clone(),
+		});
+		try_click_setup(play, l, pos);
+		complete_setup_if_ready(play, cfg.time_control);
+		return before;
+	}
+	if !play.history.is_live() {
 		play.history.go_live();
-	} else if can_act(play, cfg) {
-		try_click(play, l, tap.pos, tap.board);
+		return None;
+	}
+	if !can_act(play, cfg) {
+		return local_tile.then_some(TapEffect::InspectOnly);
+	}
+	let before = local_tile
+		.then(|| TapEffect::Selection { prior: play.selection, warning: play.warning.clone() });
+	if let Some(action) = click_action(play, l, pos, board) {
+		if local_tile {
+			return Some(TapEffect::Guard(action));
+		}
+		apply_action(play, action);
+	}
+	before
+}
+
+#[derive(Component)]
+pub(super) struct PressHalo;
+
+// A standalone overlay keeps pointer-down off the board rebuild path.
+pub(super) fn press_feedback(
+	mut commands: Commands,
+	desk: Res<Desk>,
+	cam: Res<camera::BoardCamera>,
+	layout: Res<UiLayout>,
+	mut halos: Query<(Entity, &mut Node), With<PressHalo>>,
+) {
+	let piece = if desk.press.is_some() && !desk.swiped {
+		desk.pressed_piece
+	} else {
+		desk.recent
+			.as_ref()
+			.filter(|t| matches!(t.effect, TapEffect::Guard(_)))
+			.map(|t| t.piece)
+	};
+	let Some(piece) = piece else {
+		for (e, _) in &halos {
+			commands.entity(e).despawn();
+		}
+		return;
+	};
+	let (p, r) = if piece.board {
+		(cam.to_world(piece.pos), piece.r * cam.view.zoom)
+	} else {
+		(piece.pos, piece.r)
+	};
+	let r = r + 3.;
+	let mut node =
+		area(layout.width * 0.5 + p.x - r, layout.height * 0.5 - p.y - r, 2. * r, 2. * r);
+	node.border_radius = BorderRadius::MAX;
+	node.border = UiRect::all(Val::Px(3.));
+	if let Some((_, mut old)) = halos.iter_mut().next() {
+		old.set_if_neq(node);
+	} else {
+		commands.spawn((
+			PressHalo,
+			node,
+			BorderColor::all(TEAL),
+			BackgroundColor(Color::srgba(0.2, 0.84, 0.7, 0.18)),
+			GlobalZIndex(20),
+			Pickable::IGNORE,
+		));
 	}
 }
 
@@ -1596,7 +1824,7 @@ impl Desk {
 			self.focus = None;
 		}
 		self.inspecting = false;
-		self.pending = None;
+		self.recent = None;
 	}
 	fn command(
 		&mut self,
@@ -1606,7 +1834,7 @@ impl Desk {
 		prefs: &mut Preferences,
 		leave: &mut MessageWriter<LeaveMatch>,
 	) {
-		self.pending = None;
+		self.recent = None;
 		self.focus = None;
 		match c {
 			Command::Back | Command::Forward => step_history(play, c == Command::Forward),
@@ -1629,6 +1857,10 @@ impl Desk {
 			Command::Inspect => {
 				self.inspecting = !self.inspecting;
 				return;
+			}
+			Command::Controls => {
+				self.close();
+				self.controls.help = true;
 			}
 			Command::Toggle => {
 				prefs.characters = !prefs.characters;
@@ -1718,6 +1950,15 @@ pub(super) fn handle_click(
 	touches: Res<Touches>,
 	mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
 ) {
+	if desk.controls.blocked() {
+		// Discard in-flight gestures, not the keyboard focus or selected tile.
+		desk.press = None;
+		desk.recent = None;
+		desk.swiped = false;
+		clicks.clear();
+		wheel.clear();
+		return;
+	}
 	let Some(window) = windows.iter().next() else { return };
 	// ButtonInput merges multiple clicks delivered between frames. Count the
 	// raw presses as well so a double-click never becomes a single game action.
@@ -1729,9 +1970,12 @@ pub(super) fn handle_click(
 	let now = time.elapsed_secs_f64();
 	let solo = play.game.rules().solo;
 	let l = Layout::new(layout.width, layout.height);
+	if desk.more && keys.just_pressed(KeyCode::Escape) {
+		return;
+	}
 	if keys.just_pressed(KeyCode::Escape) {
 		desk.press = None;
-		desk.pending = None;
+		desk.recent = None;
 		if desk.covered() || desk.inspecting || desk.focus.is_some() {
 			desk.close();
 			return;
@@ -1767,10 +2011,15 @@ pub(super) fn handle_click(
 			|| keys.just_pressed(KeyCode::Enter)
 			|| keys.just_pressed(KeyCode::Space)
 		{
-			desk.pending = None;
+			desk.recent = None;
 			let pieces = desk.pieces(&play, l, &layout);
 			if !pieces.is_empty() {
-				let n = pieces.len();
+				let empty = if solo {
+					play.game.board().node_count() - play.game.tiles().count()
+				} else {
+					0
+				};
+				let n = pieces.len() + empty;
 				if keys.just_pressed(KeyCode::Tab) {
 					let backwards =
 						keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
@@ -1779,6 +2028,23 @@ pub(super) fn handle_click(
 					} else {
 						desk.focus.map_or(0, |i| (i + 1) % n)
 					});
+				} else if solo
+					&& !keys.just_pressed(KeyCode::KeyI)
+					&& !desk.covered()
+					&& can_act(&play, &cfg)
+				{
+					if let Some(piece) = desk.focus.and_then(|i| pieces.get(i)) {
+						if puzzle_view::role(&play.game, piece.tile).is_some() {
+							desk.enlarged = Some(piece.tile);
+						} else {
+							let hud = if piece.board { cam.to_world(piece.pos) } else { piece.pos };
+							tap_effect(&mut play, &layout, &cfg, hud, piece.pos, false);
+						}
+					} else if let Some(id) = desk.focused_site(&play.game, pieces.len()) {
+						let pos = world_v(&layout, play.game.board().position(id));
+						tap_effect(&mut play, &layout, &cfg, cam.to_world(pos), pos, false);
+					}
+					desk.focus = None;
 				} else if let Some(piece) = desk.focus.and_then(|i| pieces.get(i)) {
 					desk.enlarged = Some(piece.tile);
 				} else if keys.just_pressed(KeyCode::KeyI) {
@@ -1801,26 +2067,26 @@ pub(super) fn handle_click(
 				if browsing {
 					desk.command(Command::Page(fwd), &mut play, &cfg, &mut prefs, &mut leave);
 				} else {
-					desk.pending = None;
+					desk.recent = None;
 					step_history(&mut play, fwd);
 				}
 				return;
 			}
 		}
 	}
-	if let Some(tap) = desk.pending {
-		if now - tap.time >= 0.34
-			&& desk.press.is_none()
-			&& !buttons.just_pressed(MouseButton::Left)
-			&& touches.iter_just_pressed().next().is_none()
-		{
-			desk.pending = None;
-			commit(&mut play, &layout, &cfg, tap);
+	if desk.recent.as_ref().is_some_and(|tap| !tap.current(&play)) {
+		desk.recent = None;
+	}
+	if desk.press.is_none()
+		&& desk.recent.as_ref().is_some_and(|tap| now - tap.time >= INSPECT_WINDOW)
+	{
+		if let Some(tap) = desk.recent.take() {
+			tap.finish(&mut play, &cfg);
 		}
 	}
 	if touches.iter().count() > 1 || touches.iter_just_canceled().next().is_some() {
 		desk.press = None;
-		desk.pending = None;
+		desk.recent = None;
 		return;
 	}
 	let down = touches.iter_just_pressed().next();
@@ -1837,23 +2103,42 @@ pub(super) fn handle_click(
 		return;
 	};
 	if pressed {
-		desk.focus = None;
 		if cam.intro_active() {
 			cam.finish_intro(false);
 			desk.press = None;
 			return;
 		}
 		// The puzzle toolbar is handled by Bevy buttons.
-		if solo && !desk.covered() && screen.y < 54. {
+		if solo && !desk.covered() && screen.y < l.puzzle_viewport().min.y {
 			return;
 		}
+		desk.focus = None;
 		desk.swiped = false;
 		desk.press = Some((down.map_or(screen, |t| t.start_position()), now));
 	}
 	let Some((start, when)) = desk.press else { return };
+	let pos = l.world(screen);
+	let board = cam.to_board(pos);
+	let hit_test = |desk: &Desk| {
+		desk.pieces(&play, l, &layout).into_iter().find(|item| {
+			if item.board && !l.board_viewport(solo).contains(screen) {
+				return false;
+			}
+			let point = if item.board { board } else { pos };
+			item.pos.distance(point) <= item.r + 4.
+		})
+	};
+	if pressed && !released {
+		desk.pressed_piece =
+			if desk.enlarged.is_none() && !desk.buttons.iter().any(|(r, _)| r.contains(screen)) {
+				hit_test(&desk)
+			} else {
+				None
+			};
+	}
 	desk.swiped |= start.distance(screen) > 10.;
 	if desk.swiped {
-		desk.pending = None;
+		desk.recent = None;
 		if released {
 			desk.press = None;
 			let delta = start - screen;
@@ -1882,8 +2167,8 @@ pub(super) fn handle_click(
 	desk.press = None;
 	if let Some(cmd) = desk.buttons.iter().find(|(rect, _)| rect.contains(screen)).map(|b| b.1) {
 		if matches!(cmd, Command::Zoom(_)) {
-			if let Some(tap) = desk.pending.take() {
-				commit(&mut play, &layout, &cfg, tap);
+			if let Some(tap) = desk.recent.take() {
+				tap.finish(&mut play, &cfg);
 			}
 		}
 		desk.command(cmd, &mut play, &cfg, &mut prefs, &mut leave);
@@ -1895,47 +2180,57 @@ pub(super) fn handle_click(
 		}
 		return;
 	}
-	let pos = l.world(screen);
-	let board = cam.to_board(pos);
-	let hit = desk.pieces(&play, l, &layout).into_iter().find(|item| {
-		if item.board && !l.board_viewport(solo).contains(screen) {
-			return false;
+	let hit = hit_test(&desk);
+	// Removing a pick can shift the entire tray under the pointer. A second
+	// press at the original position still inspects the removed tile.
+	if desk.recent.as_ref().is_some_and(|tap| {
+		(matches!(tap.effect, TapEffect::Draft { .. }) && tap.screen.distance(screen) <= 10.)
+			|| hit.is_some_and(|item| item.tile == tap.piece.tile && item.pos == tap.piece.pos)
+	}) {
+		if let Some(tap) = desk.recent.take() {
+			desk.enlarged = Some(tap.inspect(&mut play));
+			desk.inspecting = false;
+			return;
 		}
-		let point = if item.board { board } else { pos };
-		item.pos.distance(point) <= item.r + 4.
-	});
+	}
 	if let Some(item) = hit {
+		if solo
+			&& play.game.board().name() == "Blue Crossing"
+			&& matches!(play.selection, Selection::Piece(_))
+			&& puzzle_view::role(&play.game, item.tile).is_some()
+			&& !long && !double
+			&& !desk.inspecting
+		{
+			play.warning = "The guardian counts as one step. Land on an empty site.".into();
+			desk.recent = None;
+			return;
+		}
 		if (solo && puzzle_view::role(&play.game, item.tile).is_some())
 			|| long || double
 			|| desk.inspecting
 			|| desk.panel == Panel::Graveyard
-			|| desk.pending.is_some_and(|tap| tap.tile == item.tile.id)
 		{
 			desk.enlarged = Some(item.tile);
 			desk.inspecting = false;
-			desk.pending = None;
+			desk.recent = None;
 			return;
 		}
 	}
 	if desk.covered() || desk.inspecting || long {
 		return;
 	}
-	if let Some(previous) = desk.pending.take() {
-		commit(&mut play, &layout, &cfg, previous);
+	if let Some(previous) = desk.recent.take() {
+		previous.finish(&mut play, &cfg);
 	}
-	let tap = Tap {
-		pos,
-		board,
-		tile: hit.map_or(0, |p| p.tile.id),
-		time: now,
-		turn: play.game.turn_count(),
-		stage: play.setup.as_ref().map(|s| s.stage),
-	};
-	// Online actions use the release frame. Long press, keyboard and the
-	// inspect control stay available without a double-click timeout.
-	if hit.is_some() && play.remote.is_none() {
-		desk.pending = Some(tap)
-	} else {
-		commit(&mut play, &layout, &cfg, tap)
+	let effect = tap_effect(&mut play, &layout, &cfg, pos, board, hit.is_some());
+	if let (Some(piece), Some(effect)) = (hit, effect) {
+		desk.recent = Some(RecentTap {
+			piece,
+			screen,
+			time: now,
+			turn: play.game.turn_count(),
+			stage: play.setup.as_ref().map(|s| s.stage),
+			effect,
+		});
 	}
 }

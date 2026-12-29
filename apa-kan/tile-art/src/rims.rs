@@ -10,14 +10,14 @@ pub enum RimStyle {
 	Split,
 }
 
-pub(crate) struct Stroke {
+pub struct Stroke {
 	pub color: TileColor,
 	pub width: f32,
 	pub points: Vec<[f64; 2]>,
 }
 
 #[derive(Default)]
-pub(crate) struct RimPlan {
+pub struct RimPlan {
 	pub strokes: Vec<Stroke>,
 	// All beads of one color can share a single mesh.
 	pub beads: Vec<(TileColor, Vec<[[f32; 2]; 3]>)>,
@@ -198,8 +198,8 @@ fn visible(start: f64, end: f64, down: [f32; 2], notches: &[(f32, f32)]) -> Vec<
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::game::{CaptureMark, Emblem, Player};
-	use crate::visual::{face_mark, face_notches, CAPTURE_DOWN_BEVY, CAPTURE_DOWN_IMAGE};
+	use crate::{face_mark, face_notches, CAPTURE_DOWN_BEVY, CAPTURE_DOWN_IMAGE};
+	use apa_kan_core::game::{CaptureMark, Emblem, Player};
 	use RingType::*;
 	use TileColor::*;
 

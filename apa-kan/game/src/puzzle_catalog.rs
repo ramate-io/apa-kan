@@ -1,4 +1,18 @@
 //! One order for the menu, saved scores and illustrated atlas.
+pub(crate) const CELL: u32 = 448;
+const COLUMNS: u32 = 3;
+
+pub(crate) fn atlas_origin(index: usize) -> (u32, u32) {
+	let i = index as u32;
+	((i % COLUMNS) * CELL, (i / COLUMNS) * CELL)
+}
+
+#[cfg(test)]
+pub(crate) fn atlas_size() -> (u32, u32) {
+	// Reserve the first cell after the last puzzle for the medallion rim.
+	(COLUMNS * CELL, atlas_origin(PUZZLES.len()).1 + CELL)
+}
+
 pub(crate) struct Puzzle {
 	pub key: &'static str,
 	pub name: &'static str,
@@ -7,7 +21,35 @@ pub(crate) struct Puzzle {
 	pub extent: f32,
 }
 
-pub(crate) const PUZZLES: [Puzzle; 11] = [
+pub(crate) const PUZZLES: &[Puzzle] = &[
+	Puzzle {
+		key: "sprout",
+		name: "Sprout",
+		hint: "First Steps · Par 2",
+		goal: "Move to the flower.",
+		extent: 4.1,
+	},
+	Puzzle {
+		key: "stones",
+		name: "Stepping Stones",
+		hint: "First Steps · Par 2",
+		goal: "Cross two steps in one move.",
+		extent: 4.1,
+	},
+	Puzzle {
+		key: "fork",
+		name: "The Fork",
+		hint: "First Steps · Par 3",
+		goal: "Choose the path to the flower.",
+		extent: 4.1,
+	},
+	Puzzle {
+		key: "colors",
+		name: "Two Colors",
+		hint: "First Steps · Par 4",
+		goal: "Match each tile to its flower.",
+		extent: 4.1,
+	},
 	Puzzle {
 		key: "bloom",
 		name: "First Bloom",
@@ -85,8 +127,265 @@ pub(crate) const PUZZLES: [Puzzle; 11] = [
 		goal: "Match all eight leaves by color as you climb the tree.",
 		extent: 5.5,
 	},
+	Puzzle {
+		key: "crossing",
+		name: "Blue Crossing",
+		hint: "One New Rule · Par 2",
+		goal: "Cross the occupied site in one move.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "beside",
+		name: "Side by Side",
+		hint: "One New Rule · Par 4",
+		goal: "Help the double ring reach its flower.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "exchange",
+		name: "Change Places",
+		hint: "One New Rule · Par 5",
+		goal: "Swap neighbors to reach both goals.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "thorn",
+		name: "Thorn Path",
+		hint: "One New Rule · Par 3",
+		goal: "Reach the flower past the zigzag.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "dew",
+		name: "Dewdrop",
+		hint: "One New Rule · Par 4",
+		goal: "Reach both goals without losing the bead.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "weave",
+		name: "Woven Bridge",
+		hint: "One New Rule · Par 5",
+		goal: "Link the lanterns with a full braid.",
+		extent: 4.85,
+	},
 ];
 
 pub(crate) fn by_name(name: &str) -> Option<&'static Puzzle> {
 	PUZZLES.iter().find(|p| p.name == name)
+}
+
+/// On-board reminders stay short enough for the narrow objective line.
+/// The second sentence is shown only by the player's Hint command.
+pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
+	let puzzle = by_name(name)?;
+	Some(match puzzle.key {
+		"sprout" => (puzzle.goal, "Place your tile on gold, then tap it to move."),
+		"stones" => (puzzle.goal, "The middle site counts as one step."),
+		"fork" => (puzzle.goal, "Which branch ends next to the flower?"),
+		"colors" => (puzzle.goal, "Leave gold empty for your second tile."),
+		"crossing" => {
+			("A matching tile counts as a step.", "Cross the tile and land on an empty site.")
+		}
+		"beside" => ("A double ring needs a helper.", "Move the single ring into place first."),
+		"exchange" => {
+			("A plain single can start a swap.", "Swap from a flower to move the double ring.")
+		}
+		"thorn" => ("Blue zigzags hit blue rings.", "Which path stays clear of the guardian?"),
+		"dew" => ("An unmatched bead adds pressure.", "Keep the bead away from green."),
+		"weave" => ("A braid needs both colors.", "Match blue and green on the same tile."),
+		_ => return None,
+	})
+}
+
+pub(crate) type Scores = std::collections::BTreeMap<String, usize>;
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) struct Playlist {
+	pub id: &'static str,
+	pub title: &'static str,
+	/// Topic cards have a learning objective. Other tracks group by difficulty.
+	pub skill: Option<&'static str>,
+	pub keys: &'static [&'static str],
+}
+
+pub(crate) const FIRST_STEPS: Playlist = Playlist {
+	id: "first-steps",
+	title: "First Steps",
+	skill: Some("Move and match plain tiles"),
+	keys: &["sprout", "stones", "fork", "colors", "bloom"],
+};
+
+/// To add a curated track, insert a row before the difficulty groups, e.g.
+/// ```ignore
+/// Playlist {
+///     id: "helpers",
+///     title: "Helping Hands",
+///     skill: Some("Support a double ring"),
+///     keys: &["beside", "twin"],
+/// },
+/// ```
+/// Reuse stable board keys. The first board supplies the cover. Changing
+/// playlist order requires no changes to the atlas, scores or navigation.
+pub(crate) const PLAYLISTS: &[Playlist] = &[
+	FIRST_STEPS,
+	Playlist {
+		id: "one-rule",
+		title: "One New Rule",
+		skill: Some("Try one new trick on each small board"),
+		keys: &["crossing", "beside", "exchange", "thorn", "dew", "weave"],
+	},
+	Playlist { id: "beginner", title: "Beginner", skill: None, keys: &["bloom", "twin", "brook"] },
+	Playlist {
+		id: "intermediate",
+		title: "Intermediate",
+		skill: None,
+		keys: &["ford", "fan", "halo"],
+	},
+	Playlist { id: "tricky", title: "Tricky", skill: None, keys: &["delta", "bridge"] },
+	Playlist { id: "hard", title: "Hard", skill: None, keys: &["loop", "plume"] },
+	Playlist { id: "expert", title: "Expert", skill: None, keys: &["crown"] },
+];
+
+impl Playlist {
+	pub fn progress(self, scores: &Scores) -> usize {
+		self.keys.iter().filter(|&&key| scores.contains_key(key)).count()
+	}
+
+	pub fn resume(&'static self, scores: &Scores) -> Choice {
+		let key = self
+			.keys
+			.iter()
+			.copied()
+			.find(|&key| !scores.contains_key(key))
+			.unwrap_or(self.keys[0]);
+		Choice { key, playlist: Some(self) }
+	}
+}
+
+/// Navigation remembers keys, never indices into the artwork or menu order.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) struct Choice {
+	pub key: &'static str,
+	pub playlist: Option<&'static Playlist>,
+}
+
+impl Default for Choice {
+	fn default() -> Self {
+		Self { key: FIRST_STEPS.keys[0], playlist: Some(&FIRST_STEPS) }
+	}
+}
+
+impl Choice {
+	pub fn featured(key: &'static str) -> Self {
+		// Only an unambiguous topic joins a track from Featured. First Bloom
+		// follows whichever list the player picked, or stands alone here.
+		let mut tracks = PLAYLISTS.iter().filter(|p| p.keys.contains(&key));
+		let playlist = tracks.next().filter(|p| p.skill.is_some() && tracks.next().is_none());
+		Self { key, playlist }
+	}
+
+	pub fn next(self) -> Option<Self> {
+		let keys = self.playlist?.keys;
+		let index = keys.iter().position(|&key| key == self.key)?;
+		Some(Self { key: *keys.get(index + 1)?, ..self })
+	}
+
+	pub fn save(self) -> serde_json::Result<String> {
+		serde_json::to_string(&(self.key, self.playlist.map(|p| p.id)))
+	}
+
+	pub fn restore(saved: &str) -> Option<Self> {
+		let (key, id): (&str, Option<&str>) = serde_json::from_str(saved).ok()?;
+		let key = PUZZLES.iter().find(|p| p.key == key)?.key;
+		let playlist = PLAYLISTS.iter().find(|p| Some(p.id) == id && p.keys.contains(&key));
+		Some(Self { key, playlist })
+	}
+}
+
+pub(crate) fn index_of(key: &str) -> Option<usize> {
+	PUZZLES.iter().position(|p| p.key == key)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::collections::HashSet;
+
+	fn valid(keys: &[&str]) -> bool {
+		let mut seen = HashSet::new();
+		!keys.is_empty() && keys.iter().all(|&k| seen.insert(k) && index_of(k).is_some())
+	}
+
+	#[test]
+	fn playlists_are_ordered_sets_of_registered_boards() {
+		assert!(!valid(&["sprout", "sprout"]));
+		assert!(!valid(&["sprout", "unknown"]));
+		assert!(!valid(&[]));
+		let mut ids = HashSet::new();
+		for p in PLAYLISTS {
+			assert!(ids.insert(p.id) && valid(p.keys), "{}", p.title);
+		}
+		let mut names = HashSet::new();
+		let mut keys = HashSet::new();
+		for puzzle in PUZZLES {
+			assert!(names.insert(puzzle.name) && keys.insert(puzzle.key));
+			assert!(PLAYLISTS.iter().any(|p| p.keys.contains(&puzzle.key)));
+		}
+		assert_eq!(PUZZLES.len(), 21);
+		assert_eq!(PUZZLES.len() - 1 + crate::puzzle::crown::DEALS, 23);
+	}
+
+	#[test]
+	fn one_score_two_tracks_and_independent_next() -> serde_json::Result<()> {
+		let mut scores: Scores = serde_json::from_str(r#"{"bloom":4,"crown":35}"#)?;
+		let beginner = Choice::restore(r#"["bloom","beginner"]"#).unwrap_or_default();
+		assert_eq!(beginner.next().map(|c| c.key), Some("twin"));
+		assert_eq!(beginner.playlist.map(|p| p.progress(&scores)), Some(1));
+		assert_eq!(FIRST_STEPS.progress(&scores), 1);
+		let mut choice = FIRST_STEPS.resume(&scores);
+		assert_eq!(choice.key, "sprout");
+		for &key in &FIRST_STEPS.keys[..FIRST_STEPS.keys.len() - 1] {
+			assert_eq!(choice.key, key);
+			assert_eq!(FIRST_STEPS.resume(&scores), choice);
+			scores.insert(key.to_owned(), 4);
+			choice = choice.next().unwrap_or_default();
+			assert_eq!(Choice::restore(&choice.save()?), Some(choice));
+		}
+		assert_eq!(choice.key, "bloom");
+		assert_eq!(choice.next(), None);
+		assert_eq!(FIRST_STEPS.progress(&scores), FIRST_STEPS.keys.len());
+		assert_eq!(FIRST_STEPS.resume(&scores).key, "sprout");
+		assert_eq!(Choice::featured("bloom").next(), None);
+		assert_eq!(Choice::restore(r#"["unknown","first-steps"]"#), None);
+		assert_eq!(Choice::restore(r#"["crown","first-steps"]"#).and_then(Choice::next), None);
+		Ok(())
+	}
+
+	#[test]
+	fn catalog_agrees_with_loader_and_atlas() -> Result<(), String> {
+		use crate::puzzle::PuzzleSpec;
+		let atlas = image::load_from_memory(include_bytes!("../assets/puzzle-atlas.png"))
+			.map_err(|e| e.to_string())?;
+		assert_eq!((atlas.width(), atlas.height()), atlas_size());
+		let mut covers = HashSet::new();
+		let layout = crate::visual::ViewLayout::from_window(CELL as f32, CELL as f32);
+		for (i, p) in PUZZLES.iter().enumerate() {
+			let spec = PuzzleSpec::load(p.key)?;
+			assert_eq!(spec.name, p.name);
+			let game = spec.build_game()?;
+			assert_eq!(game.board().name(), p.name);
+			assert!(!crate::puzzle_view::art(&layout, &game).is_empty(), "{}", p.name);
+			let (x, y) = atlas_origin(i);
+			let cover = atlas.crop_imm(x, y, CELL, CELL).into_rgba8();
+			assert_eq!(cover.get_pixel(CELL / 2, CELL / 2).0[3], 255, "{}", p.name);
+			assert!(covers.insert(cover.into_raw()), "duplicate cover for {}", p.name);
+			if let Some(par) = spec.par {
+				if p.key != "crown" {
+					assert!(p.hint.ends_with(&format!("Par {par}")), "{}", p.name);
+				}
+			}
+		}
+		Ok(())
+	}
 }

@@ -1,10 +1,11 @@
 //! Navigation over the existing shell. Only the first unsolved step is saved,
 //! never a board, selection, opponent, account or match configuration.
 use crate::route::Route;
-use crate::tutorial::{Action, Course};
+use crate::tutorial::{Action, Basic, Course};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+const BASICS_VERSION: u8 = 3;
 const KEY: &str = "ododo.tutorial.v1";
 
 #[derive(Default, Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +24,7 @@ struct Progress {
 	welcome: bool,
 	#[serde(default = "original_basics_len")]
 	basics_len: usize,
+	basics_version: u8,
 	basics: Status,
 	puzzle: Status,
 	duel: Status,
@@ -49,13 +51,28 @@ impl Progress {
 	fn read(json: Option<&str>) -> Self {
 		let mut progress: Self =
 			json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
-		if progress.basics_len == original_basics_len() {
-			// Old saves point at marks, join, capture, walk, support or swap.
-			if let Status::InProgress(i) = progress.basics {
-				progress.basics =
-					Status::InProgress([0, 3, 4, 5, 6, 10].get(i).copied().unwrap_or(0));
+		// The first two releases used the length (absent for six lessons)
+		// as a format tag. Map both active and replay checkpoints by topic.
+		if progress.basics_version == 0 && matches!(progress.basics_len, 6 | 12) {
+			use Basic::*;
+			let old: &[Basic] = match progress.basics_len {
+				6 => &[Marks, Join, Capture, Walk, Helper, Swap],
+				12 => &[
+					Marks, Owner, Match, Join, Capture, Walk, Helper, Tie, Pair, Route, Swap, Chain,
+				],
+				_ => unreachable!(),
+			};
+			let migrate = |step: &mut usize| {
+				*step = old.get(*step).map_or(0, |s| s.index());
+			};
+			if let Status::InProgress(i) = &mut progress.basics {
+				migrate(i);
+			}
+			if let Some(i) = progress.replays.get_mut(&Course::Basics) {
+				migrate(i);
 			}
 		}
+		progress.basics_version = BASICS_VERSION;
 		progress.basics_len = Course::Basics.len();
 		progress
 	}
@@ -460,6 +477,37 @@ mod tests {
 			assert_eq!(resumed.and_then(|p| p.basic()), Some(exercise));
 			assert!(flow.complete(Puzzle));
 			assert_eq!(flow.progress.duel, Status::Skipped);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn both_old_formats_resume_replays_without_erasing_completion() -> serde_json::Result<()> {
+		use Basic::*;
+		let six: &[Basic] = &[Marks, Join, Capture, Walk, Helper, Swap];
+		let twelve: &[Basic] =
+			&[Marks, Owner, Match, Join, Capture, Walk, Helper, Tie, Pair, Route, Swap, Chain];
+		for steps in [six, twelve] {
+			for (i, exercise) in steps.iter().enumerate() {
+				for status in [Status::InProgress(i), Status::Completed, Status::Skipped] {
+					let legacy = serde_json::json!({
+						"basics_len":steps.len(), "basics":status,
+						"replays":{"Basics":i,"Duel":1}
+					});
+					let migrated = Progress::read(Some(&legacy.to_string()));
+					let saved = serde_json::to_string(&migrated)?;
+					let flow = Flow { progress: Progress::read(Some(&saved)), ..Flow::default() };
+					assert_eq!(flow.progress.basics_version, BASICS_VERSION);
+					assert_eq!(flow.complete(Basics), status == Status::Completed);
+					assert_eq!(flow.progress.replays.get(&Duel), Some(&1));
+					if status == Status::Skipped {
+						assert_eq!(flow.progress.basics, Status::Skipped);
+						assert_eq!(flow.resume(Basics), None);
+					} else {
+						assert_eq!(flow.resume(Basics), Some(exercise.index()));
+					}
+				}
+			}
 		}
 		Ok(())
 	}

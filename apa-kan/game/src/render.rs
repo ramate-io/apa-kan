@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use apa_kan_tile_art::{self as art, FaceLayout, FacePlan};
 use image::{Rgba, RgbaImage};
 
 use crate::board::NodeId;
@@ -141,8 +142,8 @@ impl<C> ContactLayer<C> {
 	}
 }
 impl contact::Ink for Rgba<u8> {
-	fn ring(c: crate::game::TileColor, _solo: bool, _preview: bool) -> Self {
-		rgb_of(visual::tile_rgb(c))
+	fn ring([r, g, b]: [u8; 3]) -> Self {
+		rgba(r, g, b, 255)
 	}
 	fn marker(_solo: bool) -> Self {
 		rgba(255, 247, 220, 255)
@@ -155,23 +156,8 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	for arc in board.arcs() {
 		let samples = arc.sample(visual::ARC_SAMPLES);
 		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
-		let center = visual::arc_touches_center(arc, board.center());
-		let style = contact::Style {
-			tile_radius: layout.tile_radius,
-			width: layout.arc_width,
-			neutral_width: layout.arc_width,
-			neutral: rgb_of(visual::board_arc_rgb(game.palette())),
-			stripe_off: f64::from(if center {
-				layout.stripe_off_center
-			} else {
-				layout.stripe_off
-			}),
-			hitch_r: f64::from(if center { layout.hitch_r_center } else { layout.hitch_r }),
-			braid_amp: f64::from(if center { layout.braid_amp_center } else { layout.braid_amp }),
-			zag_amp: f64::from(if center { layout.zag_amp_center } else { layout.zag_amp }),
-			scale: layout.scale,
-			teeth: visual::zag_teeth(arc),
-		};
+		let style =
+			contact::Style::new(layout.tile_radius, rgb_of(visual::board_arc_rgb(game.palette())));
 		contact::draw(
 			&mut layer,
 			&pts,
@@ -351,10 +337,15 @@ fn draw_solo(
 		f64::from(r * 0.96),
 		tile,
 		None,
-		Some((false, visual::RimStyle::Nested)),
+		Some(FaceLayout {
+			characters: false,
+			rim_style: visual::RimStyle::Nested,
+			diameter: r * 2.,
+			radius: r,
+		}),
 		rgb_of(crate::puzzle_view::backing(role)),
 		|color| {
-			let [r, g, b] = visual::ring_rgb(color, false);
+			let [r, g, b] = visual::RingPalette::default().rgb(color);
 			rgba(r, g, b, 255)
 		},
 	);
@@ -602,7 +593,7 @@ fn draw_grove_art(img: &mut RgbaImage, art: &[crate::tree_art::ArtPoly], layout:
 			})
 			.collect();
 		let c = visual::rgb8(poly.color);
-		fill_tris(img, &tris, rgba(c[0], c[1], c[2], 255));
+		fill_tris(img, &tris, rgba(c[0], c[1], c[2], (255. * poly.opacity).round() as u8));
 	}
 }
 
@@ -681,12 +672,24 @@ fn draw_tile_preview(
 
 /// Reuse the PNG renderer's actual ring, mark and emblem geometry, including
 /// every special ring, with the live match's palette and embedded portraits.
+#[cfg(test)]
+fn menu_face(
+	tile: Tile,
+	atlas: Option<&RgbaImage>,
+	characters: bool,
+	style: visual::RimStyle,
+) -> RgbaImage {
+	menu_face_at(tile, atlas, characters, style, visual::RingPalette::default(), 192.)
+}
+
 #[cfg(any(test, feature = "desktop"))]
-pub(crate) fn menu_face(
+pub(crate) fn menu_face_at(
 	tile: Tile,
 	atlas: Option<&RgbaImage>,
 	characters: bool,
 	rim_style: visual::RimStyle,
+	palette: visual::RingPalette,
+	diameter: f32,
 ) -> RgbaImage {
 	let portrait = atlas.filter(|_| characters).and_then(|atlas| {
 		let index = tile.character.index()?.checked_sub(1)? as u32;
@@ -695,19 +698,22 @@ pub(crate) fn menu_face(
 		)
 	});
 	// Give the rim a smooth alpha mask.
-	let mut img = RgbaImage::from_fn(192, 192, |x, y| {
-		let d = (x as f32 - 95.5).hypot(y as f32 - 95.5);
-		Rgba([22, 47, 43, ((96. - d).clamp(0., 1.) * 255.) as u8])
+	let radius = art::MENU_RADIUS;
+	let size = (radius * 2.) as u32;
+	let top = if tile.emblem.is_none() { 0 } else { (size as f32 * art::eclipse::RISE) as u32 };
+	let mut img = RgbaImage::from_fn(size, size + top, |x, y| {
+		let d = (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - top as f32 - radius);
+		let [r, g, b] = art::LIGHT_RIM;
+		Rgba([r, g, b, ((radius - d).clamp(0., 1.) * 255.) as u8])
 	});
-	let center = (96., 96.);
-
+	let center = (f64::from(radius), f64::from(radius) + f64::from(top));
 	draw_face(
 		&mut img,
 		center,
-		91.,
+		f64::from(art::MENU_INNER),
 		tile,
 		portrait.as_ref(),
-		Some((characters, rim_style)),
+		Some(FaceLayout::menu(characters, rim_style, diameter)),
 		if tile.owner == Player::Two {
 			let [r, g, b] = visual::DARK_BACK;
 			Rgba([r, g, b, 255])
@@ -715,7 +721,7 @@ pub(crate) fn menu_face(
 			Rgba([255, 255, 255, 255])
 		},
 		|color| {
-			let [r, g, b] = visual::ring_rgb(color, tile.owner == Player::Two);
+			let [r, g, b] = palette.rgb(color);
 			Rgba([r, g, b, 255])
 		},
 	);
@@ -729,26 +735,37 @@ fn draw_face(
 	r: f64,
 	tile: Tile,
 	character: Option<&RgbaImage>,
-	menu: Option<(bool, visual::RimStyle)>,
+	menu: Option<FaceLayout>,
 	paper: Rgba<u8>,
 	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
 ) {
 	fill_circle(img, c, r, paper);
-	let draw = if menu.is_some() {
-		visual::TileRingDraw::medallion(r as f32)
-	} else {
-		visual::TileRingDraw::for_radius(r as f32)
-	};
 	let primary = ink(tile.primary());
-	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
-	let (characters, rim_style) = menu.unwrap_or_default();
-	let notches = if menu.is_some() {
-		visual::face_notches(tile, characters, down)
+	let FacePlan { rim, marks, cap } = if let Some(layout) = &menu {
+		layout.plan(tile, [c.0, c.1], r as f32, down)
 	} else {
-		visual::tile_notches(tile, down)
+		// Borderless board exports retain their polar, ring-colored marks.
+		let radius = r as f32;
+		let pos = [c.0 as f32, c.1 as f32];
+		let draw = visual::TileRingDraw::for_radius(radius);
+		let count = visual::capture_mark_count(tile);
+		let triangle = tile.capture == crate::game::CaptureMark::Triangle;
+		FacePlan {
+			rim: art::RimPlan::new(
+				[c.0, c.1],
+				radius,
+				tile,
+				Default::default(),
+				down,
+				&visual::tile_notches(tile, down),
+			),
+			marks: (0..count)
+				.map(|i| draw.capture_mark_poly(pos, radius, i, count, down, triangle))
+				.collect(),
+			cap: art::eclipse::plan(tile.emblem, pos, radius, [-down[0], -down[1]], 2. * radius),
+		}
 	};
-	let rim = visual::RimPlan::new([c.0, c.1], r as f32, tile, rim_style, down, &notches);
 	if let Some(art) = character {
 		blit_character_medallion(img, c, f64::from(rim.portrait_radius), art);
 	}
@@ -758,39 +775,26 @@ fn draw_face(
 	for (color, tris) in rim.beads {
 		fill_tris(img, &tris, ink(color));
 	}
-	let ink = match (menu, tile.owner) {
+	let ink = match (&menu, tile.owner) {
 		(None, _) => primary,
-		(_, Player::One) => Rgba([20, 46, 43, 255]),
-		(_, Player::Two) => Rgba([255, 255, 255, 255]),
+		(_, Player::One) => {
+			let [r, g, b] = art::LIGHT_MARK;
+			Rgba([r, g, b, 255])
+		}
+		(_, Player::Two) => Rgba([255; 4]),
 	};
-	for i in 0..marks {
-		let pos = [c.0 as f32, c.1 as f32];
-		let poly = if menu.is_some() {
-			visual::face_mark(tile, pos, r as f32, i, characters, down)
-		} else {
-			draw.capture_mark_poly(
-				pos,
-				r as f32,
-				i,
-				marks,
-				down,
-				tile.capture == crate::game::CaptureMark::Triangle,
-			)
-		};
+	for poly in marks {
 		fill_polygon(img, &poly, ink);
 	}
-	let glyph =
-		draw.emblem_glyph(tile.emblem, [c.0 as f32, c.1 as f32], r as f32, [-down[0], -down[1]]);
-	for fill in glyph.fills {
-		match fill {
-			visual::EmblemFill::Tris(tris) => fill_tris(img, &tris, ink),
-			visual::EmblemFill::Poly(poly) => fill_polygon(img, &poly, ink),
-		}
-	}
-	for stroke in glyph.strokes {
-		let pts: Vec<[f64; 2]> =
-			stroke.pts.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-		stroke_polyline(img, &pts, ink, f64::from(stroke.width).max(1.4));
+	if let Some(cap) = cap {
+		let [r, g, b] = art::LIGHT_RIM;
+		let dark = Rgba([r, g, b, 255]);
+		let glyph = if paper[1] < 128 { Rgba([255; 4]) } else { dark };
+		fill_polygon(img, &cap.backing, paper);
+		// The border follows the backing in borderless board exports.
+		let border = if menu.is_none() { paper } else { dark };
+		stroke_polyline(img, &cap.border, border, cap.width.into());
+		fill_tris(img, &cap.ink, glyph);
 	}
 }
 
@@ -888,7 +892,12 @@ fn fill_triangle(
 			let w1 = ((c.0 - px) * (a.1 - py) - (a.0 - px) * (c.1 - py)) / area;
 			let w2 = 1.0 - w0 - w1;
 			if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-				put(img, x, y, color, 1.0);
+				put(img, x, y, color, f64::from(color[3]) / 255.);
+				continue;
+			}
+			// Translucent wash ribbons share edges. Feathering individual
+			// triangles would draw the internal seams twice.
+			if color[3] < 255 {
 				continue;
 			}
 			let d = (-w0).max(-w1).max(-w2);
@@ -1112,30 +1121,33 @@ mod tests {
 
 	#[test]
 	fn all_fifteen_color_pairs_keep_distinct_rings_on_both_backings() {
-		for owner in [Player::One, Player::Two] {
-			let dark = owner == Player::Two;
-			let draw = visual::TileRingDraw::medallion(91.);
-			let mut pairs = 0;
-			for (i, a) in TileColor::ALL.into_iter().enumerate() {
-				for &b in &TileColor::ALL[i + 1..] {
-					let tile = Tile::with_rings(3, owner, &[a, b], 2, 2);
-					let face = menu_face(tile, None, true, visual::RimStyle::Nested);
-					let on_right = |d: f32| {
-						let pixel = face.get_pixel(96 + d.round() as u32, 96).0;
-						[pixel[0], pixel[1], pixel[2]]
-					};
-					let r = draw.ring_radius(91., 0);
-					assert_eq!(on_right(r), visual::ring_rgb(a, dark));
-					assert_eq!(on_right(r - draw.gap), visual::ring_rgb(b, dark));
-					assert_ne!(on_right(r), on_right(r - draw.gap));
-					assert_eq!(
-						on_right(r - draw.gap * 0.5),
-						if dark { visual::DARK_BACK } else { [255; 3] }
-					);
-					pairs += 1;
+		for palette in visual::RingPalette::ALL {
+			for owner in [Player::One, Player::Two] {
+				let dark = owner == Player::Two;
+				let draw = visual::TileRingDraw::medallion(91.);
+				let mut pairs = 0;
+				for (i, a) in TileColor::ALL.into_iter().enumerate() {
+					for &b in &TileColor::ALL[i + 1..] {
+						let tile = Tile::with_rings(3, owner, &[a, b], 2, 2);
+						let face =
+							menu_face_at(tile, None, true, visual::RimStyle::Nested, palette, 192.);
+						let on_right = |d: f32| {
+							let pixel = face.get_pixel(96 + d.round() as u32, 96).0;
+							[pixel[0], pixel[1], pixel[2]]
+						};
+						let r = draw.ring_radius(91., 0);
+						assert_eq!(on_right(r), palette.rgb(a));
+						assert_eq!(on_right(r - draw.gap), palette.rgb(b));
+						assert_ne!(on_right(r), on_right(r - draw.gap));
+						assert_eq!(
+							on_right(r - draw.gap * 0.5),
+							if dark { visual::DARK_BACK } else { [255; 3] }
+						);
+						pairs += 1;
+					}
 				}
+				assert_eq!(pairs, 15);
 			}
-			assert_eq!(pairs, 15);
 		}
 	}
 
@@ -1156,6 +1168,50 @@ mod tests {
 	}
 
 	#[test]
+	fn contact_symbols_are_outlines_and_preview_strokes_stop_halfway() {
+		use RingType::*;
+		use TileColor::*;
+		let tile =
+			|rings: &[(TileColor, RingType)]| Tile::with_typed_rings(1, Player::One, rings, 1, 1);
+		let plain = tile(&[(Blue, Normal)]);
+		let accent = tile(&[(Blue, Zag)]);
+		let other = tile(&[(Orange, Normal)]);
+		let triple = tile(&[(Blue, Normal), (Green, Normal), (Orange, Normal)]);
+		let path = [[0., 0.], [60., 0.], [120., 0.]];
+		let render = |a, b| {
+			let mut layer = ContactLayer::new();
+			contact::draw(
+				&mut layer,
+				&path,
+				Some(a),
+				b,
+				&RuleSet::pattern_maker(),
+				contact::Style::new(20., rgba(0, 0, 0, 255)),
+			);
+			layer
+		};
+		for (b, n) in [(plain, 5), (other, 25)] {
+			let layer = render(accent, Some(b));
+			let (_, shape, width, _) = layer.strokes.last().unwrap();
+			assert_eq!(shape.len(), n);
+			assert!(visual::polyline_length(&[shape[0], shape[n - 1]]) < 1e-8);
+			assert!(layer.beads.is_empty());
+			assert!(shape.iter().all(|[x, y]| (x - 60.).hypot(*y) > f64::from(*width)));
+		}
+		let hint = render(triple, None);
+		assert_eq!(hint.strokes.len(), 4, "three stripes and the empty half");
+		let split = hint.strokes[0].1[0][0];
+		assert!((split - (19.2 + 115.) / 2.).abs() < 1e-5);
+		assert!(hint.strokes[1..]
+			.iter()
+			.all(|(_, p, _, _)| (p.last().unwrap()[0] - split).abs() < 1e-5));
+		assert_eq!(render(triple, Some(triple)).strokes.len(), 3);
+		let beads = render(tile(&[(Green, Bead)]), None);
+		assert_eq!(beads.strokes.len(), 1, "no line through the discs");
+		assert_eq!(beads.beads.len(), 1);
+	}
+
+	#[test]
 	#[ignore = "writes matched and failed contacts for art review"]
 	fn edge_review() {
 		use RingType::*;
@@ -1164,8 +1220,7 @@ mod tests {
 		#[derive(Clone, Copy)]
 		struct Light(Rgba<u8>);
 		impl contact::Ink for Light {
-			fn ring(c: TileColor, _: bool, preview: bool) -> Self {
-				let [r, g, b] = contact::paper_rgb(c, preview);
+			fn ring([r, g, b]: [u8; 3]) -> Self {
 				Self(rgba(r, g, b, 255))
 			}
 			fn marker(_: bool) -> Self {
@@ -1180,18 +1235,7 @@ mod tests {
 		let bead = face(&[(Blue, Bead)]);
 		let braid = face(&[(Blue, Braid), (Orange, Braid)]);
 		let tie = face(&[(Blue, Normal), (Orange, Bead)]);
-		let style = contact::Style {
-			tile_radius: 54.,
-			width: 4.25,
-			neutral_width: 3.,
-			neutral: Light(rgba(178, 198, 187, 255)),
-			stripe_off: 4.5,
-			hitch_r: 10.,
-			braid_amp: 5.3,
-			zag_amp: 3.2,
-			scale: 219.,
-			teeth: 12.,
-		};
+		let style = contact::Style::new(54., Light(rgba(178, 198, 187, 255)));
 		let paper = rgba(250, 248, 239, 255);
 		let mut sheet = RgbaImage::from_pixel(960, 720, paper);
 		for (row, cols) in [
@@ -1305,12 +1349,11 @@ mod tests {
 	#[test]
 	#[ignore = "regenerates assets/puzzle-atlas.png"]
 	fn puzzle_atlas() {
-		const CELL: u32 = 448;
+		use crate::puzzle_catalog::{atlas_origin, atlas_size, CELL, PUZZLES};
 		let canvas = CELL * 2;
 		let radius = canvas as f32 / 2.;
-		use crate::puzzle_catalog::PUZZLES;
-		let rows = (PUZZLES.len() as u32 + 1).div_ceil(3);
-		let mut atlas = RgbaImage::new(3 * CELL, rows * CELL);
+		let (width, height) = atlas_size();
+		let mut atlas = RgbaImage::new(width, height);
 		for (i, puzzle) in PUZZLES.iter().enumerate() {
 			let key = puzzle.key;
 			let extent = puzzle.extent;
@@ -1339,13 +1382,8 @@ mod tests {
 			}
 			let thumb =
 				image::imageops::resize(&img, CELL, CELL, image::imageops::FilterType::Triangle);
-			let pos = i as i64;
-			image::imageops::replace(
-				&mut atlas,
-				&thumb,
-				(pos % 3) * i64::from(CELL),
-				(pos / 3) * i64::from(CELL),
-			);
+			let (x, y) = atlas_origin(i);
+			image::imageops::replace(&mut atlas, &thumb, i64::from(x), i64::from(y));
 		}
 		// Use the spare cell for the fine radial ticks around the featured board.
 		let mut rim = RgbaImage::new(canvas, canvas);
@@ -1367,13 +1405,8 @@ mod tests {
 			}
 		}
 		let rim = image::imageops::resize(&rim, CELL, CELL, image::imageops::FilterType::Triangle);
-		let last = PUZZLES.len() as u32;
-		image::imageops::replace(
-			&mut atlas,
-			&rim,
-			i64::from((last % 3) * CELL),
-			i64::from((last / 3) * CELL),
-		);
+		let (x, y) = atlas_origin(PUZZLES.len());
+		image::imageops::replace(&mut atlas, &rim, i64::from(x), i64::from(y));
 		atlas.save("assets/puzzle-atlas.png").unwrap();
 	}
 
@@ -1499,6 +1532,100 @@ mod tests {
 		let b = ring_colored_pixels(braid);
 		assert!(n > 100, "normal single ring pixels: {n}");
 		assert!(b > n / 4, "1-slot braid single must draw its strand: {b} vs normal {n}");
+	}
+
+	#[test]
+	fn raised_cap_keeps_full_diameter_and_contrast() {
+		for owner in [Player::One, Player::Two] {
+			let tile = Tile::mono(1, owner, TileColor::Blue, 1, 1);
+			let plain = menu_face(tile, None, false, visual::RimStyle::Split);
+			assert_eq!(plain.dimensions(), (192, 192));
+			for emblem in [Emblem::CrescentMoon, Emblem::TwoZagZs, Emblem::Blocker, Emblem::Rosette]
+			{
+				let face = menu_face_at(
+					tile.with_emblem(emblem),
+					None,
+					false,
+					visual::RimStyle::Split,
+					visual::RingPalette::default(),
+					40.,
+				);
+				assert_eq!(face.dimensions(), (192, 216));
+				assert_eq!(face.get_pixel(96, 1)[3], 255);
+				assert_eq!(face.get_pixel(0, 0)[3], 0);
+				let paper = plain.get_pixel(96, 60);
+				assert_eq!(face.get_pixel(96, 6), paper);
+				let contrast = (15..54)
+					.flat_map(|y| (67..125).map(move |x| (x, y)))
+					.filter(|&(x, y)| face.get_pixel(x, y)[1].abs_diff(paper[1]) > 160)
+					.count();
+				assert!(contrast > 300, "{owner:?} {emblem:?} lost its ink");
+				// Ring sampling can vary with the notch. The capture mark and
+				// the backing at the foot must stay put.
+				for y in [96, 189, 191] {
+					assert_eq!(face.get_pixel(96, y + 24), plain.get_pixel(96, y));
+				}
+			}
+		}
+	}
+
+	#[test]
+	#[ignore = "writes a contact sheet for art review"]
+	fn emblem_review() {
+		use visual::RimStyle::*;
+		use RingType::*;
+		use TileColor::*;
+		let atlas = image::open("assets/character-atlas.png").unwrap().to_rgba8();
+		let mut sheet = RgbaImage::from_pixel(904, 628, Rgba([250, 248, 239, 255]));
+		for (i, (name, style, rings, emblem)) in [
+			("captain", Nested, vec![(Blue, Normal), (Orange, Normal)], Emblem::CrescentMoon),
+			("hartish", Split, vec![(Blue, Braid), (Orange, Zag)], Emblem::TwoZagZs),
+			(
+				"squib",
+				Nested,
+				vec![(Teal, Braid), (Maroon, Braid), (Green, Normal)],
+				Emblem::Blocker,
+			),
+			("tissen", Nested, vec![(Green, Normal), (Blue, Normal)], Emblem::Rosette),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			for (j, owner) in [Player::One, Player::Two].into_iter().enumerate() {
+				let mut tile = Tile::with_typed_rings(1, owner, &rings, rings.len() as u8, 2)
+					.with_emblem(emblem);
+				tile.character = CharacterId::parse(name).unwrap();
+				if i % 2 == 1 {
+					tile = tile.with_capture(CaptureMark::Triangle);
+				}
+				let x = 32 + 216 * i as i64;
+				let face = menu_face(tile, Some(&atlas), true, style);
+				image::imageops::overlay(&mut sheet, &face, x, 24 + 240 * j as i64);
+				for (k, characters) in [true, false].into_iter().enumerate() {
+					let face = menu_face_at(
+						tile,
+						Some(&atlas),
+						characters,
+						style,
+						visual::RingPalette::default(),
+						40.,
+					);
+					let small = image::imageops::resize(
+						&face,
+						40,
+						45,
+						image::imageops::FilterType::Lanczos3,
+					);
+					image::imageops::overlay(
+						&mut sheet,
+						&small,
+						x + 42 + 68 * j as i64,
+						503 + 58 * k as i64,
+					);
+				}
+			}
+		}
+		sheet.save("screenshots/emblem-review.png").unwrap();
 	}
 
 	fn emblem_closeup_tiles(game: &mut Game) -> Vec<(crate::game::Tile, &'static str)> {

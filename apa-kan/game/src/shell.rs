@@ -23,8 +23,8 @@ use crate::divisions::{Division, Ladder, Outcome};
 use crate::host::HostConfig;
 use crate::platform::{open_url, replace_browser_route, IncomingUrl};
 use crate::route::{DeepLink, Route};
-use crate::ui::{Preferences, UiFont};
-use crate::visual::RimStyle;
+use crate::ui::{tips, Preferences, UiFont};
+use crate::visual::{RimStyle, RingPalette};
 
 /// Resolved deploy host (public URL, API URL, external links). See [`crate::host`].
 #[derive(Resource, Clone, Debug, Default)]
@@ -147,6 +147,7 @@ struct ShellRoot(ShellPage);
 
 #[derive(Component, Clone, Copy)]
 enum ShellBtn {
+	SwipeHelp,
 	Lesson(Learn),
 	Page(ShellPage),
 	Opponent(OpponentKind),
@@ -159,10 +160,11 @@ enum ShellBtn {
 	Review(bool),
 	Characters(bool),
 	Rims(RimStyle),
+	Palette(RingPalette),
 	Direct(bool),
 	UseStarter,
 	Play,
-	PlayPuzzle(&'static str),
+	PlayPuzzle(crate::puzzle_catalog::Choice),
 	OpenMarket,
 	OpenLegal,
 	OpenPay,
@@ -211,18 +213,32 @@ pub fn plugin(app: &mut App) {
 		.insert_resource(shell)
 		.init_resource::<HostRes>()
 		.init_resource::<DivisionMatch>()
+		.init_resource::<tips::Carousel>()
 		.add_message::<StartMatch>()
 		.add_message::<LeaveMatch>()
 		.add_systems(OnExit(AppScreen::Shell), despawn_root)
 		.add_systems(
 			Update,
-			(handle_clicks, apply_deep_links, rebuild_if_needed, focus_outline, page::hover)
+			(
+				puzzles::sync,
+				tips::carousel,
+				handle_clicks,
+				apply_deep_links,
+				rebuild_if_needed,
+				focus_outline,
+				page::hover,
+			)
 				.chain()
 				.run_if(in_state(AppScreen::Shell)),
 		);
 }
 
-fn despawn_root(mut commands: Commands, roots: Query<Entity, With<Frame>>) {
+fn despawn_root(
+	mut commands: Commands,
+	roots: Query<Entity, With<Frame>>,
+	mut carousel: ResMut<tips::Carousel>,
+) {
+	*carousel = tips::Carousel::default();
 	for e in &roots {
 		commands.entity(e).despawn();
 	}
@@ -261,6 +277,7 @@ fn rebuild_if_needed(
 		commands.entity(entity).despawn();
 	}
 	library.set_rim_style(prefs.rim_style);
+	library.set_palette(prefs.palette);
 	if shell.learn.screen != Screen::Closed {
 		library.prepare(shell.practice.as_ref(), prefs.characters, &mut images);
 		lesson::build(
@@ -402,6 +419,7 @@ impl Swipe {
 
 #[allow(clippy::too_many_arguments)]
 fn handle_clicks(
+	mut carousel: ResMut<tips::Carousel>,
 	mut shell: ResMut<ShellState>,
 	mut start: MessageWriter<StartMatch>,
 	base: Res<LobbyConfig>,
@@ -417,6 +435,12 @@ fn handle_clicks(
 	mouse: Res<ButtonInput<MouseButton>>,
 	keys: Res<ButtonInput<KeyCode>>,
 ) {
+	if carousel.blocked {
+		*swipe = Swipe::default();
+		wheel.clear();
+		touches.clear();
+		return;
+	}
 	let Ok((mut scroll, bounds)) = roots.single_mut() else { return };
 	let mut offset = scroll.y;
 	for ev in wheel.read() {
@@ -437,6 +461,51 @@ fn handle_clicks(
 		scroll.y = offset;
 	}
 	let learning = shell.learn.screen != Screen::Closed;
+	let browsing = shell.can_browse_puzzles();
+	let mut keyboard = None;
+	if browsing {
+		if keys.any_just_pressed([KeyCode::F1, KeyCode::Slash])
+			&& buttons.iter().any(|(btn, ..)| matches!(btn, ShellBtn::SwipeHelp))
+		{
+			carousel.request = true;
+			return;
+		}
+		if keys.any_just_pressed([KeyCode::Tab, KeyCode::ArrowDown, KeyCode::ArrowUp]) {
+			let mut order = buttons
+				.iter()
+				.filter_map(|(btn, _, node, xf)| {
+					let action = puzzles::Focus::from_button(*btn)?;
+					let pos = xf.translation * node.inverse_scale_factor();
+					Some((pos.y.round() as i32, pos.x.round() as i32, action))
+				})
+				.collect::<Vec<_>>();
+			order.sort_by_key(|(y, x, _)| (*y, *x));
+			let mut seen = std::collections::HashSet::new();
+			order.retain(|(_, _, action)| seen.insert(*action));
+			if keys.pressed(KeyCode::ShiftLeft)
+				|| keys.pressed(KeyCode::ShiftRight)
+				|| keys.just_pressed(KeyCode::ArrowUp)
+			{
+				order.reverse();
+			}
+			if !order.is_empty() {
+				let i = order
+					.iter()
+					.position(|(_, _, a)| Some(*a) == shell.puzzles.focus)
+					.map_or(0, |i| (i + 1) % order.len());
+				let (row, _, focus) = order[i];
+				shell.puzzles.focus = Some(focus);
+				let row = row as f32;
+				scroll.y = (scroll.y + row
+					- row.clamp(header + 56., (header + y - 56.).max(header + 56.)))
+				.clamp(0., limit.max(0.));
+			}
+			return;
+		}
+		if keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) {
+			keyboard = shell.puzzles.focus.map(puzzles::Focus::button);
+		}
+	}
 	if learning
 		&& (keys.just_pressed(KeyCode::Tab)
 			|| keys.just_pressed(KeyCode::ArrowDown)
@@ -474,9 +543,9 @@ fn handle_clicks(
 		}
 		return;
 	}
-	let action = if learning
-		&& (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space))
-	{
+	let action = if keyboard.is_some() {
+		keyboard
+	} else if learning && (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space)) {
 		shell.learn.focus.map(ShellBtn::Lesson)
 	} else if learning && keys.just_pressed(KeyCode::Escape) {
 		Some(ShellBtn::Lesson(if shell.practice.as_ref().is_some_and(|p| p.inspect.is_some()) {
@@ -538,6 +607,9 @@ fn handle_clicks(
 		None
 	};
 	if let Some(btn) = action {
+		if !matches!(btn, ShellBtn::SwipeHelp) {
+			shell.puzzles.focus = None;
+		}
 		if crate::remote::ranked::searching() {
 			if matches!(btn, ShellBtn::Play | ShellBtn::Page(_) | ShellBtn::Review(false)) {
 				crate::remote::ranked::cancel();
@@ -555,15 +627,24 @@ fn handle_clicks(
 			return;
 		}
 		match btn {
+			ShellBtn::SwipeHelp => carousel.request = true,
 			ShellBtn::Lesson(a) => {
 				let old = shell.learn.screen;
 				shell.lesson_action(a);
+				if matches!(a, Learn::FirstSteps)
+					&& shell.practice.is_none()
+					&& matches!(old, Screen::Lesson(..))
+				{
+					let choice = shell.puzzles.selection;
+					shell.launch_puzzle(choice, &base.0, &mut start, &mut division);
+				}
 				if old != shell.learn.screen || matches!(a, Learn::Retry) {
 					scroll.y = 0.;
 				}
 			}
 			ShellBtn::Characters(on) => prefs.characters = on,
 			ShellBtn::Rims(style) => prefs.rim_style = style,
+			ShellBtn::Palette(palette) => prefs.palette = palette,
 			ShellBtn::Direct(on) => crate::remote::set_direct(on),
 			ShellBtn::Review(on) => {
 				shell.review = on;
@@ -571,8 +652,9 @@ fn handle_clicks(
 				scroll.y = 0.;
 			}
 			ShellBtn::Puzzle(action) => {
+				carousel.browsed = matches!(action, puzzles::PuzzleAction::Spotlight(_));
 				shell.puzzles.apply(action);
-				if matches!(action, puzzles::PuzzleAction::Show(_)) {
+				if !matches!(action, puzzles::PuzzleAction::Spotlight(_)) {
 					scroll.y = 0.;
 				}
 			}
@@ -696,21 +778,16 @@ fn handle_clicks(
 				}
 				Err(msg) => shell.notice = msg,
 			},
-			ShellBtn::PlayPuzzle(name) => {
-				// Home shows the featured puzzle too, before a Puzzles tab visit.
+			ShellBtn::PlayPuzzle(choice) => {
+				// An offer may temporarily replace the menu. Keep the explicit
+				// choice so it is still selected when the player returns.
+				shell.puzzles.select(choice);
 				shell.enter_lesson(&Route::Puzzles);
 				if shell.practice.is_some() {
 					scroll.y = 0.;
 					return;
 				}
-				match start_puzzle_named(&base.0, name) {
-					Ok(cfg) => {
-						division.pending = None;
-						replace_browser_route(&Route::Puzzles);
-						start.write(StartMatch { cfg });
-					}
-					Err(msg) => shell.notice = msg,
-				}
+				shell.launch_puzzle(choice, &base.0, &mut start, &mut division);
 			}
 			ShellBtn::OpenMarket => {
 				let _ = open_url(&host.0.market_url);
@@ -737,14 +814,18 @@ fn focus_outline(
 		if let ShellBtn::Lesson(a) = btn {
 			commands.entity(id).insert(LessonControl(*a));
 		}
-		if let Some(focus) = shell.learn.focus {
-			if matches!(btn,ShellBtn::Lesson(a) if *a==focus) {
-				commands.entity(id).insert(Outline {
-					width: px(3),
-					offset: px(2),
-					color: page::TEAL,
-				});
-			}
+		if shell
+			.learn
+			.focus
+			.is_some_and(|focus| matches!(btn,ShellBtn::Lesson(a) if *a==focus))
+			|| shell
+				.puzzles
+				.focus
+				.is_some_and(|focus| puzzles::Focus::from_button(*btn) == Some(focus))
+		{
+			commands
+				.entity(id)
+				.insert(Outline { width: px(3), offset: px(2), color: page::TEAL });
 		}
 	}
 }
@@ -753,6 +834,10 @@ fn focus_outline(
 pub(crate) struct LessonControl(pub Learn);
 
 impl ShellState {
+	pub(crate) fn can_browse_puzzles(&self) -> bool {
+		self.learn.screen == Screen::Closed && self.page == ShellPage::Puzzles
+	}
+
 	fn rebuild_practice(&mut self) {
 		self.practice = match self.learn.screen {
 			Screen::Lesson(course, step) => Some(Practice::new(course, step)),
@@ -806,6 +891,11 @@ impl ShellState {
 				self.learn.exit();
 				None
 			}
+			Learn::FirstSteps if self.practice.as_ref().is_some_and(|p| p.offers_first_steps()) => {
+				self.learn.exit();
+				self.puzzles.first_steps();
+				Some(Route::Puzzles)
+			}
 			Learn::Skip => self.learn.skip(),
 			Learn::Retry => {
 				self.learn.retry();
@@ -827,9 +917,6 @@ impl ShellState {
 		if let Some(route) = route {
 			self.review = false;
 			self.patterns.open = false;
-			if route == Route::Puzzles {
-				self.puzzles = default();
-			}
 			if page_route(self.page) != route && route != Route::Home {
 				apply_link_to_shell(self, &DeepLink { route: route.clone(), query: default() });
 				replace_browser_route(&route);
@@ -1036,6 +1123,7 @@ fn apply_deep_links(
 			if let Some(name) = link.query.get("play") {
 				match start_puzzle_named(&base.0, name) {
 					Ok(cfg) => {
+						shell.puzzles.direct(&cfg);
 						start.write(StartMatch { cfg });
 					}
 					Err(_) => shell.notice = "That puzzle is unavailable.".into(),
@@ -1064,7 +1152,8 @@ mod tests {
 		let mut shell = ShellState { page: ShellPage::Tiles, ..default() };
 		shell.lesson_action(Learn::Help);
 		shell.lesson_action(Learn::Start(Basics));
-		shell.lesson_action(Learn::Answer(2));
+		shell.lesson_action(Learn::Site(0));
+		shell.lesson_action(Learn::Site(1));
 		shell.lesson_action(Learn::Next);
 		shell.lesson_action(Learn::Hint);
 		assert!(shell.practice.as_ref().unwrap().hint);

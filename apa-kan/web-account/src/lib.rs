@@ -87,7 +87,8 @@ pub fn personal_deck(account: &str, replacements: &str) -> Result<String> {
 				})
 				.collect::<Vec<_>>()
 				.join(" · ");
-			let emblem = if tile.emblem.is_none() { "no emblem" } else { tile.emblem.name() };
+			let emblem =
+				if tile.emblem.is_none() { "no emblem" } else { tile.emblem.display_name() };
 			let suffix = if tile.dots == 1 { "" } else { "s" };
 			let mark = format!("{} {}{suffix} · {emblem}", tile.dots, tile.capture.name());
 			serde_json::json!({

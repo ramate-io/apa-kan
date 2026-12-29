@@ -1,5 +1,5 @@
 //! Presentation-only ink, medallions and marks. The engine's frozen RGB
-//! values also feed character assignment, so the two palettes live here.
+//! values also feed character assignment, so the tile renderer keeps its own palette.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -18,6 +18,7 @@ pub(super) struct TileArt {
 	atlas: Option<Handle<Image>>,
 	pub(super) characters: bool,
 	pub(super) rim_style: visual::RimStyle,
+	pub(super) palette: visual::RingPalette,
 	pub(super) solo: bool,
 }
 
@@ -34,15 +35,24 @@ pub(super) fn plugin(app: &mut App) {
 			None
 		}
 	};
-	app.insert_resource(TileArt { atlas, characters: false, rim_style: default(), solo: false })
-		.add_systems(Update, sync_art.after(handle_click).before(refresh_view));
+	app.insert_resource(TileArt {
+		atlas,
+		characters: false,
+		rim_style: default(),
+		palette: default(),
+		solo: false,
+	})
+	.add_systems(Update, sync_art.after(handle_click).before(refresh_view));
 }
 
 fn sync_art(prefs: Res<Preferences>, play: Res<PlayState>, mut art: ResMut<TileArt>) {
 	let solo = play.game.rules().solo;
 	let characters = prefs.characters && art.atlas.is_some() && !solo;
-	if (characters, solo, prefs.rim_style) != (art.characters, art.solo, art.rim_style) {
+	if (characters, solo, prefs.rim_style, prefs.palette)
+		!= (art.characters, art.solo, art.rim_style, art.palette)
+	{
 		art.rim_style = prefs.rim_style;
+		art.palette = prefs.palette;
 		art.characters = characters;
 		art.solo = solo;
 	}
@@ -60,6 +70,7 @@ impl TileArt {
 		Self {
 			atlas: self.atlas.clone(),
 			rim_style: self.rim_style,
+			palette: self.palette,
 			solo: false,
 			characters: self.atlas.is_some(),
 		}
@@ -83,14 +94,6 @@ impl TileArt {
 			.id();
 		camera::attach_view(commands, e);
 	}
-
-	pub(super) fn ring(&self, player: Player, color: TileColor) -> Color {
-		if self.solo {
-			pigment(color, false)
-		} else {
-			pigment(color, player == Player::Two)
-		}
-	}
 }
 
 pub(super) fn owner(player: Player) -> Color {
@@ -105,27 +108,17 @@ pub(super) fn owner(player: Player) -> Color {
 
 pub(super) fn rim(player: Player) -> Color {
 	match player {
-		Player::One => Color::srgb_u8(22, 47, 43),
+		Player::One => {
+			let [r, g, b] = apa_kan_tile_art::LIGHT_RIM;
+			Color::srgb_u8(r, g, b)
+		}
 		Player::Two => Color::srgb_u8(23, 44, 44),
 	}
 }
 
-pub(crate) fn pigment(color: TileColor, dark: bool) -> Color {
-	let [r, g, b] = pigment_rgb(color, dark);
+pub(crate) fn pigment(palette: visual::RingPalette, color: TileColor) -> Color {
+	let [r, g, b] = palette.rgb(color);
 	Color::srgb_u8(r, g, b)
-}
-
-pub(crate) use crate::visual::ring_rgb as pigment_rgb;
-
-/// Minimal faces have an uninterrupted bottom rim. The emblem keeps a
-/// separate top slot, including when the center shows capture marks.
-pub(super) fn notches(tile: Tile, characters: bool) -> Vec<(f32, f32)> {
-	visual::face_notches(tile, characters, visual::CAPTURE_DOWN_BEVY)
-}
-
-/// Capture marks keep their true kind and count in either location.
-pub(super) fn mark(tile: Tile, pos: Vec2, radius: f32, i: u8, on_rim: bool) -> Vec<[f32; 2]> {
-	visual::face_mark(tile, pos.to_array(), radius, i, on_rim, visual::CAPTURE_DOWN_BEVY)
 }
 
 #[cfg(test)]
@@ -134,6 +127,7 @@ mod tests {
 	use super::*;
 	use crate::characters::CharacterLibrary;
 	use crate::game::Emblem;
+	use apa_kan_tile_art::{face_mark, face_notches, CAPTURE_DOWN_BEVY};
 
 	#[test]
 	fn atlas_has_a_frame_for_each_painted_id() {
@@ -153,14 +147,14 @@ mod tests {
 	#[test]
 	fn minimal_mode_only_opens_the_emblem_slot() {
 		let tile = Tile::with_rings(1, Player::One, &[TileColor::Blue], 1, 3);
-		assert!(notches(tile, false).is_empty());
-		assert_eq!(notches(tile, true).len(), 1);
+		assert!(face_notches(tile, false, CAPTURE_DOWN_BEVY).is_empty());
+		assert_eq!(face_notches(tile, true, CAPTURE_DOWN_BEVY).len(), 1);
 		let moon = tile.with_emblem(Emblem::CrescentMoon);
-		assert_eq!(notches(moon, false).len(), 1);
-		assert_eq!(notches(moon, true).len(), 2);
+		assert_eq!(face_notches(moon, false, CAPTURE_DOWN_BEVY).len(), 1);
+		assert_eq!(face_notches(moon, true, CAPTURE_DOWN_BEVY).len(), 2);
 		for i in 0..3 {
 			for rim in [true, false] {
-				for p in mark(moon, Vec2::ZERO, 35.0, i, rim) {
+				for p in face_mark(moon, [0.; 2], 35.0, i, rim, CAPTURE_DOWN_BEVY) {
 					assert!(Vec2::from_array(p).length() < if rim { 35.0 } else { 20.0 });
 				}
 			}

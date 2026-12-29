@@ -19,11 +19,12 @@ pub fn fit_nodes(layout: &mut ViewLayout) {
 pub struct ArtPoly {
 	pub tris: Vec<[[f32; 2]; 3]>,
 	pub color: [f32; 3],
+	pub opacity: f32,
 	pub z: f32,
 }
 impl ArtPoly {
 	pub(crate) fn new(color: [f32; 3], z: f32) -> Self {
-		Self { tris: Vec::new(), color, z }
+		Self { tris: Vec::new(), color, opacity: 1., z }
 	}
 	pub(crate) fn fill(&mut self, layout: &ViewLayout, poly: &[[f64; 2]]) {
 		let pts: Vec<_> = poly.iter().map(|&p| layout.board_to_world(p)).collect();

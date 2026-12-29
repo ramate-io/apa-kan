@@ -19,6 +19,7 @@
 // #bevy-canvas[data-apakan-smoke] when the URL has ?smoke (see
 // apa-kan/game/src/ui/smoke.rs). We read button rects and legal-move click
 // points from it and click with real mouse events.
+import { controls, keyboardPuzzle } from "./controls.mjs";
 import { tutorial } from "./tutorial.mjs";
 import { chromium } from "playwright";
 import fs from "node:fs";
@@ -230,6 +231,38 @@ async function clickButton(page, label) {
 	await waitSnap(page, n => n.tick > s.tick + 1, "button press " + label);
 }
 
+// Watch the game's release update itself. Wall-clock time includes browser
+// scheduling and varies considerably with software rendering on CI.
+async function immediateTile(page, press, kind) {
+	if (allowLegacyWeb()) return press();
+	await page.evaluate(edge => {
+		const canvas = document.querySelector("#bevy-canvas");
+		window.tileResponse = null;
+		let start;
+		canvas.addEventListener(edge === "pressed" ? "pointerdown" : "pointerup",
+			() => { start = performance.now(); }, {once: true, capture: true});
+		const observer = new MutationObserver(() => {
+			const {input, match} = JSON.parse(canvas.dataset.apakanSmoke);
+			if (start === undefined || !input?.[edge]) return;
+			observer.disconnect();
+			window.tileResponse = {ms: performance.now() - start, selection: match.selection, log: match.log, ...input};
+		});
+		observer.observe(canvas, {attributes: true, attributeFilter: ["data-apakan-smoke"]});
+	}, kind === "Hold" ? "pressed" : "released");
+	await press();
+	await page.waitForFunction(() => window.tileResponse, null, {timeout: 15000});
+	const result = await page.evaluate(() => window.tileResponse);
+	log(kind + " pointer event to game update " + Math.round(result.ms) + " ms");
+	if (kind === "Hold") {
+		if (!result.halo || result.selection !== "None") throw Error("Missing press feedback or premature selection");
+	} else if (kind !== "Draft" && !result.selection.startsWith(kind)) {
+		throw Error(kind + " did not respond on release");
+	}
+	// A draft pick adds one tray copy. Board selections only change overlays.
+	if (result.new_faces > (kind === "Draft" ? 1 : 0)) throw Error(kind + " rebuilt unchanged tile faces");
+	return result;
+}
+
 // Click one legal human action (setup pick, confirm, or a board move).
 async function humanAction(page, name, timeout = 90_000) {
 	const end = Date.now() + timeout;
@@ -305,14 +338,27 @@ async function verifyMenuSwipes(page) {
 	};
 	try {
 		const left = 55, right = width - left;
-		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "First Bloom"), "puzzle menu");
+		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "Sprout"), "puzzle menu");
+		await page.keyboard.press("Slash");
+		await waitSnap(page, s => find(s, "Swipe or tap the arrows ×"), "carousel controls");
+		await shot(page, "controls-phone-carousel");
+		const browsed = await drag(265, right, left, 277);
+		if (!find(browsed, "Stepping Stones") || find(browsed, "Swipe or tap the arrows ×")) {
+			throw Error("Swipe did not page and dismiss the inline tip");
+		}
+		await tapPhoneButton(page, "‹");
+		await waitSnap(page, s => find(s, "Sprout"), "previous arrow");
+		await tapPhoneButton(page, "›");
+		await waitSnap(page, s => find(s, "Stepping Stones"), "next arrow");
+		await tapPhoneButton(page, "‹");
+		await waitSnap(page, s => find(s, "Sprout"), "back to first board");
 		const next = await drag(265, right, left, 277);
-		if (!find(next, "Twin Buds") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
+		if (!find(next, "Stepping Stones") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
 			throw Error("Spotlight swipe failed or scrolled the page");
 		}
 		const play = find(next, "Play puzzle");
 		const back = await drag(play.y, play.x, right);
-		if (!find(back, "First Bloom")) throw Error("Swiping over Play started a game or missed the previous puzzle");
+		if (!find(back, "Sprout")) throw Error("Swiping over Play started a game or missed the previous puzzle");
 
 		await tapPhoneButton(page, "Head-to-Head");
 		await dismiss(page, "Duel");
@@ -428,6 +474,7 @@ async function phoneCamera(page) {
 		await waitSnap(page, s=>s.frame > released.frame+4 && s.match.zoom>1.05,"match pinch");
 		await tapPhoneButton(page,"Fit");
 		await waitSnap(page, s=>s.match.zoom===1,"fit match");
+		await shot(page, "controls-phone-fit-match");
 		await tapPhoneButton(page,"Last move");
 		await waitSnap(page, s=>s.match.zoom>1,"last move");
 		await shot(page,"developed-last-move");
@@ -442,7 +489,13 @@ async function phoneCamera(page) {
 		await tapPhoneButton(page,"•••");
 		await waitSnap(page, s=>s.buttons.some(b=>b.label==="Leave game"), "open phone help");
 		await shot(page,"developed-help");
-		await tapPhoneButton(page,"Close");
+		await tapPhoneButton(page,"Controls");
+		await waitSnap(page, s => s.control_tip === "Zoom", "match controls");
+		await page.keyboard.press("ArrowLeft");
+		await waitSnap(page, s => s.control_tip === "Focus", "match focus controls");
+		await shot(page, "controls-phone-focus-tip");
+		await tapPhoneButton(page, "Fit, last move or focus tile ×");
+		await waitSnap(page, s => !s.control_tip, "dismiss match controls");
 		const closed = await waitSnap(page, s=>s.buttons.some(b=>b.label==="Fit"), "return from phone help");
 		if (closed.match.turn !== initial.match.turn || closed.match.selection !== "Bench(0)") {
 			throw Error("Help changed the position or selection");
@@ -580,6 +633,11 @@ async function offlineBotGame(browser) {
 	await clickButton(page, "Close");
 	const unchanged = await waitSnap(page, (s) => !s.details, "closing draft details");
 	if (draft.match.log !== unchanged.match.log) throw new Error("double-click changed the draft");
+	if (!allowLegacyWeb()) {
+		const result = await immediateTile(page, () => page.mouse.click(...draft.match.clicks[0]), "Draft");
+		if (result.log === draft.match.log) throw Error("Draft pick was deferred");
+		log("Draft responded on release and reused existing faces");
+	}
 	// Setup picks + confirm, then a few board moves; the bot answers between them.
 	let setupClicks = 0;
 	while ((await snap(page))?.match?.setup && setupClicks < 40) {
@@ -596,9 +654,17 @@ async function offlineBotGame(browser) {
 	await shot(page, "03-setup-done");
 	// A long press must never spend a pick, placement or swap.
 	const ready = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first human action");
+	if (ready.control_tip || !(ready.match.remaining > 0)) throw Error("Expected uninterrupted timed turn");
+	await page.keyboard.press("Slash");
+	const manual = await waitSnap(page, s => s.control_tip === "Zoom", "timed Help");
+	const ticking = await waitSnap(page, s => s.match.remaining < manual.match.remaining - 500, "clock during Help");
+	if (!ticking.control_tip || ticking.match.turn !== ready.match.turn) throw Error("Help changed turn");
+	await shot(page, "controls-desktop-timed");
+	await page.keyboard.press("Escape");
+	await waitSnap(page, s => s.control_tip === null, "dismiss timed Help");
 	const [x, y] = ready.match.clicks[0];
 	await page.mouse.move(x, y);
-	await page.mouse.down();
+	await immediateTile(page, () => page.mouse.down(), "Hold");
 	await waitSnap(page, (s) => s.details, "tile details after holding");
 	await page.mouse.up();
 	await shot(page, "03b-inspect");
@@ -647,6 +713,8 @@ async function offlineBotGame(browser) {
 	await clickButton(page, "Settings");
 	const settings = await waitSnap(page, (s) => s.buttons.some((b) => b.label.startsWith("Open license")), "Settings page");
 	await shot(page, "05-settings");
+	const checkPalette = !allowLegacyWeb() || "ring_palette" in settings;
+	if (checkPalette && settings.ring_palette !== "Mosaic") throw Error("Expected Mosaic on a fresh profile");
 	const checkRims = !allowLegacyWeb() || "rim_style" in settings;
 	if (checkRims) {
 		if (settings.rim_style !== "nested") throw new Error("Fresh profiles should use nested bands");
@@ -657,6 +725,15 @@ async function offlineBotGame(browser) {
 		await clickButton(page, "Split rims");
 		await waitSnap(page, s => s.rim_style === "split" && s.characters, "split rims with characters");
 		await shot(page, "05b-settings-split");
+		if (checkPalette) {
+			await page.setViewportSize({ width: 390, height: 844 });
+			await waitSnap(page, s => s.viewport?.[0] === 390, "phone settings");
+			for (const palette of ["Bright", "Fresco", "Mosaic", "Orchid"]) {
+				await clickButton(page, palette);
+				await waitSnap(page, s => s.ring_palette === palette && s.rim_style === "split" && s.characters, palette + " palette");
+			}
+			await shot(page, "05c-settings-palette");
+		}
 	}
 	await clickButton(page, "Minimal");
 	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split"), "independent display preferences");
@@ -664,7 +741,8 @@ async function offlineBotGame(browser) {
 	// flag before reload so the next page publishes frame snapshots.
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
 	await reload(page);
-	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split"), "saved display preferences after reload");
+	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split") &&
+		(!checkPalette || s.ring_palette === "Orchid"), "saved display preferences after reload");
 	await ctx.close();
 }
 
@@ -915,7 +993,7 @@ async function puzzleRoute(page, index, stops, touch = false) {
 		const to = stops[i];
 		const { match: m } = await snap(page);
 		const from = i === 0 ? m.hand[index] : m.nodes[stops[i - 1]];
-		await press(from);
+		await immediateTile(page, () => press(from), i === 0 ? "Bench" : "Piece");
 		const selected = await waitSnap(page, (s) => s.match?.selection?.startsWith(i === 0 ? "Bench" : "Piece"), "select puzzle tile");
 		await press(selected.match.nodes[to]);
 		const after = await waitSnap(page, (s) => s.match?.moves === m.moves + 1, "apply puzzle action");
@@ -941,10 +1019,15 @@ async function openPuzzle(page, name) {
 async function puzzlePath(browser) {
 	const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 	watch(page, "puzzle-path");
+	await hideTips(page);
 	await load(page, "/", "puzzle-path");
 	await tapPhoneButton(page, "Skip tutorial");
 	await tapPhoneButton(page, "Puzzles");
 	await tapPhoneButton(page, "Skip");
+	for (const title of ["Stepping Stones", "The Fork", "Two Colors", "First Bloom"]) {
+		await tapPhoneButton(page, "›");
+		await waitSnap(page, s => s.buttons.some(b => b.label === title), title);
+	}
 	// Each route uses the current hand index or a site on the board.
 	const boards = [
 		["First Bloom", [[0,0,3], [0,0,4]]],
@@ -966,7 +1049,7 @@ async function puzzlePath(browser) {
 		const m = (await snap(page)).match;
 		if (!m.over || !m.status.startsWith("Won") || m.moves !== i + 4) throw Error(name + " failed at par");
 		await shot(page, "learn-" + i + "-solved");
-		await tapPhoneButton(page, "Home");
+		await tapPhoneButton(page, "Puzzles");
 		await waitSnap(page, s => s.screen === "shell" && s.buttons.some(b => b.label === "Completed"), "catalog");
 	}
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
@@ -978,10 +1061,18 @@ async function puzzlePath(browser) {
 	await page.close();
 }
 
+// Regression profiles use the persisted opt-out. The controls and
+// playlist profiles exercise the first-visit behavior separately.
+async function hideTips(page) {
+	await page.addInitScript(() => localStorage.setItem("ododo.controls.v1",
+		JSON.stringify({hidden: true, seen: []})));
+}
+
 async function puzzleGrove(browser) {
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const page = await ctx.newPage();
 	watch(page, "puzzle");
+	await hideTips(page);
 	await load(page, "/", "puzzle-home");
     const legacy = await legacyWeb(page);
     if (!legacy) await dismiss(page);
@@ -1027,8 +1118,10 @@ async function puzzleGrove(browser) {
 	await shot(page, "24-puzzle-play");
 	await clickButton(page, "Undo");
 	await waitSnap(page, (s) => s.match?.moves === 3 && !s.match.crown_filled, "undo last step");
+	await clickButton(page, "•••");
 	await clickButton(page, "Next deal");
 	await waitSnap(page, (s) => s.match?.deal === 2 && s.match.moves === 0, "second deal");
+	await clickButton(page, "•••");
 	await clickButton(page, "Give up");
 	await waitSnap(page, (s) => s.match?.over, "puzzle fail");
 	await shot(page, "25-puzzle-fail");
@@ -1041,7 +1134,7 @@ async function puzzleGrove(browser) {
 		["Lily Delta", "27-delta", 9, 1, [0, 5, 14, 22]],
 		["Peacock Court", "28-plume", 9, 0, [4, 6, 23]],
 	]) {
-		await clickButton(page, "Home");
+		await clickButton(page, "Puzzles");
 		const shell = await waitSnap(page, (s) => s.screen === "shell" && s.buttons.length, "back to shell");
 		if (!shell.buttons.some((b) => b.label.startsWith(board))) await clickButton(page, "Puzzles");
 		await openPuzzle(page, board);
@@ -1214,11 +1307,33 @@ async function rankedMatch(browser) {
 	await Promise.all(pages.map(p => p.close()));
 }
 
+const profileFailures = [];
 let code = 0;
 try {
-	if (process.env.SMOKE_PUZZLES === "1") await puzzlePath(browser);
-	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
-	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, {watch, load, reload, waitSnap, shot, log});
+	const helpers = {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, clickButton, puzzleRoute};
+	// These profiles each create a fresh context. A failed assertion in
+	// one should still leave review frames from the independent profiles.
+	const all = process.env.SMOKE_TUTORIAL === "all";
+	const check = async test => {
+		try {
+			await test(browser, helpers);
+		} catch (error) {
+			if (!all || failures.length) throw error;
+			log(test.name + " failed: " + error.message);
+			profileFailures.push(String(error.stack || error));
+		}
+	};
+	if (all || process.env.SMOKE_CONTROLS === "1") {
+		await check(keyboardPuzzle);
+		await check(controls);
+	}
+	if (all || process.env.SMOKE_PLAYLISTS === "1") {
+		const { playlists } = await import("./playlists.mjs");
+		await check(playlists);
+	}
+	if (all || process.env.SMOKE_HOLD === "1") await check(localHold);
+	if (all || process.env.SMOKE_PUZZLES === "1") await check(puzzlePath);
+	if (process.env.SMOKE_TUTORIAL) await check(tutorial);
 	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
@@ -1229,6 +1344,7 @@ try {
 	failures.push(String(e?.stack || e));
 } finally {
 	await browser.close();
+	failures.push(...profileFailures);
 	fs.writeFileSync(path.join(OUT, "console.log"), logLines.join("\n") + "\n");
 	if (failures.length) {
 		console.error("SMOKE FAILED:\n" + failures.map((f) => `  - ${f}`).join("\n"));

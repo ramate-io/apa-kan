@@ -3,7 +3,7 @@
 use super::*;
 use crate::board::Board;
 use crate::game::{
-	Action as Play, CaptureDest, CaptureMark, Game, Player, RingType, RuleSet, TileColor,
+	Action as Play, CaptureMark, CrownSlot, Game, Player, RingType, RuleSet, TileColor,
 };
 use apa_kan_core::characters::CharacterId;
 use Player::{One, Two};
@@ -11,22 +11,66 @@ use TileColor::{Blue, Green, Orange, Teal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Basic {
-	Marks,
-	Owner,
-	Match,
-	Join,
-	Capture,
+	First,
 	Walk,
+	Owner,
+	Marks,
+	Open,
+	Crossing,
+	Blocked,
 	Helper,
 	Tie,
 	Pair,
 	Route,
-	Swap,
 	Chain,
+	Swap,
+	Match,
+	Join,
+	Miss,
+	Capture,
+	Resist,
+	Trade,
+	Cancel,
+	Bead,
+	Braid,
 }
 use Basic::*;
-pub(super) const STEPS: &[Basic] =
-	&[Marks, Owner, Match, Join, Capture, Walk, Helper, Tie, Pair, Route, Swap, Chain];
+mod contacts;
+pub(crate) use contacts::Contact;
+
+pub(super) const STEPS: &[Basic] = &[
+	First, Walk, Owner, Marks, Open, Crossing, Blocked, Helper, Tie, Pair, Route, Chain, Swap,
+	Match, Join, Miss, Capture, Resist, Trade, Cancel, Bead, Braid,
+];
+
+impl Basic {
+	pub(crate) fn index(self) -> usize {
+		STEPS.iter().position(|&s| s == self).unwrap_or_default()
+	}
+
+	fn chapter_name(self) -> &'static str {
+		match self {
+			First | Walk | Owner => "First moves",
+			Marks | Open | Crossing | Blocked => "Paths",
+			Helper | Tie | Pair | Route | Chain => "Helpers",
+			Swap => "Trading places",
+			Match | Join | Miss => "Plain links",
+			Capture | Resist | Trade | Cancel => "Pressure",
+			Bead | Braid => "Beads and braids",
+		}
+	}
+
+	pub(crate) fn chapter(self) -> (&'static str, usize, usize) {
+		let name = self.chapter_name();
+		let mut steps = STEPS.iter().filter(|s| s.chapter_name() == name);
+		let len = steps.clone().count();
+		(name, steps.position(|&s| s == self).unwrap_or_default(), len)
+	}
+}
+
+fn flower(node: u8, color: TileColor) -> CrownSlot {
+	CrownSlot { node, color: Some(color) }
+}
 
 fn tile(name: &str, id: u32, colors: &[TileColor], dots: u8) -> Tile {
 	let mut t = Tile::with_rings(id, One, colors, 1, dots).with_capture(CaptureMark::Dot);
@@ -49,14 +93,27 @@ pub(super) fn lesson(step: usize) -> Lesson {
 			hand: vec![hart],
 			..Default::default()
 		},
+		First => Lesson {
+			title: "One step",
+			task: "Tap the ivory tile.\n\nMove to the flower.",
+			hint: "Tap the tile on the left, then the green flower in the middle.",
+			success: "One mark, one step. Your green ring matches the flower.",
+			sites: vec![(0.17,0.58), (0.50,0.37), (0.83,0.58)],
+			edges: vec![(0,1),(1,2)],
+			pieces: vec![(0,squib)],
+			flowers: vec![flower(1,Green)],
+			path: vec![0,1],
+			..Default::default()
+		},
 		Owner => Lesson {
-			title: "Whose tile is it?",
-			task: "Your tiles have ivory backs. Your rival’s have charcoal backs.\n\nTap \
-				your tile.",
-			hint: "Look inside the green rings. Find the light background.",
-			success: "Same rings, same face. The ivory back marks the one you control.",
-			sites: vec![(0.28, 0.4), (0.72, 0.4)],
-			pieces: vec![(0, Tile { owner: Two, id: 1, ..hart }), (1, hart)],
+			title: "Find your color",
+			task: "Ivory is yours. Charcoal belongs to your rival.\n\nMove your tile to its matching flower.",
+			hint: "Choose the ivory tile below. Match its green ring to the green center.",
+			success: "You matched the green ring to its flower. Try a real puzzle, or keep learning here.",
+			sites: vec![(0.20,0.25), (0.20,0.67), (0.78,0.25), (0.78,0.67)],
+			edges: vec![(0,1),(1,2),(1,3),(0,2)],
+			pieces: vec![(0, Tile { owner: Two, id: 1, ..squib }), (1, squib)],
+			flowers: vec![flower(2,Green), flower(3,Orange)],
 			..Default::default()
 		},
 		Match => Lesson {
@@ -89,44 +146,47 @@ pub(super) fn lesson(step: usize) -> Lesson {
 			],
 			..Default::default()
 		},
-		Capture => {
-			let choice = |name, id, color, zag| {
-				let mut t = tile(name, id, &[Orange, color], 1).with_capture(CaptureMark::Triangle);
-				t.ring_type[1] = RingType::from_zag(zag);
-				t
-			};
-			Lesson {
-				title: "Take the blue tile",
-				task: "A zigzag hits its own color on a neighbor.\n\nWhich \
-				tile takes the rival and stays on the board?",
-				hint: "Look for a blue zigzag. Two rings can withstand one hit.",
-				success: "Your two-ring tile stays. The rival’s single ring falls. Your \
-				triangle sends it to the discard pile.",
-				sites: vec![(0.15, 0.16), (0.5, 0.16), (0.85, 0.16), (0.30, 0.64), (0.70, 0.64)],
-				edges: vec![(0, 1), (1, 2), (2, 4), (4, 3), (3, 0)],
-				gold: vec![3],
-				pieces: vec![(4, rival)],
-				hand: vec![
-					choice("hartish", 1, Blue, false),
-					choice("melets", 2, Green, true),
-					choice("tissen", 3, Blue, true),
-				],
-				..Default::default()
-			}
-		}
+		Miss | Capture | Resist | Trade | Cancel | Bead | Braid => contacts::lesson(exercise),
 		Walk => Lesson {
-			title: "Walk two steps",
-			task: "One ring can move alone. Count one line per dot to an empty \
-				site.\n\nMove Harteld to the gold flag.",
-			hint: "One ring needs no help. Pass the fork and finish at the flag.",
-			success: "Two dots, two steps. Wait two actions before returning to the site \
-				you left.",
-			sites: vec![(0.14, 0.5), (0.42, 0.5), (0.67, 0.17), (0.87, 0.5), (0.67, 0.83)],
-			edges: vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 1)],
-			pieces: vec![(0, tile("harteld", 2, &[Green], 2))],
-			gold: vec![2],
+			title: "Two steps",
+			task: "This tile has two marks.\n\nLand exactly two steps away on either flower.",
+			hint: "Tap the tile, then a flower. The fork counts as the first step.",
+			success: "Each line counts once. Both branches lead to a green flower.",
+			sites: vec![(0.14,0.50),(0.46,0.50),(0.79,0.22),(0.93,0.50),(0.79,0.78)],
+			edges: vec![(0,1),(1,2),(2,3),(3,4),(4,1)],
+			pieces: vec![(0,tile("harteld",2,&[Green],2))],
+			flowers: vec![flower(2,Green),flower(4,Green)],
 			..Default::default()
 		},
+		Open | Crossing | Blocked => {
+			let mut l = Lesson {
+				title: "An open path",
+				task: "Move two steps to the green flower.",
+				hint: "Follow the upper path. Pass the middle site and finish on green.",
+				success: "One step to the middle, one more to the flower.",
+				sites: vec![(0.15,0.5),(0.48,0.25),(0.83,0.25),(0.48,0.75),(0.83,0.75)],
+				edges: vec![(0,1),(1,2),(0,3),(3,4),(2,4)],
+				flowers: vec![flower(2,Green)],
+				pieces: vec![(0,tile("harteld",2,&[Green],2))],
+				..Default::default()
+			};
+			if exercise != Open {
+				l.title = "Through a tile";
+				l.task = "The middle tile shares your plain green ring.\n\nReach the same flower.";
+				l.hint = "Pass through the green tile. Finish on an empty site.";
+				l.success = "The tile in the middle counts as one step. Your second step lands on the flower.";
+				l.pieces.push((1,Tile { owner: Two, ..squib }));
+			}
+			if exercise == Blocked {
+				l.title = "A blocked path";
+				l.task = "One ring changed color.\n\nReach a green flower in two steps.";
+				l.hint = "The blue ring blocks the upper path. Look for another way.";
+				l.success = "Blue and green share no plain color. The open path still works.";
+				l.pieces[1].1 = rival;
+				l.flowers.push(flower(4,Green));
+			}
+			l
+		}
 		Helper | Tie | Pair | Route => {
 			let mut l = Lesson {
 				title: "Find the helper",
@@ -219,15 +279,12 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		},
 		Swap => Lesson {
 			title: "Trade places",
-			task: "A tile with one plain ring can swap with a neighbor. \
-				Puzzle guardians and patrols are immune.\n\nTap the ivory tile, then its charcoal \
-				neighbor.",
-			hint: "Start with the ivory tile on the left.",
-			success: "Both tiles keep their owners. Neither can return to its starting site \
-				for two actions.",
-			sites: vec![(0.10, 0.62), (0.36, 0.62), (0.64, 0.62), (0.90, 0.62), (0.5, 0.22)],
+			task: "One plain ring can start a swap.\n\nSwap your two neighboring tiles.",
+			hint: "Start with the single green ring, then tap the double ring.",
+			success: "Both stay yours. Neither can return for two actions. Fixed puzzle guardians can’t swap.",
+			sites: vec![(0.10, 0.54), (0.36, 0.54), (0.64, 0.54), (0.90, 0.54), (0.5, 0.18)],
 			edges: vec![(0, 1), (1, 2), (2, 3), (1, 4), (2, 4)],
-			pieces: vec![(1, squib), (2, rival)],
+			pieces: vec![(1,squib),(2,hart)],
 			..Default::default()
 		},
 	}
@@ -260,7 +317,10 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 		return;
 	}
 	if p.phase == 1 {
-		p.lesson.pieces.retain(|(id, _)| *id != 4);
+		if let Some(result) = p.contact.take() {
+			p.lesson.pieces.retain(|(id, _)| !result.removed.contains(id));
+			p.lesson.outline = result.removed;
+		}
 		p.lesson.path.clear();
 		p.solve();
 		return;
@@ -268,6 +328,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 	if let Hand(i) = a {
 		if (i as usize) < p.lesson.hand.len() {
 			p.selected = Some(a);
+			p.contact = None;
 		}
 		return;
 	}
@@ -275,26 +336,79 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 	if usize::from(to) >= p.lesson.sites.len() {
 		return;
 	}
-	if exercise == Owner {
-		if p.lesson.pieces.iter().any(|(id, t)| *id == to && t.owner == One) {
-			p.lesson.outline = vec![to];
-			p.solve();
-		} else {
-			p.feedback = "Charcoal belongs to your rival. Look for an ivory back.";
-		}
+	if matches!(exercise, First | Walk | Owner | Open | Crossing | Blocked) {
+		walk(p, to, exercise);
 		return;
 	}
-	// The one-ring fork uses a solo turn. Other boards use Pattern Maker positions.
-	let rules = if exercise == Walk { RuleSet::puzzle() } else { RuleSet::pattern_maker() };
 	if exercise == Chain {
 		chain(p, to);
 		return;
 	}
-	let g = setup(&p.lesson, rules);
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	match exercise {
-		Match | Join | Capture => place(p, &g, to),
+		Match | Join | Miss | Capture | Resist | Trade | Cancel | Bead | Braid => place(p, &g, to),
 		_ => move_or_swap(p, g, to, exercise),
 	}
+}
+
+// Ask the same path finder as the game which edges to trace. A flower is
+// a real color goal even when the lesson offers several correct landings.
+fn walk(p: &mut Practice, to: u8, exercise: Basic) {
+	use Action::Site;
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
+	p.lesson.outline.clear();
+	if let Some(t) = g.tile_at(to) {
+		if t.owner == One {
+			p.selected = Some(Site(to));
+		} else {
+			p.lesson.outline.push(to);
+			p.feedback = match exercise {
+				Crossing => "The tile in the middle counts as one step. Finish on an empty site.",
+				Blocked => "This blue ring shares no plain color with green. Try the other path.",
+				_ => "Charcoal belongs to your rival. Look for an ivory back.",
+			};
+		}
+		return;
+	}
+	let Some(Site(from)) = p.selected else {
+		p.feedback = "Tap the ivory tile first.";
+		return;
+	};
+	let Some(arcs) = g.move_path(from, to) else {
+		p.lesson.outline.push(to);
+		p.feedback = match exercise {
+			First | Owner => "One mark lets you travel just one line.",
+			Blocked if to == 2 => {
+				p.lesson.outline = vec![1];
+				"Blue blocks this crossing. You need a shared plain color."
+			}
+			_ => "Two marks mean exactly two steps. Count one line per step.",
+		};
+		return;
+	};
+	let Ok((moved, _)) = g.practice_interaction(Play::Move { from, to }) else {
+		p.feedback = "Choose an empty destination.";
+		return;
+	};
+	let Some(tile) = moved.tile_at(to) else { return };
+	if !p.lesson.flowers.iter().any(|slot| slot.node == to && slot.accepts(tile)) {
+		p.lesson.outline.push(to);
+		p.feedback = if exercise == Owner {
+			"That flower is orange. Your ring is green."
+		} else {
+			"That move works. This time, land on the flower."
+		};
+		return;
+	}
+	let mut node = from;
+	p.lesson.path = vec![from];
+	for index in arcs {
+		let arc = &g.board().arcs()[index];
+		node = if arc.from == node { arc.to } else { arc.from };
+		p.lesson.path.push(node);
+	}
+	p.lesson.pieces = moved.tiles().collect();
+	p.solve();
 }
 
 fn chain(p: &mut Practice, to: u8) {
@@ -378,9 +492,11 @@ fn place(p: &mut Practice, g: &Game, to: u8) {
 		return;
 	};
 	let Some(t) = placed.tile_at(to) else { return };
-	if p.basic() != Some(Capture) {
+	if matches!(p.basic(), Some(Match | Join)) {
+		p.lesson.outline.clear();
 		for (id, neighbor) in &p.lesson.pieces {
 			if placed.edge_score(t, *neighbor).0 == 0 {
+				p.lesson.outline.push(*id);
 				p.feedback = if *id == 0 {
 					"The left neighbor needs a green ring."
 				} else {
@@ -391,18 +507,8 @@ fn place(p: &mut Practice, g: &Game, to: u8) {
 		}
 		p.lesson.path = if p.basic() == Some(Join) { vec![0, 1, 2] } else { vec![0, 1] };
 		p.solve();
-	} else {
-		if removed.len() != 1 || removed[0].node != 4 || removed[0].dest != CaptureDest::Discard {
-			p.feedback = if t.ring_is_zag(1) {
-				"Green zigzags hit green. The rival has blue."
-			} else {
-				"Plain blue matches. Look for a zigzag that hits blue."
-			};
-			return;
-		}
-		p.lesson.path = vec![3, 4];
-		p.phase = 1;
-		p.feedback = "One hit each. Your tile has two rings. The rival has only one.";
+	} else if !contacts::resolve(p, &placed, removed) {
+		return;
 	}
 	p.lesson.pieces = placed.tiles().collect();
 	p.lesson.gold.clear();
@@ -412,19 +518,30 @@ fn place(p: &mut Practice, g: &Game, to: u8) {
 
 fn move_or_swap(p: &mut Practice, g: Game, to: u8, exercise: Basic) {
 	use Action::Site;
+	p.lesson.outline.clear();
 	if let Some(t) = g.tile_at(to) {
-		if t.owner == One {
-			p.selected = None;
-			if matches!(exercise, Helper | Tie | Pair | Route) && !matches!(to, 1 | 3) {
+		if exercise == Swap {
+			if p.selected.is_none() {
+				if g.legal_swap_partners(to).is_empty() {
+					p.lesson.outline.push(to);
+					p.feedback = "Two rings can receive a swap. Start it with a single plain ring.";
+				} else {
+					p.selected = Some(Site(to));
+				}
+				return;
+			}
+		} else if t.owner == One {
+			if !matches!(to, 1 | 3) {
 				p.feedback = "That tile is a helper. Choose A or B.";
 				return;
 			}
 			if !g.move_is_supported(to, t) {
+				p.lesson.outline.push(to);
 				p.feedback = match exercise {
 					Tie => "A takes a green hit. Look for a plain match that ties a hit.",
 					Pair => "B has just one neighbor. Two shared colors still count as one helper.",
 					Route => "B matches blue, but a rival can’t help. Check A’s neighbor.",
-					_ => "B has no friendly neighbor. Check the other starting site.",
+					_ => "B needs a friendly neighbor beside it before it leaves.",
 				};
 				return;
 			}
@@ -436,7 +553,7 @@ fn move_or_swap(p: &mut Practice, g: Game, to: u8, exercise: Basic) {
 		p.feedback = "Tap the ivory tile first.";
 		return;
 	};
-	if matches!(exercise, Walk | Route) {
+	if exercise == Route {
 		if g.move_path(from, to).is_none() {
 			p.feedback = "Use exactly two steps to reach an empty site.";
 			return;
@@ -448,22 +565,16 @@ fn move_or_swap(p: &mut Practice, g: Game, to: u8, exercise: Basic) {
 	} else if exercise != Swap && !p.lesson.gold.contains(&to) {
 		p.feedback = "Try landing on gold.";
 		return;
-	} else if exercise == Swap && g.tile_at(to).is_none() {
-		p.feedback = "Choose the neighboring charcoal tile.";
+	} else if exercise == Swap && !g.legal_swap_partners(from).contains(&to) {
+		p.feedback = "Choose another friendly tile next to yours.";
 		return;
 	}
 	let action = if exercise == Swap { Play::Swap { from, to } } else { Play::Move { from, to } };
-	let result = if exercise == Walk {
-		let mut solo = g;
-		solo.apply(action).map(|_| solo)
-	} else {
-		g.practice_interaction(action).map(|(board, _)| board)
-	};
+	let result = g.practice_interaction(action).map(|(board, _)| board);
 	if let Ok(placed) = result {
 		p.lesson.pieces = placed.tiles().collect();
 		p.lesson.gold.clear();
 		p.lesson.path = match exercise {
-			Walk => vec![from, 1, to],
 			Route => vec![from, 6, to],
 			_ => vec![from, to],
 		};
