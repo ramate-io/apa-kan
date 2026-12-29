@@ -1,8 +1,58 @@
 # Puzzle checks after Developed C
 
-All thirteen deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Two Zag Zs rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
+All 23 deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Two Zag Zs rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
 
 Puzzle opponents cannot be swapped. A guardian stays in place. After each successful nonwinning action a patrol moves if it can. This response is part of the same action. Captured player tiles return to their owner. Heron Ford’s guardian admits blue through its plain ring and blocks orange with its zigzag. Lily Delta’s guardians have blue and pink zigzags. The Peacock Court patrol has an orange zigzag. Their plain rings allow compatible tiles through.
+
+## Introductory playlists
+
+The catalog has 21 distinct boards and 23 deals. **First Steps** includes the first four rows below, then First Bloom (`bloom`, par 4). First Bloom also opens Beginner and has a single personal best. **One New Rule** follows the remaining six rows in order. Both tracks allow skipping and replay.
+
+[The test verifier](../apa-kan/core/src/puzzle/verify.rs) loads each puzzle by key and explores every legal ADD, MOVE and SWAP through par. It uses `Game::legal_actions`, `Game::apply` and the game's solo victory check. The bounded breadth-first search rejects any earlier win. It merges identical positions at their first depth and retains every shortest action sequence reaching them, including distinct initiators for the same swap. The visited count includes the initial state, failures and wins. It distinguishes complete tiles and owners on the board and in both ordered hands, the player to move, terminal outcome and each origin restriction with its age. These boards have only fixed opponents and the bound stays below the turn limit.
+
+**Shortest** counts winning action sequences. **Raw** gives the legal action count before each action of the witness below. **Choices** gives the corresponding count of distinct successor positions. **Max** is the largest such count. A **fork** is a position on the witness with at least two distinct successors. Undo, Retry and camera inputs cost no puzzle actions. The search runs only in tests.
+
+| Key | Mechanic | Sites | Hand | Par | Shortest | Raw | Choices | Max | Forks | States | Example mistake |
+|---|---|---:|---:|---:|---:|---|---|---:|---:|---:|---|
+| `sprout` | One step | 3 | 1 | 2 | 1 | 1 1 | 1 1 | 1 | 0 | 3 | Try to skip past the flower. |
+| `stones` | Exact stride | 3 | 1 | 2 | 1 | 1 1 | 1 1 | 1 | 0 | 3 | Stop on the middle site. |
+| `fork` | Choose a path | 5 | 1 | 3 | 1 | 1 2 1 | 1 2 1 | 2 | 1 | 6 | The right branch adds a move. |
+| `colors` | Match goals | 3 | 2 | 4 | 2 | 2 1 1 1 | 2 1 1 1 | 2 | 1 | 9 | Try to land pink on blue. |
+| `crossing` | Occupied step | 3 | 1 | 2 | 1 | 1 1 | 1 1 | 1 | 0 | 3 | Try to land on the guardian. |
+| `beside` | Friendly support | 3 | 2 | 4 | 1 | 2 1 1 1 | 2 1 1 1 | 2 | 1 | 6 | Place the double before its helper. |
+| `exchange` | Friendly swap | 4 | 2 | 5 | 3 | 4 1 1 1 1 | 4 1 1 1 1 | 4 | 1 | 35 | Try to walk the two-mark tile to a flower. |
+| `thorn` | Zigzag pressure | 5 | 1 | 3 | 1 | 1 2 1 | 1 2 1 | 2 | 1 | 4 | Expose blue on the left path. |
+| `dew` | Bead pressure | 4 | 2 | 4 | 2 | 2 2 1 1 | 2 2 1 1 | 2 | 2 | 13 | Place the blue bead beside green. |
+| `weave` | Full braid | 3 | 3 | 5 | 2 | 3 2 2 1 2 | 3 2 2 1 2 | 3 | 4 | 16 | Try to move the triple before both ends are filled. |
+
+### Two design exceptions
+
+The target for One New Rule was at most three choices per action and two forks per route. Four puzzles meet both targets. Two keep additional legal choices.
+
+- **Change Places** has four opening ADDs because either tile can start on either of two gold sites. These two starts let the single approach the double from the opposite side. The double needs help to leave and its stride alone cannot reach either flower from gold. Once the double starts on site 0, the remaining four actions are forced. The distance estimate gives four actions, while exhaustive search proves the required swap raises the minimum to five.
+- **Woven Bridge** has four forks on only three sites. The first tile, the choice between equivalent ends and the second tile each count as a fork. At the final step the first tile can return to gold because two actions have passed. Both ends need a positive contact, so the three-tile hand keeps the center placement meaningful. The two mirror solutions and all 16 reachable positions count separately.
+
+### Winning routes
+
+`A0→1` adds the first remaining tile to site 1. Hand indices and site numbers start at zero. `M1→2` moves from site 1 to site 2 and `S2→0` initiates a swap at site 2. The [First Steps](../apa-kan/core/src/puzzle/verify/first_steps.rs) and [One New Rule](../apa-kan/core/src/puzzle/verify/one_rule.rs) fixtures execute the new routes and their contrasts. The [browser replay](../packaging/web/smoke/playlists.mjs) includes First Bloom.
+
+| Puzzle | Action sequence |
+|---|---|
+| Sprout | `A0→0 M0→1` |
+| Stepping Stones | `A0→0 M0→2` |
+| The Fork | `A0→0 M0→1 M1→3` |
+| Two Colors | `A0→0 M0→1 A0→0 M0→2` |
+| First Bloom | `A0→0 M0→3 A0→0 M0→4` |
+| Blue Crossing | `A0→0 M0→2` |
+| Side by Side | `A0→0 M0→1 A0→0 M0→2` |
+| Change Places | `A0→0 A0→1 M1→2 S2→0 M0→3` |
+| Thorn Path | `A0→0 M0→2 M2→3` |
+| Dewdrop | `A0→0 M0→2 A0→0 M0→1` |
+| Woven Bridge | `A0→0 M0→1 A0→0 M0→2 A0→0` |
+
+The Fork also accepts `A0→0 M0→2 M2→4 M4→3` in four moves. Two Colors accepts either color first. Changing only the guardian color blocks Blue Crossing. On Side by Side the same double cannot move alone. Every shortest Change Places route uses a swap. The exposed tile returns to hand after the zigzag hit on Thorn Path or the unmatched bead on Dewdrop. Woven Bridge requires a positive link at each end. In a controlled variant, changing one color of the central braid makes one contact neutral and prevents the win without adding pressure.
+
+## Original thirteen deals
 
 | Deal | Minimum actions | Compatible finishes | Finishes at distance bound | Difficulty |
 |---|---:|---:|---:|---|
@@ -37,7 +87,11 @@ cargo test --locked -p apa-kan-core --lib puzzle:: -- --nocapture
 cargo test --locked -p apa-kan --no-default-features --lib puzzle_art::
 ```
 
-For an interactive check on a locally served web build, set `SMOKE_URL` to its origin and run `SMOKE_PUZZLES=1 SMOKE_TUTORIAL_ONLY=1 node packaging/web/smoke/smoke.mjs`. The phone profile solves all six introductory boards through touch input and verifies that their scores survive a reload.
+For the new table alone, run `cargo test --locked -p apa-kan-core --lib puzzle::verify:: -- --nocapture --test-threads=1`. For a locally served [optimized web build](../packaging/web/README.md), set `SMOKE_URL` to its origin and run `SMOKE_PLAYLISTS=1 SMOKE_PUZZLES=1 SMOKE_TUTORIAL_ONLY=1 node packaging/web/smoke/smoke.mjs`. Chromium emulates phone input through both tracks and the six prior Beginner and Intermediate boards.
+
+## Optional first-time observation
+
+With consent, give a new player a fresh profile and ask them to reach a flower, then try the next board independently. Avoid demonstrating a move. For each board record device and input, unaided completion, rejected attempts and legal detours, Undo or Retry use, and whether they opened Hint or Help. Ask what they expected at the first confusing point and note their own words. Separate any completion after coaching from unaided results. The search counts measure available options. They cannot establish how difficult a board feels to a new player.
 
 ## Tactics
 
