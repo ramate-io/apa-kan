@@ -118,6 +118,19 @@ try {
       await Promise.all(Array.from(document.images).filter(img => img.offsetWidth).map(img => img.decode()));
     });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
+    if (["tiles", "mobile-tiles", "tile-detail"].includes(name)) {
+      const selector = name === "tile-detail" ? "dialog[open]" : ".tile-character";
+      const faces = await $(selector + " .tile-preview:visible").evaluateAll(nodes => nodes.map(node => {
+        const disc = node.querySelector("svg circle").getBoundingClientRect();
+        const portrait = node.querySelector("img")?.getBoundingClientRect();
+        if (!portrait) return true;
+        // The cap changes the total height. The portrait stays centered on the disc.
+        return portrait.width > 0 && portrait.width < disc.width &&
+          Math.abs(portrait.left + portrait.width / 2 - disc.left - disc.width / 2) < 1 &&
+          Math.abs(portrait.top + portrait.height / 2 - disc.top - disc.height / 2) < 1;
+      }));
+      assert(faces.length && faces.every(Boolean), name + " has missing or misaligned tile previews");
+    }
     await page.screenshot({ path: path.join(out, name + ".png"), fullPage: true });
     console.log(name, "ok");
   }
