@@ -249,7 +249,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 			await wrong("Site(3)");
 			await capture(step + "-" + label + "-wrong");
 			await select("Hand(" + pick + ")");
-			if (pick === 2) {
+			if (["capture", "resist", "trade"].includes(label)) {
 				await phase("Site(3)");
 				await capture(step + "-" + label + "-pressure");
 				await solve("Next");

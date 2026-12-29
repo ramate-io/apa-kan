@@ -3,6 +3,7 @@
 use super::*;
 use crate::control_tips::{Board, Guard, Input, Learned, Topic};
 use bevy::input::mouse::MouseWheel;
+use bevy::ui::{ComputedNode, UiGlobalTransform};
 mod card;
 
 const KEY: &str = "ododo.controls.v1";
@@ -82,7 +83,8 @@ impl Visit {
 	fn action(
 		&mut self,
 		keys: &ButtonInput<KeyCode>,
-		clicks: &Query<(&Control, &Interaction), Changed<Interaction>>,
+		clicks: &Query<(&Control, Ref<Interaction>, &ComputedNode, &UiGlobalTransform)>,
+		touches: &Touches,
 		pointer: bool,
 	) -> Option<Control> {
 		let controls = Control::order(self.manual);
@@ -98,7 +100,27 @@ impl Visit {
 		} else if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::ArrowRight]) {
 			Some(Control::Next)
 		} else if self.input == Input::Open && pointer {
-			clicks.iter().find_map(|(c, i)| (*i == Interaction::Pressed).then_some(*c))
+			// A short tap can begin and end during the same update.
+			// Resolve it on release against the card, even when a hybrid
+			// device was showing mouse instructions on the previous frame.
+			if let Some(t) = touches.iter_just_released().next() {
+				let start = t.start_position();
+				if start.distance(t.position()) > 8. {
+					return None;
+				}
+				clicks.iter().find_map(|(c, _, node, xf)| {
+					let scale = node.inverse_scale_factor();
+					(node.contains_point(*xf, start / scale)
+						&& node.contains_point(*xf, t.position() / scale))
+					.then_some(*c)
+				})
+			} else if touches.iter().next().is_none() {
+				clicks.iter().find_map(|(c, i, ..)| {
+					(i.is_changed() && *i == Interaction::Pressed).then_some(*c)
+				})
+			} else {
+				None
+			}
 		} else {
 			None
 		}
@@ -176,7 +198,7 @@ pub(super) fn input(
 	touches: Res<Touches>,
 	mut wheel: MessageReader<MouseWheel>,
 	time: Res<Time<Real>>,
-	clicks: Query<(&Control, &Interaction), Changed<Interaction>>,
+	clicks: Query<(&Control, Ref<Interaction>, &ComputedNode, &UiGlobalTransform)>,
 	cards: Query<(Entity, &Card)>,
 ) {
 	let game = &play.game;
@@ -225,7 +247,7 @@ pub(super) fn input(
 	}
 	if v.topic.is_some() {
 		let action = if available {
-			v.action(&keys, &clicks, !layout.is_changed())
+			v.action(&keys, &clicks, &touches, !layout.is_changed())
 		} else {
 			// A new Hold, queued reply or result always wins over manual Help.
 			Some(Control::GotIt)
@@ -339,7 +361,7 @@ pub(crate) fn carousel(
 	keys: Res<ButtonInput<KeyCode>>,
 	mouse: Res<ButtonInput<MouseButton>>,
 	touches: Res<Touches>,
-	clicks: Query<(&Control, &Interaction), Changed<Interaction>>,
+	clicks: Query<(&Control, Ref<Interaction>, &ComputedNode, &UiGlobalTransform)>,
 	cards: Query<(Entity, &Card)>,
 ) {
 	if std::mem::take(&mut menu.browsed) {
@@ -358,7 +380,9 @@ pub(crate) fn carousel(
 	if !shell.can_browse_puzzles() {
 		v.topic = None;
 	} else if v.topic.is_some() {
-		if let Some(action) = v.action(&keys, &clicks, true).filter(|&a| a != Control::Next) {
+		if let Some(action) =
+			v.action(&keys, &clicks, &touches, true).filter(|&a| a != Control::Next)
+		{
 			if action == Control::Hide {
 				tips.learned.hidden = !tips.learned.hidden;
 				tips.save();

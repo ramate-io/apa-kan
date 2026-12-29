@@ -64,6 +64,7 @@ export async function controls(browser, helpers) {
 					await finger("touchMove", [[155-d,410],[235+d,410]]);
 					await page.waitForTimeout(150);
 				}
+				await wait(s => s.match.zoom > initial.match.zoom * 1.03, "two fingers spreading");
 				// Lift just one finger and move the survivor before releasing.
 				await finger("touchMove", [[75,410]]);
 				await finger("touchMove", [[100,420]]);
@@ -164,8 +165,11 @@ export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot
 		await page.keyboard.press("ArrowLeft");
 		await waitSnap(page, s => s.control_tip === "Undo", "keyboard Undo help");
 		await shot(page, "controls-narrow-undo");
-		await page.keyboard.press("Shift+Tab");
-		await page.keyboard.press("Shift+Tab");
+		for (let i = 0; i < 3; i++) {
+			const before = await snap(page);
+			await page.keyboard.press("Tab");
+			await waitSnap(page, s => s.frame > before.frame + 4, "tab through Help");
+		}
 		await page.keyboard.press("Enter");
 		await waitSnap(page, s => s.control_tip === null, "hide tips without storage");
 		await page.keyboard.press("Slash");
@@ -190,6 +194,9 @@ export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot
 		}
 		assert((await snap(page)).match.status.startsWith("Won"));
 		await shot(page, "keyboard-narrow-solved");
+	} catch (error) {
+		await shot(page, "keyboard-failed").catch(() => {});
+		throw error;
 	} finally {
 		await page.close();
 	}

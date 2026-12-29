@@ -1254,20 +1254,33 @@ async function rankedMatch(browser) {
 	await Promise.all(pages.map(p => p.close()));
 }
 
+const profileFailures = [];
 let code = 0;
 try {
 	const helpers = {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, clickButton, puzzleRoute};
-	if (process.env.SMOKE_PUZZLES === "1") await puzzlePath(browser);
-	if (process.env.SMOKE_CONTROLS === "1" || process.env.SMOKE_TUTORIAL === "all") {
-		await keyboardPuzzle(browser, helpers);
-		await controls(browser, helpers);
+	// These profiles each create a fresh context. A failed assertion in
+	// one should still leave review frames from the independent profiles.
+	const all = process.env.SMOKE_TUTORIAL === "all";
+	const check = async test => {
+		try {
+			await test(browser, helpers);
+		} catch (error) {
+			if (!all || failures.length) throw error;
+			log(test.name + " failed: " + error.message);
+			profileFailures.push(String(error.stack || error));
+		}
+	};
+	if (all || process.env.SMOKE_CONTROLS === "1") {
+		await check(keyboardPuzzle);
+		await check(controls);
 	}
-	if (process.env.SMOKE_PLAYLISTS === "1" || process.env.SMOKE_TUTORIAL === "all") {
+	if (all || process.env.SMOKE_PLAYLISTS === "1") {
 		const { playlists } = await import("./playlists.mjs");
-		await playlists(browser, helpers);
+		await check(playlists);
 	}
-	if (process.env.SMOKE_HOLD === "1") await localHold(browser);
-	if (process.env.SMOKE_TUTORIAL) await tutorial(browser, helpers);
+	if (all || process.env.SMOKE_HOLD === "1") await check(localHold);
+	if (all || process.env.SMOKE_PUZZLES === "1") await check(puzzlePath);
+	if (process.env.SMOKE_TUTORIAL) await check(tutorial);
 	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
@@ -1278,6 +1291,7 @@ try {
 	failures.push(String(e?.stack || e));
 } finally {
 	await browser.close();
+	failures.push(...profileFailures);
 	fs.writeFileSync(path.join(OUT, "console.log"), logLines.join("\n") + "\n");
 	if (failures.length) {
 		console.error("SMOKE FAILED:\n" + failures.map((f) => `  - ${f}`).join("\n"));

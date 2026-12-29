@@ -1059,6 +1059,14 @@ fn sync_layout(
 	let mut next = desk::Layout::new(w.width(), w.height())
 		.view(play.game.rules().bag_size as usize, play.game.rules().solo);
 	puzzle_view::size_tiles(&mut next, &play.game);
+	// These miniatures leave at least two board units between centers.
+	// Use that room at play scale, especially for a three-ring contact.
+	if play.game.rules().solo && crate::puzzle_catalog::guidance(play.game.board().name()).is_some()
+	{
+		next.tile_radius = next.scale * 0.60;
+		next.spawn_radius = next.scale * 0.30;
+		next.node_radius = next.scale * 0.19;
+	}
 	if layout.0 != next {
 		layout.0 = next;
 		play.fingerprint = 0;

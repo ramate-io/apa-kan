@@ -150,7 +150,7 @@ To reproduce one case on an existing build, serve `dist/web` on loopback and run
 SMOKE_URL=http://127.0.0.1:4173 SMOKE_TUTORIAL_ONLY=1 SMOKE_TUTORIAL=handoff node packaging/web/smoke/smoke.mjs
 ```
 
-- `SMOKE_TUTORIAL=all` covers practice, both playlists, keyboard-only Sprout and the control tips. Single profiles are `desktop`, `phone`, `narrow`, `handoff`, `migration`, `tactics`, `skip`, `blocked`, `routes` and `play`.
+- `SMOKE_TUTORIAL=all` covers practice, both playlists, keyboard-only Sprout, the control tips, the six earlier introductory boards and local Head-to-Head. Single profiles are `desktop`, `phone`, `narrow`, `handoff`, `migration`, `tactics`, `skip`, `blocked`, `routes` and `play`.
 - To run a group independently, replace `SMOKE_TUTORIAL=handoff` with `SMOKE_PLAYLISTS=1` for the two tracks, `SMOKE_CONTROLS=1` for keyboard, camera and tips, `SMOKE_HOLD=1` for local draft and phone focus, or `SMOKE_PUZZLES=1` for the six earlier Beginner and Intermediate boards. Omit `SMOKE_TUTORIAL_ONLY` to also exercise the timed bot match and historical puzzle routes.
 - See the [walkthrough](../../docs/tutorial/README.md) for local save behavior and the [puzzle proofs](../../docs/puzzle-bounds.md) for exact moves and counts. After changing catalog order or art, regenerate the cover sheet with `cargo test --locked -p apa-kan --no-default-features --lib puzzle_atlas -- --ignored` and rerun the catalog test.
 
