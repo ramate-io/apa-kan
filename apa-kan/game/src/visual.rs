@@ -5,8 +5,8 @@
 //! the color of each circular-arc edge.
 
 pub(crate) mod contact;
-pub(crate) use apa_kan_tile_art::ring_rgb;
 use apa_kan_tile_art::weave_lane;
+pub use apa_kan_tile_art::RingPalette;
 #[cfg(any(test, feature = "desktop"))]
 pub(crate) use apa_kan_tile_art::DARK_BACK;
 pub use apa_kan_tile_art::{
@@ -1802,8 +1802,42 @@ pub fn polygon_triangles(pts: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
 	out
 }
 
+/// Resolve only authored lesson copy. User names, transaction data and the
+/// words for the board's gold destinations and pink swaps are left alone.
+#[cfg(any(test, feature = "desktop"))]
+pub(crate) fn ring_text(palette: RingPalette, text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	// Substitute whole words once. In Orchid, for instance, orange becomes
+	// pink while the pink slot itself becomes orange.
+	for part in text.split_inclusive(|c: char| !c.is_ascii_alphabetic() && c != '-') {
+		let word = part.trim_end_matches(|c: char| !c.is_ascii_alphabetic() && c != '-');
+		let Some(slot) = TileColor::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(word))
+		else {
+			out.push_str(part);
+			continue;
+		};
+		let name = palette.name(slot);
+		let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
+		if vowel && out.ends_with(" a ") {
+			out.pop();
+			out.push_str("n ");
+		} else if !vowel && out.ends_with(" an ") {
+			out.truncate(out.len() - 2);
+			out.push(' ');
+		}
+		if word.starts_with(char::is_uppercase) {
+			out.push(name.as_bytes()[0].to_ascii_uppercase() as char);
+			out.push_str(&name[1..]);
+		} else {
+			out.push_str(name);
+		}
+		out.push_str(&part[word.len()..]);
+	}
+	out
+}
+
 pub fn tile_rgb(color: TileColor) -> [f32; 3] {
-	color.rgb()
+	RingPalette::default().rgb(color).map(|c| f32::from(c) / 255.)
 }
 
 pub fn rgb8(rgb: [f32; 3]) -> [u8; 3] {
@@ -3930,6 +3964,22 @@ mod tests {
 	#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 	use super::*;
+
+	#[test]
+	fn tutorial_color_words_track_rings_without_recoloring_destinations() {
+		assert_eq!(
+			ring_text(
+				RingPalette::Mosaic,
+				"Green and blue. Find a green ring and an orange ring.\nTap gold."
+			),
+			"Emerald and lapis. Find an emerald ring and a gold ring.\nTap gold."
+		);
+		assert_eq!(
+			ring_text(RingPalette::Orchid, "Orange / lavender-pink, greenish"),
+			"Pink / orange, greenish"
+		);
+		assert_eq!(ring_text(RingPalette::Fresco, "Blue bead"), "Berry bead");
+	}
 
 	#[test]
 	fn larger_tiles_still_read_at_closest_nodes() {

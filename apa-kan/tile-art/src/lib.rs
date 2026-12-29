@@ -5,7 +5,9 @@ use apa_kan_core::game::{CaptureMark, Emblem, RingType, Tile, TileColor};
 use std::f64::consts::PI;
 
 pub mod eclipse;
+mod palette;
 mod rims;
+pub use palette::RingPalette;
 pub use rims::{RimPlan, RimStyle, Stroke};
 
 /// Leave a little air between the ends of the rings and the raised cap.
@@ -25,23 +27,6 @@ pub fn down_angle(down: [f32; 2]) -> f32 {
 
 pub fn capture_mark_count(tile: Tile) -> u8 {
 	tile.dots.clamp(1, 3)
-}
-
-/// Presentation only. Never feed these colors back into the generator.
-pub fn ring_rgb(color: TileColor, dark: bool) -> [u8; 3] {
-	let [light, deep] = match color {
-		TileColor::Green => [[128, 232, 37], [163, 216, 90]],
-		TileColor::Blue => [[64, 109, 255], [147, 170, 255]],
-		TileColor::Orange => [[255, 144, 8], [255, 180, 74]],
-		TileColor::LavenderPink => [[255, 116, 239], [242, 165, 240]],
-		TileColor::Teal => [[0, 194, 207], [67, 225, 220]],
-		TileColor::Maroon => [[215, 22, 64], [250, 113, 133]],
-	};
-	if dark {
-		deep
-	} else {
-		light
-	}
 }
 
 pub const DARK_BACK: [u8; 3] = [23, 47, 43];

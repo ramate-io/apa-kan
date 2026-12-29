@@ -84,6 +84,7 @@ pub(super) struct Library {
 	owned: Vec<apa_kan_view::OwnedSlot>,
 	faces: std::collections::HashMap<(Tile, bool, RimStyle), Face>,
 	rim_style: RimStyle,
+	pub(super) palette: RingPalette,
 	pub(super) characters: bool,
 	atlas: Option<image::RgbaImage>,
 }
@@ -119,6 +120,16 @@ impl Library {
 		}
 	}
 
+	pub(super) fn set_palette(&mut self, palette: RingPalette) {
+		if self.palette != palette {
+			self.palette = palette;
+			// Drop old textures instead of retaining four galleries of identical tiles.
+			self.faces.clear();
+			self.tiles.clear();
+			self.account = None;
+		}
+	}
+
 	fn render_face(
 		&mut self,
 		tile: Tile,
@@ -135,7 +146,14 @@ impl Library {
 			.map(|a| a.to_rgba8());
 		}
 		let mut render = |d| {
-			let face = crate::render::menu_face_at(tile, self.atlas.as_ref(), characters, style, d);
+			let face = crate::render::menu_face_at(
+				tile,
+				self.atlas.as_ref(),
+				characters,
+				style,
+				self.palette,
+				d,
+			);
 			images.add(Image::from_dynamic(
 				image::DynamicImage::ImageRgba8(face),
 				true,
@@ -403,9 +421,9 @@ fn description(c: &mut Commands, font: &UiFont, lib: &Library, i: usize, small: 
 		.enumerate()
 		.map(|(j, color)| {
 			if t.ring_type_at(j).is_normal() {
-				color.name().to_owned()
+				lib.palette.name(*color).to_owned()
 			} else {
-				format!("{} {}", color.name(), t.ring_type_at(j).name())
+				format!("{} {}", lib.palette.name(*color), t.ring_type_at(j).name())
 			}
 		})
 		.collect::<Vec<_>>()

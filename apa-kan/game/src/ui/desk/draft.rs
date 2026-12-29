@@ -61,7 +61,7 @@ impl Paint<'_, '_, '_> {
 				Justify::Left,
 			);
 			if s.rules.is_pattern() {
-				self.color_counts(s, player, &tiles, counts + if compact { 26. } else { 32. }, fs);
+				self.color_counts(s, &tiles, counts + if compact { 26. } else { 32. }, fs);
 				self.tile_costs(s);
 			}
 		}
@@ -130,7 +130,7 @@ impl Paint<'_, '_, '_> {
 		}
 	}
 
-	fn color_counts(&mut self, s: &SetupSession, p: Player, tiles: &[Tile], y: f32, fs: f32) {
+	fn color_counts(&mut self, s: &SetupSession, tiles: &[Tile], y: f32, fs: f32) {
 		let l = self.l;
 		let step = (l.right - l.x + 6.) / 6.;
 		let cap = s.rules.bench_color_ring_cap;
@@ -156,7 +156,7 @@ impl Paint<'_, '_, '_> {
 							..default()
 						},
 						BorderColor::all(INK),
-						BackgroundColor(art::pigment(color, p == Player::Two)),
+						BackgroundColor(art::pigment(self.palette, color)),
 					));
 					row.spawn((
 						Text::new(format!("{n}/{cap}")),
@@ -560,7 +560,7 @@ impl Paint<'_, '_, '_> {
 
 	// Each color has a single meter. The ticks of the progress bar above
 	// count tiles, while these meters count the rings on those tiles.
-	fn color_meters(&mut self, s: &SetupSession, p: Player, tiles: &[Tile], y: f32) {
+	fn color_meters(&mut self, s: &SetupSession, tiles: &[Tile], y: f32) {
 		let cap = u32::from(s.rules.bench_color_ring_cap);
 		if cap == 0 {
 			return;
@@ -570,7 +570,7 @@ impl Paint<'_, '_, '_> {
 			TileColor::ALL.into_iter().zip(deck::color_ring_counts(tiles)).enumerate()
 		{
 			let x = self.l.x + i as f32 * step;
-			let ink = art::pigment(color, p == Player::Two);
+			let ink = art::pigment(self.palette, color);
 			let w = step - 25.;
 			self.disc(x + 5., y, 5., ink);
 			if n >= cap {
@@ -690,7 +690,7 @@ impl Paint<'_, '_, '_> {
 					s.phone.limits,
 				);
 				if s.phone.limits {
-					self.color_counts(s, p, &tiles, y + 126., 13.);
+					self.color_counts(s, &tiles, y + 126., 13.);
 					self.text(
 						x,
 						y + 145.,
@@ -707,7 +707,7 @@ impl Paint<'_, '_, '_> {
 						Justify::Center,
 					);
 				} else {
-					self.color_meters(s, p, &tiles, y + 124.);
+					self.color_meters(s, &tiles, y + 124.);
 				}
 			}
 			if !hint.is_empty() {

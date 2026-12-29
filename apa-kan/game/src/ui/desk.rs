@@ -412,6 +412,7 @@ struct Paint<'a, 'w, 's> {
 	f: &'a UiFont,
 	desk: &'a mut Desk,
 	local: Option<Player>,
+	palette: visual::RingPalette,
 	l: Layout,
 }
 fn area(x: f32, y: f32, w: f32, h: f32) -> Node {
@@ -1103,7 +1104,7 @@ impl Paint<'_, '_, '_> {
 				.iter()
 				.enumerate()
 				.map(|(i, c)| {
-					let mut name = title(c.name());
+					let mut name = title(self.palette.name(*c));
 					if tile.ring_type_at(i) != crate::game::RingType::Normal {
 						name.push(' ');
 						name.push_str(tile.ring_type_at(i).name());
@@ -1456,9 +1457,9 @@ impl Paint<'_, '_, '_> {
 		} else {
 			match g.board().name() {
 				"First Bloom" => "Each dot moves you one step.",
-				"Twin Buds" => "Keep the green tile beside the double ring.",
+				"Twin Buds" => "Keep the single ring beside the double ring.",
 				"Lantern Brook" => "A double ring can link two colors.",
-				"Heron Ford" => "Cross the guardian on its plain blue ring.",
+				"Heron Ford" => "Cross the guardian on its plain ring.",
 				"Sun Fan" => "Keep two helpers beside the triple ring.",
 				"Star Halo" => "Link each tile to two neighbors.",
 				_ if moves == 1 => "Select your tile. Each mark is one step.",
@@ -1528,6 +1529,7 @@ pub(super) fn update_hud(
 	play.notice.as_ref().map(|n| &n.0).hash(&mut key);
 	preferences.characters.hash(&mut key);
 	preferences.rim_style.hash(&mut key);
+	preferences.palette.hash(&mut key);
 	g.status().is_over().hash(&mut key);
 	for p in [Player::One, Player::Two] {
 		g.remaining_ms(p).map(|ms| ms / 1000).hash(&mut key);
@@ -1551,7 +1553,14 @@ pub(super) fn update_hud(
 			_ => None,
 		}
 	};
-	let mut paint = Paint { c: &mut commands, f: &font, desk: &mut desk, local, l };
+	let mut paint = Paint {
+		c: &mut commands,
+		f: &font,
+		desk: &mut desk,
+		local,
+		palette: preferences.palette,
+		l,
+	};
 	if paint.desk.covered() {
 		paint.panel(&play, &cfg);
 	} else if g.rules().solo {

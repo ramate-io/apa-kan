@@ -78,6 +78,7 @@ fn publish_snapshot(
 	out.insert("screen".into(), screen_name.into());
 	out.insert("characters".into(), prefs.characters.into());
 	out.insert("rim_style".into(), prefs.rim_name().into());
+	out.insert("ring_palette".into(), prefs.palette.label().into());
 	out.insert("details".into(), desk.enlarged.is_some().into());
 	if let Ok(window) = windows.single() {
 		out.insert("viewport".into(), serde_json::json!([window.width(), window.height()]));

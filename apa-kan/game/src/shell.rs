@@ -24,7 +24,7 @@ use crate::host::HostConfig;
 use crate::platform::{open_url, replace_browser_route, IncomingUrl};
 use crate::route::{DeepLink, Route};
 use crate::ui::{Preferences, UiFont};
-use crate::visual::RimStyle;
+use crate::visual::{RimStyle, RingPalette};
 
 /// Resolved deploy host (public URL, API URL, external links). See [`crate::host`].
 #[derive(Resource, Clone, Debug, Default)]
@@ -159,6 +159,7 @@ enum ShellBtn {
 	Review(bool),
 	Characters(bool),
 	Rims(RimStyle),
+	Palette(RingPalette),
 	Direct(bool),
 	UseStarter,
 	Play,
@@ -261,6 +262,7 @@ fn rebuild_if_needed(
 		commands.entity(entity).despawn();
 	}
 	library.set_rim_style(prefs.rim_style);
+	library.set_palette(prefs.palette);
 	if shell.learn.screen != Screen::Closed {
 		library.prepare(shell.practice.as_ref(), prefs.characters, &mut images);
 		lesson::build(
@@ -564,6 +566,7 @@ fn handle_clicks(
 			}
 			ShellBtn::Characters(on) => prefs.characters = on,
 			ShellBtn::Rims(style) => prefs.rim_style = style,
+			ShellBtn::Palette(palette) => prefs.palette = palette,
 			ShellBtn::Direct(on) => crate::remote::set_direct(on),
 			ShellBtn::Review(on) => {
 				shell.review = on;

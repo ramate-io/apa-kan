@@ -464,11 +464,14 @@ fn instructions(
 	let heading = heading(
 		c,
 		f,
-		if p.course == Course::Duel && p.step == 2 && p.solved {
-			"Your Fan holds."
-		} else {
-			p.lesson.title
-		},
+		&crate::visual::ring_text(
+			lib.palette,
+			if p.course == Course::Duel && p.step == 2 && p.solved {
+				"Your Fan holds."
+			} else {
+				p.lesson.title
+			},
+		),
 		(w * 0.092).clamp(27., 44.),
 	);
 	c.entity(panel).add_children(&[progress, section, heading]);
@@ -477,7 +480,9 @@ fn instructions(
 			.ring_colors()
 			.iter()
 			.enumerate()
-			.map(|(i, color)| format!("{} {}", color.name(), tile.ring_type_at(i).name()))
+			.map(|(i, color)| {
+				format!("{} {}", lib.palette.name(*color), tile.ring_type_at(i).name())
+			})
 			.collect::<Vec<_>>()
 			.join("  ·  ");
 		let large = lib.face_tile(c, tile, w.min(154.));
@@ -512,6 +517,8 @@ fn instructions(
 	} else {
 		p.lesson.task
 	};
+	let displayed = crate::visual::ring_text(lib.palette, message);
+	let message = displayed.as_str();
 	let (message, prompt) = if !p.solved && !p.hint && p.feedback.is_empty() {
 		message
 			.split_once(
@@ -640,15 +647,23 @@ fn instructions(
 			c.entity(choice).add_children(&[face, letter]);
 			if !single {
 				let colors = if p.course == Course::Tactics {
-					tile.ring_colors().iter().map(|c| c.name()).collect::<Vec<_>>().join(" / ")
+					tile.ring_colors()
+						.iter()
+						.map(|c| lib.palette.name(*c))
+						.collect::<Vec<_>>()
+						.join(" / ")
 				} else if p.basic() == Some(Basic::Capture) {
 					format!(
 						"{} {}",
-						tile.rings[1].name(),
+						lib.palette.name(tile.rings[1]),
 						if tile.ring_is_zag(1) { "zigzag" } else { "plain" }
 					)
 				} else {
-					format!("{} / {}", tile.rings[0].name(), tile.rings[1].name())
+					format!(
+						"{} / {}",
+						lib.palette.name(tile.rings[0]),
+						lib.palette.name(tile.rings[1])
+					)
 				};
 				let description = c
 					.spawn((
@@ -824,7 +839,7 @@ fn anatomy(
 		if text != "Marks" {
 			disc(c, stage, anchor, 7., color, PAPER, 1.);
 		}
-		note(c, f, stage, label, text, color, label_size);
+		note(c, f, stage, label, &crate::visual::ring_text(lib.palette, text), color, label_size);
 	}
 	if highlight {
 		let marks = c
@@ -966,7 +981,7 @@ fn board(
 		}
 	}
 	if duel || !lesson.edges.is_empty() {
-		let img = edges::layer(p, size, &centers, project, diameter, preview);
+		let img = edges::layer(p, size, &centers, project, diameter, lib.palette, preview);
 		let overlay = c.spawn((ImageNode::new(images.add(img)), centered(size * 0.5, size))).id();
 		c.entity(stage).add_child(overlay);
 	}
@@ -1061,7 +1076,8 @@ fn board(
 			};
 			medallion(c, lib, button, local, *tile, diameter - inset);
 		} else if puzzle && i == 2 {
-			disc(c, button, local, diameter * 0.77, Color::srgb_u8(19, 127, 89), GOLD, 2.);
+			let [r, g, b] = lib.palette.rgb(crate::game::TileColor::Green);
+			disc(c, button, local, diameter * 0.77, Color::srgb_u8(r, g, b), GOLD, 2.);
 		} else if gold
 			&& (matches!(p.basic(), Some(Basic::Walk | Basic::Route))
 				|| (p.basic() == Some(Basic::Chain) && i != 6))
@@ -1104,7 +1120,10 @@ fn board(
 				f,
 				stage,
 				Vec2::new(center.x, size.y * 0.046),
-				if i == 2 { "Green leaf" } else { "Orange leaf" },
+				&crate::visual::ring_text(
+					lib.palette,
+					if i == 2 { "Green leaf" } else { "Orange leaf" },
+				),
 				GOLD,
 				label_size.min((size.y * 0.055).max(11.)),
 			);
@@ -1129,7 +1148,7 @@ fn board(
 					f,
 					stage,
 					center + Vec2::Y * (diameter * 0.55 + label_size),
-					msg,
+					&crate::visual::ring_text(lib.palette, msg),
 					MUTED,
 					label_size.min(15.),
 				);
@@ -1175,7 +1194,15 @@ fn board(
 					_ => Vec2::Y * gap,
 				};
 				let pos = center + offset;
-				note(c, f, stage, pos, message, MUTED, label_size);
+				note(
+					c,
+					f,
+					stage,
+					pos,
+					&crate::visual::ring_text(lib.palette, message),
+					MUTED,
+					label_size,
+				);
 			}
 		}
 	}

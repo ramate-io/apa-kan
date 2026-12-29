@@ -1,8 +1,9 @@
 mod issued;
 
-use apa_kan_core::game::Tile;
+use apa_kan_core::game::{Tile, TileColor};
 use apa_kan_tile_art::{
-	eclipse, ring_rgb, FaceLayout, RimStyle, CAPTURE_DOWN_IMAGE, LIGHT_MARK, LIGHT_RIM, MENU_INNER,
+	eclipse, FaceLayout, RimStyle, RingPalette, CAPTURE_DOWN_IMAGE, LIGHT_MARK, LIGHT_RIM,
+	MENU_INNER,
 };
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -179,7 +180,11 @@ fn tile_description(core: &Value) -> String {
 	let mut parts: Vec<_> = rings
 		.iter()
 		.map(|r| {
-			format!("{} {}", r[0].as_str().unwrap_or_default(), r[1].as_str().unwrap_or_default())
+			let slot = r[0].as_str().unwrap_or_default();
+			let ink = TileColor::parse(slot)
+				.map(|color| RingPalette::default().name(color))
+				.unwrap_or(slot);
+			format!("{} {}", ink, r[1].as_str().unwrap_or_default())
 		})
 		.collect();
 	let n = core["dots"].as_u64().unwrap_or_default();
@@ -224,12 +229,12 @@ fn preview(tile: Option<Tile>, art: Option<&str>, diameter: f32) -> Element {
 				circle { r: "{MENU_INNER}", fill: "white" }
 				for line in &face.rim.strokes {
 					polyline {
-						points: points(&line.points), stroke: rgb(ring_rgb(line.color, false)),
+						points: points(&line.points), stroke: rgb(RingPalette::default().rgb(line.color)),
 						stroke_width: "{line.width}", fill: "none"
 					}
 				}
 				for (color, tris) in &face.rim.beads {
-					path { d: mesh(tris), fill: rgb(ring_rgb(*color, false)) }
+					path { d: mesh(tris), fill: rgb(RingPalette::default().rgb(*color)) }
 				}
 				for polygon in &face.marks {
 					polygon { points: points(polygon), fill: "{mark}" }
@@ -313,14 +318,14 @@ mod tests {
 		assert!(html.contains("abcdef…6789"));
 		assert!(html.contains(r#"data-copy="abcdef0123456789""#));
 		assert!(html.contains("/proxy/characters/tiblone/image"));
-		assert!(html.contains("orange bead · blue zag · teal braid · 2 triangles · rosette emblem"));
+		assert!(html.contains("gold bead · lapis zag · sky braid · 2 triangles · rosette emblem"));
 		assert!(html.contains("Carving emblem"));
 		// Both the thumbnail and inspector reserve headroom only for emblems.
 		assert_eq!(html.matches("-96 -120 192 216").count(), 12);
 		assert_eq!(html.matches("-96 -96 192 192").count(), 2);
 		assert!(!html.contains("zs emblem"));
 		assert!(html.contains("<polyline"));
-		assert!(html.contains("#ff9008"));
+		assert!(html.contains("#ffc800"));
 		assert!(html.contains("<polygon"));
 		assert!(html.contains("page=3"));
 		assert!(html.contains("character=tiblone"));

@@ -3,28 +3,8 @@
 //! reports the outcome independently of which channels contributed.
 use crate::visual::{self, ArcBody, ArcPaint, BraidLane, RuleSet, Tile, TileColor};
 
-#[cfg(any(test, feature = "desktop"))]
-pub(crate) fn paper_rgb(color: TileColor, preview: bool) -> [u8; 3] {
-	// Use a deeper shade of each rim color for thin lines on bare paper.
-	let rgb: [u8; 3] = match color {
-		TileColor::Green => [57, 107, 0],
-		TileColor::Blue => [34, 60, 193],
-		TileColor::Orange => [178, 71, 0],
-		TileColor::LavenderPink => [161, 11, 138],
-		TileColor::Teal => [0, 109, 122],
-		TileColor::Maroon => [120, 14, 43],
-	};
-
-	// Opaque preview strokes avoid show-through where paths overlap.
-	if preview {
-		std::array::from_fn(|i| ((4 * u16::from(rgb[i]) + [250, 248, 239][i] + 2) / 5) as u8)
-	} else {
-		rgb
-	}
-}
-
 pub(crate) trait Ink: Copy {
-	fn ring(color: TileColor, solo: bool, preview: bool) -> Self;
+	fn ring(rgb: [u8; 3]) -> Self;
 	fn marker(solo: bool) -> Self;
 }
 
@@ -39,12 +19,14 @@ pub(crate) struct Style<C> {
 	pub width: f32,
 	pub neutral_width: f32,
 	pub neutral: C,
+	pub palette: visual::RingPalette,
 }
 
 impl<C: Ink> Style<C> {
 	pub fn new(tile_radius: f32, neutral: C) -> Self {
 		Self {
 			tile_radius,
+			palette: visual::RingPalette::default(),
 			width: (tile_radius * 0.22).max(2.35),
 			neutral_width: (tile_radius * 0.075).max(1.35),
 			neutral,
@@ -119,7 +101,7 @@ pub(crate) fn draw<C: Ink>(
 		surface.stroke(&rest, style.neutral_width, style.neutral, visual::Z_ARC - 0.05);
 		style.width *= 0.75;
 	}
-	let color = |c| C::ring(c, rules.solo, open);
+	let color = |c| C::ring(style.palette.rgb(c));
 	let Some(mark) = mark else {
 		lanes(surface, &visible, paint, style, color);
 		return;

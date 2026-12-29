@@ -51,13 +51,17 @@ pub(super) fn layer(
 	centers: &[Vec2],
 	project: impl Fn(f32, f32) -> Vec2,
 	diameter: f32,
+	palette: crate::visual::RingPalette,
 	preview: Option<(u8, Tile)>,
 ) -> Image {
 	let mut layer = render::ContactLayer::new();
 	let puzzle = p.course == Course::Puzzle;
 	let rules = if puzzle { RuleSet::puzzle() } else { RuleSet::pattern_maker() };
 	let mut edge = |a, b, points: &[[f64; 2]]| {
-		let style = contact::Style::new(diameter * 0.5, if puzzle { PAPER } else { SAGE });
+		let style = contact::Style {
+			palette,
+			..contact::Style::new(diameter * 0.5, if puzzle { PAPER } else { SAGE })
+		};
 		contact::draw(&mut layer, points, at(p, preview, a), at(p, preview, b), &rules, style);
 	};
 	if p.course == Course::Duel {

@@ -2049,7 +2049,8 @@ fn refresh_view(
 	let fp = view_fingerprint(&play, &layout.0)
 		^ desk.draw_key()
 		^ u64::from(art.characters)
-		^ ((art.rim_style as u64) << 1);
+		^ ((art.rim_style as u64) << 1)
+		^ ((art.palette as u64) << 2);
 	if fp == play.fingerprint && (desk.covered() || existing.iter().next().is_some()) {
 		return;
 	}
@@ -2182,6 +2183,7 @@ fn refresh_view(
 			focus,
 			game.rules(),
 			palette,
+			art.palette,
 		);
 	}
 
@@ -2265,7 +2267,7 @@ fn refresh_view(
 				board.name() == "Crown Ascent",
 				mark,
 				palette,
-				game.crown_required_color(id),
+				game.crown_required_color(id).map(|c| art::pigment(art.palette, c)),
 			);
 		}
 		if game.rules().solo && add_targets.contains(&id) {
@@ -2438,7 +2440,7 @@ fn spawn_empty_node(
 	tree: bool,
 	mark: visual::NodeMark,
 	palette: Option<crate::game::BoardPalette>,
-	crown_color: Option<crate::game::TileColor>,
+	crown_color: Option<Color>,
 ) {
 	let r = match mark {
 		visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => layout.spawn_radius,
@@ -2479,7 +2481,7 @@ fn spawn_empty_node(
 				.spawn((
 					DynamicView,
 					Mesh2d(meshes.add(Circle::new((layout.scale * 0.102).max(3.5)))),
-					MeshMaterial2d(materials.add(ColorMaterial::from(rgb(visual::tile_rgb(need))))),
+					MeshMaterial2d(materials.add(ColorMaterial::from(need))),
 					Transform::from_translation(pos.extend(visual::Z_NODE + 0.1)),
 				))
 				.id();
@@ -2516,6 +2518,7 @@ fn spawn_arc(
 	focus: Option<NodeId>,
 	rules: &crate::game::RuleSet,
 	palette: Option<crate::game::BoardPalette>,
+	inks: visual::RingPalette,
 ) {
 	let samples = arc.sample(visual::ARC_SAMPLES);
 	let pts: Vec<[f64; 2]> = samples
@@ -2537,7 +2540,7 @@ fn spawn_arc(
 		from,
 		to,
 		rules,
-		contact::Style::new(layout.tile_radius, neutral),
+		contact::Style { palette: inks, ..contact::Style::new(layout.tile_radius, neutral) },
 	);
 }
 
@@ -2792,7 +2795,7 @@ fn spawn_tile(
 			materials,
 			&stroke.points,
 			stroke.width,
-			art.ring(tile.owner, stroke.color),
+			art::pigment(art.palette, stroke.color),
 			visual::Z_TILE_RING,
 		);
 	}
@@ -2802,7 +2805,7 @@ fn spawn_tile(
 			meshes,
 			materials,
 			&tris,
-			art.ring(tile.owner, color),
+			art::pigment(art.palette, color),
 			visual::Z_TILE_RING,
 		);
 	}

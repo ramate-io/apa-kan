@@ -20,6 +20,10 @@ Choose **Explore all placements** in the lobby, or open **Patterns** during the 
 
 **Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
 
+**Settings → Ring palette** starts on Mosaic. Try Bright, Orchid or Fresco with either rim style. The colors are the same on white and Pine pieces. Your choice stays on this device and leaves your deck and the rules unchanged.
+
+A half arc shows what a tile can do toward an empty site. An uninterrupted path between tiles means a match. An open diamond marks a winning mismatch and a circle means zero. Select a tile to focus on its contacts. In puzzles, a translucent wash keeps the artwork visible under the paths.
+
 Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
 
 ### Playing on a phone

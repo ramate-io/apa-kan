@@ -142,8 +142,8 @@ impl<C> ContactLayer<C> {
 	}
 }
 impl contact::Ink for Rgba<u8> {
-	fn ring(c: crate::game::TileColor, _solo: bool, _preview: bool) -> Self {
-		rgb_of(visual::tile_rgb(c))
+	fn ring([r, g, b]: [u8; 3]) -> Self {
+		rgba(r, g, b, 255)
 	}
 	fn marker(_solo: bool) -> Self {
 		rgba(255, 247, 220, 255)
@@ -345,7 +345,7 @@ fn draw_solo(
 		}),
 		rgb_of(crate::puzzle_view::backing(role)),
 		|color| {
-			let [r, g, b] = visual::ring_rgb(color, false);
+			let [r, g, b] = visual::RingPalette::default().rgb(color);
 			rgba(r, g, b, 255)
 		},
 	);
@@ -679,7 +679,7 @@ fn menu_face(
 	characters: bool,
 	style: visual::RimStyle,
 ) -> RgbaImage {
-	menu_face_at(tile, atlas, characters, style, 192.)
+	menu_face_at(tile, atlas, characters, style, visual::RingPalette::default(), 192.)
 }
 
 #[cfg(any(test, feature = "desktop"))]
@@ -688,6 +688,7 @@ pub(crate) fn menu_face_at(
 	atlas: Option<&RgbaImage>,
 	characters: bool,
 	rim_style: visual::RimStyle,
+	palette: visual::RingPalette,
 	diameter: f32,
 ) -> RgbaImage {
 	let portrait = atlas.filter(|_| characters).and_then(|atlas| {
@@ -720,7 +721,7 @@ pub(crate) fn menu_face_at(
 			Rgba([255, 255, 255, 255])
 		},
 		|color| {
-			let [r, g, b] = visual::ring_rgb(color, tile.owner == Player::Two);
+			let [r, g, b] = palette.rgb(color);
 			Rgba([r, g, b, 255])
 		},
 	);
@@ -1120,30 +1121,33 @@ mod tests {
 
 	#[test]
 	fn all_fifteen_color_pairs_keep_distinct_rings_on_both_backings() {
-		for owner in [Player::One, Player::Two] {
-			let dark = owner == Player::Two;
-			let draw = visual::TileRingDraw::medallion(91.);
-			let mut pairs = 0;
-			for (i, a) in TileColor::ALL.into_iter().enumerate() {
-				for &b in &TileColor::ALL[i + 1..] {
-					let tile = Tile::with_rings(3, owner, &[a, b], 2, 2);
-					let face = menu_face(tile, None, true, visual::RimStyle::Nested);
-					let on_right = |d: f32| {
-						let pixel = face.get_pixel(96 + d.round() as u32, 96).0;
-						[pixel[0], pixel[1], pixel[2]]
-					};
-					let r = draw.ring_radius(91., 0);
-					assert_eq!(on_right(r), visual::ring_rgb(a, dark));
-					assert_eq!(on_right(r - draw.gap), visual::ring_rgb(b, dark));
-					assert_ne!(on_right(r), on_right(r - draw.gap));
-					assert_eq!(
-						on_right(r - draw.gap * 0.5),
-						if dark { visual::DARK_BACK } else { [255; 3] }
-					);
-					pairs += 1;
+		for palette in visual::RingPalette::ALL {
+			for owner in [Player::One, Player::Two] {
+				let dark = owner == Player::Two;
+				let draw = visual::TileRingDraw::medallion(91.);
+				let mut pairs = 0;
+				for (i, a) in TileColor::ALL.into_iter().enumerate() {
+					for &b in &TileColor::ALL[i + 1..] {
+						let tile = Tile::with_rings(3, owner, &[a, b], 2, 2);
+						let face =
+							menu_face_at(tile, None, true, visual::RimStyle::Nested, palette, 192.);
+						let on_right = |d: f32| {
+							let pixel = face.get_pixel(96 + d.round() as u32, 96).0;
+							[pixel[0], pixel[1], pixel[2]]
+						};
+						let r = draw.ring_radius(91., 0);
+						assert_eq!(on_right(r), palette.rgb(a));
+						assert_eq!(on_right(r - draw.gap), palette.rgb(b));
+						assert_ne!(on_right(r), on_right(r - draw.gap));
+						assert_eq!(
+							on_right(r - draw.gap * 0.5),
+							if dark { visual::DARK_BACK } else { [255; 3] }
+						);
+						pairs += 1;
+					}
 				}
+				assert_eq!(pairs, 15);
 			}
-			assert_eq!(pairs, 15);
 		}
 	}
 
@@ -1216,8 +1220,7 @@ mod tests {
 		#[derive(Clone, Copy)]
 		struct Light(Rgba<u8>);
 		impl contact::Ink for Light {
-			fn ring(c: TileColor, _: bool, preview: bool) -> Self {
-				let [r, g, b] = contact::paper_rgb(c, preview);
+			fn ring([r, g, b]: [u8; 3]) -> Self {
 				Self(rgba(r, g, b, 255))
 			}
 			fn marker(_: bool) -> Self {
@@ -1555,6 +1558,7 @@ mod tests {
 					None,
 					false,
 					visual::RimStyle::Split,
+					visual::RingPalette::default(),
 					40.,
 				);
 				assert_eq!(face.dimensions(), (192, 216));
@@ -1609,7 +1613,14 @@ mod tests {
 				let face = menu_face(tile, Some(&atlas), true, style);
 				image::imageops::overlay(&mut sheet, &face, x, 24 + 240 * j as i64);
 				for (k, characters) in [true, false].into_iter().enumerate() {
-					let face = menu_face_at(tile, Some(&atlas), characters, style, 40.);
+					let face = menu_face_at(
+						tile,
+						Some(&atlas),
+						characters,
+						style,
+						visual::RingPalette::default(),
+						40.,
+					);
 					let small = image::imageops::resize(
 						&face,
 						40,

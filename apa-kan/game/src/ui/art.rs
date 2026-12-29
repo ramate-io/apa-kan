@@ -18,6 +18,7 @@ pub(super) struct TileArt {
 	atlas: Option<Handle<Image>>,
 	pub(super) characters: bool,
 	pub(super) rim_style: visual::RimStyle,
+	pub(super) palette: visual::RingPalette,
 	pub(super) solo: bool,
 }
 
@@ -34,15 +35,24 @@ pub(super) fn plugin(app: &mut App) {
 			None
 		}
 	};
-	app.insert_resource(TileArt { atlas, characters: false, rim_style: default(), solo: false })
-		.add_systems(Update, sync_art.after(handle_click).before(refresh_view));
+	app.insert_resource(TileArt {
+		atlas,
+		characters: false,
+		rim_style: default(),
+		palette: default(),
+		solo: false,
+	})
+	.add_systems(Update, sync_art.after(handle_click).before(refresh_view));
 }
 
 fn sync_art(prefs: Res<Preferences>, play: Res<PlayState>, mut art: ResMut<TileArt>) {
 	let solo = play.game.rules().solo;
 	let characters = prefs.characters && art.atlas.is_some() && !solo;
-	if (characters, solo, prefs.rim_style) != (art.characters, art.solo, art.rim_style) {
+	if (characters, solo, prefs.rim_style, prefs.palette)
+		!= (art.characters, art.solo, art.rim_style, art.palette)
+	{
 		art.rim_style = prefs.rim_style;
+		art.palette = prefs.palette;
 		art.characters = characters;
 		art.solo = solo;
 	}
@@ -60,6 +70,7 @@ impl TileArt {
 		Self {
 			atlas: self.atlas.clone(),
 			rim_style: self.rim_style,
+			palette: self.palette,
 			solo: false,
 			characters: self.atlas.is_some(),
 		}
@@ -83,14 +94,6 @@ impl TileArt {
 			.id();
 		camera::attach_view(commands, e);
 	}
-
-	pub(super) fn ring(&self, player: Player, color: TileColor) -> Color {
-		if self.solo {
-			pigment(color, false)
-		} else {
-			pigment(color, player == Player::Two)
-		}
-	}
 }
 
 pub(super) fn owner(player: Player) -> Color {
@@ -113,12 +116,10 @@ pub(super) fn rim(player: Player) -> Color {
 	}
 }
 
-pub(crate) fn pigment(color: TileColor, dark: bool) -> Color {
-	let [r, g, b] = pigment_rgb(color, dark);
+pub(crate) fn pigment(palette: visual::RingPalette, color: TileColor) -> Color {
+	let [r, g, b] = palette.rgb(color);
 	Color::srgb_u8(r, g, b)
 }
-
-pub(crate) use crate::visual::ring_rgb as pigment_rgb;
 
 #[cfg(test)]
 mod tests {

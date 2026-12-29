@@ -647,6 +647,8 @@ async function offlineBotGame(browser) {
 	await clickButton(page, "Settings");
 	const settings = await waitSnap(page, (s) => s.buttons.some((b) => b.label.startsWith("Open license")), "Settings page");
 	await shot(page, "05-settings");
+	const checkPalette = !allowLegacyWeb() || "ring_palette" in settings;
+	if (checkPalette && settings.ring_palette !== "Mosaic") throw Error("Expected Mosaic on a fresh profile");
 	const checkRims = !allowLegacyWeb() || "rim_style" in settings;
 	if (checkRims) {
 		if (settings.rim_style !== "nested") throw new Error("Fresh profiles should use nested bands");
@@ -657,6 +659,15 @@ async function offlineBotGame(browser) {
 		await clickButton(page, "Split rims");
 		await waitSnap(page, s => s.rim_style === "split" && s.characters, "split rims with characters");
 		await shot(page, "05b-settings-split");
+		if (checkPalette) {
+			await page.setViewportSize({ width: 390, height: 844 });
+			await waitSnap(page, s => s.viewport?.[0] === 390, "phone settings");
+			for (const palette of ["Bright", "Fresco", "Mosaic", "Orchid"]) {
+				await clickButton(page, palette);
+				await waitSnap(page, s => s.ring_palette === palette && s.rim_style === "split" && s.characters, palette + " palette");
+			}
+			await shot(page, "05c-settings-palette");
+		}
 	}
 	await clickButton(page, "Minimal");
 	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split"), "independent display preferences");
@@ -664,7 +675,8 @@ async function offlineBotGame(browser) {
 	// flag before reload so the next page publishes frame snapshots.
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
 	await reload(page);
-	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split"), "saved display preferences after reload");
+	await waitSnap(page, s => !s.characters && (!checkRims || s.rim_style === "split") &&
+		(!checkPalette || s.ring_palette === "Orchid"), "saved display preferences after reload");
 	await ctx.close();
 }
 
