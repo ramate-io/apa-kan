@@ -254,12 +254,13 @@ pub(super) struct Desk {
 	press: Option<(Vec2, f64)>,
 	swiped: bool,
 	pub(super) zoom: Option<camera::Target>,
-	pending: Option<Tap>,
+	recent: Option<RecentTap>,
+	pressed_piece: Option<Piece>,
 	last_key: u64,
 }
 impl Desk {
 	pub fn cancel_tap(&mut self) {
-		self.pending = None;
+		self.recent = None;
 		self.press = None;
 		self.focus = None;
 		self.inspecting = false;
@@ -313,8 +314,6 @@ impl Desk {
 				materials,
 				center,
 				tile,
-				false,
-				false,
 				r,
 				if art.solo { art } else { &detail },
 				puzzle_view::role(game, tile),
@@ -1573,31 +1572,148 @@ pub(super) fn update_hud(
 	}
 }
 
-// Defer occupied-tile taps so inspecting an opponent cannot spend a claim,
-// a swap, a conversion or a draft pick. Abort stale taps after server updates.
-#[derive(Clone, Copy)]
-struct Tap {
-	pos: Vec2,
-	board: Vec2,
-	tile: u32,
+// The double-click window only delays actions that would spend a turn.
+// Draft picks and selections are already visible when a second tap arrives.
+const INSPECT_WINDOW: f64 = 0.34;
+
+struct RecentTap {
+	piece: Piece,
+	screen: Vec2,
 	time: f64,
 	turn: u32,
 	stage: Option<SetupStage>,
+	effect: TapEffect,
 }
 
-fn commit(play: &mut PlayState, l: &ViewLayout, cfg: &GameConfig, tap: Tap) {
-	if tap.turn != play.game.turn_count() || tap.stage != play.setup.as_ref().map(|s| s.stage) {
-		return;
+enum TapEffect {
+	InspectOnly,
+	Selection { prior: Selection, warning: String },
+	Draft { selected: Vec<usize>, phone: PhoneDraft, warning: String, log: String },
+	Guard(Action),
+}
+
+impl RecentTap {
+	fn current(&self, play: &PlayState) -> bool {
+		play.remote.is_none()
+			&& self.turn == play.game.turn_count()
+			&& self.stage == play.setup.as_ref().map(|s| s.stage)
 	}
-	if let Some(s) = &play.setup {
-		if play.remote.is_some() || s.actor_player().is_none_or(|p| cfg.actor(p).is_human()) {
-			try_click_setup(play, l, tap.pos);
-			complete_setup_if_ready(play, cfg.time_control);
+
+	fn finish(self, play: &mut PlayState, cfg: &GameConfig) {
+		if let TapEffect::Guard(action) = self.effect {
+			if self.current(play) && can_act(play, cfg) {
+				apply_action(play, action);
+			}
 		}
-	} else if !play.history.is_live() {
+	}
+
+	fn inspect(self, play: &mut PlayState) -> Tile {
+		match self.effect {
+			TapEffect::Selection { prior, warning } => {
+				play.selection = prior;
+				play.warning = warning;
+			}
+			TapEffect::Draft { selected, phone, warning, log } => {
+				if let Some(session) = &mut play.setup {
+					session.selected = selected;
+					session.phone = phone;
+					play.warning = warning;
+					play.log = log;
+				}
+			}
+			TapEffect::Guard(_) | TapEffect::InspectOnly => {}
+		}
+		self.piece.tile
+	}
+}
+
+fn tap_effect(
+	play: &mut PlayState,
+	l: &ViewLayout,
+	cfg: &GameConfig,
+	pos: Vec2,
+	board: Vec2,
+	inspectable: bool,
+) -> Option<TapEffect> {
+	let local_tile = inspectable && play.remote.is_none();
+	if let Some(s) = &play.setup {
+		if play.remote.is_none() && s.actor_player().is_some_and(|p| !cfg.actor(p).is_human()) {
+			return local_tile.then_some(TapEffect::InspectOnly);
+		}
+		let before = local_tile.then(|| TapEffect::Draft {
+			selected: s.selected.clone(),
+			phone: s.phone,
+			warning: play.warning.clone(),
+			log: play.log.clone(),
+		});
+		try_click_setup(play, l, pos);
+		complete_setup_if_ready(play, cfg.time_control);
+		return before;
+	}
+	if !play.history.is_live() {
 		play.history.go_live();
-	} else if can_act(play, cfg) {
-		try_click(play, l, tap.pos, tap.board);
+		return None;
+	}
+	if !can_act(play, cfg) {
+		return local_tile.then_some(TapEffect::InspectOnly);
+	}
+	let before = local_tile
+		.then(|| TapEffect::Selection { prior: play.selection, warning: play.warning.clone() });
+	if let Some(action) = click_action(play, l, pos, board) {
+		if local_tile {
+			return Some(TapEffect::Guard(action));
+		}
+		apply_action(play, action);
+	}
+	before
+}
+
+#[derive(Component)]
+pub(super) struct PressHalo;
+
+// A standalone overlay keeps pointer-down off the board rebuild path.
+pub(super) fn press_feedback(
+	mut commands: Commands,
+	desk: Res<Desk>,
+	cam: Res<camera::BoardCamera>,
+	layout: Res<UiLayout>,
+	mut halos: Query<(Entity, &mut Node), With<PressHalo>>,
+) {
+	let piece = if desk.press.is_some() && !desk.swiped {
+		desk.pressed_piece
+	} else {
+		desk.recent
+			.as_ref()
+			.filter(|t| matches!(t.effect, TapEffect::Guard(_)))
+			.map(|t| t.piece)
+	};
+	let Some(piece) = piece else {
+		for (e, _) in &halos {
+			commands.entity(e).despawn();
+		}
+		return;
+	};
+	let (p, r) = if piece.board {
+		(cam.to_world(piece.pos), piece.r * cam.view.zoom)
+	} else {
+		(piece.pos, piece.r)
+	};
+	let r = r + 3.;
+	let mut node =
+		area(layout.width * 0.5 + p.x - r, layout.height * 0.5 - p.y - r, 2. * r, 2. * r);
+	node.border_radius = BorderRadius::MAX;
+	node.border = UiRect::all(Val::Px(3.));
+	if let Some((_, mut old)) = halos.iter_mut().next() {
+		old.set_if_neq(node);
+	} else {
+		commands.spawn((
+			PressHalo,
+			node,
+			BorderColor::all(TEAL),
+			BackgroundColor(Color::srgba(0.2, 0.84, 0.7, 0.18)),
+			GlobalZIndex(20),
+			Pickable::IGNORE,
+		));
 	}
 }
 
@@ -1608,7 +1724,7 @@ impl Desk {
 			self.focus = None;
 		}
 		self.inspecting = false;
-		self.pending = None;
+		self.recent = None;
 	}
 	fn command(
 		&mut self,
@@ -1618,7 +1734,7 @@ impl Desk {
 		prefs: &mut Preferences,
 		leave: &mut MessageWriter<LeaveMatch>,
 	) {
-		self.pending = None;
+		self.recent = None;
 		self.focus = None;
 		match c {
 			Command::Back | Command::Forward => step_history(play, c == Command::Forward),
@@ -1743,7 +1859,7 @@ pub(super) fn handle_click(
 	let l = Layout::new(layout.width, layout.height);
 	if keys.just_pressed(KeyCode::Escape) {
 		desk.press = None;
-		desk.pending = None;
+		desk.recent = None;
 		if desk.covered() || desk.inspecting || desk.focus.is_some() {
 			desk.close();
 			return;
@@ -1779,7 +1895,7 @@ pub(super) fn handle_click(
 			|| keys.just_pressed(KeyCode::Enter)
 			|| keys.just_pressed(KeyCode::Space)
 		{
-			desk.pending = None;
+			desk.recent = None;
 			let pieces = desk.pieces(&play, l, &layout);
 			if !pieces.is_empty() {
 				let n = pieces.len();
@@ -1813,26 +1929,26 @@ pub(super) fn handle_click(
 				if browsing {
 					desk.command(Command::Page(fwd), &mut play, &cfg, &mut prefs, &mut leave);
 				} else {
-					desk.pending = None;
+					desk.recent = None;
 					step_history(&mut play, fwd);
 				}
 				return;
 			}
 		}
 	}
-	if let Some(tap) = desk.pending {
-		if now - tap.time >= 0.34
-			&& desk.press.is_none()
-			&& !buttons.just_pressed(MouseButton::Left)
-			&& touches.iter_just_pressed().next().is_none()
-		{
-			desk.pending = None;
-			commit(&mut play, &layout, &cfg, tap);
+	if desk.recent.as_ref().is_some_and(|tap| !tap.current(&play)) {
+		desk.recent = None;
+	}
+	if desk.press.is_none()
+		&& desk.recent.as_ref().is_some_and(|tap| now - tap.time >= INSPECT_WINDOW)
+	{
+		if let Some(tap) = desk.recent.take() {
+			tap.finish(&mut play, &cfg);
 		}
 	}
 	if touches.iter().count() > 1 || touches.iter_just_canceled().next().is_some() {
 		desk.press = None;
-		desk.pending = None;
+		desk.recent = None;
 		return;
 	}
 	let down = touches.iter_just_pressed().next();
@@ -1863,9 +1979,28 @@ pub(super) fn handle_click(
 		desk.press = Some((down.map_or(screen, |t| t.start_position()), now));
 	}
 	let Some((start, when)) = desk.press else { return };
+	let pos = l.world(screen);
+	let board = cam.to_board(pos);
+	let hit_test = |desk: &Desk| {
+		desk.pieces(&play, l, &layout).into_iter().find(|item| {
+			if item.board && !l.board_viewport(solo).contains(screen) {
+				return false;
+			}
+			let point = if item.board { board } else { pos };
+			item.pos.distance(point) <= item.r + 4.
+		})
+	};
+	if pressed && !released {
+		desk.pressed_piece =
+			if desk.enlarged.is_none() && !desk.buttons.iter().any(|(r, _)| r.contains(screen)) {
+				hit_test(&desk)
+			} else {
+				None
+			};
+	}
 	desk.swiped |= start.distance(screen) > 10.;
 	if desk.swiped {
-		desk.pending = None;
+		desk.recent = None;
 		if released {
 			desk.press = None;
 			let delta = start - screen;
@@ -1894,8 +2029,8 @@ pub(super) fn handle_click(
 	desk.press = None;
 	if let Some(cmd) = desk.buttons.iter().find(|(rect, _)| rect.contains(screen)).map(|b| b.1) {
 		if matches!(cmd, Command::Zoom(_)) {
-			if let Some(tap) = desk.pending.take() {
-				commit(&mut play, &layout, &cfg, tap);
+			if let Some(tap) = desk.recent.take() {
+				tap.finish(&mut play, &cfg);
 			}
 		}
 		desk.command(cmd, &mut play, &cfg, &mut prefs, &mut leave);
@@ -1907,47 +2042,46 @@ pub(super) fn handle_click(
 		}
 		return;
 	}
-	let pos = l.world(screen);
-	let board = cam.to_board(pos);
-	let hit = desk.pieces(&play, l, &layout).into_iter().find(|item| {
-		if item.board && !l.board_viewport(solo).contains(screen) {
-			return false;
+	let hit = hit_test(&desk);
+	// Removing a pick can shift the entire tray under the pointer. A second
+	// press at the original position still inspects the removed tile.
+	if desk.recent.as_ref().is_some_and(|tap| {
+		(matches!(tap.effect, TapEffect::Draft { .. }) && tap.screen.distance(screen) <= 10.)
+			|| hit.is_some_and(|item| item.tile == tap.piece.tile && item.pos == tap.piece.pos)
+	}) {
+		if let Some(tap) = desk.recent.take() {
+			desk.enlarged = Some(tap.inspect(&mut play));
+			desk.inspecting = false;
+			return;
 		}
-		let point = if item.board { board } else { pos };
-		item.pos.distance(point) <= item.r + 4.
-	});
+	}
 	if let Some(item) = hit {
 		if (solo && puzzle_view::role(&play.game, item.tile).is_some())
 			|| long || double
 			|| desk.inspecting
 			|| desk.panel == Panel::Graveyard
-			|| desk.pending.is_some_and(|tap| tap.tile == item.tile.id)
 		{
 			desk.enlarged = Some(item.tile);
 			desk.inspecting = false;
-			desk.pending = None;
+			desk.recent = None;
 			return;
 		}
 	}
 	if desk.covered() || desk.inspecting || long {
 		return;
 	}
-	if let Some(previous) = desk.pending.take() {
-		commit(&mut play, &layout, &cfg, previous);
+	if let Some(previous) = desk.recent.take() {
+		previous.finish(&mut play, &cfg);
 	}
-	let tap = Tap {
-		pos,
-		board,
-		tile: hit.map_or(0, |p| p.tile.id),
-		time: now,
-		turn: play.game.turn_count(),
-		stage: play.setup.as_ref().map(|s| s.stage),
-	};
-	// Online actions use the release frame. Long press, keyboard and the
-	// inspect control stay available without a double-click timeout.
-	if hit.is_some() && play.remote.is_none() {
-		desk.pending = Some(tap)
-	} else {
-		commit(&mut play, &layout, &cfg, tap)
+	let effect = tap_effect(&mut play, &layout, &cfg, pos, board, hit.is_some());
+	if let (Some(piece), Some(effect)) = (hit, effect) {
+		desk.recent = Some(RecentTap {
+			piece,
+			screen,
+			time: now,
+			turn: play.game.turn_count(),
+			stage: play.setup.as_ref().map(|s| s.stage),
+			effect,
+		});
 	}
 }

@@ -65,12 +65,34 @@ fn publish_snapshot(
 	layout: Res<UiLayout>,
 	cam: Res<super::camera::BoardCamera>,
 	cameras: Query<(&Camera, &GlobalTransform)>,
+	(mouse, touches): (Res<ButtonInput<MouseButton>>, Res<bevy::input::touch::Touches>),
+	halos: Query<(), With<super::desk::PressHalo>>,
+	new_faces: Query<(), Added<super::TileFace>>,
 ) {
 	*frames += 1;
-	if *screen.get() == AppScreen::Match && *frames % 4 != 0 {
+	// Observe the exact update that handled input, even on slow CI hardware.
+	// Never expose hosted draft activity or change its sampling cadence.
+	let local = *screen.get() == AppScreen::Match && play.remote.is_none();
+	let pressed = local
+		&& (mouse.just_pressed(MouseButton::Left) || touches.iter_just_pressed().next().is_some());
+	let released = local
+		&& (mouse.just_released(MouseButton::Left)
+			|| touches.iter_just_released().next().is_some());
+	if *screen.get() == AppScreen::Match && *frames % 4 != 0 && !pressed && !released {
 		return;
 	}
 	let mut out = serde_json::Map::new();
+	if local {
+		out.insert(
+			"input".into(),
+			serde_json::json!({
+				"pressed": pressed,
+				"released": released,
+				"halo": !halos.is_empty(),
+				"new_faces": new_faces.iter().count(),
+			}),
+		);
+	}
 	let screen_name = match screen.get() {
 		AppScreen::Shell => "shell",
 		AppScreen::Match => "match",
@@ -311,8 +333,8 @@ fn native_hot_seat_uses_the_browser_crown_route() -> Result<(), String> {
 #[cfg(test)]
 fn play_crown_route(width: f32, height: f32) -> Result<(), String> {
 	use super::{
-		complete_setup_if_ready, play_state_from_config, try_click, try_click_setup, GameConfig,
-		Selection,
+		apply_action, click_action, complete_setup_if_ready, play_state_from_config,
+		try_click_setup, GameConfig, Selection,
 	};
 	use crate::game::{EndReason, GameStatus, Player};
 	let cfg = ConfigRes(GameConfig::parse([
@@ -362,9 +384,11 @@ fn play_crown_route(width: f32, height: f32) -> Result<(), String> {
 			_ => return Err("unexpected fixture action".into()),
 		};
 		let dest = site(to);
-		try_click(&mut play, &layout, origin, cam.to_board(origin));
+		assert_eq!(click_action(&mut play, &layout, origin, cam.to_board(origin)), None);
 		assert_ne!(play.selection, Selection::None);
-		try_click(&mut play, &layout, dest, cam.to_board(dest));
+		let action = click_action(&mut play, &layout, dest, cam.to_board(dest))
+			.ok_or("missing destination action")?;
+		apply_action(&mut play, action);
 		assert_eq!(
 			play.game.turn_count(),
 			i as u32 + 1,
