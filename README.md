@@ -8,9 +8,9 @@ See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed ben
 
 ## Playing in the app
 
-**Learn by playing** starts with twelve short exercises. Open **Tutorials** from any menu to start, resume or replay Basics, Puzzles, Head-to-Head or Tactics. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
+**Learn by playing** starts with a one-step move. After three moves, play **First Steps** or keep learning about paths, helpers and contacts. Open **Tutorials** from any menu to start, resume or replay Basics, Puzzles, Head-to-Head or Tactics. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
 
-**Puzzles** opens on First Bloom. Swipe the featured board or browse the eleven puzzles by difficulty in Playlists. Revisit solved boards under Completed. Personal bests are stored on this device.
+**Puzzles** recommends Sprout on the first visit. Swipe through Featured or open Playlists to browse 21 boards by topic or difficulty. **Continue** starts the first unsolved board. You can play any board at any time. First Bloom shares one best score across First Steps and Beginner. Revisit solved boards under Completed. Personal bests are stored on this device.
 
 **Head-to-Head** offers Local hand-off, Bot and private Challenge. Your account starts with a saved, personal deck. Every new match uses a saved deck. Use **Lock in and play** to go straight to the draft or **View deck** to review the tiles first. Pick seven tiles in secret and then four after the reveal. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
 
@@ -20,7 +20,7 @@ Choose **Explore all placements** in the lobby, or open **Patterns** during the 
 
 **Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
 
-Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
+Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** and select a tile, or use Tab and Shift+Tab to move between tiles and Enter to inspect in Head-to-Head. In solo puzzles, Tab also reaches empty sites. Press I on a tile to inspect it, or Enter or Space to play. Close with Escape or **Close**. Inspection leaves the position and selection alone. Match clocks continue to run.
 
 ### Playing on a phone
 
@@ -36,7 +36,17 @@ Each extra ring needs a different friendly neighbor at the starting site. The co
 
 | Board | Challenge | Par |
 | --- | --- | --- |
+| Sprout | Move one step to the green flower. | 2 |
+| Stepping Stones | Count the middle site on a two-step walk. | 2 |
+| The Fork | Choose the path that reaches the flower. | 3 |
+| Two Colors | Match two tiles to their flowers in either order. | 4 |
 | First Bloom | Match your two tiles to the two flowers. Both tiles start at the same gold site. | 4 |
+| Blue Crossing | Count the occupied site as a step. | 2 |
+| Side by Side | Help the double ring leave the gold site. | 4 |
+| Change Places | Swap adjacent tiles to reach the flowers. | 5 |
+| Thorn Path | Keep clear of the blue zigzag. | 3 |
+| Dewdrop | Keep the bead beside a compatible color. | 4 |
+| Woven Bridge | Complete a braid to connect both lanterns. | 5 |
 | Twin Buds | Leave the green helper beside the double ring until the double ring moves. | 5 |
 | Lantern Brook | Connect the lanterns with a chain of three tiles. | 6 |
 | Heron Ford | Cross the guardian on its plain blue ring and reach three flowers. | 7 |
@@ -48,7 +58,7 @@ Each extra ring needs a different friendly neighbor at the starting site. The co
 | Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
 | Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 36, 39 |
 
-On **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On the other boards, fill every colored goal at once. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
+On **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On the other boards, fill every colored goal at once. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
 
 - A plain ring can match the same color on a neighboring tile.
 - A bead rewards a color match and adds a conflict when unmatched.
@@ -59,7 +69,7 @@ Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A 
 
 **Undo** (U or Z) reverses your action and the reply together. **Retry** (R) restarts the same deal. Pinch or scroll to zoom, drag with a finger or the right mouse button to pan, and use **Recenter** (F) to see the whole board.
 
-Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. The other board names are `bloom`, `twin`, `brook`, `ford`, `fan`, `halo`, `delta`, `loop`, `plume` and `crown`. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
+Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. The First Steps keys are `sprout`, `stones`, `fork`, `colors` and `bloom`. One New Rule uses `crossing`, `beside`, `exchange`, `thorn`, `dew` and `weave`. The remaining keys are `twin`, `brook`, `ford`, `fan`, `halo`, `delta`, `loop`, `plume` and `crown`. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
 
 [Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use the same Developed C contacts as Head-to-Head. Omit crown slots when using either pattern.
 

@@ -26,6 +26,27 @@ Choose **Exit lesson**, then open **Tutorials** at the top of any menu. **Resume
 
 The existing `ododo.tutorial.v1` save keeps the welcome choice and each course’s status. When loading an older six-step or twelve-step Basics save, the game maps unfinished exercises and paused replays by topic, including walking and swapping. The next save records `basics_version: 3` so migration happens only once. Completed courses stay complete and skipped courses stay skipped.
 
+## Play a real board
+
+Choose **Play First Steps** at the end of First moves, or open **Puzzles → Playlists**. Start a track or view its boards to skip ahead. A win updates one best score for that board. First Bloom appears in First Steps and Beginner, so a single win advances both. **Next** follows the track you entered. **Back** returns to that track. Direct links work independently.
+
+In solo puzzles, Tab and Shift+Tab cycle through tiles and empty sites. Press Enter or Space to select or play, I to inspect a focused tile, F to fit the board, U to undo and R to retry. On a teaching board, G shows a clue. Press N after solving to continue when **Next** is available.
+
+### Adding a track
+
+Register a new list in [PLAYLISTS](../../apa-kan/game/src/puzzle_catalog.rs). Give it a unique stable ID, a title and ordered existing keys. For example, a topic covering helpers can use the following entry.
+
+```rust
+Playlist {
+    id: "helping-hands",
+    title: "Helping Hands",
+    skill: Some("Move with one helper, then two"),
+    keys: &["beside", "twin", "fan"],
+},
+```
+
+The first board supplies the cover. A difficulty group uses `skill: None`. Verify the order and shared scores in the catalog tests, then run `cargo test --locked -p apa-kan --no-default-features --lib puzzle_catalog`. Avoid duplicate keys inside a track.
+
 ## Reset only these lessons
 
 On the browser origin you are testing, run the following in the console and visit the root again.
