@@ -124,7 +124,14 @@ impl Card {
 		pos = clamp(pos);
 		let tools = self.focus.expanded().then(|| {
 			// Keep the tip and its pointer stationary while the options open.
-			let x = (pos.x + size.x - MENU_WIDTH).max(MARGIN);
+			let right = pos.x + size.x;
+			let mut x = (right - MENU_WIDTH).max(MARGIN);
+			// A landscape toolbar tip can straddle the board. If the caret
+			// has room on its right, align the menu with its left edge.
+			let board_right = bounds.center().x + bounds.height() * 0.5;
+			if right - HEIGHT >= board_right && x < board_right {
+				x = (right - HEIGHT).min(l.w - MARGIN - MENU_WIDTH).max(x);
+			}
 			let below = pos.y + HEIGHT + note + 4.;
 			let above = pos.y - MENU_HEIGHT - 4.;
 			let points_down = pointer.is_some_and(|tip| tip.y == pos.y + HEIGHT);
@@ -398,6 +405,17 @@ mod tests {
 				assert!(start.y >= open.origin.y as f32 + HEIGHT || end.y <= open.origin.y as f32);
 			}
 		}
+	}
+
+	#[test]
+	fn landscape_dropdown_opens_beside_the_board() {
+		let l = desk::Layout::new(844., 390.);
+		let mut card = tip(Topic::Undo, true);
+		card.focus = Control::Next;
+		let undo = Rect::new(398., 9., 466., 53.);
+		let open = card.position(l, Some(undo)).placement;
+		let board = l.board_viewport(true);
+		assert!(open.tools.unwrap().x as f32 > board.center().x + board.height() * 0.5);
 	}
 
 	#[test]

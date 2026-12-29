@@ -10,13 +10,17 @@ Try moving a tile, zooming or using the toolbar while a tip is visible. The rim 
 |---|---|
 | [![Crown Ascent with the zoom tip to the right of the tree.](gallery/desktop-automatic.png)](gallery/desktop-automatic.png) | [![An upward pointer identifies Recenter in the ivory toolbar.](gallery/desktop-recenter.png)](gallery/desktop-recenter.png) |
 
+| Help collapsed | Help expanded |
+|---|---|
+| [![The chevron beside the close button opens the options.](gallery/phone-closed.png)](gallery/phone-closed.png) | [![Next tip, Hide automatic tips and Reset tips expand above the label.](gallery/phone-open.png)](gallery/phone-open.png) |
+
 | In play | Tile selected | More actions |
 |---|---|---|
 | [![The orange tip points to the guardian on Blue Crossing.](gallery/playlist-phone-inspect-tip.png)](gallery/playlist-phone-inspect-tip.png) | [![The tip stays beside the guardian with the gold landing and move instruction visible.](gallery/playlist-phone-inspect-selected.png)](gallery/playlist-phone-inspect-selected.png) | [![The second toolbar row replaces the first and leaves the board open.](gallery/playlist-phone-more.png)](gallery/playlist-phone-more.png) |
 
-| Fit on a phone | Recenter on desktop |
+| Fit on a phone | Desktop dropdown |
 |---|---|
-| [![The pointer sits below Fit.](gallery/controls-phone-fit-tip.png)](gallery/controls-phone-fit-tip.png) | [![The pointer follows Recenter while the camera is zoomed.](gallery/controls-desktop-fit-tip.png)](gallery/controls-desktop-fit-tip.png) |
+| [![The pointer sits below Fit.](gallery/controls-phone-fit-tip.png)](gallery/controls-phone-fit-tip.png) | [![The menu opens below the desktop zoom tip.](gallery/desktop-open.png)](gallery/desktop-open.png) |
 
 | Narrow phone | Landscape |
 |---|---|
@@ -95,7 +99,7 @@ The same blue hit meets one ring, two rings and then another single. The readout
 
 | Fit | Inspection | Keyboard |
 |---|---|---|
-| [![Fit restores the full board.](gallery/controls-phone-restored.png)](gallery/controls-phone-restored.png) | [![Long-press instructions with independent tip settings.](gallery/controls-phone-inspect-tip.png)](gallery/controls-phone-inspect-tip.png) | [![Focus ring on the gold start at 320 pixels wide.](gallery/keyboard-narrow-focus.png)](gallery/keyboard-narrow-focus.png) |
+| [![Fit restores the full board.](gallery/controls-phone-restored.png)](gallery/controls-phone-restored.png) | [![Hold to inspect, with the options folded away.](gallery/controls-phone-inspect-tip.png)](gallery/controls-phone-inspect-tip.png) | [![Focus ring on the gold start at 320 pixels wide.](gallery/keyboard-narrow-focus.png)](gallery/keyboard-narrow-focus.png) |
 
 | Pan help | Selection |
 |---|---|

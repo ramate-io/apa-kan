@@ -33,17 +33,20 @@ export async function controls(browser, helpers) {
 		const tip = topic => wait(s => s.control_tip === topic, "control tip " + topic);
 		const capture = label => shot(page, "controls-" + name + "-" + label);
 		const press = label => (touch ? tapPhoneButton : clickButton)(page, label);
+		const saved = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
 		const button = (s, label) => s.buttons.find(b => b.label === label);
 		const openOptions = async () => {
 			const closed = await wait(s => button(s, "Tip options") && !button(s, "Next tip"), "collapsed tip");
-			assert(!button(closed, "Hide automatic tips") && !button(closed, "Reset tips"));
+			const preference = (await saved())?.hidden ? "Show automatic tips" : "Hide automatic tips";
+			assert(!button(closed, preference) && !button(closed, "Reset tips"));
 			await press("Tip options");
 			const open = await wait(s => button(s, "Reset tips"), "tip dropdown");
 			assert.equal(open.control_tip, closed.control_tip);
 			assert.deepEqual(game(open), game(closed));
-			for (const label of ["Next tip", "Hide automatic tips", "Reset tips"]) {
+			for (const label of ["Next tip", preference, "Reset tips"]) {
 				const b = button(open, label);
-				assert(b && b.h >= 44 && b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= open.viewport[0]);
+				assert(b, "missing menu item " + label);
+				assert(b.h >= 44 && b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= open.viewport[0]);
 				assert(b.y - b.h / 2 >= 0 && b.y + b.h / 2 <= open.viewport[1]);
 			}
 		};
@@ -51,7 +54,6 @@ export async function controls(browser, helpers) {
 			await openOptions();
 			await press(label);
 		};
-		const saved = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
 		const cdp = await page.context().newCDPSession(page);
 		const finger = (type, points) => cdp.send("Input.dispatchTouchEvent", {
 			type, touchPoints: points.map(([x,y], id) => ({ x,y,id })),
@@ -213,8 +215,9 @@ export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot
 		await page.keyboard.press("Tab");
 		await waitSnap(page, s => s.frame > collapsed.frame + 4 && has(s, "Tip options") && !has(s, "Next tip"), "collapsed options");
 		await page.keyboard.press("Enter");
-		const menu = await waitSnap(page, s => has(s, "Hide automatic tips"), "open with Enter");
+		await waitSnap(page, s => has(s, "Hide automatic tips"), "open with Enter");
 		await shot(page, "controls-narrow-options");
+		const menu = await snap(page);
 		await page.keyboard.press("ArrowDown");
 		await waitSnap(page, s => s.frame > menu.frame + 4, "focus Hide");
 		await page.keyboard.press("Enter");
