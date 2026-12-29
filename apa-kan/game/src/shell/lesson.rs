@@ -170,7 +170,7 @@ pub(super) fn build(
 	let stage = if let Some(p) = &shell.practice {
 		let shape = match (p.course, p.basic()) {
 			(Course::Duel, _) => 1.,
-			(_, Some(Basic::Owner | Basic::Match | Basic::Join)) | (Course::Tactics, _) => 0.45,
+			(_, Some(Basic::Match | Basic::Join)) | (Course::Tactics, _) => 0.45,
 			(_, Some(Basic::Marks)) => 0.85,
 			_ => 0.8,
 		};
@@ -178,9 +178,8 @@ pub(super) fn build(
 			// Reserve room for the hand and retry controls on short phones.
 			board_width.min((available - 271.).max(245.))
 		} else if mobile {
-			// The capture question has both an ownership key and three
-			// captioned choices. Leave space for the hint above the footer.
-			let share = if small && p.basic() == Some(Basic::Capture) {
+			// Leave space for captioned choices and chapter navigation.
+			let share = if small && (p.lesson.hand.len() >= 2 || p.offers_first_steps()) {
 				0.31
 			} else if small {
 				0.38
@@ -371,7 +370,7 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 	let header = heading(c, f, title, (width * 0.106).clamp(30., 53.));
 	c.entity(panel).add_child(header);
 	if welcome {
-		let text = copy(c, f, "Start with one tile. Learn to read the rings, make a capture and move with help from a neighbor.", INK);
+		let text = copy(c, f, "Move one tile to a flower. After three quick moves, try your first puzzle or keep learning.", INK);
 		c.entity(panel).add_child(text);
 	}
 	for (course, name, subtitle) in [
@@ -386,7 +385,7 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 		let short = if course == Course::Basics { "Basics" } else { name };
 		let resume = flow.resume(course).filter(|&step| step > 0);
 		let label = if welcome {
-			format!("{name}  ·  {} steps", course.len())
+			name.to_owned()
 		} else if let Some(index) = resume {
 			format!("Resume {short}\nStep {} of {}", index + 1, course.len())
 		} else if flow.complete(course) {
@@ -439,9 +438,10 @@ fn instructions(
 		Course::Tactics => "Tactics",
 	};
 	let n = p.course.len();
-	let section = caption(c, f, &format!("{name}   /   {} of {n}", p.step + 1));
+	let (chapter, step, count) = p.basic().map_or((name, p.step, n), Basic::chapter);
+	let section = caption(c, f, &format!("{chapter}   /   {} of {count}", step + 1));
 	let progress = row(c, 5.);
-	for i in 0..n {
+	for i in 0..count {
 		let segment = c
 			.spawn((
 				Node {
@@ -450,9 +450,9 @@ fn instructions(
 					border_radius: BorderRadius::MAX,
 					..default()
 				},
-				BackgroundColor(if i < p.step || (i == p.step && p.solved) {
+				BackgroundColor(if i < step || (i == step && p.solved) {
 					TEAL
-				} else if i == p.step {
+				} else if i == step {
 					Color::srgb_u8(217, 124, 17)
 				} else {
 					RULE
@@ -564,12 +564,24 @@ fn instructions(
 		c.entity(panel).add_child(prompt);
 	}
 	if p.solved || p.phase != 0 {
-		let label = match (p.solved, p.course, p.step + 1 == n) {
-			(true, Course::Puzzle, true) => "Open Puzzles",
-			(true, Course::Duel, true) => "Open Head-to-Head",
-			_ => "Continue",
+		let label = if p.offers_first_steps() {
+			let play = control(c, f, "Play First Steps", Action::FirstSteps, Style::Primary);
+			c.entity(panel).add_child(play);
+			"Keep learning"
+		} else {
+			match (p.solved, p.course, p.step + 1 == n) {
+				(true, Course::Puzzle, true) => "Open Puzzles",
+				(true, Course::Duel, true) => "Open Head-to-Head",
+				_ => "Continue",
+			}
 		};
-		let next = control(c, f, label, Action::Next, Style::Primary);
+		let next = control(
+			c,
+			f,
+			label,
+			Action::Next,
+			if p.offers_first_steps() { Style::Action } else { Style::Primary },
+		);
 		let retry = control(c, f, "Try again", Action::Retry, Style::Link);
 		c.entity(panel).add_children(&[next, retry]);
 		return;
@@ -641,11 +653,15 @@ fn instructions(
 			if !single {
 				let colors = if p.course == Course::Tactics {
 					tile.ring_colors().iter().map(|c| c.name()).collect::<Vec<_>>().join(" / ")
-				} else if p.basic() == Some(Basic::Capture) {
+				} else if matches!(
+					p.basic(),
+					Some(Basic::Capture | Basic::Resist | Basic::Trade | Basic::Cancel)
+				) {
+					let slot = usize::from(tile.n_rings) - 1;
 					format!(
 						"{} {}",
-						tile.rings[1].name(),
-						if tile.ring_is_zag(1) { "zigzag" } else { "plain" }
+						tile.rings[slot].name(),
+						if tile.ring_is_zag(slot) { "zigzag" } else { "plain" }
 					)
 				} else {
 					format!("{} / {}", tile.rings[0].name(), tile.rings[1].name())
@@ -905,8 +921,7 @@ fn board(
 	let lesson = &p.lesson;
 	// The pattern card leaves space around the rosette for a caption.
 	// Scale that projection uniformly and center it within the practice pane.
-	let key = (duel && p.step > 0)
-		|| matches!(p.basic(), Some(Basic::Owner | Basic::Capture | Basic::Route | Basic::Swap));
+	let key = (duel && p.step > 0) || matches!(p.basic(), Some(Basic::Owner | Basic::Route));
 	let extent = size.min_element() * if key { 1.02 } else { 1.10 };
 	let project = |x: f32, y: f32| {
 		let point = Vec2::new(x, y);
@@ -1015,7 +1030,27 @@ fn board(
 		if duel && selected {
 			disc(c, button, local, diameter + 8., PAPER, OCHRE, 2.);
 		}
-		if puzzle && (i == 2 || i == 4) {
+		if let Some(goal) = lesson.flowers.iter().find(|g| g.node == i) {
+			let tint = if goal.color == Some(TileColor::Green) {
+				Color::srgb_u8(19, 127, 89)
+			} else {
+				Color::srgb_u8(204, 91, 25)
+			};
+			let d = diameter * if piece.is_some() { 1.10 } else { 0.86 };
+			for k in 0..8 {
+				let offset = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4);
+				disc(
+					c,
+					button,
+					local + offset * d * 0.37,
+					d * 0.44,
+					Color::srgb_u8(255, 226, 159),
+					OCHRE,
+					1.,
+				);
+			}
+			disc(c, button, local, d * 0.56, tint, if outlined { RUST } else { PAPER }, 2.);
+		} else if puzzle && (i == 2 || i == 4) {
 			let leaf = c
 				.spawn((
 					Node {
@@ -1058,11 +1093,12 @@ fn board(
 				0.
 			};
 			medallion(c, lib, button, local, *tile, diameter - inset);
+		} else if lesson.flowers.iter().any(|g| g.node == i) {
+			// Leave the colored flower center visible.
 		} else if puzzle && i == 2 {
 			disc(c, button, local, diameter * 0.77, Color::srgb_u8(19, 127, 89), GOLD, 2.);
 		} else if gold
-			&& (matches!(p.basic(), Some(Basic::Walk | Basic::Route))
-				|| (p.basic() == Some(Basic::Chain) && i != 6))
+			&& (p.basic() == Some(Basic::Route) || (p.basic() == Some(Basic::Chain) && i != 6))
 		{
 			let start = local - Vec2::new(0.12, 0.24) * diameter;
 			line(c, button, start, start + Vec2::Y * diameter * 0.5, 3., INK);
@@ -1139,26 +1175,15 @@ fn board(
 				(Match | Join, 0) => edges::join_label(p, preview, 0),
 				(Match | Join, 1) if preview.is_some() => "Preview",
 				(Join, 2) => edges::join_label(p, preview, 2),
-				(Capture, 3 | 4) if p.phase != 0 => "1 hit",
+				(Trade, 3 | 4) if p.solved => "Removed",
 				(Capture, 4) if p.solved => "Discarded",
 				(Chain, 0 | 2 | 4) if piece.is_some() => "Harteld",
 				(Chain, 5 | 6) if piece.is_some() => "Helper",
 				(Helper | Tie | Pair | Route, 1) if piece.is_some() => "A",
 				(Helper | Tie | Pair | Route, 3) if piece.is_some() => "B",
-				(Owner, _) if p.solved => {
-					if i == 1 {
-						"You"
-					} else {
-						"Rival"
-					}
-				}
-				(Swap, 1 | 2) => {
-					if piece.is_some_and(|(_, tile)| tile.owner == Player::One) {
-						"Ivory"
-					} else {
-						"Charcoal"
-					}
-				}
+				(Owner, 0) if p.solved => "Rival",
+				(Owner, 2) if p.solved => "You",
+				(Swap, 1 | 2) => "Ivory",
 				_ => "",
 			};
 			if !message.is_empty() {
@@ -1166,9 +1191,6 @@ fn board(
 				// Move the captions into the empty interior of the graph,
 				// clear of the two sloping contact lanes on narrow screens.
 				let offset = match (exercise, i) {
-					(Capture, 3) => Vec2::new(0.08 * size.x, -gap),
-					(Capture, 4) if p.solved => Vec2::new(-0.12 * size.x, -gap),
-					(Capture, 4) => Vec2::new(-0.08 * size.x, -gap),
 					(Helper | Tie | Pair | Route, _) | (Chain, 0 | 2 | 4) => -Vec2::Y * gap,
 					_ => Vec2::Y * gap,
 				};
@@ -1176,6 +1198,21 @@ fn board(
 				note(c, f, stage, pos, message, MUTED, label_size);
 			}
 		}
+	}
+	if let Some(contact) = &p.contact {
+		let effect = match contact.effect {
+			(0, 0) if contact.tied => "1 match and 1 hit cancel".to_owned(),
+			(0, 0) => "No link or hit".to_owned(),
+			(0, hit) => format!("Hit +{hit}"),
+			(value, _) => format!("Match +{value}"),
+		};
+		note(c, f, stage, size * Vec2::new(0.50, 0.33), &effect, INK, label_size);
+		for (i, (defense, pressure)) in contact.scores.into_iter().enumerate() {
+			let pos = Vec2::new(centers[3 + i].x, size.y * 0.79);
+			let color = if pressure >= defense { RUST } else { TEAL };
+			note(c, f, stage, pos, &format!("{pressure} / {defense}"), color, label_size);
+		}
+		note(c, f, stage, size * Vec2::new(0.5, 0.94), "Pressure / defense", MUTED, label_size);
 	}
 	if puzzle {
 		let moves = p.step + usize::from(p.solved);

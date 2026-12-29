@@ -24,6 +24,7 @@ impl Course {
 pub(crate) enum Action {
 	Help,
 	Choose,
+	FirstSteps,
 	Start(Course),
 	Replay(Course),
 	Skip,
@@ -47,6 +48,7 @@ pub(crate) struct Lesson {
 	pub success: &'static str,
 	pub sites: Vec<(f32, f32)>, // normalized x,y in [0,1], origin top left
 	pub edges: Vec<(u8, u8)>,
+	pub flowers: Vec<crate::game::CrownSlot>,
 	pub pieces: Vec<(u8, Tile)>,
 	pub hand: Vec<Tile>,
 	pub gold: Vec<u8>,
@@ -64,6 +66,7 @@ pub(crate) struct Practice {
 	pub feedback: &'static str,
 	pub inspect: Option<Tile>,
 	pub phase: u8,
+	pub contact: Option<basics::Contact>,
 	// Keep the engine's return window and support checks between hops.
 	chain: Option<Box<crate::game::Game>>,
 	pub chain_moves: u8,
@@ -78,6 +81,10 @@ mod tactics;
 impl Practice {
 	pub fn basic(&self) -> Option<Basic> {
 		(self.course == Course::Basics).then(|| basics::STEPS[self.step])
+	}
+
+	pub fn offers_first_steps(&self) -> bool {
+		self.solved && self.basic() == Some(Basic::Owner)
 	}
 
 	pub fn new(course: Course, step: usize) -> Self {
@@ -97,6 +104,7 @@ impl Practice {
 			feedback: "",
 			inspect: None,
 			phase: 0,
+			contact: None,
 			chain: None,
 			chain_moves: 0,
 		}

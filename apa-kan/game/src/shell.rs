@@ -806,6 +806,11 @@ impl ShellState {
 				self.learn.exit();
 				None
 			}
+			Learn::FirstSteps if self.practice.as_ref().is_some_and(|p| p.offers_first_steps()) => {
+				self.learn.exit();
+				self.puzzles.first_steps();
+				Some(Route::Puzzles)
+			}
 			Learn::Skip => self.learn.skip(),
 			Learn::Retry => {
 				self.learn.retry();
@@ -1064,7 +1069,8 @@ mod tests {
 		let mut shell = ShellState { page: ShellPage::Tiles, ..default() };
 		shell.lesson_action(Learn::Help);
 		shell.lesson_action(Learn::Start(Basics));
-		shell.lesson_action(Learn::Answer(2));
+		shell.lesson_action(Learn::Site(0));
+		shell.lesson_action(Learn::Site(1));
 		shell.lesson_action(Learn::Next);
 		shell.lesson_action(Learn::Hint);
 		assert!(shell.practice.as_ref().unwrap().hint);
