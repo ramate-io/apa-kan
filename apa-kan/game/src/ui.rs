@@ -2826,30 +2826,19 @@ fn spawn_tile(
 		let poly = art::mark(tile, pos, radius, i, art.characters);
 		spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
 	}
-	let up = [-down[0], -down[1]];
-	let glyph = draw.emblem_glyph(tile.emblem, [pos.x, pos.y], radius, up);
-	for fill in glyph.fills {
-		match fill {
-			visual::EmblemFill::Tris(tris) => {
-				spawn_filled_tris(commands, meshes, materials, &tris, mark_ink, visual::Z_TILE_DOT);
-			}
-			visual::EmblemFill::Poly(poly) => {
-				spawn_filled_poly(commands, meshes, materials, &poly, mark_ink, visual::Z_TILE_DOT);
-			}
-		}
-	}
-	for stroke in glyph.strokes {
-		let pts: Vec<[f64; 2]> =
-			stroke.pts.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-		spawn_stroke_capped(
-			commands,
-			meshes,
-			materials,
-			&pts,
-			stroke.width.max(0.7),
-			mark_ink,
-			visual::Z_TILE_DOT,
-		);
+	if let Some(cap) = visual::eclipse::plan(
+		tile.emblem,
+		[pos.x, pos.y],
+		radius,
+		[-down[0], -down[1]],
+		radius * 2.,
+	) {
+		// Cover the old circular rim and any selection/capture halo at twelve o'clock.
+		let z = visual::Z_HIGHLIGHT + 0.06;
+		spawn_filled_poly(commands, meshes, materials, &cap.backing, fill, z);
+		let rim = if art.solo { rgb(puzzle_view::backing(None)) } else { art::rim(tile.owner) };
+		spawn_stroke_capped(commands, meshes, materials, &cap.border, cap.width, rim, z + 0.01);
+		spawn_filled_tris(commands, meshes, materials, &cap.ink, mark_ink, z + 0.02);
 	}
 	if highlight {
 		spawn_ring(

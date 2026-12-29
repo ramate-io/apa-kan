@@ -78,7 +78,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 				}
 				_ => {
 					l.title = "A double edge";
-					l.task="Two Zag Zs adds one hit to both tiles when a zigzag hits.\n\nPlace a tile on gold that takes the rival and survives.";
+					l.task="Carving adds one hit to both tiles when a zigzag hits.\n\nPlace a tile on gold that takes the rival and survives.";
 					l.hint = "Both take two hits. Choose the tile with three rings.";
 					l.success =
 						"The blue zigzag hit both tiles twice. Your third ring kept you in play.";

@@ -181,7 +181,12 @@ fn tile_description(core: &Value) -> String {
 	let mark = core["capture"].as_str().unwrap_or_default();
 	parts.push(format!("{n} {mark}{}", if n == 1 { "" } else { "s" }));
 	if let Some(emblem) = core["emblem"].as_str().filter(|e| *e != "none") {
-		parts.push(format!("{emblem} emblem"));
+		let name = if emblem == "zs" {
+			apa_kan_core::game::Emblem::TwoZagZs.display_name()
+		} else {
+			emblem
+		};
+		parts.push(format!("{name} emblem"));
 	}
 	parts.join(" · ")
 }
@@ -199,13 +204,39 @@ fn preview(core: &Value, art: Option<&str>) -> Element {
 					{rim(ring, i)}
 				}
 				if emblem != "none" {
-					g { transform: "translate(0 -34)",
-						circle { r: "10", fill: "#fffdf6", stroke: "none" }
+					// Same 192-unit cap as the game. Mask the continuous ledger
+					// rings below it, leaving the portrait clear.
+					g { transform: "translate(0 -50) scale(.52)", stroke: "none", fill: "{ink}",
+						path { d: "M-46 14C-42.78 8 -33.12 -22 0 -22C33.12 -22 42.78 8 46 14L50 18L31 46H-31L-50 18Z", fill: "#fffdf6" }
+						path { d: "M-46 14C-42.78 8 -33.12 -22 0 -22C33.12 -22 42.78 8 46 14", fill: "none", stroke: "{ink}", stroke_width: "4", stroke_linecap: "round" }
 						match emblem {
-							"rosette" => rsx! { for i in 0..8 { circle { r: "4", cy: "-4", transform: "rotate({i*45})", stroke_width: "1" } } },
-							"crescent" => rsx! { path { d: "M4 -7A8 8 0 1 0 4 7A10 10 0 0 1 4 -7Z", fill: "{ink}" } },
-							"blocker" => rsx! { path { d: "M0 -8 7 0 0 8 -7 0Z M-4 -3H4M-4 3H4M0 -3V3" } },
-							"zs" => rsx! { path { d: "M-9 -5H-1L-9 5H-1M1 -5H9L1 5H9" } },
+							"rosette" => rsx! {
+								g { transform: "translate(0 10) scale(1.31 1.09)",
+									for i in 0..8 {
+										path { transform: "rotate({i*45})", fill_rule: "evenodd", d: "M0 -4C-12 -27 12 -27 0 -4Z M0 -11Q-3 -16 0 -18Q3 -16 0 -11Z" }
+									}
+									circle { r: "3" }
+								}
+							},
+							"crescent" => rsx! {
+								g { transform: "translate(0 12) scale(1.29 1.26)",
+									path { d: "M-21 -9Q0 17 21 -9C19 25 -19 25 -21 -9Z" }
+									circle { cy: "-7", r: "5.8" }
+								}
+							},
+							"blocker" => rsx! {
+								g { transform: "translate(0 10) scale(1.26 .99)",
+									path { fill_rule: "evenodd", d: "M0 -23Q7 -8 22 0Q7 8 0 23Q-7 8 -22 0Q-7 -8 0 -23Z M0 -13Q5 -5 13 0Q5 5 0 13Q-5 5 -13 0Q-5 -5 0 -13Z" }
+									path { stroke: "{ink}", stroke_width: "4", d:"M0 -14V14M-14 0H14" }
+								}
+							},
+							"zs" => rsx! {
+								g { transform: "translate(0 9) scale(1.7056 1.15)",
+									path { fill: "none", stroke: "{ink}", stroke_width: "3.2", stroke_linecap: "round", stroke_linejoin: "round", d: "M1 -17L4 -12L-6.5 -15L5 -6L-5 -9L0 0V15M-7 0H7M-16 7Q0 1 16 7L0 18Z" }
+									path { class: "fan-ribs", fill: "none", stroke: "{ink}", stroke_width: "2.4", d: "M-9 5L0 18L9 5" }
+									circle { cy: "18", r: "3" }
+								}
+							},
 							_ => rsx! {},
 						}
 					}
@@ -220,7 +251,7 @@ fn preview(core: &Value, art: Option<&str>) -> Element {
 				}
 			}
 			if let Some(ch) = art {
-				img { src: format!("/proxy/characters/{}/image", urlencoding_lite(ch)), alt: "", class: if emblem == "none" { "" } else { "with-emblem" } }
+				img { src: format!("/proxy/characters/{}/image", urlencoding_lite(ch)), alt: "" }
 			}
 		}
 	}
@@ -266,11 +297,12 @@ mod tests {
 	fn preview_uses_issued_rings_and_full_ids_and_retains_page_filters() {
 		let items: Vec<_> = (1..=8)
 			.map(|id| {
+				let emblem = ["rosette", "zs", "crescent", "blocker"][id % 4];
 				json!({
 					"instance_id": id, "character_id": "tiblone", "core_tile_id": "abcdef0123456789",
 					"tile_type_id": "abcd000011112222", "pass_version": 1,
 					"core": { "rings": [["orange","bead"], ["blue","zag"], ["teal","braid"]],
-						"emblem":"rosette", "dots":2, "capture":"triangle" }
+						"emblem":emblem, "dots":2, "capture":"triangle" }
 				})
 			})
 			.collect();
@@ -294,6 +326,9 @@ mod tests {
 		assert!(html.contains(r#"data-copy="abcdef0123456789""#));
 		assert!(html.contains("/proxy/characters/tiblone/image"));
 		assert!(html.contains("orange bead · blue zag · teal braid · 2 triangles · rosette emblem"));
+		assert!(html.contains("Carving emblem"));
+		assert!(html.contains("fan-ribs"));
+		assert!(!html.contains("zs emblem"));
 		assert!(html.contains("stroke-dasharray"));
 		assert!(html.contains("<polygon"));
 		assert!(html.contains("page=3"));

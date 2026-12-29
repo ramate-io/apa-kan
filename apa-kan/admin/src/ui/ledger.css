@@ -28,8 +28,10 @@
 .tile-preview svg,.tile-preview img{grid-area:1/1;width:100%;height:100%;min-width:0;min-height:0}
 .tile-preview{grid-template:100% / 100%}
 .tile-preview img{width:54%;height:54%;border-radius:50%;object-fit:contain}
-.tile-preview .with-emblem{width:45%;height:45%}
-.tile-inspector .tile-preview{margin:0 auto 16px;width:min(56vw,230px)}
+.tile-preview svg{overflow:visible}
+.tile-preview .fan-ribs{display:none}
+.tile-inspector .fan-ribs{display:inline}
+.tile-inspector .tile-preview{margin:26px auto 16px;width:min(56vw,230px)}
 .tile-inspector h3,.tile-inspector p{text-align:center}
 .tile-inspector p{margin-top:8px}
 .tile-inspector dl{border-top:1px solid var(--rule);margin:18px 0 0}

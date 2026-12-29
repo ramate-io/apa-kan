@@ -351,7 +351,12 @@ fn draw_solo(
 		f64::from(r * 0.96),
 		tile,
 		None,
-		Some((false, visual::RimStyle::Nested)),
+		Some(FaceLayout {
+			characters: false,
+			rim_style: visual::RimStyle::Nested,
+			diameter: r * 2.,
+			radius: r,
+		}),
 		rgb_of(crate::puzzle_view::backing(role)),
 		|color| {
 			let [r, g, b] = visual::ring_rgb(color, false);
@@ -681,12 +686,23 @@ fn draw_tile_preview(
 
 /// Reuse the PNG renderer's actual ring, mark and emblem geometry, including
 /// every special ring, with the live match's palette and embedded portraits.
+#[cfg(test)]
+fn menu_face(
+	tile: Tile,
+	atlas: Option<&RgbaImage>,
+	characters: bool,
+	style: visual::RimStyle,
+) -> RgbaImage {
+	menu_face_at(tile, atlas, characters, style, 192.)
+}
+
 #[cfg(any(test, feature = "desktop"))]
-pub(crate) fn menu_face(
+pub(crate) fn menu_face_at(
 	tile: Tile,
 	atlas: Option<&RgbaImage>,
 	characters: bool,
 	rim_style: visual::RimStyle,
+	diameter: f32,
 ) -> RgbaImage {
 	let portrait = atlas.filter(|_| characters).and_then(|atlas| {
 		let index = tile.character.index()?.checked_sub(1)? as u32;
@@ -695,11 +711,12 @@ pub(crate) fn menu_face(
 		)
 	});
 	// Give the rim a smooth alpha mask.
-	let mut img = RgbaImage::from_fn(192, 192, |x, y| {
-		let d = (x as f32 - 95.5).hypot(y as f32 - 95.5);
+	let top = if tile.emblem.is_none() { 0 } else { (192. * visual::eclipse::RISE) as u32 };
+	let mut img = RgbaImage::from_fn(192, 192 + top, |x, y| {
+		let d = (x as f32 - 95.5).hypot(y as f32 - top as f32 - 95.5);
 		Rgba([22, 47, 43, ((96. - d).clamp(0., 1.) * 255.) as u8])
 	});
-	let center = (96., 96.);
+	let center = (96., 96. + f64::from(top));
 
 	draw_face(
 		&mut img,
@@ -707,7 +724,7 @@ pub(crate) fn menu_face(
 		91.,
 		tile,
 		portrait.as_ref(),
-		Some((characters, rim_style)),
+		Some(FaceLayout { characters, rim_style, diameter, radius: 96. }),
 		if tile.owner == Player::Two {
 			let [r, g, b] = visual::DARK_BACK;
 			Rgba([r, g, b, 255])
@@ -722,6 +739,15 @@ pub(crate) fn menu_face(
 	img
 }
 
+struct FaceLayout {
+	characters: bool,
+	rim_style: visual::RimStyle,
+	/// Display size determines the level of detail, even on a high-resolution texture.
+	diameter: f32,
+	/// Radius including the backing rim, in image pixels.
+	radius: f32,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_face(
 	img: &mut RgbaImage,
@@ -729,7 +755,7 @@ fn draw_face(
 	r: f64,
 	tile: Tile,
 	character: Option<&RgbaImage>,
-	menu: Option<(bool, visual::RimStyle)>,
+	menu: Option<FaceLayout>,
 	paper: Rgba<u8>,
 	ink: impl Fn(crate::game::TileColor) -> Rgba<u8>,
 ) {
@@ -742,7 +768,13 @@ fn draw_face(
 	let primary = ink(tile.primary());
 	let marks = visual::capture_mark_count(tile);
 	let down = visual::CAPTURE_DOWN_IMAGE;
-	let (characters, rim_style) = menu.unwrap_or_default();
+	let FaceLayout { characters, rim_style, diameter, radius } =
+		*menu.as_ref().unwrap_or(&FaceLayout {
+			characters: false,
+			rim_style: Default::default(),
+			diameter: 2. * r as f32,
+			radius: r as f32,
+		});
 	let notches = if menu.is_some() {
 		visual::face_notches(tile, characters, down)
 	} else {
@@ -758,7 +790,7 @@ fn draw_face(
 	for (color, tris) in rim.beads {
 		fill_tris(img, &tris, ink(color));
 	}
-	let ink = match (menu, tile.owner) {
+	let ink = match (&menu, tile.owner) {
 		(None, _) => primary,
 		(_, Player::One) => Rgba([20, 46, 43, 255]),
 		(_, Player::Two) => Rgba([255, 255, 255, 255]),
@@ -779,18 +811,20 @@ fn draw_face(
 		};
 		fill_polygon(img, &poly, ink);
 	}
-	let glyph =
-		draw.emblem_glyph(tile.emblem, [c.0 as f32, c.1 as f32], r as f32, [-down[0], -down[1]]);
-	for fill in glyph.fills {
-		match fill {
-			visual::EmblemFill::Tris(tris) => fill_tris(img, &tris, ink),
-			visual::EmblemFill::Poly(poly) => fill_polygon(img, &poly, ink),
-		}
-	}
-	for stroke in glyph.strokes {
-		let pts: Vec<[f64; 2]> =
-			stroke.pts.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-		stroke_polyline(img, &pts, ink, f64::from(stroke.width).max(1.4));
+	if let Some(cap) = visual::eclipse::plan(
+		tile.emblem,
+		[c.0 as f32, c.1 as f32],
+		radius,
+		[-down[0], -down[1]],
+		diameter,
+	) {
+		let dark = Rgba([22, 47, 43, 255]);
+		let glyph = if paper[1] < 128 { Rgba([255; 4]) } else { dark };
+		fill_polygon(img, &cap.backing, paper);
+		// The border follows the backing in borderless board exports.
+		let border = if menu.is_none() { paper } else { dark };
+		stroke_polyline(img, &cap.border, border, cap.width.into());
+		fill_tris(img, &cap.ink, glyph);
 	}
 }
 
@@ -1499,6 +1533,92 @@ mod tests {
 		let b = ring_colored_pixels(braid);
 		assert!(n > 100, "normal single ring pixels: {n}");
 		assert!(b > n / 4, "1-slot braid single must draw its strand: {b} vs normal {n}");
+	}
+
+	#[test]
+	fn raised_cap_keeps_full_diameter_and_contrast() {
+		for owner in [Player::One, Player::Two] {
+			let tile = Tile::mono(1, owner, TileColor::Blue, 1, 1);
+			let plain = menu_face(tile, None, false, visual::RimStyle::Split);
+			assert_eq!(plain.dimensions(), (192, 192));
+			for emblem in [Emblem::CrescentMoon, Emblem::TwoZagZs, Emblem::Blocker, Emblem::Rosette]
+			{
+				let face = menu_face_at(
+					tile.with_emblem(emblem),
+					None,
+					false,
+					visual::RimStyle::Split,
+					40.,
+				);
+				assert_eq!(face.dimensions(), (192, 216));
+				assert_eq!(face.get_pixel(96, 1)[3], 255);
+				assert_eq!(face.get_pixel(0, 0)[3], 0);
+				let paper = plain.get_pixel(96, 60);
+				assert_eq!(face.get_pixel(96, 6), paper);
+				let contrast = (15..54)
+					.flat_map(|y| (67..125).map(move |x| (x, y)))
+					.filter(|&(x, y)| face.get_pixel(x, y)[1].abs_diff(paper[1]) > 160)
+					.count();
+				assert!(contrast > 300, "{owner:?} {emblem:?} lost its ink");
+				// Ring sampling can vary with the notch. The capture mark and
+				// the backing at the foot must stay put.
+				for y in [96, 189, 191] {
+					assert_eq!(face.get_pixel(96, y + 24), plain.get_pixel(96, y));
+				}
+			}
+		}
+	}
+
+	#[test]
+	#[ignore = "writes a contact sheet for art review"]
+	fn emblem_review() {
+		use visual::RimStyle::*;
+		use RingType::*;
+		use TileColor::*;
+		let atlas = image::open("assets/character-atlas.png").unwrap().to_rgba8();
+		let mut sheet = RgbaImage::from_pixel(904, 628, Rgba([250, 248, 239, 255]));
+		for (i, (name, style, rings, emblem)) in [
+			("captain", Nested, vec![(Blue, Normal), (Orange, Normal)], Emblem::CrescentMoon),
+			("hartish", Split, vec![(Blue, Braid), (Orange, Zag)], Emblem::TwoZagZs),
+			(
+				"squib",
+				Nested,
+				vec![(Teal, Braid), (Maroon, Braid), (Green, Normal)],
+				Emblem::Blocker,
+			),
+			("tissen", Nested, vec![(Green, Normal), (Blue, Normal)], Emblem::Rosette),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			for (j, owner) in [Player::One, Player::Two].into_iter().enumerate() {
+				let mut tile = Tile::with_typed_rings(1, owner, &rings, rings.len() as u8, 2)
+					.with_emblem(emblem);
+				tile.character = CharacterId::parse(name).unwrap();
+				if i % 2 == 1 {
+					tile = tile.with_capture(CaptureMark::Triangle);
+				}
+				let x = 32 + 216 * i as i64;
+				let face = menu_face(tile, Some(&atlas), true, style);
+				image::imageops::overlay(&mut sheet, &face, x, 24 + 240 * j as i64);
+				for (k, characters) in [true, false].into_iter().enumerate() {
+					let face = menu_face_at(tile, Some(&atlas), characters, style, 40.);
+					let small = image::imageops::resize(
+						&face,
+						40,
+						45,
+						image::imageops::FilterType::Lanczos3,
+					);
+					image::imageops::overlay(
+						&mut sheet,
+						&small,
+						x + 42 + 68 * j as i64,
+						503 + 58 * k as i64,
+					);
+				}
+			}
+		}
+		sheet.save("screenshots/emblem-review.png").unwrap();
 	}
 
 	fn emblem_closeup_tiles(game: &mut Game) -> Vec<(crate::game::Tile, &'static str)> {

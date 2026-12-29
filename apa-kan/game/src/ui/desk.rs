@@ -153,7 +153,8 @@ impl Layout {
 				127.
 			}) * self.unit;
 		let row = index / cols;
-		let center = y + (row as f32 - (rows - 1) as f32 * 0.5) * (r * 2.18);
+		// A raised cap adds a quarter radius to the next row.
+		let center = y + (row as f32 - (rows - 1) as f32 * 0.5) * (r * 2.36);
 		let px = self.x + step * (0.5 + (index % cols) as f32);
 		(self.world(Vec2::new(px, center)), r)
 	}
@@ -1117,11 +1118,7 @@ impl Paint<'_, '_, '_> {
 				tile.capture.name(),
 				if tile.dots == 1 { "" } else { "s" }
 			);
-			let emblem = match tile.emblem {
-				crate::game::Emblem::CrescentMoon => "Crescent moon".into(),
-				crate::game::Emblem::TwoZagZs => "Two Zag Zs".into(),
-				e => title(e.name()),
-			};
+			let emblem = tile.emblem.display_name().to_owned();
 			if play.setup.as_ref().is_some_and(|s| s.rules.is_pattern()) {
 				let delta = tile.emblem.cost();
 				let cost = format!(

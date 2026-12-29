@@ -35,7 +35,11 @@ pub const VOCABULARY: &[VocabEntry] = &[
 	VocabEntry { key: "type.braid", label: "Braid", group: VocabGroup::RingType },
 	VocabEntry { key: "type.bead", label: "Bead", group: VocabGroup::RingType },
 	VocabEntry { key: "emblem.crescent", label: "Crescent moon", group: VocabGroup::Emblem },
-	VocabEntry { key: "emblem.zs", label: "Two zag Zs", group: VocabGroup::Emblem },
+	VocabEntry {
+		key: "emblem.zs",
+		label: Emblem::TwoZagZs.display_name(),
+		group: VocabGroup::Emblem,
+	},
 	VocabEntry { key: "emblem.blocker", label: "Blocker", group: VocabGroup::Emblem },
 	VocabEntry { key: "emblem.rosette", label: "Rosette", group: VocabGroup::Emblem },
 	VocabEntry { key: "marks.n_rings", label: "Ring count", group: VocabGroup::Marks },

@@ -779,7 +779,9 @@ fn medallion(
 	d: f32,
 ) {
 	let face = lib.face_tile(c, tile, d);
-	c.entity(face).insert(centered(pos, Vec2::splat(d)));
+	let rise = if tile.emblem.is_none() { 0. } else { d * crate::visual::eclipse::RISE };
+	c.entity(face)
+		.insert(centered(pos - Vec2::Y * rise * 0.5, Vec2::new(d, d + rise)));
 	c.entity(parent).add_child(face);
 }
 
@@ -1117,7 +1119,7 @@ fn board(
 				(2, 1) => "Blue + green braid",
 				(3, 1) => "Blue bead",
 				(4, 1) if p.solved => "Removed",
-				(4, 1) => "Two Zag Zs",
+				(4, 1) => crate::game::Emblem::TwoZagZs.display_name(),
 				(_, 0) if p.solved => "Your tile",
 				_ => "",
 			};
