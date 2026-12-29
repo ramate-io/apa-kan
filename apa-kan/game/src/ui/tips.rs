@@ -68,6 +68,33 @@ pub(super) struct Visit {
 	focus: usize,
 }
 
+/// Bevy prefers the mouse cursor when a hybrid device reports both.
+/// Hit-test the actual finger on release, including a tap that began
+/// and ended during one update. The caller guards pinches and cancels.
+pub(super) fn clicked<T: Component + Copy>(
+	clicks: &Query<(&T, Ref<Interaction>, &ComputedNode, &UiGlobalTransform)>,
+	touches: &Touches,
+) -> Option<T> {
+	if let Some(t) = touches.iter_just_released().next() {
+		let start = t.start_position();
+		if start.distance(t.position()) > 8. {
+			return None;
+		}
+		clicks.iter().find_map(|(c, _, node, xf)| {
+			let scale = node.inverse_scale_factor();
+			(node.contains_point(*xf, start / scale)
+				&& node.contains_point(*xf, t.position() / scale))
+			.then_some(*c)
+		})
+	} else if touches.iter().next().is_none() {
+		clicks
+			.iter()
+			.find_map(|(c, i, ..)| (i.is_changed() && *i == Interaction::Pressed).then_some(*c))
+	} else {
+		None
+	}
+}
+
 impl Visit {
 	pub fn blocked(&self) -> bool {
 		self.input != Input::Open
@@ -100,27 +127,7 @@ impl Visit {
 		} else if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::ArrowRight]) {
 			Some(Control::Next)
 		} else if self.input == Input::Open && pointer {
-			// A short tap can begin and end during the same update.
-			// Resolve it on release against the card, even when a hybrid
-			// device was showing mouse instructions on the previous frame.
-			if let Some(t) = touches.iter_just_released().next() {
-				let start = t.start_position();
-				if start.distance(t.position()) > 8. {
-					return None;
-				}
-				clicks.iter().find_map(|(c, _, node, xf)| {
-					let scale = node.inverse_scale_factor();
-					(node.contains_point(*xf, start / scale)
-						&& node.contains_point(*xf, t.position() / scale))
-					.then_some(*c)
-				})
-			} else if touches.iter().next().is_none() {
-				clicks.iter().find_map(|(c, i, ..)| {
-					(i.is_changed() && *i == Interaction::Pressed).then_some(*c)
-				})
-			} else {
-				None
-			}
+			clicked(clicks, touches)
 		} else {
 			None
 		}

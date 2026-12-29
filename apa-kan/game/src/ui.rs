@@ -836,7 +836,13 @@ fn puzzle_chrome(
 	font: Res<UiFont>,
 	existing: Query<(Entity, &PuzzleHudRoot)>,
 	mut desk: ResMut<Desk>,
-	mut clicks: Query<(&Interaction, &PuzzleBtn), Changed<Interaction>>,
+	clicks: Query<(
+		&PuzzleBtn,
+		Ref<Interaction>,
+		&bevy::ui::ComputedNode,
+		&bevy::ui::UiGlobalTransform,
+	)>,
+	touches: Res<Touches>,
 	cfg: Res<ConfigRes>,
 	mut play: ResMut<PlayState>,
 	mut cam: ResMut<camera::BoardCamera>,
@@ -941,9 +947,7 @@ fn puzzle_chrome(
 		.next()
 		.map(|w| [w.width().max(1.0), w.height().max(1.0)])
 		.unwrap_or([1280.0, 900.0]);
-	let command = clicks
-		.iter_mut()
-		.find_map(|(i, b)| (*i == Interaction::Pressed).then_some(*b))
+	let command = tips::clicked(&clicks, &touches)
 		.or_else(|| (next && keys.just_pressed(KeyCode::KeyN)).then_some(PuzzleBtn::Next))
 		.or_else(|| (hint.is_some() && keys.just_pressed(KeyCode::KeyG)).then_some(PuzzleBtn::Hint))
 		.or_else(|| keys.just_pressed(KeyCode::KeyR).then_some(PuzzleBtn::Retry))
