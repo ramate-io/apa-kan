@@ -1,0 +1,45 @@
+name = "Two Colors"
+description = "Match each tile to its flower."
+par = 4
+
+[theme]
+name = "colors"
+background = [0.15, 0.085, 0.13]
+spawn = [1.0, 0.78, 0.38]
+crown = [1.0, 0.86, 0.55]
+node = [0.15, 0.085, 0.13]
+arc = [0.92, 0.94, 0.65]
+rim = [1.0, 0.92, 0.77]
+
+[board]
+name = "Two Colors"
+center = 0
+crowns = [1, 2]
+
+[board.spawns]
+open = [0]
+
+[board.geometry]
+kind = "graph"
+nodes = [[0, -2.31], [-2.16, 1.37], [2.16, 1.37]]
+edges = [[0, 1], [0, 2]]
+paths = [
+    [[0.0, -2.31], [-1.02, -1.675], [-1.72, -0.85], [-2.1, 0.165], [-2.16, 1.37]],
+    [[0.0, -2.31], [1.02, -1.675], [1.72, -0.85], [2.1, 0.165], [2.16, 1.37]],
+]
+
+[[crowns]]
+node = 1
+color = "pink"
+
+[[crowns]]
+node = 2
+color = "blue"
+
+[[hand]]
+colors = ["pink"]
+dots = 1
+
+[[hand]]
+colors = ["blue"]
+dots = 1
