@@ -10,7 +10,7 @@ const narrow = { width: 320, height: 640 };
 const key = "ododo.tutorial.v1";
 const match = (s, id) => s.buttons.find(b => b.action === id) ?? s.buttons.find(b => b.label.trim() === id);
 
-async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, viewport, url, test) {
+async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, viewport, url, test, legacy) {
 	const touch = viewport !== desktop;
 	const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
 	const page = await ctx.newPage();
@@ -20,6 +20,15 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		if (!["GET", "HEAD", "OPTIONS"].includes(r.method())) writes.push(r.method());
 	});
 	page.on("websocket", () => writes.push("websocket"));
+	// Seed each historical format in its own disposable profile before
+	// startup. Reloading an account that is still loading aborts its reads.
+	if (legacy) {
+		await page.addInitScript(([k, saved]) => {
+			if (localStorage.getItem(k) === null) localStorage.setItem(k, JSON.stringify({
+				welcome: true, puzzle: "skipped", duel: "completed", ...saved,
+			}));
+		}, [key, legacy]);
+	}
 	if (name === "narrow") {
 		await page.addInitScript(() => localStorage.setItem("apakan.rims.v1", "split"));
 	}
@@ -468,24 +477,30 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await capture("05-resumed");
 	}
 	async function migration() {
-		await button("Start(Basics)");
-		for (const [saved, step] of [
-			[{ basics: { in_progress: 3 } }, 2],
-			[{ basics_len: 12, basics: "completed", replays: { Basics: 4 } }, 17],
-		]) {
-			await page.evaluate(([k, p]) => localStorage.setItem(k, JSON.stringify({
-				welcome: true, puzzle: "skipped", duel: "completed", ...p,
-			})), [key, saved]);
-			await reload(page);
-			await tap("Help");
-			await tap("Start(Basics)");
-			await practice("Basics", step);
-			await tap("Exit");
-			await button("Help");
-			const data = await progress();
-			assert.equal(data.puzzle, "skipped");
-			assert.equal(data.duel, "completed");
-			if (saved.replays) assert.equal(data.basics, "completed");
+		await tap("Help");
+		await tap("Start(Basics)");
+		const replay = legacy.basics === "completed";
+		await practice("Basics", replay ? 17 : 2);
+		await capture(replay ? "replay" : "resumed");
+		if (replay) {
+			await select("Hand(2)");
+			await phase("Site(3)");
+			await solve("Next");
+		} else {
+			await select("Site(0)");
+			await solve("Site(2)");
+		}
+		await tap("Exit");
+		await button("Help");
+		const data = await progress();
+		assert.equal(data.basics_version, 3);
+		assert.equal(data.puzzle, "skipped");
+		assert.equal(data.duel, "completed");
+		if (replay) {
+			assert.equal(data.basics, "completed");
+			assert.equal(data.replays.Basics, 17);
+		} else {
+			assert.deepEqual(data.basics, { in_progress: 2 });
 		}
 	}
 	async function play() {
@@ -552,12 +567,15 @@ export async function tutorial(browser, helpers) {
 		["phone", phone, "/", "both"],
 		["narrow", narrow, "/", "both"],
 		["handoff", phone, "/", "handoff"],
-		["migration", desktop, "/", "migration"],
+		["migration-six", desktop, "/", "migration", { basics: { in_progress: 3 } }],
+		["migration-twelve", desktop, "/", "migration", {
+			basics_len: 12, basics: "completed", replays: { Basics: 4 },
+		}],
 		["skip", desktop, "/", "skip"],
 		["routes", desktop, "/#/h2h?opponent=bot&bot=minimax&time=2%2B1", "routes"],
 		["blocked", desktop, "/", "blocked"],
 		["play", desktop, "/#/puzzles?play=crown", "play"],
-	].filter(([name]) => group === "all" || group === name);
+	].filter(([name]) => group === "all" || group === name || (group === "migration" && name.startsWith("migration-")));
 	assert(cases.length, "unknown SMOKE_TUTORIAL profile " + group);
 	for (const args of cases) await run(browser, helpers, ...args);
 	await evidence(browser);
