@@ -38,31 +38,48 @@ pub(super) fn tile_summary(game: &Game, tile: Tile) -> Option<String> {
 	Some(format!("Site {node}  ·  Defense {defense}  ·  Pressure {pressure}  ·  Support {support}/{required}"))
 }
 
+/// Keep values in the inspector so selecting a tile never covers a
+/// short arc's marker. Count both petals even for the same neighbor.
+pub(super) fn contacts(game: &Game, tile: Tile) -> Option<String> {
+	let (node, _) = game.tiles().find(|(_, t)| t.id == tile.id)?;
+	let mut scores = std::collections::BTreeMap::new();
+	for neighbor in game.board().incident_others(node).filter_map(|n| game.tile_at(n)) {
+		let (m, x) = game.edge_score(tile, neighbor);
+		*scores.entry(m - x).or_insert(0) += 1;
+	}
+	let values = scores
+		.iter()
+		.rev()
+		.map(|(value, count)| {
+			let label = if *value == 0 { "0".to_owned() } else { format!("{value:+}") };
+			if *count > 1 {
+				format!("{count} × {label}")
+			} else {
+				label
+			}
+		})
+		.collect::<Vec<_>>();
+	(!values.is_empty()).then(|| values.join("   ·   "))
+}
+
 pub(super) fn contact(
 	commands: &mut Commands,
 	font: &UiFont,
 	layout: &ViewLayout,
 	game: &Game,
 	arc: &crate::board::ArcEdge,
-	selection: Selection,
-	light: Option<&visual::CaptureLight>,
+	light: &visual::CaptureLight,
 ) {
 	// During the brief light-up, a casualty is still on screen. Show the
 	// pre-removal contact that caused it, including a simultaneous trade.
-	let occupant = |id| game.tile_at(id).or_else(|| light?.removed_at(id));
-	let (Some(mut a), Some(mut b)) = (occupant(arc.from), occupant(arc.to)) else { return };
-	let selected = matches!(selection,Selection::Piece(n) if n==arc.from || n==arc.to);
-	if selection == Selection::Piece(arc.to) {
-		std::mem::swap(&mut a, &mut b);
+	if ![arc.from, arc.to].iter().any(|&n| light.removed_at(n).is_some()) {
+		return;
 	}
+	let occupant = |id| game.tile_at(id).or_else(|| light.removed_at(id));
+	let (Some(a), Some(b)) = (occupant(arc.from), occupant(arc.to)) else { return };
 	let score = game.edge_score(a, b);
 	let zs = (a.emblem.is_two_zag_zs() || b.emblem.is_two_zag_zs())
 		&& EdgeChannels::between_without_zs(a, b, game.rules()).extremum_score() != score;
-	let affected =
-		light.is_some_and(|l| [arc.from, arc.to].iter().any(|&n| l.removed_at(n).is_some()));
-	if !selected && !affected && !zs {
-		return;
-	}
 	let (label, bg) = match score {
 		(m, _) if m > 0 => (format!("+{m}"), Color::srgb_u8(0, 102, 86)),
 		(_, x) if x > 0 => (format!("-{x}"), Color::srgb_u8(149, 50, 21)),

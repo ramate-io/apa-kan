@@ -27,11 +27,9 @@ use crate::game::{
 pub const PREV_TILE_RADIUS_PX: f32 = 22.0;
 pub const PREV_SCALE: f32 = 210.0;
 
-/// Doubled tile radius in board units (`2 * 22 / 210`), then 1.1× so tiles
-/// read larger on the board and in the deck without overlapping neighbors.
-/// Closest inner-ring nodes are ~0.5858 apart.
-pub const TILE_SIZE_SCALE: f32 = 1.1;
-pub const TILE_RADIUS_UNITS: f32 = (PREV_TILE_RADIUS_PX / PREV_SCALE) * 2.0 * TILE_SIZE_SCALE;
+/// At fit zoom the closest pair of sites is 0.586 apart. Leave room
+/// for the raised emblem as well as the two rims.
+pub const TILE_RADIUS_UNITS: f32 = 0.26;
 
 /// Empty-node radius in board units; not doubled, so tiles stay the focus.
 pub const NODE_RADIUS_UNITS: f32 = 8.0 / PREV_SCALE;
@@ -763,6 +761,8 @@ pub enum ArcBody {
 		zag_a: bool,
 		zag_b: bool,
 	},
+	/// A full stack of three different normal rings.
+	Triple([TileColor; 3]),
 	/// No normal-channel connection line. Used when only zag, braid, and/or
 	/// bead lanes fire, or a one-ended special-only edge.
 	Hidden,
@@ -810,7 +810,13 @@ impl ArcPaint {
 	}
 
 	pub fn has_normal_lane(self) -> bool {
-		matches!(self.body, ArcBody::Solid { .. } | ArcBody::Stripes { .. } | ArcBody::Hitch { .. })
+		matches!(
+			self.body,
+			ArcBody::Solid { .. }
+				| ArcBody::Stripes { .. }
+				| ArcBody::Triple(_)
+				| ArcBody::Hitch { .. }
+		)
 	}
 
 	pub fn has_zag_lane(self) -> bool {
@@ -920,9 +926,8 @@ impl ArcPaint {
 	pub fn keep_extremum_lanes(mut self, ch: EdgeChannels) -> Self {
 		let (m, x) = ch.extremum_score();
 		if m == 0 && x == 0 {
-			// A plain mismatch has no pressure in Developed C, but the
-			// two ring colors still meet at a diamond. A real scoring tie
-			// (e.g. a match canceled by a bead) stays visually quiet.
+			// Keep the underlying channels for inspection. The board renders
+			// both zero-score cases as tile-specific halves and an open circle.
 			self.body = match self.body {
 				ArcBody::Hitch { from, to }
 					if ch.match_candidates() == 0 && from[0].is_some() && to[0].is_some() =>
@@ -944,7 +949,7 @@ impl ArcPaint {
 		if m > x {
 			let match_k = ch.max_match_kind();
 			self.body = match self.body {
-				ArcBody::Solid { .. } | ArcBody::Stripes { .. }
+				ArcBody::Solid { .. } | ArcBody::Stripes { .. } | ArcBody::Triple(_)
 					if match_k == Some(ChannelKind::Normal) =>
 				{
 					self.body
@@ -1320,6 +1325,17 @@ fn two_ended(a: Tile, b: Tile, mode: ZagMismatchCount) -> ArcPaint {
 	two_ended_with(a, b, mode, true, BraidScoring::Current)
 }
 
+// All three slots must be normal and distinct. Keep the original
+// ordering on the arc and never count a bead as a second solid lane.
+fn triple_match(a: Tile, b: Tile) -> Option<[TileColor; 3]> {
+	if a.normal_ring_count() != 3 || b.normal_ring_count() != 3 {
+		return None;
+	}
+	let [x, y, z] = *a.ring_colors() else { return None };
+	(x != y && y != z && x != z && [x, y, z].iter().all(|c| b.ring_colors().contains(c)))
+		.then_some([x, y, z])
+}
+
 fn two_ended_with(
 	a: Tile,
 	b: Tile,
@@ -1352,6 +1368,8 @@ fn two_ended_with(
 		} else {
 			ArcBody::Neutral
 		}
+	} else if let Some(colors) = triple_match(a, b) {
+		ArcBody::Triple(colors)
 	} else if fold_beads && a.folded_normal_channel_matches(b) {
 		match matched_normal_colors(a, b) {
 			[Some(color), None] => ArcBody::Solid { color, thick: true },
@@ -1442,11 +1460,12 @@ fn contact_paint(
 			let ch = EdgeChannels::between(a, b, rules);
 			let mut paint = paint.keep_extremum_lanes(ch);
 			let mark = match ch.extremum_score() {
-				(0, 0) if ch.match_candidates() > 0 => Some(Mark::Cancelled),
-				(0, 0) => Some(Mark::Miss),
-				(0, _) if ch.max_mismatch_kind() == Some(ChannelKind::Bead) => {
-					paint.bead_match = None;
-					Some(Mark::BeadPressure)
+				(0, 0) => Some(Mark::Neutral),
+				(0, _) => {
+					if ch.max_mismatch_kind() == Some(ChannelKind::Bead) {
+						paint.bead_match = None;
+					}
+					Some(Mark::Mismatch)
 				}
 				_ => None,
 			};
@@ -1485,6 +1504,7 @@ fn one_ended_with(tile: Tile, on_from: bool, fold_beads: bool, braid: BraidScori
 		}
 		[] => ArcBody::Hidden,
 		[c] => ArcBody::Solid { color: *c, thick: false },
+		[a, b, c] if tile.normal_ring_count() == 3 => ArcBody::Triple([*a, *b, *c]),
 		[a, b, ..] => ArcBody::Stripes { a: *a, b: *b, zag_a: false, zag_b: false },
 	};
 	let braid_lane = if tile.braid_ring_count() >= braid_min {
@@ -2724,10 +2744,9 @@ pub fn braid_threads(
 		return Vec::new();
 	}
 	let length = polyline_length(centerline);
-	// At phone scale a short contact has room for one crossover. A longer
-	// contact can carry two. Never pack a full repeating weave into a stub.
-	let pairs = if length > amplitude * 15. { 2 } else { 1 };
-	let swaps = pairs * if count == 3 { 2 } else { 1 };
+	// Use one crossing per pair, even on long arcs. Three threads
+	// need two swaps so the outside strand passes both neighbors.
+	let swaps = if count == 3 { 2 } else { 1 };
 	// Keep the underpass local to the crossing even on a long arc.
 	let pitch = 2. * amplitude / (count - 1).max(1) as f64;
 	let span = (5.4 * pitch * swaps as f64 / length.max(1e-6)).clamp(0.1, 1.);
@@ -3008,6 +3027,7 @@ pub fn zag_lane_inner(body: ArcBody, stripe_off: f64, hitch_r: f64) -> f64 {
 	match body {
 		ArcBody::Hitch { .. } => hitch_r.max(stripe_off) + spacing,
 		ArcBody::Stripes { .. } | ArcBody::Solid { .. } => stripe_off + spacing,
+		ArcBody::Triple(_) => stripe_off * 2. + spacing,
 		ArcBody::Hidden | ArcBody::Neutral => spacing,
 	}
 }
@@ -3912,13 +3932,6 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn tiles_are_scaled_from_the_doubled_radius() {
-		let prev = (PREV_TILE_RADIUS_PX / PREV_SCALE) * 2.0;
-		assert!((TILE_RADIUS_UNITS - prev * TILE_SIZE_SCALE).abs() < 1e-6);
-		assert!((TILE_SIZE_SCALE - 1.1).abs() < 1e-6);
-	}
-
-	#[test]
 	fn larger_tiles_still_read_at_closest_nodes() {
 		let board = Board::rosette_8();
 		let min_d = min_node_distance(&board);
@@ -3926,8 +3939,11 @@ mod tests {
 		assert!((min_d - 0.5858).abs() < 0.01, "closest node spacing changed: {min_d}");
 		let diameter = f64::from(TILE_RADIUS_UNITS) * 2.0;
 		assert!(diameter < min_d, "tile diameter {diameter} collides at min spacing {min_d}");
-		let gap = min_d - diameter;
-		assert!(gap > 0.12, "expected a comfortable gap, got {gap} (min_d={min_d})");
+		let cap = f64::from(TILE_RADIUS_UNITS * apa_kan_tile_art::eclipse::RISE);
+		assert!(diameter + cap < min_d, "raised emblem collides with its neighbor");
+		for arc in board.arcs() {
+			assert!(polyline_length(&arc.sample(24)) - diameter > 0.22);
+		}
 	}
 
 	#[test]
@@ -4993,8 +5009,10 @@ mod tests {
 				if matches!(paint.body, ArcBody::Hitch { .. }) && paint.zag_count() > 0 {
 					hitch_with_zag += 1;
 				}
-				if matches!(paint.body, ArcBody::Solid { .. } | ArcBody::Stripes { .. })
-					&& paint.zag_count() > 0
+				if matches!(
+					paint.body,
+					ArcBody::Solid { .. } | ArcBody::Stripes { .. } | ArcBody::Triple(_)
+				) && paint.zag_count() > 0
 				{
 					stripe_with_zag += 1;
 				}
@@ -5016,6 +5034,12 @@ mod tests {
 						if packed_color_count(cols_a) >= 2 && packed_color_count(cols_b) >= 2 {
 							multi_color_hitch += 1;
 						}
+					}
+				}
+				ArcBody::Triple(_) => {
+					stripes += 1;
+					if from.is_some() && to.is_some() {
+						two_ended_stripes += 1;
 					}
 				}
 				ArcBody::Stripes { zag_a, zag_b, .. } => {

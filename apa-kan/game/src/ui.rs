@@ -984,6 +984,7 @@ fn despawn_match_hud(
 }
 
 fn sync_layout(
+	cam: Res<camera::BoardCamera>,
 	windows: Query<&Window>,
 	mut layout: ResMut<UiLayout>,
 	mut play: ResMut<PlayState>,
@@ -996,6 +997,12 @@ fn sync_layout(
 	let mut next = desk::Layout::new(w.width(), w.height())
 		.view(play.game.rules().bag_size as usize, play.game.rules().solo);
 	puzzle_view::size_tiles(&mut next, &play.game);
+	// Reserve extra space for the two center contacts when zoomed in.
+	// Use a few steps to avoid rebuilding the board on every pinch event.
+	if play.game.rules().is_pattern() {
+		let step = ((cam.view.zoom - 1.) * 5.).round().clamp(0., 5.);
+		next.tile_radius *= 1. - step * 0.038;
+	}
 	if layout.0 != next {
 		layout.0 = next;
 		play.fingerprint = 0;
@@ -2154,11 +2161,15 @@ fn refresh_view(
 				&mut meshes,
 				&mut materials,
 				&poly.tris,
-				rgb(poly.color),
+				rgb(poly.color).with_alpha(poly.opacity),
 				poly.z,
 			);
 		}
 	}
+	let focus = match play.selection {
+		Selection::Piece(n) if live && game.rules().developed_contacts() => Some(n),
+		_ => None,
+	};
 	for arc in board.arcs() {
 		spawn_arc(
 			&mut commands,
@@ -2168,7 +2179,7 @@ fn refresh_view(
 			arc,
 			game.tile_at(arc.from),
 			game.tile_at(arc.to),
-			board.center(),
+			focus,
 			game.rules(),
 			palette,
 		);
@@ -2367,6 +2378,22 @@ fn refresh_view(
 		);
 	}
 	for (id, _) in game.tiles() {
+		if focus.is_some_and(|n| id != n && !board.neighbors(n).contains(&id))
+			&& !swap_partners.contains(&id)
+			&& !dests.contains(&id)
+		{
+			let veil = if art.solo { Color::srgb_u8(26, 55, 64) } else { desk::PAPER };
+			spawn_ring(
+				&mut commands,
+				&mut meshes,
+				&mut materials,
+				world_v(layout, board.position(id)),
+				0.,
+				layout.tile_radius,
+				veil.with_alpha(0.45),
+				visual::Z_HIGHLIGHT - 0.1,
+			);
+		}
 		let claim = !game.rules().is_pattern()
 			&& game.opponent_kind(id).is_none()
 			&& game.rules().capture_mode.allows_claim()
@@ -2380,9 +2407,10 @@ fn refresh_view(
 	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
 	// A half position shows the tiles about to be captured, lit, and the cause.
 	if game.rules().developed_contacts() {
-		let active = light.map(|(l, _)| l).or(pending);
-		for arc in board.arcs() {
-			feedback::contact(&mut commands, &font, layout, game, arc, play.selection, active);
+		if let Some(active) = light.map(|(l, _)| l).or(pending) {
+			for arc in board.arcs() {
+				feedback::contact(&mut commands, &font, layout, game, arc, active);
+			}
 		}
 	}
 	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {
@@ -2485,7 +2513,7 @@ fn spawn_arc(
 	arc: &crate::board::ArcEdge,
 	from: Option<Tile>,
 	to: Option<Tile>,
-	center: NodeId,
+	focus: Option<NodeId>,
 	rules: &crate::game::RuleSet,
 	palette: Option<crate::game::BoardPalette>,
 ) {
@@ -2497,55 +2525,19 @@ fn spawn_arc(
 			[f64::from(w[0]), f64::from(w[1])]
 		})
 		.collect();
-	// Distinguish the playable connections from the illustration even at fit zoom.
-	let active = rules.solo && (from.is_some() || to.is_some());
-	let width = if rules.solo {
-		(layout.scale * 0.067).max(2.4)
+	let neutral = if rules.solo {
+		rgb(visual::board_arc_rgb(palette))
 	} else {
-		(layout.tile_radius * 0.078).max(1.65)
+		Color::srgb_u8(165, 192, 178)
 	};
-	let stripe_off = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.stripe_off_center)
-	} else {
-		f64::from(layout.stripe_off)
-	};
-	let hitch_r = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.hitch_r_center)
-	} else {
-		f64::from(layout.hitch_r)
-	};
-	let braid_amp = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.braid_amp_center)
-	} else {
-		f64::from(layout.braid_amp)
-	};
-	let zag_amp = if visual::arc_touches_center(arc, center) {
-		f64::from(layout.zag_amp_center)
-	} else {
-		f64::from(layout.zag_amp)
-	};
+	let opacity = if focus.is_some_and(|n| n != arc.from && n != arc.to) { 0.3 } else { 1. };
 	contact::draw(
-		&mut contact::World(commands, meshes, materials, if active { width * 0.9 } else { 0. }),
+		&mut contact::World(commands, meshes, materials, opacity),
 		&pts,
 		from,
 		to,
 		rules,
-		contact::Style {
-			tile_radius: layout.tile_radius,
-			width,
-			neutral_width: if rules.solo { width * 0.72 } else { width * 0.85 },
-			neutral: if rules.solo {
-				rgb(visual::board_arc_rgb(palette))
-			} else {
-				Color::srgb_u8(178, 198, 187)
-			},
-			stripe_off: if active { f64::from(width * 0.73) } else { stripe_off },
-			hitch_r,
-			braid_amp: if active { f64::from(width * 0.96) } else { braid_amp },
-			zag_amp: if active { f64::from(width * 0.52) } else { zag_amp },
-			scale: layout.scale,
-			teeth: visual::zag_teeth(arc),
-		},
+		contact::Style::new(layout.tile_radius, neutral),
 	);
 }
 
@@ -2661,9 +2653,11 @@ fn polyline_mesh(pts: &[[f64; 2]], width: f32) -> Mesh {
 	let mut normals: Vec<[f32; 3]> = Vec::with_capacity(n * 2);
 	let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(n * 2);
 	let mut indices: Vec<u32> = Vec::with_capacity((n.saturating_sub(1)) * 6);
+	// Reuse the same join normal on both ends of an outlined marker.
+	let closed = n > 2 && pts[0] == pts[n - 1];
 	for i in 0..n {
-		let prev = if i == 0 { pts[0] } else { pts[i - 1] };
-		let next = if i + 1 == n { pts[i] } else { pts[i + 1] };
+		let prev = if i == 0 { pts[if closed { n - 2 } else { 0 }] } else { pts[i - 1] };
+		let next = if i + 1 == n { pts[if closed { 1 } else { i }] } else { pts[i + 1] };
 		let dx = next[0] - prev[0];
 		let dy = next[1] - prev[1];
 		let len = (dx * dx + dy * dy).sqrt().max(1e-9);

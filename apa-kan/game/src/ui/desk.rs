@@ -1167,8 +1167,14 @@ impl Paint<'_, '_, '_> {
 				],
 				None => [("Rings", rings), ("Marks", marks), ("Emblem", emblem)],
 			};
-			for (i, (label, value)) in rows.into_iter().enumerate() {
-				let y = h * (0.655 + i as f32 * 0.106);
+			let scores = if g.rules().developed_contacts() && play.setup.is_none() {
+				feedback::contacts(g, tile).map(|s| ("Contacts", s))
+			} else {
+				None
+			};
+			let step = if scores.is_some() { 0.082 } else { 0.106 };
+			for (i, (label, value)) in rows.into_iter().chain(scores).enumerate() {
+				let y = h * (0.655 + i as f32 * step);
 				self.line(x, y, w, 1., RULE);
 				let fs = (h * 0.032).clamp(13., 20.);
 				self.text(x, y + h * 0.016, 84., fs, label, MUTED, false, Justify::Left);
@@ -1308,7 +1314,7 @@ impl Paint<'_, '_, '_> {
 				let keys = if rules.is_pattern() && play.setup.is_some() {
 					"Rosette costs one less. Other emblems cost one extra. Hold a tile to see its rings and cost."
 				} else if rules.is_pattern() {
-					"Orange marks a Hold. Blue can break it. A diamond means no match, × means bead pressure and = means a tie."
+					"Orange marks a Hold. Blue can break it. An open diamond means mismatch. A circle means zero."
 				} else if play.remote.is_some() {
 					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
 				} else {

@@ -156,23 +156,8 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	for arc in board.arcs() {
 		let samples = arc.sample(visual::ARC_SAMPLES);
 		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
-		let center = visual::arc_touches_center(arc, board.center());
-		let style = contact::Style {
-			tile_radius: layout.tile_radius,
-			width: layout.arc_width,
-			neutral_width: layout.arc_width,
-			neutral: rgb_of(visual::board_arc_rgb(game.palette())),
-			stripe_off: f64::from(if center {
-				layout.stripe_off_center
-			} else {
-				layout.stripe_off
-			}),
-			hitch_r: f64::from(if center { layout.hitch_r_center } else { layout.hitch_r }),
-			braid_amp: f64::from(if center { layout.braid_amp_center } else { layout.braid_amp }),
-			zag_amp: f64::from(if center { layout.zag_amp_center } else { layout.zag_amp }),
-			scale: layout.scale,
-			teeth: visual::zag_teeth(arc),
-		};
+		let style =
+			contact::Style::new(layout.tile_radius, rgb_of(visual::board_arc_rgb(game.palette())));
 		contact::draw(
 			&mut layer,
 			&pts,
@@ -608,7 +593,7 @@ fn draw_grove_art(img: &mut RgbaImage, art: &[crate::tree_art::ArtPoly], layout:
 			})
 			.collect();
 		let c = visual::rgb8(poly.color);
-		fill_tris(img, &tris, rgba(c[0], c[1], c[2], 255));
+		fill_tris(img, &tris, rgba(c[0], c[1], c[2], (255. * poly.opacity).round() as u8));
 	}
 }
 
@@ -906,7 +891,12 @@ fn fill_triangle(
 			let w1 = ((c.0 - px) * (a.1 - py) - (a.0 - px) * (c.1 - py)) / area;
 			let w2 = 1.0 - w0 - w1;
 			if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-				put(img, x, y, color, 1.0);
+				put(img, x, y, color, f64::from(color[3]) / 255.);
+				continue;
+			}
+			// Translucent wash ribbons share edges. Feathering individual
+			// triangles would draw the internal seams twice.
+			if color[3] < 255 {
 				continue;
 			}
 			let d = (-w0).max(-w1).max(-w2);
@@ -1174,6 +1164,50 @@ mod tests {
 	}
 
 	#[test]
+	fn contact_symbols_are_outlines_and_preview_strokes_stop_halfway() {
+		use RingType::*;
+		use TileColor::*;
+		let tile =
+			|rings: &[(TileColor, RingType)]| Tile::with_typed_rings(1, Player::One, rings, 1, 1);
+		let plain = tile(&[(Blue, Normal)]);
+		let accent = tile(&[(Blue, Zag)]);
+		let other = tile(&[(Orange, Normal)]);
+		let triple = tile(&[(Blue, Normal), (Green, Normal), (Orange, Normal)]);
+		let path = [[0., 0.], [60., 0.], [120., 0.]];
+		let render = |a, b| {
+			let mut layer = ContactLayer::new();
+			contact::draw(
+				&mut layer,
+				&path,
+				Some(a),
+				b,
+				&RuleSet::pattern_maker(),
+				contact::Style::new(20., rgba(0, 0, 0, 255)),
+			);
+			layer
+		};
+		for (b, n) in [(plain, 5), (other, 25)] {
+			let layer = render(accent, Some(b));
+			let (_, shape, width, _) = layer.strokes.last().unwrap();
+			assert_eq!(shape.len(), n);
+			assert!(visual::polyline_length(&[shape[0], shape[n - 1]]) < 1e-8);
+			assert!(layer.beads.is_empty());
+			assert!(shape.iter().all(|[x, y]| (x - 60.).hypot(*y) > f64::from(*width)));
+		}
+		let hint = render(triple, None);
+		assert_eq!(hint.strokes.len(), 4, "three stripes and the empty half");
+		let split = hint.strokes[0].1[0][0];
+		assert!((split - (19.2 + 115.) / 2.).abs() < 1e-5);
+		assert!(hint.strokes[1..]
+			.iter()
+			.all(|(_, p, _, _)| (p.last().unwrap()[0] - split).abs() < 1e-5));
+		assert_eq!(render(triple, Some(triple)).strokes.len(), 3);
+		let beads = render(tile(&[(Green, Bead)]), None);
+		assert_eq!(beads.strokes.len(), 1, "no line through the discs");
+		assert_eq!(beads.beads.len(), 1);
+	}
+
+	#[test]
 	#[ignore = "writes matched and failed contacts for art review"]
 	fn edge_review() {
 		use RingType::*;
@@ -1198,18 +1232,7 @@ mod tests {
 		let bead = face(&[(Blue, Bead)]);
 		let braid = face(&[(Blue, Braid), (Orange, Braid)]);
 		let tie = face(&[(Blue, Normal), (Orange, Bead)]);
-		let style = contact::Style {
-			tile_radius: 54.,
-			width: 4.25,
-			neutral_width: 3.,
-			neutral: Light(rgba(178, 198, 187, 255)),
-			stripe_off: 4.5,
-			hitch_r: 10.,
-			braid_amp: 5.3,
-			zag_amp: 3.2,
-			scale: 219.,
-			teeth: 12.,
-		};
+		let style = contact::Style::new(54., Light(rgba(178, 198, 187, 255)));
 		let paper = rgba(250, 248, 239, 255);
 		let mut sheet = RgbaImage::from_pixel(960, 720, paper);
 		for (row, cols) in [
