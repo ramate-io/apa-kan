@@ -139,9 +139,25 @@ pub(super) fn build(
 		.spawn(Node {
 			width: px(if mobile { board_width } else { width }),
 			min_height: px(available.max(0.)),
-			padding: UiRect::vertical(px(if mobile || landscape { 8. } else { 20. })),
+			// Anchor portrait practice to the top. Reflowing feedback below
+			// the board must never shift a destination under the next tap.
+			padding: UiRect {
+				top: px(if mobile && playing {
+					8. + ((available - 580.) * 0.35).clamp(0., 64.)
+				} else if mobile || landscape {
+					8.
+				} else {
+					20.
+				}),
+				bottom: px(if mobile || landscape { 8. } else { 20. }),
+				..default()
+			},
 			align_items: AlignItems::Center,
-			justify_content: JustifyContent::Center,
+			justify_content: if mobile && playing {
+				JustifyContent::FlexStart
+			} else {
+				JustifyContent::Center
+			},
 			flex_direction: if mobile { FlexDirection::Column } else { FlexDirection::Row },
 			column_gap: px(gap),
 			..column(gap)
@@ -179,7 +195,7 @@ pub(super) fn build(
 			board_width.min((available - 271.).max(245.))
 		} else if mobile {
 			// Leave space for captioned choices and chapter navigation.
-			let share = if small && (p.lesson.hand.len() >= 2 || p.offers_first_steps()) {
+			let share = if small && (p.lesson.hand.len() >= 2 || p.basic() == Some(Basic::Owner)) {
 				0.31
 			} else if small {
 				0.38

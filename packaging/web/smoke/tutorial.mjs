@@ -118,9 +118,9 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await tap("Hint");
 		await wait(s => s.tutorial?.hint, "hint");
 		await capture("03-hint");
-		await tap("Retry");
-		await practice("Basics", 1);
-		await select("Site(0)");
+		await tap("Hint");
+		await wait(s => !s.tutorial.hint, "hide hint");
+		assert.equal((await practice("Basics", 1)).tutorial.selected, "Site(0)");
 		await solve("Site(1)");
 		await tap("Next", true);
 		await practice("Basics", 2);
@@ -144,9 +144,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await wrong("Site(0)");
 		await select("Site(1)");
 		await wrong("Site(3)");
-		await tap("Retry");
-		await practice("Basics", 3);
-		await select("Site(1)");
+		assert.equal((await practice("Basics", 3)).tutorial.selected, "Site(1)");
 		await solve("Site(2)");
 		await button("FirstSteps");
 		await capture("03-first-steps");
@@ -163,9 +161,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 			await select("Site(0)");
 			await wrong("Site(" + miss + ")");
 			await capture("05-" + label);
-			await tap("Retry");
-			await practice("Basics", step);
-			await select("Site(0)");
+			assert.equal((await practice("Basics", step)).tutorial.selected, "Site(0)");
 			await solve("Site(" + goal + ")");
 			await tap("Next");
 		}
