@@ -307,6 +307,17 @@ async function verifyMenuSwipes(page) {
 	try {
 		const left = 55, right = width - left;
 		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "Sprout"), "puzzle menu");
+		await page.keyboard.press("Slash");
+		await waitSnap(page, s => find(s, "Got it"), "carousel controls");
+		await shot(page, "controls-phone-carousel");
+		const covered = await drag(265, right, left, 277);
+		if (!find(covered, "Sprout")) throw Error("Swipe leaked through Help");
+		await tapPhoneButton(page, "Got it");
+		await waitSnap(page, s => !find(s, "Got it"), "close carousel Help");
+		await tapPhoneButton(page, "›");
+		await waitSnap(page, s => find(s, "Stepping Stones"), "next arrow");
+		await tapPhoneButton(page, "‹");
+		await waitSnap(page, s => find(s, "Sprout"), "previous arrow");
 		const next = await drag(265, right, left, 277);
 		if (!find(next, "Stepping Stones") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
 			throw Error("Spotlight swipe failed or scrolled the page");
@@ -444,7 +455,13 @@ async function phoneCamera(page) {
 		await tapPhoneButton(page,"•••");
 		await waitSnap(page, s=>s.buttons.some(b=>b.label==="Leave game"), "open phone help");
 		await shot(page,"developed-help");
-		await tapPhoneButton(page,"Close");
+		await tapPhoneButton(page,"Controls");
+		await waitSnap(page, s => s.control_tip === "Zoom", "match controls");
+		await page.keyboard.press("ArrowLeft");
+		await waitSnap(page, s => s.control_tip === "Focus", "match focus controls");
+		await shot(page, "controls-phone-focus-tip");
+		await tapPhoneButton(page, "Got it");
+		await waitSnap(page, s => !s.control_tip, "dismiss match controls");
 		const closed = await waitSnap(page, s=>s.buttons.some(b=>b.label==="Fit"), "return from phone help");
 		if (closed.match.turn !== initial.match.turn || closed.match.selection !== "Bench(0)") {
 			throw Error("Help changed the position or selection");
@@ -598,6 +615,14 @@ async function offlineBotGame(browser) {
 	await shot(page, "03-setup-done");
 	// A long press must never spend a pick, placement or swap.
 	const ready = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first human action");
+	if (ready.control_tip || !(ready.match.remaining > 0)) throw Error("Expected uninterrupted timed turn");
+	await page.keyboard.press("Slash");
+	const manual = await waitSnap(page, s => s.control_tip === "Zoom", "timed Help");
+	const ticking = await waitSnap(page, s => s.match.remaining < manual.match.remaining - 500, "clock during Help");
+	if (!ticking.control_tip || ticking.match.turn !== ready.match.turn) throw Error("Help changed turn");
+	await shot(page, "controls-desktop-timed");
+	await page.keyboard.press("Escape");
+	await waitSnap(page, s => s.control_tip === null, "dismiss timed Help");
 	const [x, y] = ready.match.clicks[0];
 	await page.mouse.move(x, y);
 	await page.mouse.down();

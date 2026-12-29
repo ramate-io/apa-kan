@@ -113,7 +113,9 @@ pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<Strin
 		return None;
 	}
 	let tile = g.tile_at(from)?;
-	let message = if !g.move_is_supported(from, tile) {
+	let message = if g.crown_slots().iter().any(|s| s.node == to && !s.accepts(tile)) {
+		"That flower needs a ring of its color.".into()
+	} else if !g.move_is_supported(from, tile) {
 		format!(
 			"Needs help before leaving. Friendly neighbors {}/{}.",
 			g.support_count(from),

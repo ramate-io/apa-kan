@@ -1475,7 +1475,12 @@ impl Paint<'_, '_, '_> {
 				_ => "All goals matched.".into(),
 			}
 		} else if g.status().is_over() {
-			"Run ended. Undo or retry the puzzle.".into()
+			match g.board().name() {
+				"Side by Side" => "No helper beside the double ring. Try Undo.",
+				"Woven Bridge" => "Missing link. The braid needs both colors. Try Undo.",
+				_ => "Run ended. Undo or retry the puzzle.",
+			}
+			.into()
 		} else if let Some((hint, _)) =
 			play.notice.as_ref().filter(|(text, _)| text.starts_with("Hint · "))
 		{

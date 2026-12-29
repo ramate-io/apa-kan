@@ -147,9 +147,31 @@ export async function controls(browser, helpers) {
 export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot}) {
 	const page = await browser.newPage({ viewport: {width:320,height:640} });
 	watch(page, "keyboard");
+	await page.addInitScript(k => {
+		for (const method of ["getItem", "setItem"]) {
+			const original = Storage.prototype[method];
+			Storage.prototype[method] = function(item, ...args) {
+				if (item === k) throw new DOMException("Blocked", "SecurityError");
+				return original.call(this, item, ...args);
+			};
+		}
+	}, key);
 	try {
 		await load(page, "/#/puzzles?play=sprout", "keyboard");
 		const opened = await waitSnap(page, s => s.match?.board === "Sprout" && !s.match.intro, "keyboard opening");
+		await page.keyboard.press("Slash");
+		await waitSnap(page, s => s.control_tip === "Zoom", "keyboard Help");
+		await page.keyboard.press("ArrowLeft");
+		await waitSnap(page, s => s.control_tip === "Undo", "keyboard Undo help");
+		await shot(page, "controls-narrow-undo");
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Enter");
+		await waitSnap(page, s => s.control_tip === null, "hide tips without storage");
+		await page.keyboard.press("Slash");
+		await waitSnap(page, s => s.buttons.some(b => b.label === "Show automatic tips"), "session preference");
+		await page.keyboard.press("Escape");
+		await waitSnap(page, s => s.control_tip === null, "keyboard dismiss");
 		async function key(code) {
 			const before = await snap(page);
 			await page.keyboard.press(code);

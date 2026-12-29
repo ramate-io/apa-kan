@@ -155,6 +155,13 @@ impl Control {
 	}
 }
 
+pub(super) fn help_available(play: &PlayState, queued: bool) -> bool {
+	play.setup.is_none()
+		&& !queued
+		&& play.game.pattern_hold().is_none()
+		&& (play.game.rules().solo || !play.game.status().is_over())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn input(
 	mut commands: Commands,
@@ -179,10 +186,8 @@ pub(super) fn input(
 		&& [Player::One, Player::Two]
 			.into_iter()
 			.any(|p| (!solo || p == Player::One) && game.bench(p).len() > desk::RACK_SIZE);
-	let hold = game.pattern_hold().is_some()
-		|| play.remote.as_ref().is_some_and(|r| r.session.queued().is_some());
-	let available =
-		!desk.covered() && play.setup.is_none() && !hold && (solo || !game.status().is_over());
+	let queued = play.remote.as_ref().is_some_and(|r| r.session.queued().is_some());
+	let available = !desk.covered() && help_available(&play, queued);
 	let idle = desk.idle()
 		&& play.selection == Selection::None
 		&& play.light.is_none()
@@ -261,7 +266,7 @@ pub(super) fn input(
 			let board = Board {
 				solo,
 				timed: game.clock().is_some(),
-				hold,
+				hold: game.pattern_hold().is_some() || queued,
 				safe: !matches!(game.board().name(), "Sprout" | "Stepping Stones"),
 				cropped: camera::cropped(&cam, &play, &layout),
 				large: game.board().node_count() > 7,
@@ -381,7 +386,7 @@ pub(crate) fn carousel(
 		narrow: false,
 		short: windows.iter().any(|w| w.height() < 440.),
 	});
-	menu.blocked = v.blocked();
+	menu.blocked = shell.can_browse_puzzles() && v.blocked();
 	render(&mut commands, &font, &cards, next);
 }
 

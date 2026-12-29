@@ -131,9 +131,28 @@ The default starter deck is reproducible from the public account ID. It stays th
 
 Hosted smoke exercises both signed rounds in two browser contexts. The driver tries visible cells in order and waits for the lock button. It never reads secret choices. Set `SMOKE_HOLD=1` for a local hand-off draft and placement guide check. When updating a deployment, upgrade the server before clients that create personal deck games.
 
-Set `SMOKE_PUZZLES=1` to solve all six Beginner and Intermediate boards at par using touch input and check the saved scores after a reload.
+### Tutorial and puzzle verification
 
-Add `SMOKE_TUTORIAL=all` for first-run, replay, mid-lesson reload, navigation and storage checks with real browser input. To isolate a failure use `SMOKE_TUTORIAL_ONLY=1` without `--hosted` and pick a profile from `tactics`, `desktop`, `phone`, `narrow`, `skip`, `blocked`, `routes` and `play`. The [walkthrough](../../docs/tutorial/README.md) covers the reset procedure. The web CI artifact includes `tutorial.html`, a contact sheet and individual frames.
+From the repository root, build the release WASM bundle and run the browser driver against a disposable server. Use the matching wasm-bindgen and a current Binaryen as described above. The build log reports whether wasm-opt ran.
+
+```sh
+cargo fmt --all --check
+cargo test --locked -p apa-kan-core --lib puzzle:: -- --nocapture
+cargo test --locked -p apa-kan --no-default-features --lib
+SMOKE_TUTORIAL=all SMOKE_HOLD=1 SMOKE_PUZZLES=1 cargo run --release --locked -p apa-kan-smoke -- --build --hosted --out smoke-out
+```
+
+Open `smoke-out/tutorial.html` with its PNG files in place. The web CI artifact includes the gallery, contact sheet and console log. All touch input here is Chromium emulation. Use a physical device separately for OS gestures and touch latency.
+
+To reproduce one case on an existing build, serve `dist/web` on loopback and run the Node driver from the repository root. Install dependencies in `packaging/web/smoke` first.
+
+```sh
+SMOKE_URL=http://127.0.0.1:4173 SMOKE_TUTORIAL_ONLY=1 SMOKE_TUTORIAL=handoff node packaging/web/smoke/smoke.mjs
+```
+
+- `SMOKE_TUTORIAL=all` covers practice, both playlists, keyboard-only Sprout and the control tips. Single profiles are `desktop`, `phone`, `narrow`, `handoff`, `migration`, `tactics`, `skip`, `blocked`, `routes` and `play`.
+- To run a group independently, replace `SMOKE_TUTORIAL=handoff` with `SMOKE_PLAYLISTS=1` for the two tracks, `SMOKE_CONTROLS=1` for keyboard, camera and tips, `SMOKE_HOLD=1` for local draft and phone focus, or `SMOKE_PUZZLES=1` for the six earlier Beginner and Intermediate boards. Omit `SMOKE_TUTORIAL_ONLY` to also exercise the timed bot match and historical puzzle routes.
+- See the [walkthrough](../../docs/tutorial/README.md) for local save behavior and the [puzzle proofs](../../docs/puzzle-bounds.md) for exact moves and counts. After changing catalog order or art, regenerate the cover sheet with `cargo test --locked -p apa-kan --no-default-features --lib puzzle_atlas -- --ignored` and rerun the catalog test.
 
 Ship the full web bundle, including the signing worker. The desktop, browser
 and mobile clients use HTTP writes and WebSocket commits. The 1.5 second

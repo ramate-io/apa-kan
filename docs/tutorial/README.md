@@ -32,6 +32,16 @@ Choose **Play First Steps** at the end of First moves, or open **Puzzles → Pla
 
 In solo puzzles, Tab and Shift+Tab cycle through tiles and empty sites. Press Enter or Space to select or play, I to inspect a focused tile, F to fit the board, U to undo and R to retry. On a teaching board, G shows a clue. Press N after solving to continue when **Next** is available.
 
+See [proofs and playable routes](../puzzle-bounds.md) for the full playlist order, common mistakes and action counts.
+
+## Finding the controls
+
+Open **Help** on a puzzle or **••• → Controls** in a match. Press **/** or **F1** to use the keyboard. Browse with the left and right arrows or **Next tip**. Tab moves focus. Enter activates the focused button. **Got it**, **Try it** and Escape close the card. Start a new gesture after closing it. On Featured, use Help beside the counter for the swipe diagram.
+
+Sprout and Stepping Stones stay uninterrupted. On later solo boards a settled camera, an unfamiliar tile or an overflowing hand can prompt one tip. The game remembers dismissals and successful controls. **Hide automatic tips** keeps manual Help available. **Reset tips** in board Help resets only `ododo.controls.v1`. It leaves lessons, decks and scores alone. If local storage is unavailable the preference lasts until the game closes.
+
+In Head-to-Head, help is manual. Play and clocks continue while it is open. A Hold or queued reply takes priority. On phones, **Fit** restores the board, **Last move** follows the last play and **Focus tile** follows the selection. During a Hold use **Focus Hold**.
+
 ### Adding a track
 
 Register a new list in [PLAYLISTS](../../apa-kan/game/src/puzzle_catalog.rs). Give it a unique stable ID, a title and ordered existing keys. For example, a topic covering helpers can use the following entry.

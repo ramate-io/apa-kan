@@ -177,6 +177,7 @@ fn match_snapshot(
 	serde_json::json!({
 		"setup": play.setup.is_some(),
 		"turn": play.game.turn_count(),
+		"remaining": play.game.remaining_ms(play.game.current_player()),
 		"player": play.game.current_player().label(),
 		"over": over,
 		"hold": play.game.pattern_hold().filter(|_|!over).map(|h|h.masks.iter().map(|m|m.nodes()).collect::<Vec<_>>()),
@@ -347,6 +348,8 @@ fn play_crown_route(width: f32, height: f32) -> Result<(), String> {
 	}
 	complete_setup_if_ready(&mut play, None);
 	assert!(play.setup.is_none());
+	assert!(super::tips::help_available(&play, false));
+	assert!(!super::tips::help_available(&play, true));
 	let l = super::desk::Layout::new(width, height);
 	let layout = UiLayout(l.view(cfg.rules.bag_size as usize, cfg.rules.solo));
 	let moves: Vec<(String, usize, u8)> =
@@ -377,6 +380,7 @@ fn play_crown_route(width: f32, height: f32) -> Result<(), String> {
 		if i == 21 {
 			let hold = play.game.pattern_hold().ok_or("expected Crown")?;
 			assert_eq!(hold.player, Player::Two);
+			assert!(!super::tips::help_available(&play, false));
 			assert_eq!(hold.masks[0].nodes(), [10, 12, 13, 15]);
 			assert_eq!(play.game.current_player(), Player::One);
 		}

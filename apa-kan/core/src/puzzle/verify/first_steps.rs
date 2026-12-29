@@ -61,9 +61,8 @@ fn two_colors_accepts_either_order_at_par() {
 	assert!(wins.iter().any(|path| path == &blue_first));
 
 	let mut g = game("colors");
-	for action in [add(0, 0), mv(0, 2), add(0, 0), mv(0, 1)] {
-		g.apply(action).unwrap();
-	}
+	g.apply(add(0, 0)).unwrap();
+	assert!(g.apply(mv(0, 2)).is_err());
 	assert!(!is_puzzle_win(g.status()));
 	assert_eq!(g.crown_progress(), (0, 2));
 }
