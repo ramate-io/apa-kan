@@ -99,9 +99,12 @@ export async function controls(browser, helpers) {
 			assert.deepEqual(game(fit), game(initial));
 			await capture("restored");
 			if (touch) {
-				await finger("touchStart", [[x,y]]);
-				await finger("touchCancel", []);
-				assert.deepEqual(game(await settle()), game(initial));
+				// Queue cancellation with the press. A software renderer can take
+				// longer than the inspection threshold to acknowledge touchStart.
+				await Promise.all([finger("touchStart", [[x,y]]), finger("touchCancel", [])]);
+				const cancelled = await settle();
+				assert(!cancelled.details);
+				assert.deepEqual(game(cancelled), game(initial));
 				await page.touchscreen.tap(x,y);
 			} else {
 				await page.mouse.click(x,y);

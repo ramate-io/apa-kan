@@ -73,9 +73,13 @@ The same blue hit meets one ring, two rings and then another single. The readout
 |---|---|---|
 | [![The pinch diagram appears after the camera settles.](gallery/controls-phone-zoom-tip.png)](gallery/controls-phone-zoom-tip.png) | [![Crown Ascent after spreading two fingers.](gallery/controls-phone-zoomed.png)](gallery/controls-phone-zoomed.png) | [![The same view after dragging the board.](gallery/controls-phone-panned.png)](gallery/controls-phone-panned.png) |
 
-| Keyboard |
-|---|
-| [![Focus ring on the gold start at 320 pixels wide.](gallery/keyboard-narrow-focus.png)](gallery/keyboard-narrow-focus.png) |
+| Fit | Inspection | Keyboard |
+|---|---|---|
+| [![Fit restores the full board.](gallery/controls-phone-restored.png)](gallery/controls-phone-restored.png) | [![Long-press instructions with independent tip settings.](gallery/controls-phone-inspect-tip.png)](gallery/controls-phone-inspect-tip.png) | [![Focus ring on the gold start at 320 pixels wide.](gallery/keyboard-narrow-focus.png)](gallery/keyboard-narrow-focus.png) |
+
+| Pan help | Rotate with Help open |
+|---|---|
+| [![Pan instructions while the green bench tile remains selected.](gallery/controls-phone-pan-tip.png)](gallery/controls-phone-pan-tip.png) | [![The same card in landscape names the wider Recenter button.](gallery/controls-phone-landscape.png)](gallery/controls-phone-landscape.png) |
 
 | Swipe | Head-to-Head | Fit in play |
 |---|---|---|
