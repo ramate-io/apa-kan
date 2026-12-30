@@ -9,6 +9,8 @@ use bevy::window::PrimaryWindow;
 mod collection;
 mod learn;
 mod lesson;
+pub(crate) mod lineup;
+mod storage;
 use crate::tutorial::{Action as Learn, Practice};
 use learn::Screen;
 mod lobby;
@@ -155,6 +157,7 @@ enum ShellBtn {
 	Puzzle(puzzles::PuzzleAction),
 	Guide(lobby::Action),
 	Browse(collection::Action),
+	Manage(collection::Manage),
 	Reward(RewardKind),
 	Clock(ClockKind),
 	Review(bool),
@@ -199,6 +202,11 @@ extern "C" {
 }
 
 pub fn plugin(app: &mut App) {
+	#[cfg(not(target_arch = "wasm32"))]
+	app.add_systems(
+		Update,
+		collection::type_name.before(handle_clicks).run_if(in_state(AppScreen::Shell)),
+	);
 	puzzles::register(app);
 	app.world()
 		.resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
@@ -294,7 +302,7 @@ fn rebuild_if_needed(
 	}
 	if matches!(shell.page, ShellPage::HeadToHead | ShellPage::Tiles) {
 		let personal = if shell.page == ShellPage::Tiles {
-			shell.collection.in_decks()
+			shell.collection.personal() && !crate::remote::owned_slots().is_empty()
 		} else {
 			matches!(shell.opponent, OpponentKind::Online | OpponentKind::Ranked)
 				&& shell.reward == RewardKind::Casual
@@ -661,6 +669,10 @@ fn handle_clicks(
 			ShellBtn::Guide(action) => {
 				shell.patterns.apply(action);
 			}
+			ShellBtn::Manage(a) => {
+				shell.collection.manage(a, &base.0.rules);
+				scroll.y = 0.;
+			}
 			ShellBtn::Browse(action) => {
 				shell.collection.apply(action);
 				if matches!(action, collection::Action::Page(_)) {
@@ -677,7 +689,12 @@ fn handle_clicks(
 			}
 			ShellBtn::UseStarter => {
 				if !crate::remote::owned_slots().is_empty() {
-					shell.opponent = OpponentKind::Online;
+					if shell.collection.personal() {
+						shell.opponent = OpponentKind::Online;
+					} else if matches!(shell.opponent, OpponentKind::Online | OpponentKind::Ranked)
+					{
+						shell.opponent = OpponentKind::Bot;
+					}
 					shell.reward = RewardKind::Casual;
 				}
 				shell.review = false;
@@ -687,6 +704,9 @@ fn handle_clicks(
 				replace_browser_route(&Route::HeadToHead);
 			}
 			ShellBtn::Page(page) => {
+				if shell.page == ShellPage::Tiles && shell.collection.in_decks() {
+					shell.collection.manage(collection::Manage::Cancel, &base.0.rules);
+				}
 				shell.page = page;
 				scroll.y = 0.;
 				shell.patterns.open = false;
@@ -982,9 +1002,11 @@ fn start_cfg(
 	// The player's saved starter is account-bound. The second offline seat
 	// has no account here, so use this device's persistent guest deck.
 	cfg.seed = rand::random();
-	cfg.skip_setup = false;
+	cfg.skip_setup = true;
 	cfg.setup.deck_seed = Some(cfg.seed);
-	cfg.setup.starter_seeds = Some(collection::saved_seeds());
+	let seeds = collection::saved_seeds();
+	cfg.setup.starter_seeds = Some(seeds);
+	cfg.prebuilt = Some(lineup::local(&cfg.rules, seeds, cfg.seed)?);
 	cfg.time_control = match shell.clock {
 		ClockKind::Unclocked => None,
 		ClockKind::FiveMin => Some(TimeControl::FiveMin),
@@ -1193,7 +1215,7 @@ mod tests {
 		assert!(div.is_none());
 		assert_eq!(cfg.bot2, shell.bot);
 		let seeds = cfg.setup.starter_seeds.unwrap();
-		assert_eq!(seeds[0], apa_kan_tx::starter_seed(crate::identity::account()));
+		assert_eq!(seeds, collection::saved_seeds());
 		let (again, _) = start_cfg(&shell, &GameConfig::default()).unwrap();
 		assert_eq!(seeds[0], again.setup.starter_seeds.unwrap()[0]);
 		assert_eq!(seeds, again.setup.starter_seeds.unwrap());
@@ -1203,7 +1225,7 @@ mod tests {
 	fn lock_in_uses_the_starter_shown_in_tiles() {
 		let s = ShellState::default();
 		let cfg = start_cfg(&s, &GameConfig::default()).unwrap().0;
-		let seed = apa_kan_tx::starter_seed(crate::identity::account());
+		let seed = collection::saved_seeds()[0];
 		let [expected, _] = crate::deck::starter_decks(&cfg.rules, [seed, seed]);
 		let [hand, guest] = crate::deck::collections_for_setup(
 			&cfg.rules,
@@ -1213,6 +1235,10 @@ mod tests {
 		);
 		assert_eq!(hand, expected);
 		assert_eq!(hand.len(), 27);
+		let ready = cfg.prebuilt.as_ref().unwrap();
+		assert_eq!(ready.bench(crate::game::Player::One).len(), 11);
+		assert_eq!(ready.bench(crate::game::Player::Two).len(), 11);
+		assert!(cfg.skip_setup);
 		assert!(hand.iter().all(|a| guest.iter().all(|b| a.id != b.id)));
 	}
 	#[test]
@@ -1258,7 +1284,8 @@ mod tests {
 		let puzzle = start_puzzle_named(&GameConfig::default(), "crown").unwrap();
 		let base = LobbyConfig::new(&puzzle);
 		let (cfg, _) = start_cfg(&ShellState::default(), &base.0).unwrap();
-		assert!(!cfg.skip_setup && !cfg.rules.solo);
+		assert!(cfg.skip_setup && !cfg.rules.solo);
+		assert_eq!(cfg.prebuilt.unwrap().bench(Player::One).len(), 11);
 		assert!(cfg.puzzle.is_none());
 	}
 

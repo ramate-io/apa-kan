@@ -121,15 +121,17 @@ See [account acceptance and release notes](ACCOUNTS.md), [browser identity](IDEN
 
 ### Game invitations
 
-**Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Each player brings their own online deck and selects a bench through signed commitments and reveals. Other visitors can spectate once both seats are taken.
+**Head-to-Head → Challenge → Create challenge** copies an invitation. A second account opens the link to join. Each player brings a preselected eleven. The client handles signed commitments and reveals automatically. Other visitors can spectate once both seats are taken.
 
 **Tiles → Decks → Manage owned tiles** or **Shop → My tiles** shows your delivered copies. Choose **Use in deck** and replace a slot. Each copy can occupy one slot. View the online deck to restore one starter tile or all 27. Copies belong to the account. Choices are saved in this browser and apply only to new online challenges. Account sign-in checks the saved choices against private receipts. A receipt outage leaves the starter available. The server checks ownership again at create and join. The selected copy IDs, designs and slot numbers are part of the public signed game record. Receipts remain private.
 
 Production accepts paid, delivered live copies. Staging sandbox copies work only on staging. Demo copies are preview only. Local and bot games always use the original starter.
 
-The default starter deck is reproducible from the public account ID. It stays the same across seats, devices and key restoration. The versioned generator is shared by the menu, local draft, server and replay. It creates no economic inventory. The opponent can reconstruct the pool, while draft picks remain private until the reveal. Local hand-off gives the second player a guest deck. Native clients need a persistent identity (`APAKAN_KEY_FILE` or recovery phrase) for the same starter across launches.
+Your starter collection is reproducible from your public account ID. **Tiles → Decks** stores named selections locally for this collection. Names and active selections stay on this device. Browser storage restrictions can make changes temporary. Offline guests use a local seed. The second local player uses a separate guest collection. Changing a selected owned copy can invalidate a saved deck, even when the replacement has the same design.
 
-Hosted smoke exercises both signed rounds in two browser contexts. The driver tries visible cells in order and waits for the lock button. It never reads secret choices. Set `SMOKE_HOLD=1` for a local hand-off draft and placement guide check. When updating a deployment, upgrade the server before clients that create personal deck games.
+The current client chooses all eleven before the opening reveal. It pins the ordered selection for the deal so that another tab or a restart cannot change its last four through the editor. A missing or conflicting selection during recovery may require manual input. The server still accepts the existing two signed rounds. Older clients can still choose their final four after seeing the opening. Enforcing simultaneous eleven-tile selection across all clients would require a protocol change.
+
+Hosted smoke exercises both signed rounds in two browser contexts. The driver checks both revealed elevens, move delivery and reconnect. It never reads secret choices. Set `SMOKE_HOLD=1` for a local hand-off and placement guide check. When updating a deployment, upgrade the server before clients that create personal deck games.
 
 ### Tutorial and puzzle verification
 
@@ -151,7 +153,7 @@ SMOKE_URL=http://127.0.0.1:4173 SMOKE_TUTORIAL_ONLY=1 SMOKE_TUTORIAL=handoff nod
 ```
 
 - `SMOKE_TUTORIAL=all` covers practice, both playlists, keyboard-only Sprout, the control tips, the six earlier introductory boards and local Head-to-Head. Single profiles are `desktop`, `phone`, `narrow`, `handoff`, `migration`, `tactics`, `skip`, `blocked`, `routes` and `play`.
-- To run a group independently, replace `SMOKE_TUTORIAL=handoff` with `SMOKE_PLAYLISTS=1` for the two tracks, `SMOKE_CONTROLS=1` for keyboard, camera and tips, `SMOKE_HOLD=1` for local draft and phone focus, or `SMOKE_PUZZLES=1` for the six earlier Beginner and Intermediate boards. Omit `SMOKE_TUTORIAL_ONLY` to also exercise the timed bot match and historical puzzle routes.
+- To run a group independently, replace `SMOKE_TUTORIAL=handoff` with `SMOKE_PLAYLISTS=1` for the two tracks, `SMOKE_CONTROLS=1` for keyboard, camera and tips, `SMOKE_HOLD=1` for local play and phone focus, or `SMOKE_PUZZLES=1` for the six earlier Beginner and Intermediate boards. Omit `SMOKE_TUTORIAL_ONLY` to also exercise the timed bot match and historical puzzle routes.
 - See the [walkthrough](../../docs/tutorial/README.md) for local save behavior and the [puzzle proofs](../../docs/puzzle-bounds.md) for exact moves and counts. After changing catalog order or art, regenerate the cover sheet with `cargo test --locked -p apa-kan --no-default-features --lib puzzle_atlas -- --ignored` and rerun the catalog test.
 
 To review the puzzle header and inline tips, compare `playlist-phone-inspect-tip.png` with `playlist-phone-inspect-selected.png`. The pointer must remain on the guardian while a tile is selected and placed. Check `controls-phone-landscape.png` for a clear board center and visible toolbar after rotation. In `controls-desktop-fit-tip.png` the pointer targets Recenter. The restored view should keep the original score and hand.

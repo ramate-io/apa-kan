@@ -12,11 +12,13 @@ See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed ben
 
 **Puzzles** recommends Sprout on the first visit. Swipe through Featured or open Playlists to browse 21 boards by topic or difficulty. **Continue** starts the first unsolved board. You can play any board at any time. First Bloom shares one best score across First Steps and Beginner. Revisit solved boards under Completed. Personal bests are stored on this device.
 
-**Head-to-Head** offers Local hand-off, Bot and private Challenge. Your account starts with a saved, personal deck. Every new match uses a saved deck. Use **Lock in and play** to go straight to the draft or **View deck** to review the tiles first. Pick seven tiles in secret and then four after the reveal. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
+**Head-to-Head** starts with all eleven tiles ready to play. Review your active deck before starting. Local hand-off and bot games give the second seat its own automatic eleven. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
 
-Choose **Explore all placements** in the lobby, or open **Patterns** during the draft or a match. Select a family and step through its legal sites for either player. The graveyard shows the shared recovery queue. Use the arrows to review moves and **Live** to resume.
+Choose **Explore all placements** in the lobby, or open **Patterns** during a match. Select a family and step through its legal sites for either player. The graveyard shows the shared recovery queue. Use the arrows to review moves and **Live** to resume.
 
-**Tiles** shows the 27 tiles in your starter deck. Filter by ring count and select any tile to inspect its character, rings, marks, emblem and draft cost. The starter deck follows your account and is separate from tradeable tiles.
+**Tiles → Collection** shows the 27 tiles in your starter collection. Filter by ring count and inspect a tile to see its character, rings, marks, emblem and cost.
+
+**Tiles → Decks** lets you save multiple named decks on this device. Choose **New deck** or **Edit active**, tap a tile to add or remove it, then choose **Save and use**. The browser asks for a name when you save. On desktop builds, type while editing and use Backspace to erase. Select a saved name to make that deck active. If you have no valid saved selection, the game supplies a legal eleven. Starter and owned collections have separate lists.
 
 **Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
 
@@ -28,7 +30,7 @@ Hold or double-click a tile to enlarge it. You can also choose **Inspect tile** 
 
 ### Playing on a phone
 
-Swipe left or right across the draft gallery, picks, collection or either hand to see more tiles. The arrows do the same thing. The bar under **Choose seven** tracks picks. Each small color meter tracks rings of that color, including rings on multicolor tiles. Open **Limits** for exact counts and the special ring limits. A faded tile with a cross would exceed a limit.
+Swipe left or right across the collection, deck or either hand to see more tiles. The arrows do the same thing. The deck editor shows the current cost and ring counts.
 
 During a match, pinch the board to zoom and drag to pan. **Fit** restores the whole board. **Last move** finds the latest play. **Focus tile** shows the selected tile and its options, or available starting sites for a tile in your hand. When a pattern is at stake, clear your selection and tap **Focus Hold** to see it.
 
@@ -85,14 +87,14 @@ To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock
 
 **Make a formation and keep its exact sites through one opposing reply.** Each player has 55 winning sets on Rosette 8. Long Crescent has 24, Twins 12, Crown 5, Double Triangle 5, Wheel 4 and Fan 5. Your own home sites never count. P1 starts on 17–20 and P2 on 5–8. The other player's home sites can count. If you make several formations, keeping any one of the original sets wins.
 
-**Build an eleven-tile bench.** Both players secretly choose seven tiles from their mixed collections of 27. Reveal together, then choose four more from the remaining tiles. Each seven must have at least one legal completion. Each tile costs its physical ring count, plus one for Crescent Moon, Carving or Blocker, minus one for Rosette, with a floor of zero. Spend at most 17 points. Count every physical ring toward its color limit of five and every zag, braid or bead toward its own type limit of six. A discounted ring still counts. Reserve tiles stay out of play.
+**Build an eleven-tile deck.** Choose eleven physical tiles from your collection before the match. Each copy can be used once. Each tile costs its physical ring count, plus one for Crescent Moon, Carving or Blocker, minus one for Rosette, with a floor of zero. Spend at most 17 points. Count every physical ring toward its color limit of five and every zag, braid or bead toward its own type limit of six. A discounted ring still counts. Reserve tiles stay out of play.
 
 **Take one action.** Alternate from the start. Each player owes three opening ADDs while legal.
 
 * **ADD** a tile from your bench to an empty home site. A placement that immediately overwhelms that tile must also remove an enemy.
 * **MOVE** exactly the number of marks on the tile, ending on an empty site. Do not reuse an edge. Crossing an occupied site costs a step and requires a shared normal color and at least as many rings on the crossed tile as on the mover. Blocker prevents traversal. A mover needs one fewer distinct supporting friends than it has rings. A friend supports when the mover's strongest match is at least its strongest mismatch on that contact, including zero against zero.
 * **SWAP** a tile with one normal ring and no other rings with an adjacent tile of either owner.
-* **RECOVER** the oldest casualty in the shared graveyard onto your bench as your tile. The draft limits no longer apply. Recovery leaves all contacts alone.
+* **RECOVER** the oldest casualty in the shared graveyard onto your bench as your tile. The deck limits no longer apply. Recovery leaves all contacts alone.
 
 A tile may not land on a site it left in either of the last two completed actions, even after changing owners. This applies to both tiles in a swap. Every action ages the restriction.
 

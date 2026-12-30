@@ -35,7 +35,7 @@ pub(super) fn lesson(step: usize) -> Lesson {
 	match step {
 		0 => {
 			l.title = "One point left";
-			l.task="Pick 7, reveal, then add 4. Your first ten cost 16 of 17 points. A Rosette saves one point.\n\nTap the tile that fits the last slot.";
+			l.task="Build an eleven-tile deck. Your first ten cost 16 of 17 points. A Rosette saves one point.\n\nTap the tile that fits the last slot.";
 			l.hint = "Count the rings, then subtract one for the Rosette.";
 			l.success =
 				"Two rings minus one for the Rosette. You spent exactly 17 points on eleven tiles.";

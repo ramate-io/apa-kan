@@ -184,7 +184,7 @@ async function mainThreadStack(page) {
 
 async function shot(page, name) {
 	const file = path.join(OUT, `${name}.png`);
-	await page.screenshot({ path: file });
+	await page.screenshot({ path: file, timeout: 120_000 });
 	log(`screenshot ${file}`);
 }
 
@@ -400,41 +400,6 @@ async function verifyMenuSwipes(page) {
 	}
 }
 
-// Run after five human picks. The latest pick must be on the second tray
-// page, independently of the unfiltered opening pool's first page.
-async function verifyDraftSwipes(page) {
-	const before = await waitSnap(page, s => s.buttons.some(b => b.label === "All tiles"), "phone draft filters");
-	const { width, height } = page.viewportSize();
-	const session = await page.context().newCDPSession(page);
-	const swipe = async (y, forward, arrow, tray) => {
-		const from = forward ? width * 0.8 : width * 0.16;
-		await swipeRow(session, y, from, width - from);
-		const fresh = await waitSnap(page, s => s.buttons.some(b =>
-			b.label === arrow && (tray ? b.y > height / 2 : b.y < height / 2)), "draft swipe " + arrow);
-		if (fresh.details || fresh.match?.log !== before.match.log || fresh.match?.warning) {
-			throw Error("Swiping the draft changed a pick or opened details");
-		}
-	};
-	try {
-		// Expanding the limits drawer reflows the gallery without making a pick.
-		const targets = JSON.stringify(before.match.clicks);
-		await tapPhoneButton(page, "Limits");
-		await waitSnap(page, s => JSON.stringify(s.match.clicks) !== targets, "expand draft limits");
-		await shot(page, "draft-limits");
-		await tapPhoneButton(page, "Limits");
-		await waitSnap(page, s => JSON.stringify(s.match.clicks) === targets, "collapse draft limits");
-		await swipe(243, true, "‹", false);
-		await swipe(height - 110, false, "›", true);
-		await shot(page, "draft-scrolled");
-		await swipe(height - 110, true, "‹", true);
-		await tapPhoneButton(page, "1 pt");
-		await waitSnap(page, s => !s.buttons.some(b => b.label === "‹" && b.y < height/2), "filter resets page");
-		await tapPhoneButton(page, "All tiles");
-	} finally {
-		await session.detach();
-	}
-}
-
 async function tapPhoneButton(page, label) {
 	const s = await waitSnap(page, s => s.buttons.some(b => b.label === label), "phone control " + label);
 	const {x, y} = s.buttons.find(b => b.label === label);
@@ -531,7 +496,7 @@ async function localHold(browser) {
 	await clickButton(page, "Untimed");
 	await clickButton(page, "View deck");
 	await clickButton(page, "Lock in deck");
-	await waitSnap(page, s => s.match?.setup && s.match.clicks.length, "local draft");
+	await waitSnap(page, s => s.match?.hand.length === 11 && !s.match.setup, "local eleven");
 	await clickButton(page, "Patterns");
 	await waitSnap(page, s => s.buttons.some(b => b.label === "Close"), "guide open");
 	await pair("developed-guide");
@@ -542,21 +507,6 @@ async function localHold(browser) {
 	await pair("developed-placement");
 	await clickButton(page, "Close");
 	await waitSnap(page, s => !s.buttons.some(b => b.label === "Close"), "guide closed");
-	// Two 7+4 drafts with four confirmations. Reveal also advances on a
-	// timer, so it may already be complete when the next snapshot arrives.
-	let step = 0;
-	while ((await snap(page)).match?.setup) {
-		if (step >= 27) throw new Error("local draft did not complete");
-		if (step === 5) {
-			await resize(phone);
-			await verifyDraftSwipes(page);
-			await resize(desktop);
-		}
-		if (step === 21) await pair("developed-draft");
-		await humanAction(page, "hot seat draft " + step++);
-	}
-	if (step < 26) throw new Error("draft ended early at " + step);
-	await waitSnap(page,s=>s.match && !s.match.setup,"local match after lock-in");
 	for (let i=0;i<2;i++) await humanAction(page, "local opening");
 	await waitSnap(page,s=>s.match.turn===2,"both human turns");
 	await pair("developed-play");
@@ -605,10 +555,31 @@ async function offlineBotGame(browser) {
 		await clickButton(page, "Decks");
 		await waitSnap(page, s => s.buttons.some(b => b.label === "Use in Head-to-Head"), "saved deck");
 		await shot(page, "01-decks");
+		if (!allowLegacyWeb()) {
+			await clickButton(page, "Edit active");
+			await waitSnap(page, s => s.buttons.some(b => b.label === "Save and use"), "editing eleven");
+			await shot(page, "01-edit-eleven");
+			const chosen = snap => snap.buttons.filter(b => /^IN · /.test(b.label));
+			const selected = chosen(await snap(page));
+			if (selected.length !== 11) throw Error("Expected eleven selected tiles");
+			const first = selected.sort((a,b) => a.y - b.y)[0];
+			await page.mouse.click(first.x, first.y);
+			await waitSnap(page, s => chosen(s).length === 10, "deselect tile");
+			await page.mouse.click(first.x, first.y);
+			await waitSnap(page, s => chosen(s).length === 11, "restore tile");
+			page.once("dialog", dialog => dialog.accept("Orchard"));
+			await clickButton(page, "Save and use");
+			await waitSnap(page, s => s.buttons.some(b => b.label.includes("Orchard")), "named eleven");
+		}
 		await reload(page);
 		await clickButton(page, "Tiles");
 		const restored = await waitSnap(page, s => s.buttons.some(b => b.label === "All"), "collection after reload");
 		if (JSON.stringify(initial) !== JSON.stringify(faces(restored))) throw new Error("starter changed on reload");
+		if (!allowLegacyWeb()) {
+			await clickButton(page, "Decks");
+			await waitSnap(page, s => s.buttons.some(b => b.label.includes("Orchard")), "saved deck after reload");
+			await shot(page, "01-named-eleven");
+		}
 		await clickButton(page, "Head-to-Head");
 		await dismiss(page, "Duel");
 		await waitSnap(page, (s) => s.buttons.some((b) => b.label === "View deck"), "Head-to-Head page");
@@ -626,31 +597,15 @@ async function offlineBotGame(browser) {
 		await clickButton(page, "Lock in deck");
 	}
 	await waitSnap(page, (s) => s.screen === "match", "match screen");
-	await shot(page, "02b-draft");
-	const draft = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first draft tile");
-	await page.mouse.dblclick(...draft.match.clicks[0]);
-	await waitSnap(page, (s) => s.details, "double-click inspection");
-	await clickButton(page, "Close");
-	const unchanged = await waitSnap(page, (s) => !s.details, "closing draft details");
-	if (draft.match.log !== unchanged.match.log) throw new Error("double-click changed the draft");
-	if (!allowLegacyWeb()) {
-		const result = await immediateTile(page, () => page.mouse.click(...draft.match.clicks[0]), "Draft");
-		if (result.log === draft.match.log) throw Error("Draft pick was deferred");
-		log("Draft responded on release and reused existing faces");
-	}
-	// Setup picks + confirm, then a few board moves; the bot answers between them.
-	let setupClicks = 0;
-	while ((await snap(page))?.match?.setup && setupClicks < 40) {
-		const s = await snap(page);
-		if (s.match.clicks.length === 0) {
-			await page.waitForTimeout(200);
-			continue;
+	if (allowLegacyWeb()) {
+		for (let step = 0; step < 40 && (await snap(page))?.match?.setup; step++) {
+			await humanAction(page, "legacy setup");
 		}
-		await humanAction(page, "setup");
-		setupClicks++;
 	}
-	const inPlay = await waitSnap(page, (s) => s.screen === "match" && !s.match.setup, "setup finished", 60_000);
-	log(`setup done after ${setupClicks} clicks; turn ${inPlay.match.turn}`);
+	const inPlay = await waitSnap(page, s => s.screen === "match" && !s.match.setup, "fixed eleven");
+	if (!allowLegacyWeb() && (inPlay.match.turn !== 0 || inPlay.match.hand.length !== 11)) {
+		throw Error("Match did not start on the saved eleven");
+	}
 	await shot(page, "03-setup-done");
 	// A long press must never spend a pick, placement or swap.
 	const ready = await waitSnap(page, (s) => s.match?.clicks?.length > 0, "first human action");
@@ -897,12 +852,12 @@ async function hostedJoin(browser) {
 	log("received game invite");
 	await waitSnap(pa, (s) => s.screen === "match", "host match screen");
 	await shot(pa, "11-host-waiting");
+	if (!legacy) for (const p of [pa, pb]) beginDraft(p);
 	await load(pb, invite, OWNED ? "reconnect" : "guest");
 	await waitSnap(pb, (s) => s.screen === "match", "guest match screen");
 	await shot(pb, "12-guest-joined");
 	if (!legacy) {
-		for (const p of [pa, pb]) beginDraft(p);
-		for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
+		if (allowLegacyWeb()) for (const n of [27, 20]) await Promise.all([signRound(pa, n), signRound(pb, n)]);
 		await Promise.all([pa, pb].map(p => waitSnap(p, s => s.match && !s.match.setup, "signed draft finished")));
 	}
 	// Whoever has clicks moves; the other side must see the turn advance.
@@ -951,6 +906,14 @@ async function hostedJoin(browser) {
 	const previousClient = allowLegacyWeb() && !await pa.evaluate(() => typeof window.apakanDeck === "function");
 	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1)
 		: previousClient || release?.compatibility?.projection === 4 ? 4 : 5;
+	if (!allowLegacyWeb()) {
+		const setup = saved.game.record.setup;
+		for (const seat of ["p1", "p2"]) {
+			const ids = [...setup[seat + "_pick7"], ...setup[seat + "_extend"]].map(t => t.id);
+			if (ids.length !== 11 || new Set(ids).size !== 11) throw Error("Expected eleven signed tiles per seat");
+		}
+		log("verified both signed elevens");
+	}
 	if (OWNED) {
 		const {record} = saved.game;
 		if (version !== 5 || new Set(owned).size !== 2 || JSON.stringify(saved.owned) !== JSON.stringify(record.owned)) {
@@ -1209,20 +1172,31 @@ async function rankedMatch(browser) {
 	await shot(a, "search");
 	// Refresh a waiting tab. It must resume its signed ticket rather than
 	// losing the reservation or competing against its old seat.
-	const nextPoll = a.waitForResponse(r => r.url().endsWith("/v1/matchmaking") && r.request().method() === "POST" && r.ok());
-	await reload(a);
+	// Reduce software rasterization during the 45-second ticket lifetime.
+	await b.setViewportSize({width: 320, height: 568});
+	await a.setViewportSize(hostedViewport);
+	const started = Date.now();
+	const [nextPoll] = await Promise.all([
+		a.waitForResponse(r => r.url().endsWith("/v1/matchmaking") && r.request().method() === "POST" && r.ok(), {timeout: 90_000}),
+		reload(a).then(() => log("Ranked reload completed in " + (Date.now() - started) + " ms")),
+	]);
 	await waitSnap(a, s => s.buttons.some(b => b.label === "Cancel search"), "queue after refresh");
-	if (!(await (await nextPoll).json()).waiting) throw Error("Expected a single waiting ticket");
+	if (!(await nextPoll.json()).waiting) throw Error("Expected a single waiting ticket");
+	await b.setViewportSize(hostedViewport);
+	await waitSnap(b, s => s.viewport[0] === hostedViewport.width, "second lobby resized");
 	await clickButton(a, "Cancel search");
 	await waitSnap(a, s => s.buttons.some(b => b.label === "Find match"), "cancel");
 	await Promise.all(pages.map(async p => {
 		beginDraft(p, true);
 		await clickButton(p, "Find match");
-		await waitSnap(p, s => s.match?.setup, "matched draft", 90000);
+		await waitSnap(p, s => s.match && !s.match.setup, "fixed rated match", 90000);
 		await p.setViewportSize(hostedViewport);
-		await waitSnap(p, s => s.viewport[0] === hostedViewport.width, "draft layout");
+		await waitSnap(p, s => s.viewport[0] === hostedViewport.width, "match layout");
 	}));
-	await shot(a, "ranked-draft");
+	// A placeholder view also has no picker. Wait for a real legal opening.
+	await Promise.any(pages.map(p => waitSnap(p,
+		s => s.match?.clicks.length > 0 && !s.match.setup, "rated opening", 90000)));
+	await shot(a, "ranked-eleven");
 	const id = new URL(a.url()).hash.split("/game/")[1];
 	if (!id?.startsWith("rank-v1-2-") || !b.url().endsWith(id)) throw Error("Wrong queue or game");
 	const api = await a.locator('meta[name="apakan:api-url"]').getAttribute("content");
@@ -1233,18 +1207,15 @@ async function rankedMatch(browser) {
 	};
 	const score = () => read("/v1/matchmaking/" + id);
 	const before = await score();
-	if (before.active || before.ms.some(t => t !== 120000)) throw Error("Draft consumed ranked clock");
-	for (const [n, width, height] of [[27, 320, 568], [20, 390, 844]]) {
+	if (before.ms.some(t => t > 120000 || t <= 0) || !before.ms.includes(120000)) throw Error("Wrong starting clocks");
+	for (const [width, height] of [[320, 568], [390, 844]]) {
 		await a.setViewportSize({width,height});
-		await waitSnap(a, s => s.viewport[0] === width && s.match?.setup, "portrait ranked draft");
-		await shot(a, "ranked-draft-" + width);
-		await Promise.all(pages.map(p => signRound(p, n)));
+		await waitSnap(a, s => s.viewport[0] === width && s.match && !s.match.setup, "portrait rated match");
+		await shot(a, "ranked-eleven-" + width);
 	}
 	await a.setViewportSize(hostedViewport);
 	await waitSnap(a, s => s.viewport[0] === hostedViewport.width, "ranked match resize");
 	await Promise.all(pages.map(p => waitSnap(p, s => s.match && !s.match.setup, "rated match")));
-	// A player can finish picking before the opponent reveals. Neither
-	// context has a legal move until the signed draft is complete.
 	const movers = new Set();
 	const deadline = Date.now() + 120_000;
 	while (movers.size < 2 && Date.now() < deadline) {
@@ -1303,7 +1274,7 @@ async function rankedMatch(browser) {
 		await clickButton(p, "Back to lobby");
 		await waitSnap(p, s=>s.screen==="shell" && s.buttons.some(b=>b.label==="Find match"), "return to rated lobby");
 	}));
-	log("ranked refresh, cancellation, portrait draft, clocks, result and Elo verified");
+	log("ranked refresh, cancellation, portrait play, clocks, result and Elo verified");
 	await Promise.all(pages.map(p => p.close()));
 }
 
