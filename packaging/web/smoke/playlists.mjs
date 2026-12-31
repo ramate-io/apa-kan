@@ -50,6 +50,20 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 	watch(page, "playlist-" + profile);
 	const wait = (test, msg) => waitSnap(page, test, "playlist " + msg);
 	const tap = label => tapPhoneButton(page, label);
+	// The third card can sit behind the fixed footer, especially after
+	// completing a track inserts a shuffle action in the preceding card.
+	async function tapCourse(action) {
+		const label = action + " " + courseName;
+		const find = s => s.buttons.find(b => b.label === label);
+		const card = find(await wait(find, label));
+		const {width, height} = viewport;
+		if (card.y + card.h / 2 > height - 64) {
+			await page.mouse.move(width / 2, height / 2);
+			await page.mouse.wheel(0, card.y - height / 2);
+			await wait(s => find(s)?.y < height - 90, label + " above footer");
+		}
+		await tap(label);
+	}
 	const capture = label => shot(page, "playlist-" + profile + "-" + label);
 	const route = (index, ...stops) => puzzleRoute(page, index, stops, true);
 
@@ -179,7 +193,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await wait(s => has(s, "Start First Steps") && has(s, "Start One New Rule"), "both cards");
 		assert(!has(await snap(page), "Shuffle First Steps"));
 		await capture("cards");
-		await tap("Start " + courseName);
+		await tapCourse("Start");
 		await solve(course[0], course[1][1]);
 		if (blocked) {
 			await tap("View board");
@@ -209,7 +223,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await wait(s => has(s, "Replay " + courseName), "playlist replay");
 		if (original) await wait(s => has(s, "Replay One New Rule") &&
 			has(s, "Continue Beginner"), "shared First Bloom result");
-		await tap("Replay " + courseName);
+		await tapCourse("Replay");
 		await wait(s => s.match?.board === course[0][1] && !s.match.moves, "replay from first board");
 		await tap("Playlist");
 		await wait(s => has(s, "All playlists"), "playlist after replay");
