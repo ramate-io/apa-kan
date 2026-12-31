@@ -246,7 +246,12 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 		// Never draft, deal or log a placeholder match while waiting for the host.
 		(Game::empty(cfg.rules), None)
 	} else if let Some(spec) = cfg.puzzle.as_ref() {
-		match spec.build_game() {
+		let game = if cfg.puzzle_deal == 0 {
+			spec.build_game()
+		} else {
+			crate::puzzle::crown::deal(spec, cfg.puzzle_deal).build_game()
+		};
+		match game {
 			Ok(g) => (g, None),
 			Err(err) => fatal(&err),
 		}
@@ -285,7 +290,7 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 			.puzzle
 			.as_ref()
 			.filter(|s| *s == crate::puzzle::PuzzleSpec::grove())
-			.map(|_| 0),
+			.map(|_| cfg.puzzle_deal),
 		search1: ai::Searcher::with_config(cfg.search),
 		search2: ai::Searcher::with_config(cfg.search),
 		bot_thinking: false,
@@ -838,8 +843,19 @@ fn puzzle_chrome(
 ) {
 	let active = play.game.rules().solo && !desk.covered();
 	let won = crate::puzzle::is_puzzle_win(play.game.status());
-	let choice = shell.playlist_choice(play.game.board().name()).filter(|_| play.from_shell);
-	let next = won && choice.is_some_and(|c| c.next().is_some());
+	let name = play.game.board().name();
+	let navigation = shell.puzzle_navigation(name);
+	let advance = navigation.filter(|_| won).map(|(_, action)| action);
+	let available = active
+		&& !desk.more
+		&& desk.controls.topic.is_none()
+		&& !desk.controls.blocked()
+		&& touches.iter().next().is_none();
+	let was_open = desk.completion.open();
+	desk.completion.update(advance.is_some(), available);
+	let modal = desk.completion.open();
+	let next =
+		advance.filter(|_| modal || matches!(desk.completion, puzzle_bar::Completion::Dismissed));
 	let hint = crate::puzzle_catalog::guidance(play.game.board().name()).filter(|_| !won);
 	if !active || layout.is_changed() || desk.controls.topic.is_some() {
 		desk.more = false;
@@ -847,9 +863,10 @@ fn puzzle_chrome(
 	let hud = PuzzleHudRoot {
 		won,
 		over: play.game.status().is_over(),
+		modal,
 		next,
 		hint: hint.is_some(),
-		playlist: choice.is_some(),
+		playlist: navigation.and_then(|(choice, _)| choice.playlist),
 		deal: play.deal.is_some(),
 		more: desk.more,
 	};
@@ -864,9 +881,9 @@ fn puzzle_chrome(
 		return;
 	}
 	if rebuild {
-		hud.draw(&mut commands, &font, layout.width);
+		hud.draw(&mut commands, &font, layout.width, layout.height);
 	}
-	if desk.controls.blocked() {
+	if desk.controls.blocked() || (modal && !was_open) {
 		return;
 	}
 	let vs = windows
@@ -875,7 +892,11 @@ fn puzzle_chrome(
 		.map(|w| [w.width().max(1.0), w.height().max(1.0)])
 		.unwrap_or([1280.0, 900.0]);
 	let command = tips::clicked(&clicks, &touches)
-		.or_else(|| (next && keys.just_pressed(KeyCode::KeyN)).then_some(PuzzleBtn::Next))
+		.or_else(|| (modal && keys.just_pressed(KeyCode::Escape)).then_some(PuzzleBtn::Dismiss))
+		.or_else(|| (modal && keys.just_pressed(KeyCode::Enter)).then_some(PuzzleBtn::Next))
+		.or_else(|| {
+			(advance.is_some() && keys.just_pressed(KeyCode::KeyN)).then_some(PuzzleBtn::Next)
+		})
 		.or_else(|| (hint.is_some() && keys.just_pressed(KeyCode::KeyG)).then_some(PuzzleBtn::Hint))
 		.or_else(|| keys.just_pressed(KeyCode::KeyR).then_some(PuzzleBtn::Retry))
 		.or_else(|| {
@@ -904,9 +925,10 @@ fn puzzle_chrome(
 		PuzzleBtn::Home => {
 			leave.write(LeaveMatch);
 		}
+		PuzzleBtn::Dismiss => desk.completion = puzzle_bar::Completion::Dismissed,
 		PuzzleBtn::Next => {
-			if next {
-				if let Some(request) = shell.next_puzzle(&play.game, &base.0) {
+			if advance.is_some() {
+				if let Some(request) = shell.next_puzzle(&play.game, &base.0, play.deal) {
 					*desk = Desk::default();
 					start.write(request);
 				}
@@ -922,6 +944,7 @@ fn puzzle_chrome(
 			camera::fit_now(&mut cam, &play, &layout, vs);
 		}
 		PuzzleBtn::Retry | PuzzleBtn::Deal => {
+			desk.completion = default();
 			if let (PuzzleBtn::Deal, Some(i)) = (btn, &mut play.deal) {
 				*i = (*i + 1) % crate::puzzle::crown::DEALS;
 			}
@@ -931,6 +954,7 @@ fn puzzle_chrome(
 			camera::fit_now(&mut cam, &play, &layout, vs);
 		}
 		PuzzleBtn::Undo => {
+			desk.completion = default();
 			// A manual Give up changes only status and consumes no action.
 			if play.history.entries.len() > 1
 				&& play
@@ -2264,14 +2288,15 @@ fn refresh_view(
 		_ => None,
 	};
 	for arc in board.arcs() {
+		let (from, to) = visual::contact_tiles(game, arc);
 		spawn_arc(
 			&mut commands,
 			&mut meshes,
 			&mut materials,
 			layout,
 			arc,
-			game.tile_at(arc.from),
-			game.tile_at(arc.to),
+			from,
+			to,
 			focus,
 			game.rules(),
 			palette,

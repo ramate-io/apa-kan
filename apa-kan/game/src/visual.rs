@@ -1433,6 +1433,18 @@ pub fn arc_paint_with(from: Option<Tile>, to: Option<Tile>, mode: ZagMismatchCou
 	}
 }
 
+/// After a puzzle win, show only the board path beneath each unfinished
+/// contact. Treating both ends as empty hides the preview and its backing.
+pub(crate) fn contact_tiles(game: &Game, arc: &ArcEdge) -> (Option<Tile>, Option<Tile>) {
+	let from = game.tile_at(arc.from);
+	let to = game.tile_at(arc.to);
+	let one_ended = from.is_some() != to.is_some();
+	if one_ended && game.rules().solo && crate::puzzle::is_puzzle_win(game.status()) {
+		return (None, None);
+	}
+	(from, to)
+}
+
 /// Live HUD/renderer paint: independent-max keeps only the two winning
 /// channels; extremum keeps a single winning effect (or a quiet contact);
 /// additive still draws every firing channel. Additive Independent
@@ -4611,6 +4623,42 @@ mod tests {
 			match_paints += 1;
 		}
 		assert_eq!(match_paints, 2);
+	}
+
+	#[test]
+	fn solving_lantern_brook_hides_previews_but_keeps_both_links() -> Result<(), String> {
+		use crate::puzzle::{is_puzzle_win, PuzzleSpec};
+		use Action::{Add, Move};
+
+		let mut game = PuzzleSpec::load("brook")?.build_game()?;
+		for action in [
+			Add { bench_index: 0, node: 4 },
+			Add { bench_index: 1, node: 3 },
+			Move { from: 4, to: 1 },
+			Move { from: 3, to: 0 },
+			Add { bench_index: 0, node: 5 },
+		] {
+			game.apply(action)?;
+		}
+		assert!(!game.status().is_over());
+		for arc in game.board().arcs() {
+			assert_eq!(contact_tiles(&game, arc), (game.tile_at(arc.from), game.tile_at(arc.to)));
+		}
+
+		game.apply(Move { from: 5, to: 2 })?;
+		assert!(is_puzzle_win(game.status()));
+		let mut links = 0;
+		for arc in game.board().arcs() {
+			let drawn = contact_tiles(&game, arc);
+			if let (Some(a), Some(b)) = (game.tile_at(arc.from), game.tile_at(arc.to)) {
+				assert_eq!(drawn, (Some(a), Some(b)));
+				links += 1;
+			} else {
+				assert_eq!(drawn, (None, None));
+			}
+		}
+		assert_eq!(links, 2);
+		Ok(())
 	}
 
 	#[test]

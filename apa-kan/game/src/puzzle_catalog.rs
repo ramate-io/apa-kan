@@ -175,6 +175,18 @@ pub(crate) fn by_name(name: &str) -> Option<&'static Puzzle> {
 	PUZZLES.iter().find(|p| p.name == name)
 }
 
+/// Require every search word, ignoring case, word order and extra whitespace.
+pub(crate) fn search(query: &str) -> Vec<&'static Puzzle> {
+	let query = query.to_lowercase();
+	PUZZLES
+		.iter()
+		.filter(|p| {
+			let name = p.name.to_lowercase();
+			query.split_whitespace().all(|word| name.contains(word) || p.key.contains(word))
+		})
+		.collect()
+}
+
 /// On-board reminders stay short enough for the narrow objective line.
 /// The second sentence is shown only by the player's Hint command.
 pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
@@ -197,6 +209,8 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 		_ => return None,
 	})
 }
+
+pub(crate) mod progression;
 
 pub(crate) type Scores = std::collections::BTreeMap<String, usize>;
 
@@ -272,17 +286,13 @@ pub(crate) struct Choice {
 
 impl Default for Choice {
 	fn default() -> Self {
-		Self { key: FIRST_STEPS.keys[0], playlist: Some(&FIRST_STEPS) }
+		Self::featured(FIRST_STEPS.keys[0])
 	}
 }
 
 impl Choice {
 	pub fn featured(key: &'static str) -> Self {
-		// Only an unambiguous topic joins a track from Featured. First Bloom
-		// follows whichever list the player picked, or stands alone here.
-		let mut tracks = PLAYLISTS.iter().filter(|p| p.keys.contains(&key));
-		let playlist = tracks.next().filter(|p| p.skill.is_some() && tracks.next().is_none());
-		Self { key, playlist }
+		Self { key, playlist: None }
 	}
 
 	pub fn next(self) -> Option<Self> {
@@ -334,6 +344,15 @@ mod tests {
 		}
 		assert_eq!(PUZZLES.len(), 21);
 		assert_eq!(PUZZLES.len() - 1 + crate::puzzle::crown::DEALS, 23);
+	}
+
+	#[test]
+	fn search_finds_individual_boards_across_tracks() {
+		assert_eq!(search(" BrOoK   lan ")[0].name, "Lantern Brook");
+		assert_eq!(search("weave")[0].name, "Woven Bridge");
+		assert_eq!(search("first bloom").len(), 1);
+		assert_eq!(search("  ").len(), PUZZLES.len());
+		assert!(search("Lantern Ascent").is_empty());
 	}
 
 	#[test]

@@ -1,9 +1,11 @@
-//! Puzzles share one ordered catalog across Featured, Playlists and Completed.
+//! Featured, playlists, shuffle and completed puzzles share one catalog and score history.
+pub(super) mod search;
 use super::{page::*, DivisionMatch, GameConfig, Learn, ShellBtn, ShellState, StartMatch, UiFont};
 use crate::ui::{ui_text_font, ui_title_font};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
+use crate::puzzle_catalog::progression::{levels, Advance, Levels, Shuffle};
 use crate::puzzle_catalog::{
 	atlas_origin, index_of, Choice, Playlist, Scores, CELL, FIRST_STEPS, PLAYLISTS, PUZZLES,
 };
@@ -13,6 +15,7 @@ pub(super) enum Tab {
 	#[default]
 	Featured,
 	Playlists,
+	Shuffle,
 	Completed,
 }
 
@@ -21,12 +24,18 @@ pub(super) enum PuzzleAction {
 	Show(Tab),
 	Spotlight(usize),
 	Track(&'static Playlist),
+	Level(&'static str),
+	AllLevels,
+	ClearSearch,
+	#[cfg(not(target_arch = "wasm32"))]
+	Search,
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(super) enum Focus {
 	Menu(PuzzleAction),
 	Play(Choice),
+	Shuffle(Option<&'static Playlist>),
 	Practice,
 	SwipeHelp,
 }
@@ -35,6 +44,7 @@ impl Focus {
 	pub(super) fn from_button(btn: ShellBtn) -> Option<Self> {
 		match btn {
 			ShellBtn::PlayPuzzle(choice) => Some(Self::Play(choice)),
+			ShellBtn::Shuffle(track) => Some(Self::Shuffle(track)),
 			ShellBtn::SwipeHelp => Some(Self::SwipeHelp),
 			ShellBtn::Puzzle(action) => Some(Self::Menu(action)),
 			ShellBtn::Lesson(Learn::Start(crate::tutorial::Course::Basics)) => Some(Self::Practice),
@@ -44,6 +54,7 @@ impl Focus {
 	pub(super) fn button(self) -> ShellBtn {
 		match self {
 			Self::Play(choice) => ShellBtn::PlayPuzzle(choice),
+			Self::Shuffle(track) => ShellBtn::Shuffle(track),
 			Self::Menu(action) => ShellBtn::Puzzle(action),
 			Self::SwipeHelp => ShellBtn::SwipeHelp,
 			Self::Practice => ShellBtn::Lesson(Learn::Start(crate::tutorial::Course::Basics)),
@@ -54,29 +65,86 @@ impl Focus {
 #[derive(Clone, Default, Hash)]
 pub(super) struct PuzzleMenu {
 	tab: Tab,
+	featured: usize,
+	query: String,
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) editing: bool,
 	pub(super) selection: Choice,
 	detail: Option<&'static Playlist>,
 	profile: String,
+	levels: Levels,
+	shuffle: Option<Shuffle>,
+	deal: usize,
+	advance: Option<Advance>,
 	pub(super) focus: Option<Focus>,
 }
 
 impl PuzzleMenu {
 	pub(super) fn apply(&mut self, action: PuzzleAction) {
 		match action {
+			PuzzleAction::ClearSearch => self.query.clear(),
+			#[cfg(not(target_arch = "wasm32"))]
+			PuzzleAction::Search => self.editing = true,
+			PuzzleAction::Level(_) | PuzzleAction::AllLevels => {
+				if let PuzzleAction::Level(id) = action {
+					self.levels.toggle(id);
+				} else {
+					self.levels.toggle_all();
+				}
+				if let Ok(raw) = self.levels.save() {
+					write(&levels_key(&self.profile), &raw);
+				}
+			}
 			PuzzleAction::Show(tab) => {
+				self.query.clear();
 				self.tab = tab;
 				self.detail = None;
 			}
 			PuzzleAction::Track(playlist) => {
+				self.query.clear();
 				self.tab = Tab::Playlists;
 				self.detail = Some(playlist);
 			}
 			PuzzleAction::Spotlight(index) => {
-				self.select(Choice::featured(PUZZLES[index % PUZZLES.len()].key))
+				self.featured = index % PLAYLISTS.len();
 			}
 		}
 	}
 	pub(super) fn select(&mut self, choice: Choice) {
+		self.shuffle = None;
+		self.deal = 0;
+		let scores = if choice.playlist.is_some() && !self.profile.is_empty() {
+			load()
+		} else {
+			Scores::new()
+		};
+		self.advance = Some(choice.after_win(&scores));
+		self.remember(choice);
+	}
+
+	fn draw(
+		&mut self,
+		track: Option<&'static Playlist>,
+		last: Option<Choice>,
+		deal: Option<usize>,
+	) -> Option<Choice> {
+		let (key, deal) = self.shuffle.as_mut()?.draw(last.map(|c| c.key), deal);
+		let choice = Choice { key, playlist: track };
+		self.deal = deal;
+		self.advance = Some(Advance::Draw);
+		self.remember(choice);
+		Some(choice)
+	}
+
+	pub(super) fn start_shuffle(&mut self, track: Option<&'static Playlist>) -> Option<Choice> {
+		if track.is_some_and(|t| t.progress(&load()) < t.keys.len()) {
+			return None;
+		}
+		self.shuffle = Shuffle::new(track, &self.levels);
+		self.draw(track, None, None)
+	}
+
+	fn remember(&mut self, choice: Choice) {
 		self.selection = choice;
 		if !self.profile.is_empty() {
 			if let Ok(raw) = choice.save() {
@@ -93,7 +161,11 @@ impl PuzzleMenu {
 			.as_deref()
 			.and_then(Choice::restore)
 			.unwrap_or_default();
-		*self = Self { selection, profile, ..default() };
+		let levels = read(&levels_key(&profile))
+			.as_deref()
+			.and_then(Levels::restore)
+			.unwrap_or_default();
+		*self = Self { selection, profile, levels, ..default() };
 	}
 
 	pub(super) fn direct(&mut self, cfg: &GameConfig) {
@@ -116,6 +188,18 @@ pub(super) fn sync(mut shell: ResMut<ShellState>) {
 }
 
 impl ShellState {
+	pub(super) fn play_selection(
+		&mut self,
+		base: &GameConfig,
+		start: &mut MessageWriter<StartMatch>,
+		division: &mut DivisionMatch,
+	) {
+		self.enter_lesson(&super::Route::Puzzles);
+		if self.practice.is_none() {
+			self.launch_puzzle(self.puzzles.selection, base, start, division);
+		}
+	}
+
 	pub(super) fn launch_puzzle(
 		&mut self,
 		choice: Choice,
@@ -124,7 +208,8 @@ impl ShellState {
 		division: &mut DivisionMatch,
 	) {
 		match super::start_puzzle_named(base, choice.key) {
-			Ok(cfg) => {
+			Ok(mut cfg) => {
+				cfg.puzzle_deal = self.puzzles.deal;
 				division.pending = None;
 				super::replace_browser_route(&super::Route::Puzzles);
 				start.write(StartMatch { cfg });
@@ -133,15 +218,17 @@ impl ShellState {
 		}
 	}
 
-	pub(crate) fn playlist_choice(&self, name: &str) -> Option<Choice> {
+	pub(crate) fn puzzle_navigation(&self, name: &str) -> Option<(Choice, Advance)> {
 		let choice = self.puzzles.selection;
-		choice.playlist?;
-		(crate::puzzle_catalog::by_name(name)?.key == choice.key).then_some(choice)
+		(crate::puzzle_catalog::by_name(name)?.key == choice.key)
+			.then_some((choice, self.puzzles.advance?))
 	}
 
 	pub(crate) fn back_to_playlist(&mut self, name: &str) {
-		if let Some(track) = self.playlist_choice(name).and_then(|c| c.playlist) {
+		if let Some(track) = self.puzzle_navigation(name).and_then(|(c, _)| c.playlist) {
 			self.puzzles.apply(PuzzleAction::Track(track));
+		} else if self.puzzles.shuffle.is_some() {
+			self.puzzles.apply(PuzzleAction::Show(Tab::Shuffle));
 		}
 	}
 
@@ -149,11 +236,24 @@ impl ShellState {
 		&mut self,
 		game: &crate::game::Game,
 		base: &GameConfig,
+		deal: Option<usize>,
 	) -> Option<StartMatch> {
 		completed_key(game)?;
-		let next = self.playlist_choice(game.board().name())?.next()?;
-		let cfg = super::start_puzzle_named(base, next.key).ok()?;
-		self.puzzles.select(next);
+		let (current, advance) = self.puzzle_navigation(game.board().name())?;
+		let next = match advance {
+			Advance::Next(choice) => {
+				self.puzzles.select(choice);
+				choice
+			}
+			action => {
+				if action == Advance::StartShuffle {
+					self.puzzles.shuffle = Shuffle::new(current.playlist, &self.puzzles.levels);
+				}
+				self.puzzles.draw(current.playlist, Some(current), deal)?
+			}
+		};
+		let mut cfg = super::start_puzzle_named(base, next.key).ok()?;
+		cfg.puzzle_deal = self.puzzles.deal;
 		Some(StartMatch { cfg })
 	}
 }
@@ -164,6 +264,7 @@ fn show(tab: Tab) -> ShellBtn {
 
 pub(super) fn register(app: &mut App) {
 	use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+	search::register(app);
 	app.world().resource::<EmbeddedAssetRegistry>().insert_asset(
 		Default::default(),
 		std::path::Path::new("puzzle-atlas.png"),
@@ -212,22 +313,30 @@ pub(super) fn build(
 ) -> Entity {
 	let atlas = assets.load("embedded://puzzle-atlas.png");
 	let root = commands.spawn(column(0.)).id();
-	let title = heading(commands, font, "Puzzles", if width >= 720. { 58. } else { 40. });
+	let header = search::header(commands, font, state, width);
+	commands.entity(root).add_child(header);
+	if !state.query.trim().is_empty() {
+		let results = search::results(commands, font, &atlas, &state.query, width);
+		commands.entity(root).add_child(results);
+		return root;
+	}
 	let tabs = tabs(
 		commands,
 		font,
 		&[
 			("Featured", show(Tab::Featured), state.tab == Tab::Featured),
 			("Playlists", show(Tab::Playlists), state.tab == Tab::Playlists),
+			("Shuffle", show(Tab::Shuffle), state.tab == Tab::Shuffle),
 			("Completed", show(Tab::Completed), state.tab == Tab::Completed),
 		],
 	);
-	commands.entity(root).add_children(&[title, tabs]);
+	commands.entity(root).add_child(tabs);
 	if state.tab == Tab::Featured {
-		let current = index_of(state.selection.key).unwrap_or_default();
-		let hero = spotlight(commands, font, &atlas, state.selection, current, width);
-		let strip = more(commands, font, &atlas, current, width);
-		commands.entity(root).add_children(&[hero, strip]);
+		let hero = spotlight(commands, font, &atlas, state.featured, width);
+		commands.entity(root).add_child(hero);
+	} else if state.tab == Tab::Shuffle {
+		let panel = shuffle_panel(commands, font, &atlas, state, width);
+		commands.entity(root).add_child(panel);
 	} else {
 		let list = library(commands, font, &atlas, state, width);
 		commands.entity(root).add_child(list);
@@ -235,15 +344,125 @@ pub(super) fn build(
 	root
 }
 
+fn shuffle_panel(
+	commands: &mut Commands,
+	font: &UiFont,
+	atlas: &Handle<Image>,
+	state: &PuzzleMenu,
+	width: f32,
+) -> Entity {
+	let pool = state.levels.pool();
+	let width = width.min(480.);
+	let small = width < 320.;
+	let panel = commands
+		.spawn(Node {
+			align_self: AlignSelf::Center,
+			width: px(width),
+			padding: UiRect::vertical(px(if small { 8. } else { 20. })),
+			..column(if small { 6. } else { 12. })
+		})
+		.id();
+	let art = commands
+		.spawn(Node {
+			justify_content: JustifyContent::Center,
+			align_items: AlignItems::Center,
+			column_gap: px(12),
+			height: px(width * 0.29),
+			..default()
+		})
+		.id();
+	let count = pool.len().min(3);
+	for i in 0..count {
+		let key = pool[(i * 2 + 1) * pool.len() / (count * 2)];
+		let size = match count {
+			1 => 0.29,
+			2 => 0.25,
+			_ if i == 1 => 0.29,
+			_ => 0.215,
+		};
+		let image = medallion(commands, atlas, index_of(key).unwrap_or_default(), size * width);
+		commands.entity(art).add_child(image);
+	}
+	let title = heading(commands, font, "Choose difficulties", 26.);
+	let description = copy(commands, font, "No repeats until the next round.", MUTED);
+	if count == 0 {
+		let mark = super::rosette(commands, width * 0.21);
+		commands.entity(art).add_child(mark);
+	}
+	commands.entity(panel).add_children(&[art, title, description]);
+	for pair in levels().collect::<Vec<_>>().chunks(2) {
+		let row = commands.spawn(Node { column_gap: px(10), ..default() }).id();
+		for &(id, label) in pair {
+			let selected = state.levels.includes(id);
+			let toggle = button(
+				commands,
+				font,
+				label,
+				ShellBtn::Puzzle(PuzzleAction::Level(id)),
+				Style::Choice(selected),
+			);
+			if selected {
+				let dot = commands
+					.spawn((
+						Node {
+							width: px(7),
+							height: px(7),
+							border_radius: BorderRadius::MAX,
+							margin: UiRect::right(px(6)),
+							..default()
+						},
+						BackgroundColor(TEAL),
+					))
+					.id();
+				commands.entity(toggle).insert_child(0, dot);
+			}
+			commands.entity(row).add_child(toggle);
+		}
+		commands.entity(panel).add_child(row);
+	}
+	let row = commands
+		.spawn(Node {
+			justify_content: JustifyContent::SpaceBetween,
+			align_items: AlignItems::Center,
+			..default()
+		})
+		.id();
+	let summary = match pool.len() {
+		0 => "Choose at least one".to_owned(),
+		1 => format!("1 puzzle · {} deals", crate::puzzle::crown::DEALS),
+		n => format!("{n} puzzles"),
+	};
+	let label = commands
+		.spawn((Text::new(summary), ui_text_font(font, 16.), TextColor(MUTED)))
+		.id();
+	let all = button(
+		commands,
+		font,
+		if pool.is_empty() { "Select all" } else { "Clear all" },
+		ShellBtn::Puzzle(PuzzleAction::AllLevels),
+		Style::Link,
+	);
+	commands.entity(row).add_children(&[label, all]);
+	commands.entity(panel).add_child(row);
+	if !pool.is_empty() {
+		let start =
+			button(commands, font, "Start shuffle", ShellBtn::Shuffle(None), Style::Primary);
+		commands.entity(panel).add_child(start);
+	}
+	panel
+}
+
 fn spotlight(
 	commands: &mut Commands,
 	font: &UiFont,
 	atlas: &Handle<Image>,
-	choice: Choice,
 	i: usize,
 	width: f32,
 ) -> Entity {
-	let puzzle = &PUZZLES[i];
+	let track = &PLAYLISTS[i];
+	let scores = load();
+	let count = track.progress(&scores);
+	let choice = track.resume(&scores);
 	let wide = width >= 720.;
 	let compact = width < 320.;
 	let row = commands
@@ -264,21 +483,34 @@ fn spotlight(
 			BorderColor::all(RULE),
 		))
 		.id();
-	let size = if wide {
-		(width * 0.35).min(404.)
-	} else if compact {
-		width * 0.53
-	} else {
-		(width * 0.61).min(234.)
-	};
+	// Frame the next board with two smaller covers from the same playlist.
+	let size = if wide { (width * 0.25).min(304.) } else { (width * 0.52).min(220.) };
 	let frame = commands
 		.spawn(Node {
 			width: percent(if wide { 50. } else { 100. }),
+			height: px(size),
 			justify_content: JustifyContent::Center,
+			align_items: AlignItems::Center,
 			..default()
 		})
 		.id();
-	let picture = medallion(commands, atlas, i, size);
+	for (side, &key) in track.keys.iter().filter(|&&key| key != choice.key).take(2).enumerate() {
+		let d = size * 0.62;
+		let holder = commands
+			.spawn(Node {
+				position_type: PositionType::Absolute,
+				top: px((size - d) * 0.5),
+				left: Val::Percent(50.),
+				margin: UiRect::left(px(if side == 0 { -size * 0.93 } else { size * 0.31 })),
+				..default()
+			})
+			.id();
+		let image = medallion(commands, atlas, index_of(key).unwrap_or_default(), d);
+		commands.entity(holder).add_child(image);
+		commands.entity(frame).add_child(holder);
+	}
+	let picture = medallion(commands, atlas, index_of(choice.key).unwrap_or_default(), size);
+	commands.entity(picture).insert(ZIndex(1));
 	commands.entity(frame).add_child(picture);
 
 	let info = commands
@@ -305,20 +537,20 @@ fn spotlight(
 			UiTransform::from_rotation(Rot2::degrees(45.)),
 		))
 		.id();
-	let label = caption(commands, font, puzzle.hint);
+	let label = caption(commands, font, &format!("{count} of {} complete", track.keys.len()));
 	commands.entity(intro).add_children(&[diamond, label]);
 	let align = if wide { Justify::Left } else { Justify::Center };
 	let title = commands
 		.spawn((
 			Button,
-			ShellBtn::PlayPuzzle(choice),
+			ShellBtn::Puzzle(PuzzleAction::Track(track)),
 			Node { max_width: percent(100), ..default() },
 		))
 		.id();
 	let size = if wide { (width * 0.055).clamp(40., 64.) } else { (width * 0.113).clamp(30., 42.) };
 	let name = commands
 		.spawn((
-			Text::new(puzzle.name),
+			Text::new(track.title),
 			ui_title_font(font, size),
 			TextColor(INK),
 			TextLayout::justify(align),
@@ -327,7 +559,14 @@ fn spotlight(
 	commands.entity(title).add_child(name);
 	let goal = commands
 		.spawn((
-			Text::new(puzzle.goal),
+			Text::new(track.skill.unwrap_or(match track.id {
+				"beginner" => "Pair flowers and link lanterns.",
+				"intermediate" => "Cross a guardian’s path and close a loop.",
+				"tricky" => "Find a path through lilies and lanterns.",
+				"hard" => "Build a ring and outmaneuver a rival.",
+				"expert" => "Climb the tree in three different deals.",
+				_ => "Play these puzzles in order.",
+			})),
 			ui_text_font(font, if wide { 19. } else { 16. }),
 			TextColor(MUTED),
 			TextLayout::justify(align),
@@ -335,15 +574,34 @@ fn spotlight(
 		))
 		.id();
 	let action = commands
-		.spawn(Node { width: px(178), margin: UiRect::top(px(8)), ..default() })
+		.spawn(Node {
+			width: px(242),
+			margin: UiRect::top(px(if compact { 0 } else { 8 })),
+			..default()
+		})
 		.id();
-	let play = button(commands, font, "Play puzzle", ShellBtn::PlayPuzzle(choice), Style::Primary);
+	let play = button(
+		commands,
+		font,
+		&launch_label(track, count),
+		ShellBtn::PlayPuzzle(choice),
+		Style::Primary,
+	);
 	commands.entity(action).add_child(play);
 	let control = |index| ShellBtn::Puzzle(PuzzleAction::Spotlight(index));
 	let steps =
-		super::SwipePages { previous: control(i + PUZZLES.len() - 1), next: control(i + 1) };
+		super::SwipePages { previous: control(i + PLAYLISTS.len() - 1), next: control(i + 1) };
 	let controls = pager(commands, font, i, &steps);
-	commands.entity(info).add_children(&[intro, title, goal, action, controls]);
+	let view = button(
+		commands,
+		font,
+		"View boards",
+		ShellBtn::Puzzle(PuzzleAction::Track(track)),
+		Style::Link,
+	);
+	commands
+		.entity(info)
+		.add_children(&[intro, title, goal, action, view, controls]);
 	commands.entity(row).insert(steps).add_children(&[frame, info]);
 	row
 }
@@ -358,66 +616,11 @@ fn pager(
 		.spawn(Node { align_items: AlignItems::Center, column_gap: px(10), ..default() })
 		.id();
 	let prev = button(commands, font, "‹", steps.previous, Style::Link);
-	let count = caption(commands, font, &format!("{} of {}", current + 1, PUZZLES.len()));
+	let count = caption(commands, font, &format!("{} of {}", current + 1, PLAYLISTS.len()));
 	let next = button(commands, font, "›", steps.next, Style::Link);
 	let help = button(commands, font, "Help", ShellBtn::SwipeHelp, Style::Link);
 	commands.entity(row).add_children(&[prev, count, next, help]);
 	row
-}
-
-fn more(
-	commands: &mut Commands,
-	font: &UiFont,
-	atlas: &Handle<Image>,
-	current: usize,
-	width: f32,
-) -> Entity {
-	let root = commands.spawn(Node { margin: UiRect::top(px(15)), ..column(9.) }).id();
-	let header = commands
-		.spawn(Node {
-			align_items: AlignItems::Center,
-			justify_content: JustifyContent::SpaceBetween,
-			..default()
-		})
-		.id();
-	let title = heading(
-		commands,
-		font,
-		"More puzzles",
-		if width >= 720. {
-			31.
-		} else if width < 320. {
-			20.
-		} else {
-			24.
-		},
-	);
-	let all = button(commands, font, "View playlists", show(Tab::Playlists), Style::Link);
-	commands.entity(header).add_children(&[title, all]);
-	let columns = if width >= 960. {
-		4
-	} else if width >= 480. {
-		2
-	} else {
-		1
-	};
-	let strip = commands
-		.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, row_gap: px(6), ..default() })
-		.id();
-	for (_, puzzle) in PUZZLES.iter().enumerate().filter(|(i, _)| *i != current) {
-		let item = entry(
-			commands,
-			font,
-			atlas,
-			Choice::featured(puzzle.key),
-			puzzle.hint,
-			width / columns as f32,
-			false,
-		);
-		commands.entity(strip).add_child(item);
-	}
-	commands.entity(root).add_children(&[header, strip]);
-	root
 }
 
 fn library(
@@ -492,6 +695,17 @@ fn library(
 	list
 }
 
+fn launch_label(track: &Playlist, count: usize) -> String {
+	let verb = if count == 0 {
+		"Start"
+	} else if count == track.keys.len() {
+		"Replay"
+	} else {
+		"Continue"
+	};
+	format!("{verb} {}", track.title)
+}
+
 fn playlist_card(
 	commands: &mut Commands,
 	font: &UiFont,
@@ -502,15 +716,8 @@ fn playlist_card(
 	detail: bool,
 ) -> Entity {
 	let count = track.progress(scores);
-	let verb = if count == 0 {
-		"Start"
-	} else if count == track.keys.len() {
-		"Replay"
-	} else {
-		"Continue"
-	};
 	let choice = track.resume(scores);
-	let wide = width >= 570.;
+	let wide = width >= 570. && (detail || count < track.keys.len() || width >= 735.);
 	let card = commands
 		.spawn((
 			Node { padding: UiRect::vertical(px(10)), border: UiRect::bottom(px(1)), ..column(8.) },
@@ -551,12 +758,22 @@ fn playlist_card(
 	let launch = button(
 		commands,
 		font,
-		&format!("{verb} {}", track.title),
+		&launch_label(track, count),
 		ShellBtn::PlayPuzzle(choice),
 		Style::Primary,
 	);
 	commands.entity(holder).add_child(launch);
 	commands.entity(actions).add_child(holder);
+	if count == track.keys.len() {
+		let mix = button(
+			commands,
+			font,
+			&format!("Shuffle {}", track.title),
+			ShellBtn::Shuffle(Some(track)),
+			Style::Link,
+		);
+		commands.entity(actions).add_child(mix);
+	}
 	if !detail {
 		let browse = button(
 			commands,
@@ -651,6 +868,10 @@ fn storage_path(key: &str) -> Option<std::path::PathBuf> {
 	Some(base.join("apa-kan").join(format!("{key}.json")))
 }
 
+fn levels_key(profile: &str) -> String {
+	format!("ododo.shuffle.v1.{}", profile.trim_start_matches("ododo.puzzles.v1."))
+}
+
 fn menu_key(profile: &str) -> String {
 	format!("ododo.playlist.v1.{}", profile.trim_start_matches("ododo.puzzles.v1."))
 }
@@ -728,14 +949,14 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn spotlight_wraps_and_switching_tabs_remembers_the_board() {
+	fn spotlight_wraps_and_switching_tabs_remembers_the_playlist() {
 		let mut menu = PuzzleMenu::default();
-		menu.apply(PuzzleAction::Spotlight(PUZZLES.len() - 1));
+		menu.apply(PuzzleAction::Spotlight(PLAYLISTS.len() - 1));
 		menu.apply(PuzzleAction::Show(Tab::Completed));
 		menu.apply(PuzzleAction::Show(Tab::Featured));
-		assert_eq!(menu.selection.key, PUZZLES[PUZZLES.len() - 1].key);
-		menu.apply(PuzzleAction::Spotlight(PUZZLES.len()));
-		assert_eq!(menu.selection.key, "sprout");
+		assert_eq!(menu.featured, PLAYLISTS.len() - 1);
+		menu.apply(PuzzleAction::Spotlight(PLAYLISTS.len()));
+		assert_eq!(menu.featured, 0);
 	}
 
 	#[test]
@@ -745,7 +966,7 @@ mod tests {
 		let base = GameConfig::default();
 		let mut game = crate::puzzle::PuzzleSpec::load("bloom")?.build_game()?;
 		shell.puzzles.select(Choice { key: "bloom", playlist: Some(&FIRST_STEPS) });
-		assert!(shell.next_puzzle(&game, &base).is_none());
+		assert!(shell.next_puzzle(&game, &base, None).is_none());
 		for action in [
 			Action::Add { bench_index: 0, node: 0 },
 			Action::Move { from: 0, to: 3 },
@@ -755,15 +976,16 @@ mod tests {
 			game.apply(action).map_err(|e| format!("{e:?}"))?;
 		}
 		assert_eq!(completed_key(&game), Some("bloom"));
-		assert!(shell.next_puzzle(&game, &base).is_none());
 		shell.back_to_playlist(game.board().name());
 		assert_eq!(shell.puzzles.detail, Some(&FIRST_STEPS));
+		let gap = shell.next_puzzle(&game, &base, None).ok_or("missing earlier board")?;
+		assert_eq!(gap.cfg.puzzle.as_ref().map(|x| x.name.as_str()), Some("Sprout"));
 		shell
 			.puzzles
 			.select(Choice::restore(r#"["bloom","beginner"]"#).ok_or("bad save")?);
-		let next = shell.next_puzzle(&game, &base).ok_or("no next puzzle")?;
+		let next = shell.next_puzzle(&game, &base, None).ok_or("no next puzzle")?;
 		assert_eq!(next.cfg.puzzle.as_ref().map(|x| x.name.as_str()), Some("Twin Buds"));
-		assert!(shell.next_puzzle(&game, &base).is_none());
+		assert!(shell.next_puzzle(&game, &base, None).is_none());
 		for (alias, key) in
 			[("first-bloom", "bloom"), ("grove-ascent", "crown"), ("sprout", "sprout")]
 		{
@@ -771,7 +993,7 @@ mod tests {
 			cfg.apply_puzzle(alias)?;
 			shell.puzzles.direct(&cfg);
 			assert_eq!(shell.puzzles.selection, Choice { key, playlist: None });
-			assert!(shell.next_puzzle(&game, &base).is_none());
+			assert_eq!(shell.next_puzzle(&game, &base, None).is_some(), key == "bloom");
 		}
 		Ok(())
 	}
@@ -785,6 +1007,7 @@ mod tests {
 			let mut fallback = FALLBACK.lock().map_err(|e| e.to_string())?;
 			fallback.insert(menu_key(guest), r#"["bloom","first-steps"]"#.to_string());
 			fallback.insert(menu_key(account), r#"["exchange","one-rule"]"#.to_string());
+			fallback.insert(levels_key(account), r#"["expert"]"#.to_owned());
 			fallback.insert(guest.into(), r#"{"bloom":4,"crown":32}"#.to_string());
 			fallback.insert(account.into(), r#"{"bloom":6}"#.to_string());
 		}
@@ -793,6 +1016,7 @@ mod tests {
 		{
 			menu.sync_profile(profile.into());
 			assert_eq!(menu.selection.key, key);
+			assert_eq!(menu.levels.includes("beginner"), profile == guest);
 			let mut scores: Scores = serde_json::from_str(&read(profile).ok_or("no scores")?)
 				.map_err(|e| e.to_string())?;
 			assert!(!update(&mut scores, "bloom", 7));

@@ -1,16 +1,47 @@
 //! Puzzle actions share the match header's typography and rosette.
 //! The overflow row replaces the toolbar so it never covers a site.
 use super::*;
+use crate::puzzle_catalog::{index_of, progression::Advance, Playlist, PUZZLES};
 use desk::{INK, PAPER, RULE, TEAL};
+use web_time::Instant;
 use PuzzleBtn::*;
+
+/// A win has a short, uninterrupted reveal. Dismissing the prompt keeps the
+/// same solved position available until Retry, Undo or a new match.
+#[derive(Default)]
+pub(super) enum Completion {
+	#[default]
+	Playing,
+	Waiting(Instant),
+	Open,
+	Dismissed,
+}
+
+impl Completion {
+	pub(super) fn update(&mut self, won: bool, available: bool) {
+		match *self {
+			_ if !won => *self = Self::Playing,
+			Self::Playing => *self = Self::Waiting(Instant::now()),
+			Self::Waiting(start) if available && start.elapsed() >= Duration::from_secs(1) => {
+				*self = Self::Open;
+			}
+			_ => {}
+		}
+	}
+
+	pub(super) fn open(&self) -> bool {
+		matches!(self, Self::Open)
+	}
+}
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PuzzleHudRoot {
 	pub won: bool,
 	pub over: bool,
-	pub next: bool,
+	pub next: Option<Advance>,
+	pub modal: bool,
 	pub hint: bool,
-	pub playlist: bool,
+	pub playlist: Option<&'static Playlist>,
 	pub deal: bool,
 	pub more: bool,
 }
@@ -20,6 +51,7 @@ pub(super) enum PuzzleBtn {
 	Tips,
 	Home,
 	Next,
+	Dismiss,
 	Hint,
 	Recenter,
 	Undo,
@@ -48,7 +80,7 @@ impl PuzzleHudRoot {
 			actions.push((More, "Close"));
 			return actions;
 		}
-		actions.push((Home, if self.playlist { "Playlist" } else { "Puzzles" }));
+		actions.push((Home, if self.playlist.is_some() { "Playlist" } else { "Puzzles" }));
 		if !narrow || !self.won {
 			actions.push((Undo, "Undo"));
 		}
@@ -64,16 +96,17 @@ impl PuzzleHudRoot {
 		if !narrow || (!self.hint && !self.over) {
 			actions.push((Tips, "Help"));
 		}
-		if self.next {
-			actions.push((Next, "Next"));
-		}
 		if narrow || self.deal || !self.over {
 			actions.push((More, "•••"));
 		}
 		actions
 	}
 
-	pub(super) fn draw(self, c: &mut Commands, f: &UiFont, w: f32) {
+	pub(super) fn draw(self, c: &mut Commands, f: &UiFont, w: f32, h: f32) {
+		if let Some(next) = self.next.filter(|_| self.modal) {
+			self.dialog(c, f, w, h, next);
+			return;
+		}
 		let narrow = w < 765.;
 		let small = w < 360.;
 		let pad = if narrow { 12. } else { 22. };
@@ -181,14 +214,151 @@ impl PuzzleHudRoot {
 				c.entity(root).add_child(spacer);
 			}
 		}
+		if self.next.is_some() {
+			// The board stays playable for inspection after View board.
+			let button = action_button(c, f, Next, "Continue", true);
+			let width = (w - 2. * pad).min(300.);
+			let footer_y = desk::Layout::new(w, h).puzzle_viewport().max.y;
+			let foot = c
+				.spawn(Node {
+					position_type: PositionType::Absolute,
+					left: px((w - width) * 0.5 - pad),
+					top: px(footer_y - 7.),
+					width: px(width),
+					height: px(h - footer_y),
+					align_items: AlignItems::Center,
+					..default()
+				})
+				.id();
+			c.entity(foot).add_child(button);
+			c.entity(root).add_child(foot);
+		}
+	}
+
+	fn dialog(self, c: &mut Commands, f: &UiFont, w: f32, h: f32, advance: Advance) {
+		let (title, note, action) = match advance {
+			Advance::Next(choice) => {
+				let name = PUZZLES[index_of(choice.key).expect("catalog choice")].name;
+				let note = if let Some(track) = choice.playlist {
+					let n =
+						track.keys.iter().position(|k| *k == choice.key).unwrap_or_default() + 1;
+					format!("Up next in {}   ·   {n} of {}", track.title, track.keys.len())
+				} else {
+					"Up next".to_owned()
+				};
+				("Puzzle solved", note, name)
+			}
+			Advance::StartShuffle => {
+				let title = self.playlist.map_or("this playlist", |t| t.title);
+				("Playlist complete", format!("Shuffle {title} and play again?"), "Shuffle")
+			}
+			Advance::Draw => ("Puzzle solved", "Ready for another puzzle?".to_owned(), "Next"),
+		};
+		let root = c
+			.spawn((
+				self,
+				GlobalZIndex(20),
+				Node {
+					position_type: PositionType::Absolute,
+					width: percent(100),
+					height: percent(100),
+					align_items: AlignItems::Center,
+					justify_content: JustifyContent::Center,
+					..default()
+				},
+				BackgroundColor(Color::srgba(0.02, 0.09, 0.11, 0.54)),
+			))
+			.id();
+		let short = h < 430.;
+		let card = c
+			.spawn((
+				Node {
+					width: px((w - 32.).min(376.)),
+					padding: UiRect::axes(
+						px(if w < 360. { 16. } else { 24. }),
+						px(if short { 10. } else { 22. }),
+					),
+					border_radius: BorderRadius::all(px(20)),
+					flex_direction: FlexDirection::Column,
+					align_items: AlignItems::Center,
+					row_gap: px(if short { 6. } else { 12. }),
+					..default()
+				},
+				BackgroundColor(PAPER),
+			))
+			.id();
+		if !short {
+			let mark = shell::rosette(c, 44.);
+			c.entity(card).add_child(mark);
+		}
+		let headline = c
+			.spawn((
+				Text::new(title),
+				ui_title_font(f, if w < 360. { 26. } else { 30. }),
+				TextColor(INK),
+			))
+			.id();
+		let sub = c
+			.spawn((
+				Text::new(note),
+				ui_text_font(f, 15.),
+				TextColor(TEAL),
+				TextLayout::justify(Justify::Center),
+				Node { margin: UiRect::bottom(px(6)), ..default() },
+			))
+			.id();
+		let primary = action_button(c, f, Next, action, true);
+		let secondary = action_button(c, f, Dismiss, "View board", false);
+		c.entity(card).add_children(&[headline, sub, primary, secondary]);
+		c.entity(root).add_child(card);
 	}
 }
 
+fn action_button(
+	c: &mut Commands,
+	f: &UiFont,
+	action: PuzzleBtn,
+	label: &str,
+	primary: bool,
+) -> Entity {
+	let button = c
+		.spawn((
+			Button,
+			action,
+			Node {
+				width: percent(100),
+				height: px(if primary { 52. } else { 44. }),
+				align_items: AlignItems::Center,
+				justify_content: JustifyContent::Center,
+				column_gap: px(12),
+				border_radius: BorderRadius::all(px(10)),
+				..default()
+			},
+			BackgroundColor(if primary { TEAL } else { Color::NONE }),
+		))
+		.id();
+	let text = c
+		.spawn((
+			Text::new(label),
+			if primary { ui_title_font(f, 21.) } else { ui_text_font(f, 16.) },
+			TextColor(if primary { PAPER } else { TEAL }),
+		))
+		.id();
+	c.entity(button).add_child(text);
+	if primary {
+		let arrow = symbol(c, Next);
+		c.entity(button).add_child(arrow);
+	}
+	button
+}
+
 pub(super) fn hover(
-	mut items: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<PuzzleBtn>)>,
+	mut items: Query<(&Interaction, &mut BackgroundColor, &PuzzleBtn), Changed<Interaction>>,
 ) {
-	for (interaction, mut color) in &mut items {
+	for (interaction, mut color, btn) in &mut items {
 		color.0 = match interaction {
+			Interaction::None if *btn == Next => TEAL,
+			_ if *btn == Next => INK,
 			Interaction::None => Color::NONE,
 			Interaction::Hovered => Color::srgb_u8(228, 239, 230),
 			Interaction::Pressed => Color::srgb_u8(205, 229, 217),
@@ -221,7 +391,7 @@ fn symbol(c: &mut Commands, action: PuzzleBtn) -> Entity {
 				},
 				UiTransform::from_rotation(Rot2::degrees(angle)),
 				BorderColor::all(TEAL),
-				BackgroundColor(if ring { PAPER } else { TEAL }),
+				BackgroundColor(if ring || action == Next { PAPER } else { TEAL }),
 			))
 			.id();
 		c.entity(node).add_child(e);
@@ -265,6 +435,12 @@ fn symbol(c: &mut Commands, action: PuzzleBtn) -> Entity {
 				stroke(12., 5., 6., 2., 0., false);
 			}
 		}
+		Next => {
+			stroke(9., 9., 16., 2., 0., false);
+			for sign in [-1., 1.] {
+				stroke(14., 9. + sign * 3., 9., 2., sign * -45., false);
+			}
+		}
 		Tips => {
 			stroke(9., 9., 17., 17., 0., true);
 			stroke(9., 6., 2., 2., 0., false);
@@ -287,9 +463,10 @@ mod tests {
 					let bar = PuzzleHudRoot {
 						won: over,
 						over,
-						next: over,
+						next: over.then_some(Advance::Draw),
+						modal: false,
 						hint,
-						playlist: true,
+						playlist: Some(&crate::puzzle_catalog::FIRST_STEPS),
 						deal: true,
 						more: false,
 					};
@@ -299,7 +476,7 @@ mod tests {
 						assert!(primary.iter().chain(&extra).any(|(a, _)| *a == action));
 					}
 					assert!(primary.contains(&(Home, "Playlist")));
-					assert_eq!(primary.contains(&(Next, "Next")), over);
+					assert!(!primary.iter().any(|(action, _)| *action == Next));
 					assert_eq!(extra.contains(&(GiveUp, "Give up")), !over);
 				}
 			}
