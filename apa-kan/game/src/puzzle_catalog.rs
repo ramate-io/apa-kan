@@ -33,7 +33,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "roads",
 		name: "Two Roads",
 		hint: "First Steps · Par 4",
-		goal: "Fill both blue flowers.",
+		goal: "Cross the guardians to both flowers.",
 		extent: 4.1,
 	},
 	Puzzle {
@@ -60,8 +60,8 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 	Puzzle {
 		key: "morning",
 		name: "Morning Dew",
-		hint: "First Steps · Par 6",
-		goal: "Bring both blues to the far bank.",
+		hint: "First Steps · Par 5",
+		goal: "Fill both blue flowers.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -74,8 +74,8 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 	Puzzle {
 		key: "trading",
 		name: "Trading Places",
-		hint: "First Steps · Par 5",
-		goal: "Fill the two pink flowers.",
+		hint: "First Steps · Par 7",
+		goal: "Fill the three pink flowers.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -277,19 +277,21 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 	let puzzle = by_name(name)?;
 	Some(match puzzle.key {
 		"petal" => ("Count both steps.", "Work back two steps from the flower."),
-		"roads" => ("Each dot counts one step.", "The long stride can cross a blue tile."),
+		"roads" => ("Cross a guardian of your color.", "Count the guardian as the first step."),
 		"helping" => ("A double needs one helper.", "Which tile can leave gold on its own?"),
-		"company" => ("Neutral neighbors can help.", "Which flower stays next to gold?"),
+		"company" => ("Neutral neighbors can help.", "Which blue double can support orange?"),
 		"narrows" => ("Zags hit their own color.", "Look at the guardian beside each path."),
-		"morning" => ("An unmatched bead adds pressure.", "Which path keeps the bead near blue?"),
+		"morning" => ("An unmatched bead adds pressure.", "Which blue can stand beside green?"),
 		"moon-pass" => (
 			"With one neighbor, the crescent survives a tie.",
 			"Count the blue zags on each guardian.",
 		),
 		"trading" => {
-			("A plain single can start a swap.", "Which tile can walk onto the left flower?")
+			("A plain single can start a swap.", "Which pink single can trade with the double?")
 		}
-		"threads" => ("A braid needs both colors.", "Which tile completes both braids?"),
+		"threads" => {
+			("A braid needs both colors.", "Move the double across. Which triple links to it?")
+		}
 		"sisters" => ("A triple needs two neighbors.", "A full braid still counts as one helper."),
 		"bond" => ("Two hits need three matches.", "Which side flower helps at the crossing?"),
 		"night-garden" => {

@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 
 const first = [
 	["petal", "The First Petal", 2, [[0,0,2]]],
-	["roads", "Two Roads", 4, [[0,0,1], [0,0,2]]],
+	["roads", "Two Roads", 4, [[0,0,3], [0,0,4]]],
 	["helping", "A Helping Hand", 4, [[0,0,1], [0,0,2]]],
-	["company", "Strange Company", 6, [[0,0,3], [0,0,2], [0,0,4]]],
+	["company", "Strange Company", 6, [[0,0], [1,1], ["board",0,3], [0,2], ["board",1,4], ["board",2,5]]],
 	["narrows", "Thorn Narrows", 6, [[0,0,2], [0,0,1,3], ["board",2,4]]],
-	["morning", "Morning Dew", 6, [[0,0,2], [0,0,1,3], ["board",2,4]]],
+	["morning", "Morning Dew", 5, [[0,0], ["board",0,2], [0,0,1], ["board",1,3]]],
 	["moon-pass", "Moon Pass", 5, [[0,0], ["board",0,1], ["board",1,2], [0,0,3]]],
-	["trading", "Trading Places", 5, [[0,0], [0,1,2,0,3]]],
-	["threads", "Loose Threads", 4, [[0,0], [0,1,2], [0,1]]],
+	["trading", "Trading Places", 7, [[0,0], [1,1,2], ["board",2,0,3], [0,1,4]]],
+	["threads", "Loose Threads", 4, [[0,1], [0,0], ["board",1,2], [0,1]]],
 	["sisters", "Three Sisters", 6, [[0,0], [0,1], [0,2], ["board",1,4], ["board",0,3], ["board",2,5]]],
 	["bond", "The Stronger Bond", 7, [[1,0,3], [0,0,1], [0,0,6], ["board",1,2]]],
 	["night-garden", "The Night Garden", 6, [[0,2], [2,4], ["board",2,3], [0,2], [0,1], ["board",4,0]]],
@@ -129,7 +129,80 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 
 	async function solve([key, name, par, routes], next) {
 		await opening(key, name);
-		if (key === "moon-pass") {
+		const checkNote = async (label, prefix) => {
+			const state = await wait(s => s.match.notice?.startsWith(prefix), label);
+			await capture(key + "-" + label);
+			return state.match;
+		};
+		const undoTo = async count => {
+			await tap("Undo");
+			await wait(s => s.match.moves === count, "undo to move " + count);
+		};
+		if (key === "roads") {
+			await route(0,0);
+			await page.touchscreen.tap(...(await snap(page)).match.nodes[0]);
+			const pick = await wait(s => s.match.selection === "Piece(0)", "select blue");
+			await page.touchscreen.tap(...pick.match.nodes[4]);
+			const miss = await wait(s => s.match.warning.includes("shares no color"), "wrong guardian");
+			assert.equal(miss.match.moves, 1);
+			await capture("roads-blocked");
+			await page.touchscreen.tap(...miss.match.nodes[3]);
+			await checkNote("crossed", "Shared color");
+			await route(...routes[1]);
+		} else if (key === "company") {
+			await route(...routes[0]);
+			await route(0,1);
+			await checkNote("conflict", "An unmatched bead");
+			await undoTo(1);
+			await route(...routes[1]);
+			await checkNote("helper", "A neutral neighbor");
+			for (const r of routes.slice(2)) await route(...r);
+		} else if (key === "morning") {
+			await route(...routes[0]);
+			await route("board",0,1);
+			const lost = await checkNote("bead", "Unmatched bead");
+			assert.equal(lost.hand.length, 2);
+			await undoTo(1);
+			await route(...routes[1]);
+			await checkNote("match", "The bead matches");
+			await route(...routes[2]);
+			await checkNote("plain", "Plain ring");
+			await route(...routes[3]);
+		} else if (key === "trading") {
+			await route(...routes[0]);
+			await route(0,1,2);
+			await checkNote("bead", "A bead can receive");
+			await undoTo(2);
+			await undoTo(1);
+			await route(...routes[1]);
+			await checkNote("plain", "The plain single can swap");
+			for (const r of routes.slice(2)) await route(...r);
+		} else if (key === "threads") {
+			await route(...routes[0]);
+			await route(1,0);
+			const full = await checkNote("full", "Both colors match");
+			assert.deepEqual(full.puzzle_progress, [1,2]);
+			await undoTo(1);
+			await route(...routes[1]);
+			const partial = await checkNote("partial", "One shared color");
+			assert.deepEqual(partial.puzzle_progress, [0,2]);
+			for (const r of routes.slice(2)) await route(...r);
+		} else if (key === "night-garden") {
+			// The same hand can lose a bead on the bridge or a braid by the lantern.
+			await route(0,2);
+			await route(1,1);
+			await checkNote("bead", "An unmatched bead added pressure");
+			await undoTo(1);
+			await undoTo(0);
+			await route(3,4);
+			await route(1,1);
+			await route("board",4,0);
+			await checkNote("zags", "Zags hit for 2 against 2 defense");
+			await undoTo(2);
+			await undoTo(1);
+			await undoTo(0);
+			for (const r of routes) await route(...r);
+		} else if (key === "moon-pass") {
 			// Compare both guardians from the exact same starting position.
 			await route(...routes[0]);
 			const placed = (await snap(page)).match;

@@ -13,19 +13,25 @@ The [course tests](../apa-kan/core/src/puzzle/verify/course.rs) replay one winni
 | Key | Lesson | Par | Shortest |
 |---|---|---:|---:|
 | `petal` | Choose a start exactly two steps from the flower. | 2 | 1 |
-| `roads` | Allocate the near and far flowers to different strides. | 4 | 2 |
+| `roads` | Cross a guardian with a shared plain color. | 4 | 2 |
 | `helping` | Place a neighbor beside the double before it departs. | 4 | 1 |
-| `company` | Use a neutral neighbor to support a double. | 6 | 3 |
+| `company` | Compare neutral support with an unmatched bead. | 6 | 8 |
 | `narrows` | Choose a safe bank for each color beside the zags. | 6 | 8 |
-| `morning` | Find the bank where the bead matches its neighbor. | 6 | 8 |
+| `morning` | Compare plain and beaded blue beside green. | 5 | 4 |
 | `moon-pass` | Compare a single zag and a double zag with the same Crescent Moon. | 5 | 1 |
-| `trading` | Use the single to swap the double onto a flower. | 5 | 3 |
-| `threads` | Connect two different braids through one tile. | 4 | 4 |
+| `trading` | Start the swap with the plain pink single. | 7 | 98 |
+| `threads` | Distinguish a partial braid from a complete link. | 4 | 2 |
 | `sisters` | Support the triple with two distinct friendly neighbors. | 6 | 10 |
 | `bond` | Bring enough matching strength to withstand two zag hits. | 7 | 5 |
 | `night-garden` | Connect four tiles and defend the guarded lantern. | 6 | 14 |
 
-All guardians stand beside landing sites. A tile must stop in the exposed position for its contacts to resolve. The movement and scoring rules are unchanged.
+The course uses the standard movement and scoring rules. Each comparison can be replayed with Undo.
+
+- In **Two Roads**, either two-dot tile can reach a flower across the guardian with the same plain color. The other guardian blocks passage. The occupied site counts as one step.
+- In **Strange Company**, put the orange double on the left and try each blue double in the middle. Both survive. A neutral contact counts as support. The unmatched bead gives one pressure and no support.
+- In **Morning Dew**, take each blue tile to the landing by the green guardian. The bead returns to hand. The plain tile survives. The bead matches the guardian on the short path.
+- In **Trading Places**, bring each pink single beside the same double. Only the plain single can initiate. All 98 shortest action sequences require a swap. They include both sides of the board and different placement orders.
+- In **Loose Threads**, compare the two triples next to the double. A partial braid supports movement but earns no link. Leave that triple at the first lantern, move the double to the far lantern, then use the other triple to connect them through the plain pink ring and the full braid.
 
 - In **Moon Pass**, both paths lead to the blue flower. Each landing has one occupied neighbor. On the left, a single blue zag ties the one-ring tile’s defense and the Crescent Moon saves it. On the right, two blue zags on one guardian overpower it and send it back to hand. Adding a neighbor before leaving the left pass also cancels the save. Removing the emblem eliminates every win through par.
 - In **The Stronger Bond**, the braid matches the plain guardian for two. The friendly single adds the third point needed to survive two opposing zag hits. Replacing the braid with plain rings eliminates every win through par.

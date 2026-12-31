@@ -7,32 +7,107 @@ use crate::game::{Emblem, RingType};
 fn first_steps_minima() {
 	let cases: &[(&str, usize, &[Action])] = &[
 		("petal", 1, &[add(0, 0), mv(0, 2)]),
-		("roads", 2, &[add(0, 0), mv(0, 1), add(0, 0), mv(0, 2)]),
+		("roads", 2, &[add(0, 0), mv(0, 3), add(0, 0), mv(0, 4)]),
 		("helping", 1, &[add(0, 0), mv(0, 1), add(0, 0), mv(0, 2)]),
-		("company", 3, &[add(0, 0), mv(0, 3), add(0, 0), mv(0, 2), add(0, 0), mv(0, 4)]),
+		("company", 8, &[add(0, 0), add(1, 1), mv(0, 3), add(0, 2), mv(1, 4), mv(2, 5)]),
 		("narrows", 8, &[add(0, 0), mv(0, 2), add(0, 0), mv(0, 1), mv(1, 3), mv(2, 4)]),
-		("morning", 8, &[add(0, 0), mv(0, 2), add(0, 0), mv(0, 1), mv(1, 3), mv(2, 4)]),
+		("morning", 4, &[add(0, 0), mv(0, 2), add(0, 0), mv(0, 1), mv(1, 3)]),
 		("moon-pass", 1, &[add(0, 0), mv(0, 1), mv(1, 2), add(0, 0), mv(0, 3)]),
-		("trading", 3, &[add(0, 0), add(0, 1), mv(1, 2), swap(2, 0), mv(0, 3)]),
-		("threads", 4, &[add(0, 0), add(0, 1), mv(1, 2), add(0, 1)]),
+		(
+			"trading",
+			98,
+			&[add(0, 0), add(1, 1), mv(1, 2), swap(2, 0), mv(0, 3), add(0, 1), mv(1, 4)],
+		),
+		("threads", 2, &[add(1, 0), add(0, 1), mv(1, 2), add(0, 1)]),
 		("sisters", 10, &[add(0, 0), add(0, 1), add(0, 2), mv(1, 4), mv(0, 3), mv(2, 5)]),
 		("bond", 5, &[add(1, 0), mv(0, 3), add(0, 0), mv(0, 1), add(0, 0), mv(0, 6), mv(1, 2)]),
 		("night-garden", 14, &[add(0, 2), add(2, 4), mv(2, 3), add(0, 2), add(0, 1), mv(4, 0)]),
 	];
 	for &(key, count, route) in cases {
-		assert_eq!(verify(key, route).len(), count, "{key}");
+		let wins = verify(key, route);
+		assert_eq!(wins.len(), count, "{key}");
+		if key == "trading" {
+			assert!(wins.iter().all(|path| path.iter().any(|a| matches!(a, Action::Swap { .. }))));
+		}
 	}
 }
 
 #[test]
-fn neutral_support_and_distinct_helpers() {
-	let mut g = game("company");
-	for a in [add(0, 0), mv(0, 3), add(1, 0)] {
-		g.apply(a).unwrap();
+fn roads_require_the_guardian_to_share_the_movers_color() {
+	for (index, goal, blocked) in [(0, 3, 4), (1, 4, 3)] {
+		let mut g = game("roads");
+		g.apply(add(index, 0)).unwrap();
+		assert!(g.apply(mv(0, blocked)).is_err());
+		assert_eq!(g.legal_destinations(0), [goal]);
+		g.apply(mv(0, goal)).unwrap();
 	}
-	assert_eq!(g.edge_score(g.tile_at(0).unwrap(), g.tile_at(3).unwrap()), (0, 0));
-	assert!(g.legal_moves().contains(&mv(0, 4)));
+}
 
+#[test]
+fn company_isolates_the_bead_without_removing_either_double() {
+	for (helper, conflict) in [(0, true), (1, false)] {
+		let mut g = game("company");
+		g.apply(add(0, 0)).unwrap();
+		assert!(g.apply(add(helper, 1)).unwrap().removals.is_empty());
+		let neighbor = g.tile_at(1).unwrap();
+		assert_eq!(g.edge_score(g.tile_at(0).unwrap(), neighbor), (0, i32::from(conflict)));
+		assert_eq!(g.support_count(0), usize::from(!conflict));
+		assert_eq!(g.apply(mv(0, 3)).is_ok(), !conflict);
+	}
+}
+
+#[test]
+fn morning_compares_the_same_blue_at_the_same_guardian() {
+	for (index, captured) in [(0, true), (1, false)] {
+		let mut g = game("morning");
+		let tile = g.bench(Player::One)[index];
+		g.apply(add(index, 0)).unwrap();
+		let outcome = g.apply(mv(0, 1)).unwrap();
+		assert_eq!(g.tile_at(1).is_none(), captured);
+		if captured {
+			assert!(outcome.removals[0].bead_needed);
+			assert!(g.bench(Player::One).contains(&tile));
+		} else {
+			assert_eq!(g.edge_score(tile, g.tile_at(4).unwrap()), (0, 0));
+			assert!(outcome.removals.is_empty());
+		}
+	}
+}
+
+#[test]
+fn only_the_plain_single_can_initiate_the_trade() {
+	for (index, allowed) in [(0, false), (1, true)] {
+		let mut g = game("trading");
+		for action in [add(0, 0), add(index, 1), mv(1, 2)] {
+			g.apply(action).unwrap();
+		}
+		let single = g.tile_at(2).unwrap();
+		assert_eq!((single.n_rings, single.dots), (1, 1));
+		assert!(g.legal_swap_partners(0).is_empty());
+		assert_eq!(g.apply(swap(2, 0)).is_ok(), allowed);
+	}
+}
+
+#[test]
+fn threads_need_both_colors_even_when_the_triples_weigh_the_same() {
+	for (index, full) in [(0, false), (1, true)] {
+		let mut g = game("threads");
+		g.apply(add(0, 1)).unwrap();
+		g.apply(add(index, 0)).unwrap();
+		let (a, b) = (g.tile_at(1).unwrap(), g.tile_at(0).unwrap());
+		assert_eq!(b.n_rings, 3);
+		assert_eq!(g.edge_channels(a, b).braid_match, if full { 2 } else { 0 });
+		assert_eq!(g.linked(0, 1), full);
+		// A failed braid is still neutral support for the double.
+		g.apply(mv(1, 2)).unwrap();
+		g.apply(add(0, 1)).unwrap();
+		assert_eq!(g.puzzle_progress(), (if full { 1 } else { 2 }, 2));
+		assert_eq!(is_puzzle_win(g.status()), !full);
+	}
+}
+
+#[test]
+fn sisters_need_distinct_helpers() {
 	let mut g = game("sisters");
 	g.apply(add(0, 0)).unwrap();
 	g.apply(add(0, 1)).unwrap();
