@@ -68,7 +68,10 @@ fn publish_snapshot(
 	cameras: Query<(&Camera, &GlobalTransform)>,
 	(mouse, touches): (Res<ButtonInput<MouseButton>>, Res<bevy::input::touch::Touches>),
 	halos: Query<(), With<super::desk::PressHalo>>,
-	new_faces: Query<(), Added<super::TileFace>>,
+	(new_faces, illustration): (
+		Query<(), Added<super::TileFace>>,
+		Query<Entity, With<super::illustration::Illustration>>,
+	),
 ) {
 	*frames += 1;
 	// Observe the exact update that handled input, even on slow CI hardware.
@@ -140,6 +143,9 @@ fn publish_snapshot(
 	if *screen.get() == AppScreen::Match {
 		out.insert("control_tip".into(), desk.controls.topic.map(|t| format!("{t:?}")).into());
 		out.insert("control_touch".into(), tips.touch.into());
+		if let Ok(entity) = illustration.single() {
+			out.insert("illustration".into(), entity.to_string().into());
+		}
 		out.insert("match".into(), match_snapshot(&play, &cfg, &layout, &cam, &cameras));
 	}
 	write(&serde_json::Value::Object(out).to_string());

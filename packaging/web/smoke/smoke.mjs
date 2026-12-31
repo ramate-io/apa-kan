@@ -6,6 +6,7 @@
 //
 // Env:
 //   SMOKE_TUTORIAL  run all or one tutorial profile, optionally with SMOKE_TUTORIAL_ONLY=1
+//   SMOKE_DENSITY 1, 2 or 3 runs just the physical canvas and puzzle detail checks
 //   SMOKE_PUZZLES "1" solves the six introductory puzzles and checks saved scores
 //   SMOKE_HOLD    "1" adds local hand-off and placement guide verification
 //   SMOKE_URL     base URL of the served bundle (required)
@@ -1217,11 +1218,48 @@ async function puzzleGrove(browser) {
 	await ctx.close();
 }
 
+// Chromium reports devicePixelContentBoxSize to winit using its actual
+// display scale. Setting only Playwright's page scale gives a false failure.
+const density = process.env.SMOKE_DENSITY;
+if (density && !["1", "2", "3"].includes(density)) throw Error("SMOKE_DENSITY must be 1, 2 or 3");
 const browser = await chromium.launch({
 	headless: true,
 	executablePath: process.env.CHROMIUM_PATH || undefined,
-	args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+	args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+		...(density ? ["--force-device-scale-factor=" + density] : [])],
 });
+
+async function puzzleDensity(browser) {
+	const viewport = {width: 390, height: 844};
+	const page = await browser.newPage({viewport, deviceScaleFactor: Number(density), isMobile: true, hasTouch: true});
+	watch(page, "density");
+	await load(page, "/#/puzzles?play=night-garden", "density");
+	const initial = await waitSnap(page, s => s.illustration && s.match?.hand[0] && !s.match.intro, "puzzle artwork");
+	async function verifySize(width, height) {
+		await page.waitForFunction(({width, height, ratio}) => {
+			const canvas = document.querySelector("#bevy-canvas");
+			const box = canvas.getBoundingClientRect();
+			const gl = canvas.getContext("webgl2");
+			return devicePixelRatio === ratio && box.width === width && box.height === height &&
+				canvas.width === width * ratio && canvas.height === height * ratio &&
+				gl?.drawingBufferWidth === canvas.width && gl.drawingBufferHeight === canvas.height;
+		}, {width, height, ratio: Number(density)}, {timeout: 60000});
+		log(`checked ${width}×${height} at ${density}×`);
+	}
+	await verifySize(viewport.width, viewport.height);
+	if (initial.control_tip) await tapPhoneButton(page, "Hold to inspect ×");
+	await page.touchscreen.tap(...initial.match.hand[0]);
+	const picked = await waitSnap(page, s => s.match?.selection === "Bench(0)", "select tile");
+	await page.touchscreen.tap(...picked.match.nodes[2]);
+	const placed = await waitSnap(page, s => s.match?.moves === 1, "place tile");
+	if ([picked, placed].some(s => s.illustration !== initial.illustration)) {
+		throw Error("selection or placement rebuilt the puzzle illustration");
+	}
+	await page.setViewportSize({width: 360, height: 740});
+	await verifySize(360, 740);
+	await waitSnap(page, s => s.illustration && s.illustration !== placed.illustration && s.match?.moves === 1, "refit illustration");
+	await page.close();
+}
 
 // Two isolated browser accounts must reach the same board without an invite.
 async function rankedMatch(browser) {
@@ -1396,7 +1434,8 @@ try {
 	if (all || process.env.SMOKE_HOLD === "1") await check(localHold);
 	if (all || process.env.SMOKE_PUZZLES === "1") await check(puzzlePath);
 	if (process.env.SMOKE_TUTORIAL) await check(tutorial);
-	if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
+	if (density) await puzzleDensity(browser);
+	else if (process.env.SMOKE_ONLY_HOSTED !== "1" && process.env.SMOKE_TUTORIAL_ONLY !== "1") {
 		await offlineBotGame(browser);
 		await puzzleGrove(browser);
 	}

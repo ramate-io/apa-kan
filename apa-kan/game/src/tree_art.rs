@@ -31,16 +31,21 @@ impl ArtPoly {
 		self.tris.extend(visual::polygon_triangles(&pts));
 	}
 	pub(crate) fn line(&mut self, layout: &ViewLayout, p: &[[f64; 2]], a: f64, b: f64) {
+		// Lift hairlines together so leaf veins still taper all the way to zero.
+		// Bound the correction for tiny details on very dense boards.
+		let pixels = f64::from(layout.scale * layout.pixel_ratio) * a.max(b);
+		let boost = (1.25 / pixels.max(0.01)).clamp(1., 1.8);
 		self.tris.extend(
-			grove_tree::ribbon_triangles(p, a, b)
+			grove_tree::ribbon_triangles(p, a * boost, b * boost)
 				.iter()
 				.map(|tri| tri.map(|v| layout.board_to_world(v))),
 		);
 	}
 	pub(crate) fn disc(&mut self, layout: &ViewLayout, [x, y]: [f64; 2], r: f64) {
-		let pts: Vec<_> = (0..32)
+		let n = visual::circle_segments(r as f32 * layout.scale * layout.pixel_ratio);
+		let pts: Vec<_> = (0..n)
 			.map(|i| {
-				let (s, c) = (std::f64::consts::TAU * (i as f64) / 32.).sin_cos();
+				let (s, c) = (std::f64::consts::TAU * f64::from(i) / f64::from(n)).sin_cos();
 				[x + r * c, y + r * s]
 			})
 			.collect();

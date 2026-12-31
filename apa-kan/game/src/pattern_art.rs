@@ -37,22 +37,23 @@ fn moon(l: &ViewLayout) -> Vec<ArtPoly> {
 	const LIFT: f64 = 0.22;
 	const R: f64 = 4.62;
 	let circle = |start: f64, end: f64, r: f64| {
-		(0..=100)
-			.map(|i| offset([0., LIFT], start + (end - start) * i as f64 / 100., r))
+		let n = crate::visual::circle_segments(r as f32 * l.scale * l.pixel_ratio);
+		(0..=n)
+			.map(|i| offset([0., LIFT], start + (end - start) * f64::from(i) / f64::from(n), r))
 			.collect::<Vec<_>>()
 	};
 	sky.fill(l, &circle(0., TAU, R));
 	glow.fill(l, &circle(0., PI, 4.25));
 	let orb = [0., 2.75];
 	for (layer, r) in [(&mut glow, 1.71), (&mut dusk, 1.41), (&mut moon, 1.18)] {
-		layer.fill(l, &ellipse(orb, 0., r, r));
+		layer.fill(l, &ellipse(l, orb, 0., r, r));
 	}
-	moon.line(l, &ellipse(orb, 0., 1.51, 1.51), 0.018, 0.018);
+	moon.line(l, &ellipse(l, orb, 0., 1.51, 1.51), 0.018, 0.018);
 	for s in [-1., 1.] {
 		for (x, y, w) in
 			[(1.44, 2.37, 0.83), (1.98, 2.52, 0.49), (2.53, 1.91, 0.96), (1.16, 2.06, 0.59)]
 		{
-			dusk.fill(l, &ellipse([x * s, y], 0., w, 0.046));
+			dusk.fill(l, &ellipse(l, [x * s, y], 0., w, 0.046));
 		}
 		for (x, y) in
 			[(1.78, 3.45), (2.69, 2.78), (1.16, 4.17), (3.55, 2.36), (2.36, 3.32), (2.09, 2.96)]
@@ -104,12 +105,12 @@ fn moon(l: &ViewLayout) -> Vec<ArtPoly> {
 		let y = -0.18 * i as f64;
 		let bound = ((R - 0.04).powi(2) - (y - LIFT).powi(2)).sqrt();
 		let w = 0.21 + 0.83 * ((i * 7) % 11) as f64 / 11.;
-		reflection.fill(l, &ellipse([0.16 * (i as f64 * 2.).sin(), y], 0., w, 0.033));
+		reflection.fill(l, &ellipse(l, [0.16 * (i as f64 * 2.).sin(), y], 0., w, 0.033));
 		for j in -4..=4 {
 			let x = j as f64 * 1.11 + 0.52 * (i % 2) as f64;
 			if x.abs() + 0.44 < bound {
 				let span = 0.16 + ((i * 19 + j * 7) as f64).sin().abs() * 0.28;
-				ripple.fill(l, &ellipse([x, y], 0., span, 0.025));
+				ripple.fill(l, &ellipse(l, [x, y], 0., span, 0.025));
 			}
 		}
 	}
@@ -129,7 +130,7 @@ fn firefly(l: &ViewLayout) -> Vec<ArtPoly> {
 	let mut ink = ArtPoly::new([0.04, 0.14, 0.17], -2.2);
 	let mut gold = ArtPoly::new(GOLD, -2.1);
 	let mut light = ArtPoly::new(CREAM, -2.);
-	shade.fill(l, &ellipse(O, 0., 4.64, 4.64));
+	shade.fill(l, &ellipse(l, O, 0., 4.64, 4.64));
 	for i in 0..6 {
 		let a = i as f64 * TAU / 6.;
 		for s in [-1., 1.] {
@@ -151,7 +152,7 @@ fn firefly(l: &ViewLayout) -> Vec<ArtPoly> {
 	}
 	let bulb = [0., -0.67];
 	for (layer, r) in [(&mut leaf, 0.87), (&mut halo, 0.65)] {
-		layer.fill(l, &ellipse(bulb, 0., r, r));
+		layer.fill(l, &ellipse(l, bulb, 0., r, r));
 	}
 	for s in [-1., 1.] {
 		for (a, len, width) in [(0.62, 1.56, 0.38), (-0.39, 1.22, 0.31)] {
@@ -168,11 +169,11 @@ fn firefly(l: &ViewLayout) -> Vec<ArtPoly> {
 			gold.disc(l, [x * s, y], 0.039);
 		}
 	}
-	ink.fill(l, &ellipse(O, 0., 0.26, 0.61));
+	ink.fill(l, &ellipse(l, O, 0., 0.26, 0.61));
 	ink.disc(l, [0., 0.51], 0.23);
-	gold.line(l, &ellipse([0., 0.51], 0., 0.21, 0.21), 0.029, 0.029);
-	gold.fill(l, &ellipse(bulb, 0., 0.26, 0.43));
-	light.fill(l, &ellipse(bulb, 0., 0.18, 0.34));
+	gold.line(l, &ellipse(l, [0., 0.51], 0., 0.21, 0.21), 0.029, 0.029);
+	gold.fill(l, &ellipse(l, bulb, 0., 0.26, 0.43));
+	light.fill(l, &ellipse(l, bulb, 0., 0.18, 0.34));
 	for y in [-0.16, 0.05, 0.26] {
 		gold.line(l, &[[-0.22, y], [0., y - 0.09], [0.22, y]], 0.036, 0.036);
 	}

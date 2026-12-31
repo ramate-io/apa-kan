@@ -41,7 +41,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	// A scalloped border of alternating seeds and paired leaflets.
 	field.disc(l, [0., 0.], 4.55);
 	for r in [4.28, 4.56] {
-		leaves.line(l, &ellipse([0., 0.], 0., r, r), 0.028, 0.028);
+		leaves.line(l, &ellipse(l, [0., 0.], 0., r, r), 0.028, 0.028);
 	}
 	for i in 0..28 {
 		let a = TAU * i as f64 / 28.;
@@ -59,7 +59,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			for sign in [-1., 1.] {
 				let pool = [-2.16 * sign, 1.54 * sign];
 				for r in [0.62, 1., 1.34, 1.51] {
-					leaves.line(l, &ellipse(pool, 0., r, r * 0.43), 0.032, 0.032);
+					leaves.line(l, &ellipse(l, pool, 0., r, r * 0.43), 0.032, 0.032);
 				}
 				let thorax = [-1.48 * sign, 2.28 * sign];
 				let axis = 0.27 + if sign < 0. { PI } else { 0. };
@@ -114,10 +114,10 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			for &id in lanterns {
 				let [x, y] = board.position(id);
 				let p = [x, y];
-				ink.fill(l, &ellipse(p, 0., 0.93, 1.23));
-				silk.fill(l, &ellipse(p, 0., 0.85, 1.14));
+				ink.fill(l, &ellipse(l, p, 0., 0.93, 1.23));
+				silk.fill(l, &ellipse(l, p, 0., 0.85, 1.14));
 				for r in [0.34, 0.64] {
-					gold.line(l, &ellipse(p, 0., r, 1.11), 0.028, 0.028);
+					gold.line(l, &ellipse(l, p, 0., r, 1.11), 0.028, 0.028);
 				}
 				for s in [-1., 1.] {
 					let cap = y + s * 1.06;
@@ -163,7 +163,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 							],
 						);
 					}
-					ivory.fill(l, &ellipse([-0.39, 0.69], -0.37, 0.073, 0.18));
+					ivory.fill(l, &ellipse(l, [-0.39, 0.69], -0.37, 0.073, 0.18));
 					ivory.disc(l, [-0.43, 0.41], 0.056);
 				}
 				"Thorn Narrows" | "Thorn Path" => {
@@ -171,8 +171,8 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 					let p = [0.32, -0.11];
 					for i in 0..7 {
 						let a = TAU * i as f64 / 7.;
-						ink.fill(l, &ellipse(offset(p, a, 0.60), a, 0.51, 0.38));
-						silk.fill(l, &ellipse(offset(p, a, 0.60), a, 0.47, 0.34));
+						ink.fill(l, &ellipse(l, offset(p, a, 0.60), a, 0.51, 0.38));
+						silk.fill(l, &ellipse(l, offset(p, a, 0.60), a, 0.47, 0.34));
 					}
 					let spiral: Vec<_> = (0..=52)
 						.map(|i| offset(p, i as f64 * 0.24, 0.035 + i as f64 * 0.012))
@@ -184,8 +184,8 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 					let mut sky = ArtPoly::new(ground, -2.3);
 					ivory.disc(l, [-1.92, 2.14], 0.86);
 					sky.disc(l, [-1.61, 2.32], 0.77);
-					ivory.fill(l, &ellipse([2.18, 1.77], 0., 0.06, 0.2));
-					ivory.fill(l, &ellipse([2.18, 1.77], 0., 0.2, 0.06));
+					ivory.fill(l, &ellipse(l, [2.18, 1.77], 0., 0.06, 0.2));
+					ivory.fill(l, &ellipse(l, [2.18, 1.77], 0., 0.2, 0.06));
 					moon = Some(sky);
 				}
 				"Strange Company" | "Three Sisters" | "The Stronger Bond" => {
@@ -218,7 +218,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 						gold.line(l, &[p, tip], 0.027, 0.021);
 						gold.disc(l, tip, 0.046);
 					}
-					gold.fill(l, &ellipse(p, 0., 0.084, 0.56));
+					gold.fill(l, &ellipse(l, p, 0., 0.084, 0.56));
 				}
 			}
 		}

@@ -1,6 +1,8 @@
 //! One order for the menu, saved scores and illustrated atlas.
-pub(crate) const CELL: u32 = 448;
-const COLUMNS: u32 = 4;
+// A 220-point featured cover uses a 91% inset picture, or 601 px at 3×.
+// Pack into six columns so the larger covers still fit a 4096² texture.
+pub(crate) const CELL: u32 = 608;
+const COLUMNS: u32 = 6;
 
 pub(crate) fn atlas_origin(index: usize) -> (u32, u32) {
 	let i = index as u32;
@@ -602,6 +604,7 @@ mod tests {
 		let atlas = image::load_from_memory(include_bytes!("../assets/puzzle-atlas.png"))
 			.map_err(|e| e.to_string())?;
 		assert_eq!((atlas.width(), atlas.height()), atlas_size());
+		assert!(atlas.width().max(atlas.height()) <= 4096);
 		let mut covers = HashSet::new();
 		let layout = crate::visual::ViewLayout::from_window(CELL as f32, CELL as f32);
 		for (i, p) in PUZZLES.iter().enumerate() {

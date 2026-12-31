@@ -25,10 +25,17 @@ pub(super) fn petal(center: Point, angle: f64, length: f64, width: f64) -> Vec<P
 	leaf_polygon(&Leaf { center, angle, length, width, crown: false })
 }
 
-pub(super) fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point> {
-	(0..=40)
+pub(super) fn ellipse(
+	layout: &ViewLayout,
+	center: Point,
+	angle: f64,
+	rx: f64,
+	ry: f64,
+) -> Vec<Point> {
+	let n = crate::visual::circle_segments(rx.max(ry) as f32 * layout.scale * layout.pixel_ratio);
+	(0..=n)
 		.map(|i| {
-			let (s, c) = (TAU * i as f64 / 40.).sin_cos();
+			let (s, c) = (TAU * f64::from(i % n) / f64::from(n)).sin_cos();
 			offset(offset(center, angle, rx * c), angle + FRAC_PI_2, ry * s)
 		})
 		.collect()
@@ -110,9 +117,9 @@ fn garden(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut trim = ArtPoly::new(GOLD, -2.5);
 	let mut light = ArtPoly::new(CREAM, -2.4);
 	let mut detail = ArtPoly::new(INK, -2.3);
-	field.fill(l, &ellipse([0., 0.], 0., 4.54, 4.54));
+	field.fill(l, &ellipse(l, [0., 0.], 0., 4.54, 4.54));
 	for r in [4.48, 4.61] {
-		shade.line(l, &ellipse([0., 0.], 0., r, r), 0.025, 0.025);
+		shade.line(l, &ellipse(l, [0., 0.], 0., r, r), 0.025, 0.025);
 	}
 	for i in 0..36 {
 		let a = i as f64 * TAU / 36.;
@@ -158,7 +165,7 @@ fn garden(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 		"Star Halo" => {
 			let star = [0., 0.68];
 			for r in [1.23, 1.37, 1.56] {
-				shade.line(l, &ellipse(star, 0., r, r), 0.022, 0.022);
+				shade.line(l, &ellipse(l, star, 0., r, r), 0.022, 0.022);
 			}
 			for i in 0..16 {
 				let a = i as f64 * TAU / 16.;
@@ -181,15 +188,15 @@ fn garden(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 				let extent = (4.29_f64.powi(2) - y * y).sqrt();
 				for side in [-1., 1.] {
 					let x = side * extent * (0.46 + 0.24 * (i as f64 * 2.6).sin());
-					shade.fill(l, &ellipse([x, y], 0., 0.26 * extent, 0.04));
+					shade.fill(l, &ellipse(l, [x, y], 0., 0.26 * extent, 0.04));
 				}
 			}
 			if let crate::puzzle::Goal::Bridge { ends } = game.puzzle_goal() {
 				for node in ends {
 					let p = board.position(node);
-					ink.fill(l, &ellipse(p, 0., 0.91, 1.18));
-					silk.fill(l, &ellipse(p, 0., 0.84, 1.11));
-					trim.line(l, &ellipse(p, 0., 0.58, 1.07), 0.036, 0.036);
+					ink.fill(l, &ellipse(l, p, 0., 0.91, 1.18));
+					silk.fill(l, &ellipse(l, p, 0., 0.84, 1.11));
+					trim.line(l, &ellipse(l, p, 0., 0.58, 1.07), 0.036, 0.036);
 					for side in [-1., 1.] {
 						let y = p[1] + side * 1.03;
 						ink.line(l, &[[p[0] - 0.45, y], [p[0] + 0.45, y]], 0.19, 0.19);
@@ -210,7 +217,7 @@ fn garden(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 					);
 				}
 				light.disc(l, [0., 3.16], 0.72);
-				trim.line(l, &ellipse([0., 3.16], 0., 0.94, 0.94), 0.018, 0.018);
+				trim.line(l, &ellipse(l, [0., 3.16], 0., 0.94, 0.94), 0.018, 0.018);
 			} else {
 				// A wading heron on each side of the central ford.
 				for s in [-1., 1.] {
@@ -223,7 +230,7 @@ fn garden(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 					trim.fill(l, &[head, [s * 0.25, 1.47], [s * 1.02, 1.63]]);
 					light.line(l, &neck, 0.27, 0.12);
 					light.disc(l, head, 0.182);
-					light.fill(l, &ellipse(body, 0., 0.61, 0.32));
+					light.fill(l, &ellipse(l, body, 0., 0.61, 0.32));
 					light.fill(l, &petal(body, FRAC_PI_2 - 1.24 * s, 1.05, 0.21));
 					detail.disc(l, [s * 0.98, 1.85], 0.047);
 					detail.line(l, &[body, [s * 1.86, 0.81], [s * 2.18, 0.94]], 0.041, 0.);
@@ -258,9 +265,9 @@ fn lilies(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut blush = ArtPoly::new([1., 0.83, 0.75], -1.9);
 	let mut pearl = ArtPoly::new([1., 0.96, 0.84], -1.8);
 	let mut pollen = ArtPoly::new(GOLD, -1.7);
-	pond.fill(layout, &ellipse([0., 0.], 0., 4.5, 4.5));
+	pond.fill(layout, &ellipse(layout, [0., 0.], 0., 4.5, 4.5));
 	for r in [4.49, 4.58] {
-		waves.line(layout, &ellipse([0., 0.], 0., r, r), 0.024, 0.024);
+		waves.line(layout, &ellipse(layout, [0., 0.], 0., r, r), 0.024, 0.024);
 	}
 	// Ripples break into little horizontal slivers of reflected light.
 	for i in 0..36 {
@@ -297,7 +304,7 @@ fn lilies(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	.into_iter()
 	.enumerate()
 	{
-		shine.line(layout, &ellipse(p, 0., 1.16 * r, 0.95 * r), 0.015, 0.015);
+		shine.line(layout, &ellipse(layout, p, 0., 1.16 * r, 0.95 * r), 0.015, 0.015);
 		let leaf = if i % 3 == 0 { &mut jade } else { &mut pad };
 		let point =
 			|angle: f64, s: f64| [p[0] + r * s * angle.cos(), p[1] + r * s * 0.83 * angle.sin()];
@@ -367,11 +374,11 @@ fn peacock(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 				eyes.line(layout, &[from, to], 0.072, 0.);
 			}
 		}
-		eyes.fill(layout, &ellipse(offset(p, a, -0.25), a, 1.16, 0.85));
-		stripe.fill(layout, &ellipse(offset(p, a, -0.15), a, 0.93, 0.66));
-		brass.fill(layout, &ellipse(offset(p, a, -0.09), a, 0.72, 0.55));
-		indigo.fill(layout, &ellipse(offset(p, a, -0.12), a, 0.63, 0.465));
-		navy.fill(layout, &ellipse(offset(p, a, -0.06), a, 0.43, 0.345));
+		eyes.fill(layout, &ellipse(layout, offset(p, a, -0.25), a, 1.16, 0.85));
+		stripe.fill(layout, &ellipse(layout, offset(p, a, -0.15), a, 0.93, 0.66));
+		brass.fill(layout, &ellipse(layout, offset(p, a, -0.09), a, 0.72, 0.55));
+		indigo.fill(layout, &ellipse(layout, offset(p, a, -0.12), a, 0.63, 0.465));
+		navy.fill(layout, &ellipse(layout, offset(p, a, -0.06), a, 0.43, 0.345));
 		for j in 0..7 {
 			let theta = a + (j as f64 - 3.) * 0.261;
 			brass.disc(layout, offset(p, theta, 0.799), if j == 3 { 0.047 } else { 0.024 });
@@ -401,13 +408,13 @@ fn bird(layout: &ViewLayout, art: &mut Vec<ArtPoly>) {
 	}
 	crest.fill(layout, &[[-0.46, -1.59], [-0.96, -1.86], [-0.45, -1.83]]);
 	let neck = [breast, [0.13, -2.58], [0.12, -2.32], [0.05, -2.14], [-0.15, -1.91], head];
-	crest.fill(layout, &ellipse(breast, 0., 0.78, 1.027));
+	crest.fill(layout, &ellipse(layout, breast, 0., 0.78, 1.027));
 	crest.line(layout, &neck, 0.99, 0.48);
 	crest.disc(layout, head, 0.366);
-	shade.fill(layout, &ellipse(breast, 0., 0.737, 0.99));
+	shade.fill(layout, &ellipse(layout, breast, 0., 0.737, 0.99));
 	shade.line(layout, &neck, 0.89, 0.39);
 	shade.disc(layout, head, 0.32);
-	body.fill(layout, &ellipse([-0.1, -3.14], 0., 0.628, 0.935));
+	body.fill(layout, &ellipse(layout, [-0.1, -3.14], 0., 0.628, 0.935));
 	body.line(layout, &neck, 0.81, 0.36);
 	body.disc(layout, head, 0.295);
 	sea.fill(layout, &petal([-0.2, -2.7], -FRAC_PI_2 + 0.14, 1.17, 0.30));
