@@ -1,7 +1,6 @@
 name = "Loose Threads"
-description = "Link the top tile to both lanterns. Match both braid colors on one side and the plain pink ring on the other."
+description = "Fill all three lanterns. Keep the middle tile safe from the zags."
 par = 4
-goal = { kind = "bridge", ends = [0, 2] }
 
 [theme]
 name = "threads"
@@ -15,17 +14,20 @@ rim = [1.0, 0.94, 0.75]
 [board]
 name = "Loose Threads"
 center = 0
+crowns = [0, 1, 2]
 
 [board.spawns]
 open = [0, 1]
 
 [board.geometry]
 kind = "graph"
-nodes = [[-2.9, -1.2], [0, 1.9], [2.9, -1.2]]
-edges = [[0, 1], [1, 2]]
+nodes = [[-2.9, -1.2], [0, 0.55], [2.9, -1.2], [-1.42, 3.0], [1.42, 3.0]]
+edges = [[0, 1], [1, 2], [1, 3], [1, 4]]
 paths = [
-    [[-2.9, -1.2], [-2.314, -0.295], [-1.636, 0.524], [-0.865, 1.255], [0.0, 1.9]],
-    [[0.0, 1.9], [0.586, 0.994], [1.264, 0.176], [2.035, -0.555], [2.9, -1.2]],
+    [[-2.9, -1.2], [-2.3, -0.6], [-1.6, -0.1], [-0.82, 0.3], [0.0, 0.55]],
+    [[0.0, 0.55], [0.82, 0.3], [1.6, -0.1], [2.3, -0.6], [2.9, -1.2]],
+    [[0.0, 0.55], [-0.52, 1.1], [-0.92, 1.65], [-1.22, 2.3], [-1.42, 3.0]],
+    [[0.0, 0.55], [0.52, 1.1], [0.92, 1.65], [1.22, 2.3], [1.42, 3.0]],
 ]
 
 [[hand]]
@@ -42,3 +44,14 @@ braids = ["blue", "orange"]
 colors = ["blue", "green", "pink"]
 dots = 1
 braids = ["blue", "green"]
+
+[[opponents]]
+node = 3
+kind = "fixed"
+colors = ["pink", "pink", "pink"]
+zags = ["pink"]
+
+[[opponents]]
+node = 4
+kind = "fixed"
+colors = ["pink"]

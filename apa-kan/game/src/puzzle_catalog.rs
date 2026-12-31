@@ -82,7 +82,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "threads",
 		name: "Loose Threads",
 		hint: "First Steps · Par 4",
-		goal: "Link the top to both lanterns.",
+		goal: "Fill all three lanterns.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -277,9 +277,7 @@ pub(crate) fn opening(g: &crate::game::Game) -> &'static str {
 	match g.board().name() {
 		"Two Roads" | "Thorn Narrows" => "Start on +. Open flower centers accept any color.",
 		"The Stronger Bond" => "Start on +. Only the top flower needs green.",
-		"Loose Threads" => {
-			"Start on +. Match both braid colors on one side and plain lavender-pink on the other."
-		}
+		"Loose Threads" => "Start on +. Three lavender-pink zags guard the middle lantern.",
 		"Woven Bridge" => "Start on +. Match both braid colors on the same neighbor.",
 		"Lantern Brook" => "Start on +. Each neighboring pair needs a shared color.",
 		_ => match g.puzzle_goal() {
@@ -305,7 +303,7 @@ pub(crate) fn missing_link(g: &crate::game::Game) -> Option<&'static str> {
 			if ends.iter().any(|&end| !g.tile_at(end).is_some_and(|t| t.owner == Player::One)) {
 				return Some("Place one end of the chain on each lantern.");
 			}
-			if matches!(g.board().name(), "Loose Threads" | "Woven Bridge") {
+			if g.board().name() == "Woven Bridge" {
 				let [left, right] = ends;
 				let top = *g.board().neighbors(left).first()?;
 				return match (g.linked(left, top), g.linked(top, right)) {
@@ -350,8 +348,8 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 			"Which lavender-pink single can trade with the double?",
 		),
 		"threads" => (
-			"Match both braid colors on one side and a plain lavender-pink ring on the other.",
-			"Move the double right. Which triple matches both its colors?",
+			"A complete braid adds two defense.",
+			"Move the double right. Which triple can match both its colors?",
 		),
 		"sisters" => ("A triple needs two neighbors.", "A full braid still counts as one helper."),
 		"bond" => ("Two hits need three matches.", "Which side flower helps at the crossing?"),
@@ -582,35 +580,15 @@ mod tests {
 	}
 
 	#[test]
-	fn threads_explains_the_unlinked_side_only_when_the_hand_is_down() -> Result<(), String> {
+	fn threads_names_the_guardian_color_in_every_palette() -> Result<(), String> {
 		use crate::{
-			game::{Action, TileColor},
+			game::TileColor,
 			puzzle::PuzzleSpec,
 			visual::{ring_text, RingPalette},
 		};
-		let add = |bench_index, node| Action::Add { bench_index, node };
-		for second in [0, 1] {
-			let mut g = PuzzleSpec::load("threads")?.build_game()?;
-			for palette in RingPalette::ALL {
-				assert!(
-					ring_text(palette, opening(&g)).contains(palette.name(TileColor::LavenderPink))
-				);
-			}
-			for action in [add(0, 1), add(second, 0), Action::Move { from: 1, to: 2 }] {
-				g.apply(action)?;
-				assert_eq!(missing_link(&g), None);
-			}
-			g.apply(add(0, 1))?;
-			assert!(g.linked(0, 1));
-			if second == 0 {
-				assert!(crate::puzzle::is_puzzle_win(g.status()));
-				assert_eq!(missing_link(&g), None);
-			} else {
-				assert!(!g.linked(1, 2));
-				let note = missing_link(&g).unwrap();
-				assert!(note.starts_with("Right link missing"));
-				assert!(ring_text(RingPalette::Mosaic, note).contains("lapis and emerald"));
-			}
+		let g = PuzzleSpec::load("threads")?.build_game()?;
+		for palette in RingPalette::ALL {
+			assert!(ring_text(palette, opening(&g)).contains(palette.name(TileColor::LavenderPink)));
 		}
 		Ok(())
 	}

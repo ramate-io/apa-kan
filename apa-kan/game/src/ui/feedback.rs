@@ -9,6 +9,9 @@ pub(super) fn site_role(g: &Game, node: NodeId) -> String {
 		return format!("Start on +. Move a tile with a {} ring here.", need.name());
 	}
 	if g.is_crown_node(node) {
+		if g.board().name() == "Loose Threads" {
+			return "Start on +. Move a tile into this lantern.".into();
+		}
 		return "Start on +. Any of your tiles can fill this goal.".into();
 	}
 	match g.puzzle_goal() {
@@ -68,11 +71,11 @@ fn lesson(g: &Game, outcome: &ActionOutcome) -> Option<&'static str> {
 			}
 		}
 		"Loose Threads" => {
-			let other = neighbors().find(|t| t.n_rings != tile.n_rings)?;
+			let other = neighbors().find(|t| t.owner == tile.owner && t.n_rings != tile.n_rings)?;
 			if g.edge_channels(tile, other).braid_match > 0 {
-				"Both colors match. The check marks a link."
+				"Both colors match. A full braid scores two."
 			} else {
-				"One shared color helps movement but earns no braid link."
+				"One shared color still helps movement. The braid scores zero."
 			}
 		}
 		"Three Sisters" if neighbors().any(|other| g.edge_score(tile, other).0 == 2) => {
@@ -242,6 +245,13 @@ pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<Strin
 /// Describe the decisive contact while the captured tile returns to hand.
 pub(super) fn returned(g: &Game, outcome: &ActionOutcome) -> String {
 	match (g.board().name(), outcome.removals.as_slice()) {
+		("Loose Threads", [removed]) if removed.node == 1 => {
+			if g.tile_at(0).is_some() && g.tile_at(2).is_some() {
+				"Partial braid. Three hits tie three defense. Try Undo.".into()
+			} else {
+				"Three hits send the triple back. Fill the side lanterns first.".into()
+			}
+		}
 		("Moon Pass", [removed]) if removed.tile.emblem.is_crescent() => {
 			if removed.mismatches > 1 {
 				"Two zags beat the crescent. Try Undo.".into()

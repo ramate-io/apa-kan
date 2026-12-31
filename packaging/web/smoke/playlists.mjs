@@ -183,29 +183,29 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			await page.touchscreen.tap(...board.hand[0]);
 			await wait(s => s.match.selection === "Bench(0)", "select double");
 			await page.touchscreen.tap(...board.nodes[2]);
-			const goal = await wait(s => s.match.warning.includes("end the chain"), "lantern role");
+			const goal = await wait(s => s.match.warning.includes("into this lantern"), "lantern role");
 			assert.equal(goal.match.moves, 0);
 			assert.equal(goal.match.selection, "Bench(0)");
 			await capture("threads-lantern");
 			await page.touchscreen.tap(...goal.match.nodes[1]);
-			await wait(s => s.match.moves === 1, "place on top start");
+			await wait(s => s.match.moves === 1, "place at the middle lantern");
 			await route(1,0);
 			const full = await checkNote("full", "Both colors match");
-			assert.deepEqual(full.puzzle_progress, [1,2]);
-			// Using every tile can leave one neutral edge. Check the
-			// incomplete board before undoing and solving in the other order.
+			assert.deepEqual(full.puzzle_progress, [2,3]);
+			// Swap which triple is left in hand. The partial braid ties
+			// the guardian's pressure and returns to hand on placement.
 			for (const r of routes.slice(2)) await route(...r);
-			const incomplete = await wait(s => s.match.moves === 4, "missing right link");
-			assert.equal(incomplete.match.hand.length, 0);
-			assert.deepEqual(incomplete.match.puzzle_progress, [1,2]);
-			assert.doesNotMatch(incomplete.match.status, /winner: One/);
-			await capture("threads-incomplete");
+			const lost = await checkNote("returned", "Partial braid.");
+			assert.equal(lost.moves, 4);
+			assert.equal(lost.hand.length, 1);
+			assert.deepEqual(lost.puzzle_progress, [2,3]);
+			assert(!lost.over);
 			await undoTo(3);
 			await undoTo(2);
 			await undoTo(1);
 			await route(...routes[1]);
 			const partial = await checkNote("partial", "One shared color");
-			assert.deepEqual(partial.puzzle_progress, [0,2]);
+			assert.deepEqual(partial.puzzle_progress, [2,3]);
 			for (const r of routes.slice(2)) await route(...r);
 		} else if (key === "night-garden") {
 			// The same hand can lose a bead on the bridge or a braid by the lantern.

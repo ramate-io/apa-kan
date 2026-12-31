@@ -20,7 +20,7 @@ The [course tests](../apa-kan/core/src/puzzle/verify/course.rs) replay one winni
 | `morning` | Compare plain and beaded blue beside green. | 5 | 4 |
 | `moon-pass` | Compare a single zag and a double zag with the same Crescent Moon. | 5 | 1 |
 | `trading` | Start the swap with the plain pink single. | 7 | 98 |
-| `threads` | Distinguish a partial braid from a complete link. | 4 | 2 |
+| `threads` | Survive three zag hits with a full braid. | 4 | 2 |
 | `sisters` | Support the triple with two distinct friendly neighbors. | 6 | 10 |
 | `bond` | Bring enough matching strength to withstand two zag hits. | 7 | 5 |
 | `night-garden` | Connect four tiles and defend the guarded lantern. | 6 | 14 |
@@ -31,7 +31,7 @@ The course uses the standard movement and scoring rules. Each comparison can be 
 - In **Strange Company**, put the orange double on the left and try each blue double in the middle. Both survive. A neutral contact counts as support. The unmatched bead gives one pressure and no support.
 - In **Morning Dew**, take each blue tile to the landing by the green guardian. The bead returns to hand. The plain tile survives. The bead matches the guardian on the short path.
 - In **Trading Places**, bring each pink single beside the same double. Only the plain single can initiate. All 98 shortest action sequences require a swap. They include both sides of the board and different placement orders.
-- In **Loose Threads**, compare the two triples next to the double. A partial braid supports movement but earns no link. Leave that triple at the first lantern, move the double to the far lantern, then use the other triple to connect them through the plain pink ring and the full braid.
+- In **Loose Threads**, fill all three lanterns. Either triple can help the double move right. The middle triple takes three hits from the pink zag guardian. The plain guardian and the left tile each supply one match. A complete braid adds two more from the right, giving four defense. A partial braid adds zero, leaving the triple at its base defense of three. The tie sends it back to hand. Removing the zag guardian lets the same partial braid win. Removing the plain guardian prevents every win through par.
 
 - In **Moon Pass**, both paths lead to the blue flower. Each landing has one occupied neighbor. On the left, a single blue zag ties the one-ring tile’s defense and the Crescent Moon saves it. On the right, two blue zags on one guardian overpower it and send it back to hand. Adding a neighbor before leaving the left pass also cancels the save. Removing the emblem eliminates every win through par.
 - In **The Stronger Bond**, the braid matches the plain guardian for two. The friendly single adds the third point needed to survive two opposing zag hits. Replacing the braid with plain rings eliminates every win through par.

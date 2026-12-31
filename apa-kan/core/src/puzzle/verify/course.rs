@@ -89,21 +89,49 @@ fn only_the_plain_single_can_initiate_the_trade() {
 }
 
 #[test]
-fn threads_need_both_colors_even_when_the_triples_weigh_the_same() {
-	for (index, full) in [(0, false), (1, true)] {
-		let mut g = game("threads");
+fn threads_guardians_force_the_braid_without_a_link_goal() {
+	let spec = PuzzleSpec::load("threads").unwrap();
+	assert_eq!(spec.goal, Goal::Crown);
+	assert!(spec.crowns.iter().all(|slot| slot.color.is_none()));
+	for (helper, survives) in [(0, true), (1, false)] {
+		let mut g = spec.build_game().unwrap();
 		g.apply(add(0, 1)).unwrap();
-		g.apply(add(index, 0)).unwrap();
-		let (a, b) = (g.tile_at(1).unwrap(), g.tile_at(0).unwrap());
-		assert_eq!(b.n_rings, 3);
-		assert_eq!(g.edge_channels(a, b).braid_match, if full { 2 } else { 0 });
-		assert_eq!(g.linked(0, 1), full);
-		// A failed braid is still neutral support for the double.
+		g.apply(add(helper, 0)).unwrap();
+		// Both triples support the same move, even on a neutral contact.
+		assert_eq!(g.support_count(1), 1);
 		g.apply(mv(1, 2)).unwrap();
-		g.apply(add(0, 1)).unwrap();
-		assert_eq!(g.puzzle_progress(), (if full { 1 } else { 2 }, 2));
-		assert_eq!(is_puzzle_win(g.status()), !full);
+		let triple = g.bench(Player::One)[0];
+		assert_eq!(triple.n_rings, 3);
+		let score = |node| g.edge_score(triple, g.tile_at(node).unwrap());
+		assert_eq!((score(3), score(4), score(0)), ((0, 3), (1, 0), (1, 0)));
+		assert_eq!(score(2), if survives { (2, 0) } else { (0, 0) });
+		let outcome = g.apply(add(0, 1)).unwrap();
+		assert_eq!(is_crown_win(g.status()), survives);
+		if survives {
+			assert!(outcome.removals.is_empty());
+			assert_eq!(g.tile_score(1), Some((4, 3)));
+			assert_eq!(g.puzzle_progress(), (3, 3));
+		} else {
+			assert_eq!(outcome.removals.len(), 1);
+			assert_eq!(outcome.removals[0].tile, triple);
+			assert!(g.tile_at(1).is_none());
+			assert_eq!(g.bench(Player::One), [triple]);
+			assert_eq!(g.puzzle_progress(), (2, 3));
+		}
 	}
+	// Without the zag guardian the same wrong order wins by occupancy.
+	let mut unguarded = spec.clone();
+	unguarded.opponents.remove(0);
+	let mut g = unguarded.build_game().unwrap();
+	for a in [add(0, 1), add(1, 0), mv(1, 2), add(0, 1)] {
+		g.apply(a).unwrap();
+	}
+	assert!(is_crown_win(g.status()));
+	assert!(!g.linked(1, 2));
+	// The plain guardian contributes the fourth match.
+	let mut unsupported = spec;
+	unsupported.opponents.remove(1);
+	assert!(!can_finish(&unsupported.build_game().unwrap(), 4));
 }
 
 #[test]

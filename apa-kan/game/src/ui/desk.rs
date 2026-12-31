@@ -1524,7 +1524,8 @@ impl Paint<'_, '_, '_> {
 			match g.board().name() {
 				"A Helping Hand" | "Side by Side" => "No helper beside the double ring. Try Undo.",
 				"Strange Company" => "A double lost its helper. Try Undo.",
-				"Loose Threads" | "Woven Bridge" => "A triple needs two helpers. Try Undo.",
+				"Loose Threads" => "The double needs a helper to move right. Try Undo.",
+				"Woven Bridge" => "A triple needs two helpers. Try Undo.",
 				_ => "Run ended. Undo or retry the puzzle.",
 			}
 			.into()

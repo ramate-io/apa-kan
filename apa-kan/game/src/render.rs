@@ -1378,7 +1378,7 @@ mod tests {
 		let [left, top, right] = [0, 1, 2].map(|id| l.board_to_image(g.board().position(id)));
 		let mid = l.board_to_image(g.board().arcs()[0].sample(3)[1]);
 		let start = paint(&g);
-		// Two mint starts with dark centers (+), only one on a lantern.
+		// Two mint starts with dark centers (+). The third lantern needs a move.
 		for point in [left, top] {
 			assert_eq!(px_near(&start, point, START, 0), 0);
 			assert!(px_near(&start, point, START, 10) > 40);
@@ -1387,16 +1387,35 @@ mod tests {
 		let add = |bench_index, node| Action::Add { bench_index, node };
 		g.apply(add(0, 1))?;
 		assert_eq!(px_near(&paint(&g), top, START, 10), 0);
-		let mut linked = g.clone();
-		linked.apply(add(1, 0))?;
-		assert!(px_near(&paint(&linked), mid, START, 10) > 0);
-		g.apply(add(0, 0))?;
+		// Lantern occupancy has no scoring checks, even on a full braid.
+		g.apply(add(1, 0))?;
+		assert!(g.linked(0, 1));
 		assert_eq!(px_near(&paint(&g), mid, START, 10), 0);
 		g.apply(Action::Move { from: 1, to: 2 })?;
 		assert!(px_near(&paint(&g), top, START, 10) > 40);
 		g.apply(add(0, 1))?;
-		assert!(crate::puzzle::is_puzzle_win(g.status()));
-		assert_eq!(px_near(&paint(&g), mid, START, 10), 0);
+		assert_eq!(g.puzzle_progress(), (2, 3));
+		assert!(px_near(&paint(&g), top, START, 10) > 40);
+
+		// A bridge still marks a scoring contact, then clears it on completion.
+		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
+		let mid = l.board_to_image(bridge.board().arcs()[0].sample(3)[1]);
+		bridge.apply(add(0, 0))?;
+		bridge.apply(Action::Move { from: 0, to: 1 })?;
+		bridge.apply(add(1, 0))?;
+		assert!(px_near(&paint(&bridge), mid, START, 10) > 0);
+		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
+		for action in [
+			add(0, 0),
+			Action::Move { from: 0, to: 1 },
+			add(0, 0),
+			Action::Move { from: 0, to: 2 },
+			add(0, 0),
+		] {
+			bridge.apply(action)?;
+		}
+		assert!(crate::puzzle::is_puzzle_win(bridge.status()));
+		assert_eq!(px_near(&paint(&bridge), mid, START, 10), 0);
 		Ok(())
 	}
 

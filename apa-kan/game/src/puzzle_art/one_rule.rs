@@ -100,10 +100,14 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 					ivory.disc(l, p, 0.042);
 				}
 			}
-			let crate::puzzle::Goal::Bridge { ends } = game.puzzle_goal() else {
-				return Vec::new();
+			let goal = game.puzzle_goal();
+			let lanterns = match &goal {
+				crate::puzzle::Goal::Bridge { ends } => ends.as_slice(),
+				crate::puzzle::Goal::Crown => board.crowns(),
+				_ => return Vec::new(),
 			};
-			for [x, y] in ends.map(|id| board.position(id)) {
+			for &id in lanterns {
+				let [x, y] = board.position(id);
 				let p = [x, y];
 				ink.fill(l, &ellipse(p, 0., 0.93, 1.23));
 				silk.fill(l, &ellipse(p, 0., 0.85, 1.14));
@@ -214,7 +218,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			}
 		}
 	}
-	for &node in board.crowns() {
+	for &node in board.crowns().iter().filter(|_| board.name() != "Loose Threads") {
 		let p = board.position(node);
 		for i in 0..9 {
 			let a = i as f64 * TAU / 9.;
