@@ -3,7 +3,7 @@
 name = "Crown Ascent"
 board = "grove"
 par = 32
-description = "Start on gold. Use one helper for a double ring and two for a triple. Match any ring to a leaf. Fill all eight leaves."
+description = "Start on +. Use one helper for a double ring and two for a triple. Match any ring to a leaf. Fill all eight leaves."
 
 [theme]
 name = "tree-of-life"

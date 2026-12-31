@@ -191,7 +191,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 				}
 				_ => {
 					// Matched orange wings over the two shoots, or a pink
-					// moth crossing between the two gold starts.
+					// moth crossing between the two starts.
 					let p = if matches!(board.name(), "A Helping Hand" | "Side by Side") {
 						[0., 1.05]
 					} else {

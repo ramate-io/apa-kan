@@ -1,5 +1,5 @@
 name = "Loose Threads"
-description = "Link the lanterns with three tiles."
+description = "Link the top tile to both lanterns. Match both braid colors on one side and the plain pink ring on the other."
 par = 4
 goal = { kind = "bridge", ends = [0, 2] }
 

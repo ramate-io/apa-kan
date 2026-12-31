@@ -6,14 +6,31 @@ use crate::{
 	visual::ViewLayout,
 };
 
-pub(crate) fn art(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
+// Starts are controls, so their ink stays independent of the six ring colors.
+pub(crate) const START: [f32; 3] = [0.54, 1., 0.87];
+const INK: [f32; 3] = [0.025, 0.115, 0.14];
+
+/// Shared artwork replaces the generic node fill for starts and flower
+/// centers. Crown Ascent keeps its leaf shapes and smaller color dots.
+pub(crate) fn painted_node(game: &Game, mark: crate::visual::NodeMark) -> bool {
+	use crate::visual::NodeMark;
+	game.rules().solo
+		&& (mark == NodeMark::OpenSpawn
+			|| (mark == NodeMark::Crown && game.board().name() != "Crown Ascent"))
+}
+
+pub(crate) fn art(
+	layout: &ViewLayout,
+	game: &Game,
+	palette: crate::visual::RingPalette,
+) -> Vec<ArtPoly> {
 	if !game.rules().solo {
 		return Vec::new();
 	}
 	let mut art = if game.board().name() == "Crown Ascent" {
 		tree_art::world_polygons(layout)
 	} else {
-		crate::puzzle_art::world_polygons(layout, game)
+		crate::puzzle_art::paint(layout, game, palette)
 	};
 	// One translucent ribbon per active contact. Keep both the bead gaps
 	// and the original illustration visible, including on Crown Ascent.
@@ -22,6 +39,27 @@ pub(crate) fn art(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut link = ArtPoly::new([0.54, 1., 0.85], -0.14);
 	link.opacity = 0.33;
 	let radius = layout.tile_radius / layout.scale;
+	let mut keyline = ArtPoly::new(INK, 0.5);
+	let mut face = ArtPoly::new(START, 0.55);
+	let mut glyph = ArtPoly::new(INK, 0.60);
+	let solved = crate::puzzle::is_puzzle_win(game.status());
+	// Keep the lantern socket when a bridge end is also a start. Once
+	// occupied, the tile itself covers the start until it moves away.
+	if !solved {
+		let r = (f64::from(radius) * 0.54).min(0.30);
+		for &node in game.board().spawns() {
+			if game.tile_at(node).is_some() {
+				continue;
+			}
+			let [x, y] = game.board().position(node);
+			keyline.disc(layout, [x, y], r * 1.16);
+			face.disc(layout, [x, y], r);
+			let a = r * 0.60;
+			let w = r * 0.26;
+			glyph.line(layout, &[[x - a, y], [x + a, y]], w, w);
+			glyph.line(layout, &[[x, y - a], [x, y + a]], w, w);
+		}
+	}
 	for arc in game.board().arcs() {
 		let (from, to) = crate::visual::contact_tiles(game, arc);
 		let (l, r) = (from.is_some(), to.is_some());
@@ -34,10 +72,21 @@ pub(crate) fn art(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 		let (layer, width) = if linked { (&mut link, 0.64) } else { (&mut wash, 0.48) };
 		let w = f64::from(radius) * width;
 		layer.line(layout, &path, w, w);
+		// Count only mutual links. Keep the underlying channel visible
+		// on either side, and leave the final illustration unobstructed.
+		if linked && !solved {
+			let [x, y] = arc.sample(3)[1];
+			let r = f64::from(radius) * 0.36;
+			keyline.disc(layout, [x, y], r);
+			let tick =
+				[[x - r * 0.55, y], [x - r * 0.15, y - r * 0.40], [x + r * 0.55, y + r * 0.43]];
+			face.line(layout, &tick, r * 0.32, r * 0.32);
+		}
 	}
 	// PNG export splits the ordered layers at the arc plane.
 	let at = art.partition_point(|p| p.z < crate::visual::Z_ARC);
 	art.splice(at..at, [wash, link].into_iter().filter(|p| !p.tris.is_empty()));
+	art.extend([keyline, face, glyph].into_iter().filter(|p| !p.tris.is_empty()));
 	art
 }
 

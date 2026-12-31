@@ -62,8 +62,8 @@ The catalog has 33 distinct boards and 35 deals. **Warm-ups** includes the first
 
 The target for One New Rule was at most three choices per action and two forks per route. Four puzzles meet both targets. Two keep additional legal choices.
 
-- **Change Places** has four opening ADDs because either tile can start on either of two gold sites. These two starts let the single approach the double from the opposite side. The double needs help to leave and its stride alone cannot reach either flower from gold. Once the double starts on site 0, the remaining four actions are forced. The distance estimate gives four actions, while exhaustive search proves the required swap raises the minimum to five.
-- **Woven Bridge** has four forks on only three sites. The first tile, the choice between equivalent ends and the second tile each count as a fork. At the final step the first tile can return to gold because two actions have passed. Both ends need a positive contact, so the three-tile hand keeps the center placement meaningful. The two mirror solutions and all 16 reachable positions count separately.
+- **Change Places** has four opening ADDs because either tile can start on either of two sites marked +. These two starts let the single approach the double from the opposite side. The double needs help to leave and its stride alone cannot reach either flower from a start. Once the double starts on site 0, the remaining four actions are forced. The distance estimate gives four actions, while exhaustive search proves the required swap raises the minimum to five.
+- **Woven Bridge** has four forks on only three sites. The first tile, the choice between equivalent ends and the second tile each count as a fork. At the final step the first tile can return to the start because two actions have passed. Both ends need a positive contact, so the three-tile hand keeps the center placement meaningful. The two mirror solutions and all 16 reachable positions count separately.
 
 ### Winning routes
 

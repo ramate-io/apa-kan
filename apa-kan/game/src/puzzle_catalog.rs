@@ -54,7 +54,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "narrows",
 		name: "Thorn Narrows",
 		hint: "First Steps · Par 6",
-		goal: "Carry both tiles past the sentries.",
+		goal: "Fill both flowers past the sentries.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -75,14 +75,14 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "trading",
 		name: "Trading Places",
 		hint: "First Steps · Par 7",
-		goal: "Fill the three pink flowers.",
+		goal: "Fill all three lavender-pink flowers.",
 		extent: 4.85,
 	},
 	Puzzle {
 		key: "threads",
 		name: "Loose Threads",
 		hint: "First Steps · Par 4",
-		goal: "Link the lanterns with three tiles.",
+		goal: "Link the top to both lanterns.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -103,7 +103,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "night-garden",
 		name: "The Night Garden",
 		hint: "First Steps · Par 6",
-		goal: "Join both lanterns with four tiles.",
+		goal: "Link both lanterns with 4 tiles.",
 		extent: 5.15,
 	},
 	Puzzle {
@@ -250,7 +250,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "weave",
 		name: "Woven Bridge",
 		hint: "One New Rule · Par 5",
-		goal: "Link the lanterns with a full braid.",
+		goal: "Link both lanterns with a braid.",
 		extent: 4.85,
 	},
 ];
@@ -271,6 +271,65 @@ pub(crate) fn search(query: &str) -> Vec<&'static Puzzle> {
 		.collect()
 }
 
+/// Use the same marks for every board, including the root of Crown Ascent.
+pub(crate) fn opening(g: &crate::game::Game) -> &'static str {
+	use crate::puzzle::Goal;
+	match g.board().name() {
+		"Two Roads" | "Thorn Narrows" => "Start on +. Open flower centers accept any color.",
+		"The Stronger Bond" => "Start on +. Only the top flower needs green.",
+		"Loose Threads" => {
+			"Start on +. Match both braid colors on one side and plain lavender-pink on the other."
+		}
+		"Woven Bridge" => "Start on +. Match both braid colors on the same neighbor.",
+		"Lantern Brook" => "Start on +. Each neighboring pair needs a shared color.",
+		_ => match g.puzzle_goal() {
+			Goal::Crown => "Place a tile on +, then tap it to move.",
+			Goal::Bridge { .. } => "Start on +. Use every tile in one chain of checked links.",
+			Goal::Loop => "Start on +. Each tile needs two checked links.",
+		},
+	}
+}
+
+/// A full hand and even a full link count can still miss the pattern.
+/// Check the current board so Undo, retries and expired notices stay accurate.
+pub(crate) fn missing_link(g: &crate::game::Game) -> Option<&'static str> {
+	use crate::{game::Player, puzzle::Goal};
+	if g.puzzle_goal() == Goal::Crown
+		|| !g.bench(Player::One).is_empty()
+		|| crate::puzzle::is_puzzle_win(g.status())
+	{
+		return None;
+	}
+	match g.puzzle_goal() {
+		Goal::Bridge { ends } => {
+			if ends.iter().any(|&end| !g.tile_at(end).is_some_and(|t| t.owner == Player::One)) {
+				return Some("Place one end of the chain on each lantern.");
+			}
+			if matches!(g.board().name(), "Loose Threads" | "Woven Bridge") {
+				let [left, right] = ends;
+				let top = *g.board().neighbors(left).first()?;
+				return match (g.linked(left, top), g.linked(top, right)) {
+					(true, false) => Some(
+						"Right link missing. Match both blue and green in the braid. Try Undo.",
+					),
+					(false, true) => {
+						Some("Left link missing. Match both blue and green in the braid. Try Undo.")
+					}
+					_ => None,
+				};
+			}
+			let (links, total) = g.puzzle_progress();
+			Some(if links < total {
+				"Look for a gap. A check means both tiles score a match."
+			} else {
+				"Use every tile in one unbranched chain between the lanterns."
+			})
+		}
+		Goal::Loop => Some("Link each tile to two others in one loop around the center."),
+		Goal::Crown => None,
+	}
+}
+
 /// On-board reminders stay short enough for the narrow objective line.
 /// The second sentence is shown only by the player's Hint command.
 pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
@@ -278,7 +337,7 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 	Some(match puzzle.key {
 		"petal" => ("Count both steps.", "Work back two steps from the flower."),
 		"roads" => ("Cross a guardian of your color.", "Count the guardian as the first step."),
-		"helping" => ("A double needs one helper.", "Which tile can leave gold on its own?"),
+		"helping" => ("A double needs one helper.", "Which tile can leave the + on its own?"),
 		"company" => ("Neutral neighbors can help.", "Which blue double can support orange?"),
 		"narrows" => ("Zags hit their own color.", "Look at the guardian beside each path."),
 		"morning" => ("An unmatched bead adds pressure.", "Which blue can stand beside green?"),
@@ -286,21 +345,23 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 			"With one neighbor, the crescent survives a tie.",
 			"Count the blue zags on each guardian.",
 		),
-		"trading" => {
-			("A plain single can start a swap.", "Which pink single can trade with the double?")
-		}
-		"threads" => {
-			("A braid needs both colors.", "Move the double across. Which triple links to it?")
-		}
+		"trading" => (
+			"A plain single can start a swap.",
+			"Which lavender-pink single can trade with the double?",
+		),
+		"threads" => (
+			"Match both braid colors on one side and a plain lavender-pink ring on the other.",
+			"Move the double right. Which triple matches both its colors?",
+		),
 		"sisters" => ("A triple needs two neighbors.", "A full braid still counts as one helper."),
 		"bond" => ("Two hits need three matches.", "Which side flower helps at the crossing?"),
 		"night-garden" => {
 			("Build a chain of positive links.", "Protect the bead, then guard the left end.")
 		}
-		"sprout" => (puzzle.goal, "Place your tile on gold, then tap it to move."),
+		"sprout" => (puzzle.goal, "Place your tile on +, then tap it to move."),
 		"stones" => (puzzle.goal, "The middle site counts as one step."),
 		"fork" => (puzzle.goal, "Which branch ends next to the flower?"),
-		"colors" => (puzzle.goal, "Leave gold empty for your second tile."),
+		"colors" => (puzzle.goal, "Clear the + for your second tile."),
 		"crossing" => {
 			("A matching tile counts as a step.", "Cross the tile and land on an empty site.")
 		}
@@ -521,6 +582,40 @@ mod tests {
 	}
 
 	#[test]
+	fn threads_explains_the_unlinked_side_only_when_the_hand_is_down() -> Result<(), String> {
+		use crate::{
+			game::{Action, TileColor},
+			puzzle::PuzzleSpec,
+			visual::{ring_text, RingPalette},
+		};
+		let add = |bench_index, node| Action::Add { bench_index, node };
+		for second in [0, 1] {
+			let mut g = PuzzleSpec::load("threads")?.build_game()?;
+			for palette in RingPalette::ALL {
+				assert!(
+					ring_text(palette, opening(&g)).contains(palette.name(TileColor::LavenderPink))
+				);
+			}
+			for action in [add(0, 1), add(second, 0), Action::Move { from: 1, to: 2 }] {
+				g.apply(action)?;
+				assert_eq!(missing_link(&g), None);
+			}
+			g.apply(add(0, 1))?;
+			assert!(g.linked(0, 1));
+			if second == 0 {
+				assert!(crate::puzzle::is_puzzle_win(g.status()));
+				assert_eq!(missing_link(&g), None);
+			} else {
+				assert!(!g.linked(1, 2));
+				let note = missing_link(&g).unwrap();
+				assert!(note.starts_with("Right link missing"));
+				assert!(ring_text(RingPalette::Mosaic, note).contains("lapis and emerald"));
+			}
+		}
+		Ok(())
+	}
+
+	#[test]
 	fn catalog_agrees_with_loader_and_atlas() -> Result<(), String> {
 		use crate::puzzle::PuzzleSpec;
 		let atlas = image::load_from_memory(include_bytes!("../assets/puzzle-atlas.png"))
@@ -533,7 +628,11 @@ mod tests {
 			assert_eq!(spec.name, p.name);
 			let game = spec.build_game()?;
 			assert_eq!(game.board().name(), p.name);
-			assert!(!crate::puzzle_view::art(&layout, &game).is_empty(), "{}", p.name);
+			assert!(
+				!crate::puzzle_view::art(&layout, &game, Default::default()).is_empty(),
+				"{}",
+				p.name
+			);
 			let (x, y) = atlas_origin(i);
 			let cover = atlas.crop_imm(x, y, CELL, CELL).into_rgba8();
 			assert_eq!(cover.get_pixel(CELL / 2, CELL / 2).0[3], 255, "{}", p.name);

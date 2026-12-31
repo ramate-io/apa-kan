@@ -59,8 +59,6 @@ pub fn world_polygons(layout: &ViewLayout) -> Vec<ArtPoly> {
 	let mut grooves = ArtPoly::new(BARK, visual::Z_ART_BARK);
 	let mut outer = ArtPoly::new(SHADOW, visual::Z_ARC + 0.20);
 	let mut inner = ArtPoly::new(IVORY, visual::Z_ARC + 0.25);
-	let mut rim = ArtPoly::new(AMBER, visual::Z_ARC + 0.25);
-	let mut well = ArtPoly::new(SHADOW, visual::Z_ARC + 0.30);
 	for s in &art.strokes {
 		let batch = match s.layer {
 			StrokeLayer::Under => &mut shade,
@@ -94,16 +92,12 @@ pub fn world_polygons(layout: &ViewLayout) -> Vec<ArtPoly> {
 	}
 	let graph = grove_tree::graph();
 	for (id, &pos) in graph.nodes.iter().enumerate() {
-		if graph.spawns.contains(&(id as u8)) {
-			outer.disc(layout, pos, 0.19);
-			rim.disc(layout, pos, 0.16);
-			well.disc(layout, pos, 0.135);
-		} else if !graph.crowns.iter().any(|c| usize::from(c.node) == id) {
+		if !graph.crowns.iter().any(|c| usize::from(c.node) == id) {
 			outer.disc(layout, pos, 0.117);
 			inner.disc(layout, pos, 0.094);
 		}
 	}
-	vec![shade, leaf_blade, veins, gold, wood, grooves, outer, inner, rim, well]
+	vec![shade, leaf_blade, veins, gold, wood, grooves, outer, inner]
 }
 
 pub fn crown_leaf_near(p: [f64; 2]) -> Option<Leaf> {

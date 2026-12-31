@@ -1024,7 +1024,7 @@ fn board(
 			.iter()
 			.find(|(id, _)| *id == i)
 			.or_else(|| preview.as_ref().filter(|(id, _)| *id == i));
-		let gold = lesson.gold.contains(&i);
+		let gold = lesson.gold.contains(&i) && !(puzzle && i == 0);
 		let outlined = lesson.outline.contains(&i);
 		let selected = p.selected == Some(action);
 		let rival_fan = duel && p.step == 1 && gold;
@@ -1097,6 +1097,14 @@ fn board(
 				))
 				.id();
 			c.entity(button).add_child(leaf);
+		} else if puzzle && i == 0 && piece.is_none() {
+			let [r, g, b] = crate::puzzle_view::START;
+			disc(c, button, local, diameter * 0.74, Color::srgb(r, g, b), INK, 2.);
+			for axis in [Vec2::X, Vec2::Y] {
+				let arm = axis * diameter * 0.18;
+				line(c, button, local - arm, local + arm, diameter * 0.08, INK);
+			}
+			continue;
 		} else if outlined || selected || gold {
 			let heavy = selected || outlined || !duel || rival_fan;
 			disc(

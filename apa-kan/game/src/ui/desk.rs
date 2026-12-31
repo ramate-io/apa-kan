@@ -1430,9 +1430,13 @@ impl Paint<'_, '_, '_> {
 			16.
 		};
 		let pointer = self.desk.controls.in_header;
+		let single = short && !compact;
 		let mut stats = format!("{moves} move{}", if moves == 1 { "" } else { "s" });
 		if let Some(par) = par {
 			stats.push_str(&format!("  ·  Par {par}"));
+		}
+		if single && g.puzzle_goal() != Goal::Crown {
+			stats = format!("Links {filled}/{total}   ·   {stats}");
 		}
 		if !pointer || !compact {
 			self.text(pad, y, w, title_size, g.board().name(), INK, true, Justify::Left);
@@ -1445,12 +1449,12 @@ impl Paint<'_, '_, '_> {
 		let objective = match g.board().name() {
 			"First Bloom" => "Match both flower centers.",
 			"Twin Buds" => "Help the double ring reach its flower.",
-			"Lantern Brook" => "Link the lanterns with three tiles.",
+			"Lantern Brook" => "Link both lanterns with 3 tiles.",
 			"Heron Ford" => "Match all three flowers.",
 			"Sun Fan" => "Guide the triple ring to its flower.",
-			"Star Halo" => "Loop four tiles around the star.",
-			"Moon Bridge" => "Link the lanterns with five tiles.",
-			"Firefly Ring" => "Loop six tiles around the firefly.",
+			"Star Halo" => "Link 4 tiles around the star.",
+			"Moon Bridge" => "Link both lanterns with 5 tiles.",
+			"Firefly Ring" => "Link 6 tiles around the firefly.",
 			"Lily Delta" => "Reach all four lilies.",
 			"Peacock Court" => "Fill all five feathers.",
 			"Crown Ascent" => "Match each leaf by color.",
@@ -1474,7 +1478,6 @@ impl Paint<'_, '_, '_> {
 		};
 		let line = if won { result } else { objective };
 		if !pointer {
-			let single = short && !compact;
 			let x = if single { pad + 210. } else { pad };
 			let sy = if single {
 				y + 5.
@@ -1486,7 +1489,15 @@ impl Paint<'_, '_, '_> {
 			self.text(
 				x,
 				sy,
-				if single { w - 380. } else { w - 40. },
+				if single {
+					w - 412.
+				} else if g.puzzle_goal() != Goal::Crown {
+					w - 68.
+				} else if play.deal.is_some() {
+					w - 98.
+				} else {
+					w - 40.
+				},
 				fs,
 				visual::ring_text(self.palette, line),
 				if won { TEAL } else { MUTED },
@@ -1494,7 +1505,9 @@ impl Paint<'_, '_, '_> {
 				Justify::Left,
 			);
 			if !single {
-				let progress = if let Some(i) = play.deal {
+				let progress = if g.puzzle_goal() != Goal::Crown {
+					format!("Links {filled}/{total}")
+				} else if let Some(i) = play.deal {
 					format!("Deal {}   ·   {filled}/{total}", i + 1)
 				} else {
 					format!("{filled}/{total}")
@@ -1506,15 +1519,12 @@ impl Paint<'_, '_, '_> {
 			return;
 		}
 		self.rack_buttons(play, Player::One);
-		let note = if g.status().is_over() {
+		let missing = crate::puzzle_catalog::missing_link(g);
+		let note = if g.status().is_over() && missing.is_none() {
 			match g.board().name() {
 				"A Helping Hand" | "Side by Side" => "No helper beside the double ring. Try Undo.",
 				"Strange Company" => "A double lost its helper. Try Undo.",
-				"Loose Threads" if total > filled && g.tiles().count() == 3 => {
-					"One shared color gives no braid link. Try Undo."
-				}
-				"Loose Threads" => "A triple needs two helpers. Try Undo.",
-				"Woven Bridge" => "Missing link. The braid needs both colors. Try Undo.",
+				"Loose Threads" | "Woven Bridge" => "A triple needs two helpers. Try Undo.",
 				_ => "Run ended. Undo or retry the puzzle.",
 			}
 			.into()
@@ -1523,15 +1533,17 @@ impl Paint<'_, '_, '_> {
 		{
 			visual::ring_text(self.palette, hint)
 		} else if !play.warning.is_empty() && !play.warning.starts_with("Selected ") {
-			events::friendly_error(&play.warning)
+			visual::ring_text(self.palette, &events::friendly_error(&play.warning))
 		} else if let Selection::Piece(node) = play.selection {
 			status::movement(g, node)
 		} else if matches!(play.selection, Selection::Bench(_)) {
-			"Tap a gold spot.".into()
+			"Tap a + to place this tile.".into()
+		} else if let Some(reason) = missing {
+			visual::ring_text(self.palette, reason)
 		} else if let Some((msg, _)) = &play.notice {
 			msg.clone()
-		} else if moves == 0 || matches!(play.selection, Selection::Spawn(_)) {
-			"Place a tile on gold.".into()
+		} else if moves == 0 {
+			visual::ring_text(self.palette, crate::puzzle_catalog::opening(g))
 		} else if let Some((rule, _)) = guidance {
 			if rule == objective {
 				"Tap a tile to move it.".into()

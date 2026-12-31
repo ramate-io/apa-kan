@@ -54,9 +54,10 @@ pub(super) fn movement(g: &Game, node: NodeId) -> String {
 		(false, false) => "No legal landing. Choose another tile.".into(),
 		(false, true) => "Swap with a pink neighbor.".into(),
 		(true, _) => format!(
-			"Move {} step{} to gold{}",
+			"Move {} step{} to {}{}",
 			steps,
 			if steps == 1 { "" } else { "s" },
+			if g.rules().solo { "a highlighted circle" } else { "gold" },
 			if swap { " or swap on pink." } else { "." }
 		),
 	}

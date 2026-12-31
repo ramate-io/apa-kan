@@ -54,7 +54,7 @@ fn position(step: usize) -> Game {
 		.with_capture(CaptureMark::Dot);
 	game.place_tile(4, orange);
 	if step == 1 {
-		game.apply(ADD).expect("the gold root is a legal start");
+		game.apply(ADD).expect("the + at the root is a legal start");
 	}
 	game
 }
@@ -73,8 +73,8 @@ pub(super) fn lesson(step: usize) -> Lesson {
 	if step == 0 {
 		view.title = "Start at the root";
 		view.task = "One leaf is already filled. In Crown Ascent, any ring on your tile can \
-			match the color of a leaf.\n\nChoose the green tile and place it on the gold root.";
-		view.hint = "Select Squib, then tap the gold site at the bottom.";
+			match the color of a leaf.\n\nChoose the green tile and place it on the + at the root.";
+		view.hint = "Select Squib, then tap the + at the bottom.";
 		view.success = "Placing a tile uses one action. The green leaf is two steps away.";
 		view.gold = vec![0];
 	} else {
@@ -104,7 +104,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 	}
 	if p.selected != Some(source) {
 		p.feedback = if placing {
-			"New tiles start on gold. Choose the green tile first."
+			"New tiles start on +. Choose the green tile first."
 		} else {
 			"Leave the orange leaf filled. Choose Squib at the root first."
 		};
@@ -115,7 +115,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 		if placing { Play::Add { bench_index: 0, node } } else { Play::Move { from: 0, to: node } };
 	if game.apply(action).is_err() {
 		p.feedback = if placing {
-			"A new tile starts on the gold root."
+			"A new tile starts on the + at the root."
 		} else if node == 4 {
 			"The orange leaf is already filled. Look for a green leaf."
 		} else {
@@ -195,7 +195,7 @@ mod tests {
 	fn wrong_taps_spend_nothing_and_retry_rebuilds_the_root() {
 		let mut add = Practice::new(Course::Puzzle, 0);
 		add.input(Site(2));
-		assert!(add.feedback.contains("gold"));
+		assert!(add.feedback.contains("+"));
 		add.input(Hand(0));
 		add.input(Site(2));
 		assert!(!add.solved);

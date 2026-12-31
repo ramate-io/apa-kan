@@ -310,6 +310,7 @@ pub(super) fn build(
 	state: &PuzzleMenu,
 	width: f32,
 	assets: &AssetServer,
+	palette: crate::visual::RingPalette,
 ) -> Entity {
 	let atlas = assets.load("embedded://puzzle-atlas.png");
 	let root = commands.spawn(column(0.)).id();
@@ -338,7 +339,7 @@ pub(super) fn build(
 		let panel = shuffle_panel(commands, font, &atlas, state, width);
 		commands.entity(root).add_child(panel);
 	} else {
-		let list = library(commands, font, &atlas, state, width);
+		let list = library(commands, font, &atlas, state, width, palette);
 		commands.entity(root).add_child(list);
 	}
 	root
@@ -629,6 +630,7 @@ fn library(
 	atlas: &Handle<Image>,
 	state: &PuzzleMenu,
 	width: f32,
+	palette: crate::visual::RingPalette,
 ) -> Entity {
 	let width = width.min(748.);
 	let list = commands
@@ -668,7 +670,7 @@ fn library(
 			let Some(i) = index_of(key) else { continue };
 			let p = &PUZZLES[i];
 			let line = scores.get(key).map_or_else(
-				|| p.goal.to_owned(),
+				|| crate::visual::ring_text(palette, p.goal),
 				|best| format!("Best solution  ·  {best} moves"),
 			);
 			let item = entry(

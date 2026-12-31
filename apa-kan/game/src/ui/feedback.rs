@@ -3,6 +3,22 @@
 use super::*;
 use crate::game::{ActionOutcome, EdgeChannels};
 
+/// A goal may also be a starting site. Handle those taps as placements.
+pub(super) fn site_role(g: &Game, node: NodeId) -> String {
+	if let Some(need) = g.crown_required_color(node) {
+		return format!("Start on +. Move a tile with a {} ring here.", need.name());
+	}
+	if g.is_crown_node(node) {
+		return "Start on +. Any of your tiles can fill this goal.".into();
+	}
+	match g.puzzle_goal() {
+		crate::puzzle::Goal::Bridge { ends } if ends.contains(&node) => {
+			"Start on +. Move a tile here to end the chain.".into()
+		}
+		_ => "This is a path. Start on +, then move here.".into(),
+	}
+}
+
 // Use resolved contacts so the same landing explains both sides of a lesson.
 // Solo notices share the existing status line and clear on the next action.
 fn lesson(g: &Game, outcome: &ActionOutcome) -> Option<&'static str> {
@@ -54,9 +70,9 @@ fn lesson(g: &Game, outcome: &ActionOutcome) -> Option<&'static str> {
 		"Loose Threads" => {
 			let other = neighbors().find(|t| t.n_rings != tile.n_rings)?;
 			if g.edge_channels(tile, other).braid_match > 0 {
-				"Both colors match. The braid links."
+				"Both colors match. The check marks a link."
 			} else {
-				"One shared color gives no braid link."
+				"One shared color helps movement but earns no braid link."
 			}
 		}
 		"Three Sisters" if neighbors().any(|other| g.edge_score(tile, other).0 == 2) => {

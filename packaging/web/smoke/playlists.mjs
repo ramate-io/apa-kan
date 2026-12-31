@@ -178,10 +178,30 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			await checkNote("plain", "The plain single can swap");
 			for (const r of routes.slice(2)) await route(...r);
 		} else if (key === "threads") {
-			await route(...routes[0]);
+			// The left lantern is also a start, the right one needs a move.
+			const board = (await snap(page)).match;
+			await page.touchscreen.tap(...board.hand[0]);
+			await wait(s => s.match.selection === "Bench(0)", "select double");
+			await page.touchscreen.tap(...board.nodes[2]);
+			const goal = await wait(s => s.match.warning.includes("end the chain"), "lantern role");
+			assert.equal(goal.match.moves, 0);
+			assert.equal(goal.match.selection, "Bench(0)");
+			await capture("threads-lantern");
+			await page.touchscreen.tap(...goal.match.nodes[1]);
+			await wait(s => s.match.moves === 1, "place on top start");
 			await route(1,0);
 			const full = await checkNote("full", "Both colors match");
 			assert.deepEqual(full.puzzle_progress, [1,2]);
+			// Using every tile can leave one neutral edge. Check the
+			// incomplete board before undoing and solving in the other order.
+			for (const r of routes.slice(2)) await route(...r);
+			const incomplete = await wait(s => s.match.moves === 4, "missing right link");
+			assert.equal(incomplete.match.hand.length, 0);
+			assert.deepEqual(incomplete.match.puzzle_progress, [1,2]);
+			assert.doesNotMatch(incomplete.match.status, /winner: One/);
+			await capture("threads-incomplete");
+			await undoTo(3);
+			await undoTo(2);
 			await undoTo(1);
 			await route(...routes[1]);
 			const partial = await checkNote("partial", "One shared color");
