@@ -30,13 +30,17 @@ The existing `ododo.tutorial.v1` save keeps the welcome choice and each course�
 
 ## Play a real board
 
-Choose **Play First Steps** at the end of First moves, or open **Puzzles → Playlists**. Start a track or view its boards to skip ahead. A win updates one best score for that board. First Bloom appears in First Steps and Beginner, so a single win advances both. Tap the next board’s name below the solved puzzle to continue in order. If you skipped a board, the playlist comes back to it. **Playlist** returns to the track. Once every board has a score, choose **Shuffle** on the final screen or replay in order from the playlist page.
+In **Puzzles → Featured**, swipe or use the arrows to browse playlists. Start or continue a playlist, or choose **View boards** to see its puzzles. **Playlists** lists every track with your progress. You can also choose **Play First Steps** at the end of First moves.
 
-**Featured**, **Completed** and direct links follow the catalog in order, starting over after the last puzzle. For a random mix, open **Puzzles → Shuffle**, choose one or more difficulties and tap **Start shuffle**. **Intro** covers the teaching boards without a difficulty rating. First Bloom counts as Beginner. Your choices are saved on this device for your profile.
+A second after you solve a puzzle, a dialog offers the next board. Tap its name to play, or choose **View board** to study your solution. Tap **Continue** when you’re ready. If you skipped a board in a playlist, the playlist comes back to it. First Bloom appears in both First Steps and Beginner, so one win advances both. Once every board has a score, you can shuffle that playlist or replay it in order.
+
+To find a specific board, type part of its name into **Search puzzles**. Choosing a result starts a standalone puzzle. Search results, **Completed** and direct links continue in catalog order, wrapping after the last board. Clear the search to return to your previous tab.
+
+For a random mix, open **Puzzles → Shuffle**, choose one or more difficulties and tap **Start shuffle**. **Intro** covers the teaching boards without a difficulty rating. First Bloom counts as Beginner. Your choices are saved on this device for your profile.
 
 Shuffle deals each board once per round. Expert has one board, Crown Ascent, so it rotates through the three deals. **Retry** keeps the same deal.
 
-In solo puzzles, Tab and Shift+Tab cycle through tiles and empty sites. Press Enter or Space to select or play, I to inspect a focused tile, F to fit the board, U to undo and R to retry. On a teaching board, G shows a clue. After a win, press N to activate the button below the board.
+In solo puzzles, Tab and Shift+Tab cycle through tiles and empty sites. Press Enter or Space to select or play, I to inspect a focused tile, F to fit the board, U to undo and R to retry. On a teaching board, G shows a clue. After a win, press N to advance. When the dialog is open, Enter accepts and Escape returns to the solved board.
 
 See [proofs and playable routes](../puzzle-bounds.md) for the full playlist order, common mistakes and action counts.
 

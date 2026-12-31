@@ -1,4 +1,5 @@
 //! Featured, playlists, shuffle and completed puzzles share one catalog and score history.
+pub(super) mod search;
 use super::{page::*, DivisionMatch, GameConfig, Learn, ShellBtn, ShellState, StartMatch, UiFont};
 use crate::ui::{ui_text_font, ui_title_font};
 use bevy::prelude::*;
@@ -25,6 +26,9 @@ pub(super) enum PuzzleAction {
 	Track(&'static Playlist),
 	Level(&'static str),
 	AllLevels,
+	ClearSearch,
+	#[cfg(not(target_arch = "wasm32"))]
+	Search,
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -61,6 +65,10 @@ impl Focus {
 #[derive(Clone, Default, Hash)]
 pub(super) struct PuzzleMenu {
 	tab: Tab,
+	featured: usize,
+	query: String,
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) editing: bool,
 	pub(super) selection: Choice,
 	detail: Option<&'static Playlist>,
 	profile: String,
@@ -74,6 +82,9 @@ pub(super) struct PuzzleMenu {
 impl PuzzleMenu {
 	pub(super) fn apply(&mut self, action: PuzzleAction) {
 		match action {
+			PuzzleAction::ClearSearch => self.query.clear(),
+			#[cfg(not(target_arch = "wasm32"))]
+			PuzzleAction::Search => self.editing = true,
 			PuzzleAction::Level(_) | PuzzleAction::AllLevels => {
 				if let PuzzleAction::Level(id) = action {
 					self.levels.toggle(id);
@@ -85,15 +96,17 @@ impl PuzzleMenu {
 				}
 			}
 			PuzzleAction::Show(tab) => {
+				self.query.clear();
 				self.tab = tab;
 				self.detail = None;
 			}
 			PuzzleAction::Track(playlist) => {
+				self.query.clear();
 				self.tab = Tab::Playlists;
 				self.detail = Some(playlist);
 			}
 			PuzzleAction::Spotlight(index) => {
-				self.select(Choice::featured(PUZZLES[index % PUZZLES.len()].key))
+				self.featured = index % PLAYLISTS.len();
 			}
 		}
 	}
@@ -251,6 +264,7 @@ fn show(tab: Tab) -> ShellBtn {
 
 pub(super) fn register(app: &mut App) {
 	use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+	search::register(app);
 	app.world().resource::<EmbeddedAssetRegistry>().insert_asset(
 		Default::default(),
 		std::path::Path::new("puzzle-atlas.png"),
@@ -299,7 +313,13 @@ pub(super) fn build(
 ) -> Entity {
 	let atlas = assets.load("embedded://puzzle-atlas.png");
 	let root = commands.spawn(column(0.)).id();
-	let title = heading(commands, font, "Puzzles", if width >= 720. { 58. } else { 40. });
+	let header = search::header(commands, font, state, width);
+	commands.entity(root).add_child(header);
+	if !state.query.trim().is_empty() {
+		let results = search::results(commands, font, &atlas, &state.query, width);
+		commands.entity(root).add_child(results);
+		return root;
+	}
 	let tabs = tabs(
 		commands,
 		font,
@@ -310,19 +330,10 @@ pub(super) fn build(
 			("Completed", show(Tab::Completed), state.tab == Tab::Completed),
 		],
 	);
-	commands.entity(root).add_children(&[title, tabs]);
+	commands.entity(root).add_child(tabs);
 	if state.tab == Tab::Featured {
-		let current = index_of(state.selection.key).unwrap_or_default();
-		let hero = spotlight(
-			commands,
-			font,
-			&atlas,
-			Choice::featured(state.selection.key),
-			current,
-			width,
-		);
-		let strip = more(commands, font, &atlas, current, width);
-		commands.entity(root).add_children(&[hero, strip]);
+		let hero = spotlight(commands, font, &atlas, state.featured, width);
+		commands.entity(root).add_child(hero);
 	} else if state.tab == Tab::Shuffle {
 		let panel = shuffle_panel(commands, font, &atlas, state, width);
 		commands.entity(root).add_child(panel);
@@ -445,11 +456,13 @@ fn spotlight(
 	commands: &mut Commands,
 	font: &UiFont,
 	atlas: &Handle<Image>,
-	choice: Choice,
 	i: usize,
 	width: f32,
 ) -> Entity {
-	let puzzle = &PUZZLES[i];
+	let track = &PLAYLISTS[i];
+	let scores = load();
+	let count = track.progress(&scores);
+	let choice = track.resume(&scores);
 	let wide = width >= 720.;
 	let compact = width < 320.;
 	let row = commands
@@ -470,21 +483,34 @@ fn spotlight(
 			BorderColor::all(RULE),
 		))
 		.id();
-	let size = if wide {
-		(width * 0.35).min(404.)
-	} else if compact {
-		width * 0.53
-	} else {
-		(width * 0.61).min(234.)
-	};
+	// Frame the next board with two smaller covers from the same playlist.
+	let size = if wide { (width * 0.25).min(304.) } else { (width * 0.52).min(220.) };
 	let frame = commands
 		.spawn(Node {
 			width: percent(if wide { 50. } else { 100. }),
+			height: px(size),
 			justify_content: JustifyContent::Center,
+			align_items: AlignItems::Center,
 			..default()
 		})
 		.id();
-	let picture = medallion(commands, atlas, i, size);
+	for (side, &key) in track.keys.iter().filter(|&&key| key != choice.key).take(2).enumerate() {
+		let d = size * 0.62;
+		let holder = commands
+			.spawn(Node {
+				position_type: PositionType::Absolute,
+				top: px((size - d) * 0.5),
+				left: Val::Percent(50.),
+				margin: UiRect::left(px(if side == 0 { -size * 0.93 } else { size * 0.31 })),
+				..default()
+			})
+			.id();
+		let image = medallion(commands, atlas, index_of(key).unwrap_or_default(), d);
+		commands.entity(holder).add_child(image);
+		commands.entity(frame).add_child(holder);
+	}
+	let picture = medallion(commands, atlas, index_of(choice.key).unwrap_or_default(), size);
+	commands.entity(picture).insert(ZIndex(1));
 	commands.entity(frame).add_child(picture);
 
 	let info = commands
@@ -511,20 +537,20 @@ fn spotlight(
 			UiTransform::from_rotation(Rot2::degrees(45.)),
 		))
 		.id();
-	let label = caption(commands, font, puzzle.hint);
+	let label = caption(commands, font, &format!("{count} of {} complete", track.keys.len()));
 	commands.entity(intro).add_children(&[diamond, label]);
 	let align = if wide { Justify::Left } else { Justify::Center };
 	let title = commands
 		.spawn((
 			Button,
-			ShellBtn::PlayPuzzle(choice),
+			ShellBtn::Puzzle(PuzzleAction::Track(track)),
 			Node { max_width: percent(100), ..default() },
 		))
 		.id();
 	let size = if wide { (width * 0.055).clamp(40., 64.) } else { (width * 0.113).clamp(30., 42.) };
 	let name = commands
 		.spawn((
-			Text::new(puzzle.name),
+			Text::new(track.title),
 			ui_title_font(font, size),
 			TextColor(INK),
 			TextLayout::justify(align),
@@ -533,7 +559,14 @@ fn spotlight(
 	commands.entity(title).add_child(name);
 	let goal = commands
 		.spawn((
-			Text::new(puzzle.goal),
+			Text::new(track.skill.unwrap_or(match track.id {
+				"beginner" => "Pair flowers and link lanterns.",
+				"intermediate" => "Cross a guardian’s path and close a loop.",
+				"tricky" => "Find a path through lilies and lanterns.",
+				"hard" => "Build a ring and outmaneuver a rival.",
+				"expert" => "Climb the tree in three different deals.",
+				_ => "Play these puzzles in order.",
+			})),
 			ui_text_font(font, if wide { 19. } else { 16. }),
 			TextColor(MUTED),
 			TextLayout::justify(align),
@@ -541,15 +574,34 @@ fn spotlight(
 		))
 		.id();
 	let action = commands
-		.spawn(Node { width: px(178), margin: UiRect::top(px(8)), ..default() })
+		.spawn(Node {
+			width: px(242),
+			margin: UiRect::top(px(if compact { 0 } else { 8 })),
+			..default()
+		})
 		.id();
-	let play = button(commands, font, "Play puzzle", ShellBtn::PlayPuzzle(choice), Style::Primary);
+	let play = button(
+		commands,
+		font,
+		&launch_label(track, count),
+		ShellBtn::PlayPuzzle(choice),
+		Style::Primary,
+	);
 	commands.entity(action).add_child(play);
 	let control = |index| ShellBtn::Puzzle(PuzzleAction::Spotlight(index));
 	let steps =
-		super::SwipePages { previous: control(i + PUZZLES.len() - 1), next: control(i + 1) };
+		super::SwipePages { previous: control(i + PLAYLISTS.len() - 1), next: control(i + 1) };
 	let controls = pager(commands, font, i, &steps);
-	commands.entity(info).add_children(&[intro, title, goal, action, controls]);
+	let view = button(
+		commands,
+		font,
+		"View boards",
+		ShellBtn::Puzzle(PuzzleAction::Track(track)),
+		Style::Link,
+	);
+	commands
+		.entity(info)
+		.add_children(&[intro, title, goal, action, view, controls]);
 	commands.entity(row).insert(steps).add_children(&[frame, info]);
 	row
 }
@@ -564,66 +616,11 @@ fn pager(
 		.spawn(Node { align_items: AlignItems::Center, column_gap: px(10), ..default() })
 		.id();
 	let prev = button(commands, font, "‹", steps.previous, Style::Link);
-	let count = caption(commands, font, &format!("{} of {}", current + 1, PUZZLES.len()));
+	let count = caption(commands, font, &format!("{} of {}", current + 1, PLAYLISTS.len()));
 	let next = button(commands, font, "›", steps.next, Style::Link);
 	let help = button(commands, font, "Help", ShellBtn::SwipeHelp, Style::Link);
 	commands.entity(row).add_children(&[prev, count, next, help]);
 	row
-}
-
-fn more(
-	commands: &mut Commands,
-	font: &UiFont,
-	atlas: &Handle<Image>,
-	current: usize,
-	width: f32,
-) -> Entity {
-	let root = commands.spawn(Node { margin: UiRect::top(px(15)), ..column(9.) }).id();
-	let header = commands
-		.spawn(Node {
-			align_items: AlignItems::Center,
-			justify_content: JustifyContent::SpaceBetween,
-			..default()
-		})
-		.id();
-	let title = heading(
-		commands,
-		font,
-		"More puzzles",
-		if width >= 720. {
-			31.
-		} else if width < 320. {
-			20.
-		} else {
-			24.
-		},
-	);
-	let all = button(commands, font, "View playlists", show(Tab::Playlists), Style::Link);
-	commands.entity(header).add_children(&[title, all]);
-	let columns = if width >= 960. {
-		4
-	} else if width >= 480. {
-		2
-	} else {
-		1
-	};
-	let strip = commands
-		.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, row_gap: px(6), ..default() })
-		.id();
-	for (_, puzzle) in PUZZLES.iter().enumerate().filter(|(i, _)| *i != current) {
-		let item = entry(
-			commands,
-			font,
-			atlas,
-			Choice::featured(puzzle.key),
-			puzzle.hint,
-			width / columns as f32,
-			false,
-		);
-		commands.entity(strip).add_child(item);
-	}
-	commands.entity(root).add_children(&[header, strip]);
-	root
 }
 
 fn library(
@@ -698,6 +695,17 @@ fn library(
 	list
 }
 
+fn launch_label(track: &Playlist, count: usize) -> String {
+	let verb = if count == 0 {
+		"Start"
+	} else if count == track.keys.len() {
+		"Replay"
+	} else {
+		"Continue"
+	};
+	format!("{verb} {}", track.title)
+}
+
 fn playlist_card(
 	commands: &mut Commands,
 	font: &UiFont,
@@ -708,13 +716,6 @@ fn playlist_card(
 	detail: bool,
 ) -> Entity {
 	let count = track.progress(scores);
-	let verb = if count == 0 {
-		"Start"
-	} else if count == track.keys.len() {
-		"Replay"
-	} else {
-		"Continue"
-	};
 	let choice = track.resume(scores);
 	let wide = width >= 570. && (detail || count < track.keys.len() || width >= 735.);
 	let card = commands
@@ -757,7 +758,7 @@ fn playlist_card(
 	let launch = button(
 		commands,
 		font,
-		&format!("{verb} {}", track.title),
+		&launch_label(track, count),
 		ShellBtn::PlayPuzzle(choice),
 		Style::Primary,
 	);
@@ -948,14 +949,14 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn spotlight_wraps_and_switching_tabs_remembers_the_board() {
+	fn spotlight_wraps_and_switching_tabs_remembers_the_playlist() {
 		let mut menu = PuzzleMenu::default();
-		menu.apply(PuzzleAction::Spotlight(PUZZLES.len() - 1));
+		menu.apply(PuzzleAction::Spotlight(PLAYLISTS.len() - 1));
 		menu.apply(PuzzleAction::Show(Tab::Completed));
 		menu.apply(PuzzleAction::Show(Tab::Featured));
-		assert_eq!(menu.selection.key, PUZZLES[PUZZLES.len() - 1].key);
-		menu.apply(PuzzleAction::Spotlight(PUZZLES.len()));
-		assert_eq!(menu.selection.key, "sprout");
+		assert_eq!(menu.featured, PLAYLISTS.len() - 1);
+		menu.apply(PuzzleAction::Spotlight(PLAYLISTS.len()));
+		assert_eq!(menu.featured, 0);
 	}
 
 	#[test]

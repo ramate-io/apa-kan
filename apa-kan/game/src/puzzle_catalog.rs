@@ -175,6 +175,18 @@ pub(crate) fn by_name(name: &str) -> Option<&'static Puzzle> {
 	PUZZLES.iter().find(|p| p.name == name)
 }
 
+/// Require every search word, ignoring case, word order and extra whitespace.
+pub(crate) fn search(query: &str) -> Vec<&'static Puzzle> {
+	let query = query.to_lowercase();
+	PUZZLES
+		.iter()
+		.filter(|p| {
+			let name = p.name.to_lowercase();
+			query.split_whitespace().all(|word| name.contains(word) || p.key.contains(word))
+		})
+		.collect()
+}
+
 /// On-board reminders stay short enough for the narrow objective line.
 /// The second sentence is shown only by the player's Hint command.
 pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
@@ -332,6 +344,15 @@ mod tests {
 		}
 		assert_eq!(PUZZLES.len(), 21);
 		assert_eq!(PUZZLES.len() - 1 + crate::puzzle::crown::DEALS, 23);
+	}
+
+	#[test]
+	fn search_finds_individual_boards_across_tracks() {
+		assert_eq!(search(" BrOoK   lan ")[0].name, "Lantern Brook");
+		assert_eq!(search("weave")[0].name, "Woven Bridge");
+		assert_eq!(search("first bloom").len(), 1);
+		assert_eq!(search("  ").len(), PUZZLES.len());
+		assert!(search("Lantern Ascent").is_empty());
 	}
 
 	#[test]

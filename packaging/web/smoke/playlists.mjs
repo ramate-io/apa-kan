@@ -86,7 +86,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 	}
 
 	async function won(moves, next) {
-		const s = await wait(s => s.match?.over && has(s, next) && has(s, "Retry"), "result");
+		const s = await wait(s => s.match?.over && has(s, next) && has(s, "View board"), "result");
 		assert.match(s.match.status, /^Won .*winner: One, reason: (Crown|Pattern)/);
 		assert.equal(s.match.moves, moves);
 	}
@@ -127,6 +127,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 				await route("board",2,4,3);
 				await won(4, next);
 				await capture("fork-over-par");
+				await tap("View board");
 				await tap("Retry");
 				await wait(s => !s.match.over && !s.match.moves, "retry The Fork");
 			}
@@ -151,7 +152,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await tap("Skip tutorial");
 		await tap("Puzzles");
 		await tap("Skip");
-		await wait(s => has(s, "Sprout") && has(s, "Featured"), "new player selection");
+		await wait(s => has(s, "First Steps") && has(s, "Featured"), "new player selection");
 		await tap("Playlists");
 		await wait(s => has(s, "Start First Steps") && has(s, "Start One New Rule"), "both cards");
 		assert(!has(await snap(page), "Shuffle First Steps"));
@@ -159,6 +160,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await tap("Start First Steps");
 		await solve(first[0], first[1][1]);
 		if (blocked) {
+			await tap("View board");
 			await tap("Playlist");
 			await wait(s => has(s, "Continue First Steps") && best(s, "Sprout", 2), "session score");
 			await capture("denied-storage");
@@ -170,7 +172,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			for (const [i, board] of track.entries()) {
 				if (board === first[0]) continue;
 				await tap(i ? board[1] : "Start One New Rule");
-				await solve(board, track[i+1]?.[1] ?? "Shuffle");
+				await solve(board, track[i + 1]?.[1] ?? "Shuffle");
 			}
 			await tap("Shuffle");
 			const shuffled = await wait(s => s.match && !s.match.over && has(s, "Playlist"), "shuffled playlist");

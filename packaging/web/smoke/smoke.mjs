@@ -338,27 +338,27 @@ async function verifyMenuSwipes(page) {
 	};
 	try {
 		const left = 55, right = width - left;
-		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "Sprout"), "puzzle menu");
+		const initial = await waitSnap(page, s => find(s, "Featured") && find(s, "First Steps"), "puzzle menu");
 		await page.keyboard.press("Slash");
 		await waitSnap(page, s => find(s, "Swipe or tap the arrows ×"), "carousel controls");
 		await shot(page, "controls-phone-carousel");
 		const browsed = await drag(265, right, left, 277);
-		if (!find(browsed, "Stepping Stones") || find(browsed, "Swipe or tap the arrows ×")) {
+		if (!find(browsed, "One New Rule") || find(browsed, "Swipe or tap the arrows ×")) {
 			throw Error("Swipe did not page and dismiss the inline tip");
 		}
 		await tapPhoneButton(page, "‹");
-		await waitSnap(page, s => find(s, "Sprout"), "previous arrow");
+		await waitSnap(page, s => find(s, "First Steps"), "previous arrow");
 		await tapPhoneButton(page, "›");
-		await waitSnap(page, s => find(s, "Stepping Stones"), "next arrow");
+		await waitSnap(page, s => find(s, "One New Rule"), "next arrow");
 		await tapPhoneButton(page, "‹");
-		await waitSnap(page, s => find(s, "Sprout"), "back to first board");
+		await waitSnap(page, s => find(s, "First Steps"), "back to first playlist");
 		const next = await drag(265, right, left, 277);
-		if (!find(next, "Stepping Stones") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
+		if (!find(next, "One New Rule") || find(next, "Featured")?.y !== find(initial, "Featured").y) {
 			throw Error("Spotlight swipe failed or scrolled the page");
 		}
-		const play = find(next, "Play puzzle");
+		const play = find(next, "Start One New Rule");
 		const back = await drag(play.y, play.x, right);
-		if (!find(back, "Sprout")) throw Error("Swiping over Play started a game or missed the previous puzzle");
+		if (!find(back, "First Steps")) throw Error("Swiping over Play started a game or missed the previous playlist");
 
 		await tapPhoneButton(page, "Head-to-Head");
 		await dismiss(page, "Duel");
@@ -1004,6 +1004,8 @@ async function puzzleRoute(page, index, stops, touch = false) {
 
 // The expanded catalog can put a particular board below the fold.
 async function openPuzzle(page, name) {
+	const search = page.getByRole("searchbox", {name: "Search puzzles"});
+	if (!allowLegacyWeb() || await search.count()) await search.fill(name);
 	const find = s => s.buttons.find(b => b.label.startsWith(name));
 	const before = await waitSnap(page, find, name + " menu entry");
 	const {x, y} = find(before);
@@ -1024,10 +1026,13 @@ async function puzzlePath(browser) {
 	await tapPhoneButton(page, "Skip tutorial");
 	await tapPhoneButton(page, "Puzzles");
 	await tapPhoneButton(page, "Skip");
-	for (const title of ["Stepping Stones", "The Fork", "Two Colors", "First Bloom"]) {
-		await tapPhoneButton(page, "›");
-		await waitSnap(page, s => s.buttons.some(b => b.label === title), title);
-	}
+	const search = page.getByRole("searchbox", {name:"Search puzzles"});
+	await waitSnap(page, s => s.buttons.some(b => b.label === "Start First Steps"), "featured playlist");
+	await shot(page, "featured-playlists");
+	await search.fill("no such puzzle");
+	await waitSnap(page, s => s.buttons.some(b => b.label === "Clear") &&
+		!s.buttons.some(b => b.label === "Featured"), "no search results");
+	await search.fill("bLoOm  fir");
 	// Each route uses the current hand index or a site on the board.
 	const boards = [
 		["First Bloom", [[0,0,3], [0,0,4]]],
@@ -1039,11 +1044,11 @@ async function puzzlePath(browser) {
 	];
 	for (const [i, [name, routes]] of boards.entries()) {
 		if (i === 0) {
-			await waitSnap(page, s => s.buttons.some(b => b.label === name), name + " featured");
+			const menu = await waitSnap(page, s => s.buttons.some(b => b.label.startsWith(name)), name + " search");
 			await shot(page, "learn-" + i + "-menu");
-			await tapPhoneButton(page, "Play puzzle");
+			await tapPhoneButton(page, menu.buttons.find(b => b.label.startsWith(name)).label);
 		} else {
-			await tapPhoneButton(page, name);
+			await tapPhoneButton(page, i === 1 ? "Continue" : name);
 		}
 		const opened = await waitSnap(page, s => s.match?.board === name, name);
 		await waitSnap(page, s => s.frame > opened.frame + 8 && !s.match.intro, name + " camera ready");
@@ -1051,9 +1056,17 @@ async function puzzlePath(browser) {
 		for (const [index, ...stops] of routes) await puzzleRoute(page, index, stops, true);
 		const m = (await snap(page)).match;
 		if (!m.over || !m.status.startsWith("Won") || m.moves !== i + 4) throw Error(name + " failed at par");
+		await waitSnap(page, s => s.buttons.some(b => b.label === "View board"), "win dialog");
 		await shot(page, "learn-" + i + "-solved");
+		if (i === 0) {
+			await tapPhoneButton(page, "View board");
+			const review = await waitSnap(page, s => s.buttons.some(b => b.label === "Continue"), "review board");
+			if (!review.match.over || review.match.moves !== m.moves) throw Error("Review changed solution");
+		}
 	}
+	await tapPhoneButton(page, "View board");
 	await tapPhoneButton(page, "Puzzles");
+	await tapPhoneButton(page, "Clear");
 	await tapPhoneButton(page, "Shuffle");
 	await tapPhoneButton(page, "Clear all");
 	const empty = await waitSnap(page, s => s.buttons.some(b => b.label === "Select all"), "empty pool");
@@ -1068,6 +1081,7 @@ async function puzzlePath(browser) {
 		if (!entry || played.has(match.board)) throw Error("Unexpected shuffle draw " + match.board);
 		played.add(match.board);
 		for (const [index, ...stops] of entry[1]) await puzzleRoute(page, index, stops, true);
+		if (i === 2) await tapPhoneButton(page, "View board");
 		await tapPhoneButton(page, i === 2 ? "Puzzles" : "Next");
 	}
 	await waitSnap(page, s => s.screen === "shell" && s.buttons.some(b => b.label === "Start shuffle"), "shuffle return");
@@ -1100,7 +1114,7 @@ async function puzzleGrove(browser) {
     if (!legacy) await dismiss(page);
 	await clickButton(page, "Puzzles");
     if (!legacy) await dismiss(page, "Puzzle");
-	await waitSnap(page, (s) => s.buttons.some((b) => /Crown/i.test(b.label)), "puzzles page");
+	if (!legacy) await page.getByRole("searchbox", {name:"Search puzzles"}).waitFor();
 	await shot(page, "20-puzzles-menu");
 	await openPuzzle(page, "Crown Ascent");
 	const opened = await waitSnap(

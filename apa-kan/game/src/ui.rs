@@ -845,7 +845,17 @@ fn puzzle_chrome(
 	let won = crate::puzzle::is_puzzle_win(play.game.status());
 	let name = play.game.board().name();
 	let navigation = shell.puzzle_navigation(name);
-	let next = navigation.filter(|_| won).map(|(_, action)| action);
+	let advance = navigation.filter(|_| won).map(|(_, action)| action);
+	let available = active
+		&& !desk.more
+		&& desk.controls.topic.is_none()
+		&& !desk.controls.blocked()
+		&& touches.iter().next().is_none();
+	let was_open = desk.completion.open();
+	desk.completion.update(advance.is_some(), available);
+	let modal = desk.completion.open();
+	let next =
+		advance.filter(|_| modal || matches!(desk.completion, puzzle_bar::Completion::Dismissed));
 	let hint = crate::puzzle_catalog::guidance(play.game.board().name()).filter(|_| !won);
 	if !active || layout.is_changed() || desk.controls.topic.is_some() {
 		desk.more = false;
@@ -853,6 +863,7 @@ fn puzzle_chrome(
 	let hud = PuzzleHudRoot {
 		won,
 		over: play.game.status().is_over(),
+		modal,
 		next,
 		hint: hint.is_some(),
 		playlist: navigation.and_then(|(choice, _)| choice.playlist),
@@ -872,7 +883,7 @@ fn puzzle_chrome(
 	if rebuild {
 		hud.draw(&mut commands, &font, layout.width, layout.height);
 	}
-	if desk.controls.blocked() {
+	if desk.controls.blocked() || (modal && !was_open) {
 		return;
 	}
 	let vs = windows
@@ -881,7 +892,11 @@ fn puzzle_chrome(
 		.map(|w| [w.width().max(1.0), w.height().max(1.0)])
 		.unwrap_or([1280.0, 900.0]);
 	let command = tips::clicked(&clicks, &touches)
-		.or_else(|| (next.is_some() && keys.just_pressed(KeyCode::KeyN)).then_some(PuzzleBtn::Next))
+		.or_else(|| (modal && keys.just_pressed(KeyCode::Escape)).then_some(PuzzleBtn::Dismiss))
+		.or_else(|| (modal && keys.just_pressed(KeyCode::Enter)).then_some(PuzzleBtn::Next))
+		.or_else(|| {
+			(advance.is_some() && keys.just_pressed(KeyCode::KeyN)).then_some(PuzzleBtn::Next)
+		})
 		.or_else(|| (hint.is_some() && keys.just_pressed(KeyCode::KeyG)).then_some(PuzzleBtn::Hint))
 		.or_else(|| keys.just_pressed(KeyCode::KeyR).then_some(PuzzleBtn::Retry))
 		.or_else(|| {
@@ -910,8 +925,9 @@ fn puzzle_chrome(
 		PuzzleBtn::Home => {
 			leave.write(LeaveMatch);
 		}
+		PuzzleBtn::Dismiss => desk.completion = puzzle_bar::Completion::Dismissed,
 		PuzzleBtn::Next => {
-			if next.is_some() {
+			if advance.is_some() {
 				if let Some(request) = shell.next_puzzle(&play.game, &base.0, play.deal) {
 					*desk = Desk::default();
 					start.write(request);
@@ -928,6 +944,7 @@ fn puzzle_chrome(
 			camera::fit_now(&mut cam, &play, &layout, vs);
 		}
 		PuzzleBtn::Retry | PuzzleBtn::Deal => {
+			desk.completion = default();
 			if let (PuzzleBtn::Deal, Some(i)) = (btn, &mut play.deal) {
 				*i = (*i + 1) % crate::puzzle::crown::DEALS;
 			}
@@ -937,6 +954,7 @@ fn puzzle_chrome(
 			camera::fit_now(&mut cam, &play, &layout, vs);
 		}
 		PuzzleBtn::Undo => {
+			desk.completion = default();
 			// A manual Give up changes only status and consumes no action.
 			if play.history.entries.len() > 1
 				&& play

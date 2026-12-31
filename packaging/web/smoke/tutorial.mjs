@@ -288,7 +288,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await select("Site(0)");
 		await solve("Site(2)");
 		await tap("Next");
-		await menu("Sprout");
+		await menu("First Steps");
 	}
 	async function duel() {
 		await practice("Duel", 1);
@@ -363,7 +363,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 			await tap("Head-to-Head");
 			await duel();
 			await tap("Puzzles");
-			await menu("Sprout");
+			await menu("First Steps");
 		}
 		const p = await progress();
 		for (const field of ["basics", "puzzle", "duel"]) assert.equal(p[field], "completed");
@@ -380,14 +380,14 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 	async function skip() {
 		await tap("Skip");
 		// The featured shortcut on Home is also a first Puzzles visit.
-		await tap("Play puzzle");
+		await tap("Start First Steps");
 		await practice("Puzzle", 1);
 		await select("Hand(0)");
 		await solve("Site(0)");
 		await tap("Next");
 		await practice("Puzzle", 2);
 		await tap("Skip");
-		await menu("Sprout");
+		await menu("First Steps");
 		assert.equal((await progress()).duel, "never");
 		await tap("Head-to-Head");
 		await practice("Duel", 1);
@@ -396,7 +396,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await reload(page);
 		await menu("View deck");
 		await tap("Puzzles");
-		await menu("Sprout");
+		await menu("First Steps");
 		await tap("Help");
 		await tap("Start(Basics)");
 		await practice("Basics", 1);
@@ -442,7 +442,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await page.goto(new URL("#/puzzles", page.url()).href);
 		await practice("Puzzle", 1);
 		await tap("Skip");
-		await menu("Sprout");
+		await menu("First Steps");
 		await page.goto(new URL("#/settings", page.url()).href);
 		await menu("Account settings");
 		await page.goto(new URL("#/", page.url()).href);
@@ -459,7 +459,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await tap("Puzzles");
 		await practice("Puzzle", 1);
 		await tap("Skip");
-		await menu("Sprout");
+		await menu("First Steps");
 		await tap("Head-to-Head");
 		await menu("View deck");
 	}

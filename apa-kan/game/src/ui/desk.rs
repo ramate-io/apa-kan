@@ -249,6 +249,7 @@ pub(super) struct Piece {
 pub(super) struct Desk {
 	pub(super) controls: tips::Visit,
 	pub(super) more: bool,
+	pub(super) completion: puzzle_bar::Completion,
 	panel: Panel,
 	page: usize,
 	inspecting: bool,
@@ -1927,7 +1928,7 @@ pub(super) fn handle_click(
 	touches: Res<Touches>,
 	mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
 ) {
-	if desk.controls.blocked() {
+	if desk.controls.blocked() || desk.completion.open() {
 		// Discard in-flight gestures, not the keyboard focus or selected tile.
 		desk.press = None;
 		desk.recent = None;

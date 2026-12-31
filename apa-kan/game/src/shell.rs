@@ -225,6 +225,7 @@ pub fn plugin(app: &mut App) {
 			Update,
 			(
 				puzzles::sync,
+				puzzles::search::input,
 				tips::carousel,
 				handle_clicks,
 				apply_deep_links,
@@ -467,6 +468,10 @@ fn handle_clicks(
 	let learning = shell.learn.screen != Screen::Closed;
 	let browsing = shell.can_browse_puzzles();
 	let mut keyboard = None;
+	#[cfg(not(target_arch = "wasm32"))]
+	if browsing && shell.puzzles.editing && keys.get_just_pressed().next().is_some() {
+		return;
+	}
 	if browsing {
 		if keys.any_just_pressed([KeyCode::F1, KeyCode::Slash])
 			&& buttons.iter().any(|(btn, ..)| matches!(btn, ShellBtn::SwipeHelp))
@@ -611,6 +616,10 @@ fn handle_clicks(
 		None
 	};
 	if let Some(btn) = action {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			shell.puzzles.editing = false;
+		}
 		if !matches!(btn, ShellBtn::SwipeHelp) {
 			shell.puzzles.focus = None;
 		}
@@ -660,7 +669,9 @@ fn handle_clicks(
 				shell.puzzles.apply(action);
 				if matches!(
 					action,
-					puzzles::PuzzleAction::Show(_) | puzzles::PuzzleAction::Track(_)
+					puzzles::PuzzleAction::Show(_)
+						| puzzles::PuzzleAction::Track(_)
+						| puzzles::PuzzleAction::ClearSearch
 				) {
 					scroll.y = 0.;
 				}
