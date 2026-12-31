@@ -36,6 +36,8 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut moon = None;
 	let mut ivory = ArtPoly::new(CREAM, -2.35);
 
+	let mut flowers = board.crowns();
+
 	// A scalloped border of alternating seeds and paired leaflets.
 	field.disc(l, [0., 0.], 4.55);
 	for r in [4.28, 4.56] {
@@ -79,7 +81,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			}
 		}
 		"The Night Garden" | "Loose Threads" | "Woven Bridge" => {
-			// Two hanging lanterns and a woven reflection beneath the arch.
+			// Hanging lanterns and a woven reflection beneath the arch.
 			for row in 0..3 {
 				let y = -1.12 - 0.56 * row as f64;
 				let width = (4.12_f64.powi(2) - (y - 0.25).powi(2)).sqrt();
@@ -103,7 +105,10 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			let goal = game.puzzle_goal();
 			let lanterns = match &goal {
 				crate::puzzle::Goal::Bridge { ends } => ends.as_slice(),
-				crate::puzzle::Goal::Crown => board.crowns(),
+				crate::puzzle::Goal::Crown => {
+					flowers = &[];
+					board.crowns()
+				}
 				_ => return Vec::new(),
 			};
 			for &id in lanterns {
@@ -218,7 +223,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 			}
 		}
 	}
-	for &node in board.crowns().iter().filter(|_| board.name() != "Loose Threads") {
+	for &node in flowers {
 		let p = board.position(node);
 		for i in 0..9 {
 			let a = i as f64 * TAU / 9.;

@@ -47,7 +47,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "company",
 		name: "Strange Company",
 		hint: "First Steps · Par 6",
-		goal: "Reach all three flowers.",
+		goal: "Fill all three flowers.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -103,7 +103,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "night-garden",
 		name: "The Night Garden",
 		hint: "First Steps · Par 6",
-		goal: "Link both lanterns with 4 tiles.",
+		goal: "Fill all four lanterns.",
 		extent: 5.15,
 	},
 	Puzzle {
@@ -276,6 +276,8 @@ pub(crate) fn opening(g: &crate::game::Game) -> &'static str {
 	use crate::puzzle::Goal;
 	match g.board().name() {
 		"Two Roads" | "Thorn Narrows" => "Start on +. Open flower centers accept any color.",
+		"Strange Company" => "Start on +. Only your own tiles can help a double move.",
+		"The Night Garden" => "Start on +. Each zag hits its own color at the left lantern.",
 		"The Stronger Bond" => "Start on +. Only the top flower needs green.",
 		"Loose Threads" => "Start on +. Three lavender-pink zags guard the middle lantern.",
 		"Woven Bridge" => "Start on +. Match both braid colors on the same neighbor.",
@@ -353,9 +355,10 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 		),
 		"sisters" => ("A triple needs two neighbors.", "A full braid still counts as one helper."),
 		"bond" => ("Two hits need three matches.", "Which side flower helps at the crossing?"),
-		"night-garden" => {
-			("Build a chain of positive links.", "Protect the bead, then guard the left end.")
-		}
+		"night-garden" => (
+			"Count the zags that match your tile.",
+			"Which braid can avoid the third hit on the left?",
+		),
 		"sprout" => (puzzle.goal, "Place your tile on +, then tap it to move."),
 		"stones" => (puzzle.goal, "The middle site counts as one step."),
 		"fork" => (puzzle.goal, "Which branch ends next to the flower?"),

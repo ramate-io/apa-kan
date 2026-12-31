@@ -45,7 +45,7 @@ The color names below use the default Mosaic palette.
 | The First Petal | Choose a start exactly two steps from the flower. | 2 |
 | Two Roads | Cross each guardian with the tile that shares its color. | 4 |
 | A Helping Hand | Place a neighbor beside the double before it departs. | 4 |
-| Strange Company | Use a neutral neighbor to support a double. | 6 |
+| Strange Company | Find a friendly double that helps beside the guardian. | 6 |
 | Thorn Narrows | Choose a safe bank for each color beside the zags. | 6 |
 | Morning Dew | Find the bank where the bead matches its neighbor. | 5 |
 | Moon Pass | Cross with the Crescent Moon while the flank is empty. | 5 |
@@ -53,7 +53,7 @@ The color names below use the default Mosaic palette.
 | Loose Threads | Fill all three lanterns. Defend the middle tile against three zag hits. | 4 |
 | Three Sisters | Support the triple with two distinct friendly neighbors. | 6 |
 | The Stronger Bond | Bring enough matching strength to withstand two zag hits. | 7 |
-| The Night Garden | Connect four tiles and defend the guarded lantern. | 6 |
+| The Night Garden | Fill four lanterns and survive the zags on the left. | 6 |
 | Sprout | Move one step to the flower. | 2 |
 | Stepping Stones | Count the middle site on a two-step walk. | 2 |
 | The Fork | Choose the path that reaches the flower. | 3 |
@@ -76,7 +76,7 @@ The color names below use the default Mosaic palette.
 | Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
 | Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 36, 39 |
 
-On **The Night Garden**, **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On **Loose Threads**, keep all three lanterns occupied at once. On the other boards, fill every flower or leaf at once. Uncolored flowers accept any tile. Neighboring tiles link when both score more matches than conflicts. A check marks each scoring link while you play. A hollow circle on an edge means the contact is neutral. On a bridge, the chain must start and end on the lanterns. On a loop, every tile needs two links and the loop must surround the center. Hold or double-click a tile to inspect its rings.
+On **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On **Loose Threads** and **The Night Garden**, keep every lantern occupied at once. On the other boards, fill every flower or leaf at once. Uncolored flowers accept any tile. Neighboring tiles link when both score more matches than conflicts. A check marks each scoring link while you play. A hollow circle on an edge means the contact is neutral. On a bridge, the chain must start and end on the lanterns. On a loop, every tile needs two links and the loop must surround the center. Hold or double-click a tile to inspect its rings.
 
 - A plain ring can match the same color on a neighboring tile.
 - A bead rewards a color match and adds a conflict when unmatched.

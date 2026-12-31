@@ -44,16 +44,46 @@ fn roads_require_the_guardian_to_share_the_movers_color() {
 }
 
 #[test]
-fn company_isolates_the_bead_without_removing_either_double() {
-	for (helper, conflict) in [(0, true), (1, false)] {
-		let mut g = game("company");
+fn company_compares_the_same_two_doubles_next_to_the_guardian() {
+	let spec = PuzzleSpec::load("company").unwrap();
+	for (helper, beaded) in [(0, true), (1, false)] {
+		let mut g = spec.build_game().unwrap();
 		g.apply(add(0, 0)).unwrap();
-		assert!(g.apply(add(helper, 1)).unwrap().removals.is_empty());
-		let neighbor = g.tile_at(1).unwrap();
-		assert_eq!(g.edge_score(g.tile_at(0).unwrap(), neighbor), (0, i32::from(conflict)));
-		assert_eq!(g.support_count(0), usize::from(!conflict));
-		assert_eq!(g.apply(mv(0, 3)).is_ok(), !conflict);
+		let tile = g.bench(Player::One)[helper];
+		assert_eq!(tile.n_rings, 2);
+		for neighbor in [0, 6] {
+			assert_eq!(g.edge_score(tile, g.tile_at(neighbor).unwrap()), (0, i32::from(beaded)));
+		}
+		let outcome = g.apply(add(helper, 1)).unwrap();
+		if beaded {
+			assert_eq!(outcome.removals.len(), 1);
+			let r = &outcome.removals[0];
+			assert!(r.bead_needed);
+			assert_eq!((r.tile, r.matches, r.mismatches), (tile, 2, 2));
+			assert!(g.tile_at(1).is_none());
+			assert!(g.bench(Player::One).contains(&tile));
+		} else {
+			assert!(outcome.removals.is_empty());
+			assert_eq!(g.tile_at(1), Some(tile));
+		}
+		assert_eq!(g.support_count(0), usize::from(!beaded));
+		assert_eq!(g.apply(mv(0, 3)).is_ok(), !beaded);
 	}
+
+	// The guardian alone cannot help a double leave the middle.
+	let mut g = spec.build_game().unwrap();
+	g.apply(add(2, 1)).unwrap();
+	assert_eq!(g.support_count(1), 0);
+	assert!(!g.legal_moves().contains(&mv(1, 4)));
+
+	// Without the guardian one miss denies support but leaves both tiles in play.
+	let mut unguarded = spec;
+	unguarded.opponents.clear();
+	let mut g = unguarded.build_game().unwrap();
+	g.apply(add(0, 0)).unwrap();
+	assert!(g.apply(add(0, 1)).unwrap().removals.is_empty());
+	assert_eq!(g.tile_score(1), Some((2, 1)));
+	assert_eq!(g.support_count(0), 0);
 }
 
 #[test]
@@ -205,4 +235,49 @@ fn guarded_crossing_needs_the_full_braid_and_blue_beside_it() {
 	let mut plain = PuzzleSpec::load("bond").unwrap();
 	plain.hand[0].ring_type.fill(RingType::Normal);
 	assert!(!can_finish(&plain.build_game().unwrap(), plain.par.unwrap()));
+}
+
+#[test]
+fn night_garden_guardian_forces_the_left_lantern_without_a_link_goal() {
+	let mut spec = PuzzleSpec::load("night-garden").unwrap();
+	assert_eq!(spec.goal, Goal::Crown);
+	assert_eq!(spec.crowns.len(), 4);
+	assert!(spec.crowns.iter().all(|slot| slot.color.is_none()));
+	let setup = |spec: &PuzzleSpec| {
+		let mut g = spec.build_game().unwrap();
+		for action in [add(0, 2), add(2, 4), mv(2, 3), add(0, 2), add(0, 1)] {
+			assert!(g.apply(action).unwrap().removals.is_empty());
+		}
+		assert_eq!(g.puzzle_progress(), (3, 4));
+		g
+	};
+	let mut g = setup(&spec);
+	let mut miss = g.clone();
+	let guard = g.tile_at(5).unwrap();
+	let triple = g.tile_at(1).unwrap();
+	let double = g.tile_at(4).unwrap();
+	assert_eq!(g.edge_channels(double, guard).zag_mismatch, 2);
+	assert_eq!(g.edge_channels(triple, guard).zag_mismatch, 3);
+	assert!(g.apply(mv(4, 0)).unwrap().removals.is_empty());
+	assert_eq!(g.tile_score(0), Some((3, 2)));
+	assert_eq!(g.puzzle_progress(), (4, 4));
+	assert!(is_crown_win(g.status()));
+
+	let outcome = miss.apply(mv(1, 0)).unwrap();
+	assert_eq!(outcome.removals.len(), 1);
+	let r = &outcome.removals[0];
+	assert_eq!((r.tile, r.matches, r.mismatches), (triple, 3, 3));
+	assert!(miss.bench(Player::One).contains(&triple));
+	assert!(miss.tile_at(0).is_none());
+	assert_eq!(miss.puzzle_progress(), (2, 4));
+
+	// Taking just the third zag away admits the old seven-action
+	// arrangement. This isolates the guardian from the victory check.
+	spec.opponents[0].colors.pop();
+	spec.opponents[0].zags.pop();
+	let mut old = setup(&spec);
+	old.apply(mv(1, 0)).unwrap();
+	old.apply(mv(4, 1)).unwrap();
+	assert!(!old.linked(1, 2));
+	assert!(is_crown_win(old.status()));
 }

@@ -32,7 +32,7 @@ The existing `ododo.tutorial.v1` save keeps the welcome choice and each course�
 
 In **Puzzles → Featured**, swipe or use the arrows to browse playlists. Start or continue a playlist, or choose **View boards** to see its puzzles. **Playlists** lists every track with your progress. You can also choose **Play First Steps** at the end of First moves.
 
-**First Steps** runs from The First Petal to The Night Garden. It introduces movement, friendly support, guardians, the Crescent Moon emblem, swaps, all four ring types and linked patterns. Use **Hint** for an optional clue. The original five puzzles and their scores are in **Warm-ups**.
+**First Steps** runs from The First Petal to The Night Garden. It introduces movement, friendly support, guardians, the Crescent Moon emblem, swaps, all four ring types and how to defend a tile against multiple hits. Use **Hint** for an optional clue. The original five puzzles and their scores are in **Warm-ups**.
 
 A second after you solve a puzzle, a dialog offers the next board. Tap its name to play, or choose **View board** to study your solution. Tap **Continue** when you’re ready. If you skipped a board in a playlist, the playlist comes back to it. First Bloom appears in both Warm-ups and Beginner, so one win advances both. Once every board has a score, you can shuffle that playlist or replay it in order.
 

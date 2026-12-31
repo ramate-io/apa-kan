@@ -1,7 +1,6 @@
 name = "The Night Garden"
-description = "Join both lanterns with four tiles."
+description = "Fill all four lanterns. Survive the zags at the left lantern."
 par = 6
-goal = { kind = "bridge", ends = [0, 3] }
 
 [theme]
 name = "night-garden"
@@ -15,6 +14,7 @@ rim = [1.0, 0.94, 0.75]
 [board]
 name = "The Night Garden"
 center = 0
+crowns = [0, 1, 2, 3]
 
 [board.spawns]
 open = [1, 2, 4]
@@ -55,9 +55,9 @@ braid = true
 [[opponents]]
 node = 5
 kind = "fixed"
-colors = ["green", "pink"]
+colors = ["green", "pink", "orange"]
 dots = 1
-zags = ["green", "pink"]
+zags = ["green", "pink", "orange"]
 
 [[opponents]]
 node = 6

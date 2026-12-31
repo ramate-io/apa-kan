@@ -9,7 +9,7 @@ pub(super) fn site_role(g: &Game, node: NodeId) -> String {
 		return format!("Start on +. Move a tile with a {} ring here.", need.name());
 	}
 	if g.is_crown_node(node) {
-		if g.board().name() == "Loose Threads" {
+		if matches!(g.board().name(), "Loose Threads" | "The Night Garden") {
 			return "Start on +. Move a tile into this lantern.".into();
 		}
 		return "Start on +. Any of your tiles can fill this goal.".into();
@@ -41,11 +41,12 @@ fn lesson(g: &Game, outcome: &ActionOutcome) -> Option<&'static str> {
 			"One helper. The double can move."
 		}
 		"Strange Company" => {
-			let contact = neighbors().find(|&other| g.edge_score(tile, other).0 == 0)?;
+			let contact = neighbors()
+				.find(|&other| other.owner == tile.owner && g.edge_score(tile, other).0 == 0)?;
 			if g.edge_channels(tile, contact).bead_mismatch > 0 {
 				"An unmatched bead gives no support."
 			} else {
-				"A neutral neighbor counts as a helper."
+				"A neutral neighbor on your side counts as a helper."
 			}
 		}
 		"Thorn Narrows" if moved && neighbors().any(|t| t.owner == Player::Two) => {
@@ -212,6 +213,28 @@ pub(super) fn contact(
 	camera::attach_view(commands, e);
 }
 
+/// A guardian can add pressure, but only allies can support a move.
+pub(super) fn company_block(g: &Game, node: NodeId) -> Option<&'static str> {
+	if g.board().name() != "Strange Company" {
+		return None;
+	}
+	let tile = g.tile_at(node)?;
+	if g.move_is_supported(node, tile) {
+		return None;
+	}
+	let mut neighbors = g.board().neighbors(node).iter().filter_map(|&n| g.tile_at(n));
+	if neighbors
+		.clone()
+		.any(|other| other.owner == tile.owner && g.edge_channels(tile, other).bead_mismatch > 0)
+	{
+		Some("An unmatched bead gives no support.")
+	} else if neighbors.any(|other| other.owner != tile.owner) {
+		Some("The guardian can’t help you move. Add a friendly neighbor.")
+	} else {
+		None
+	}
+}
+
 /// Called only after MOVE, SWAP and return-window checks have rejected
 /// the tap. Never intercept a new placement or switching to another tile.
 pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<String> {
@@ -224,8 +247,8 @@ pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<Strin
 	} else if g.board().name() == "Two Roads" && g.is_crown_node(to) {
 		"That guardian shares no color with your tile.".into()
 	} else if !g.move_is_supported(from, tile) {
-		if g.board().name() == "Strange Company" && g.occupied_adjacency_count(from) > 0 {
-			return Some("An unmatched bead gives no support.".into());
+		if let Some(reason) = company_block(g, from) {
+			return Some(reason.into());
 		}
 		format!(
 			"Needs help before leaving. Friendly neighbors {}/{}.",
@@ -245,6 +268,9 @@ pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<Strin
 /// Describe the decisive contact while the captured tile returns to hand.
 pub(super) fn returned(g: &Game, outcome: &ActionOutcome) -> String {
 	match (g.board().name(), outcome.removals.as_slice()) {
+		("Strange Company", [removed]) if removed.bead_needed => {
+			"Two neighbors miss the bead. Two hits send it back. Try Undo.".into()
+		}
 		("Loose Threads", [removed]) if removed.node == 1 => {
 			if g.tile_at(0).is_some() && g.tile_at(2).is_some() {
 				"Partial braid. Three hits tie three defense. Try Undo.".into()
@@ -263,6 +289,9 @@ pub(super) fn returned(g: &Game, outcome: &ActionOutcome) -> String {
 		("Morning Dew", [_]) => "Unmatched bead. One hit sends it back. Try Undo.".into(),
 		("The Night Garden", [removed]) if removed.bead_needed => {
 			"An unmatched bead added pressure. Try Undo.".into()
+		}
+		("The Night Garden", [removed]) if removed.mismatches == 3 => {
+			"All three zags hit the triple. A tie sends it back. Try Undo.".into()
 		}
 		("The Stronger Bond" | "The Night Garden", [removed]) => {
 			let defense = removed.matches.max(i32::from(removed.tile.n_rings));

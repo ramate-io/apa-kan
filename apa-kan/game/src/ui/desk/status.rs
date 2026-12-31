@@ -39,10 +39,10 @@ pub(super) fn movement(g: &Game, node: NodeId) -> String {
 			"Trading Places" if swap => {
 				return "Tap a neighbor to swap with this plain single.".into()
 			}
-			"Strange Company"
-				if !g.move_is_supported(node, tile) && g.occupied_adjacency_count(node) > 0 =>
-			{
-				return "An unmatched bead gives no support.".into()
+			"Strange Company" => {
+				if let Some(reason) = feedback::company_block(g, node) {
+					return reason.into();
+				}
 			}
 			_ => {}
 		}
