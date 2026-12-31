@@ -249,6 +249,7 @@ pub(super) struct Piece {
 pub(super) struct Desk {
 	pub(super) controls: tips::Visit,
 	pub(super) more: bool,
+	pub(super) completion: puzzle_bar::Completion,
 	panel: Panel,
 	page: usize,
 	inspecting: bool,
@@ -370,7 +371,9 @@ impl Desk {
 					)
 				}
 				for p in [Player::One, Player::Two] {
-					if game.rules().solo && p == Player::Two {
+					if game.rules().solo
+						&& (p == Player::Two || crate::puzzle::is_puzzle_win(game.status()))
+					{
 						continue;
 					}
 					let bench = game.bench(p);
@@ -1404,128 +1407,113 @@ impl Paint<'_, '_, '_> {
 		let l = self.l;
 		let compact = l.w < 765.;
 		let short = l.h < 480.;
-		let y = if short { 57. } else { 61. };
+		let y = if short { 58. } else { 65. };
 		use crate::puzzle::Goal;
 		let (filled, total) = g.puzzle_progress();
-		let label = match g.puzzle_goal() {
-			Goal::Crown => "Goals",
-			Goal::Loop | Goal::Bridge { .. } => "Links",
-		};
-		self.rack_buttons(play, Player::One);
 		let moves = play.history.entries.len().saturating_sub(1);
 		let par = play.deal.map(crate::puzzle::crown::par).or_else(|| cfg.puzzle.as_ref()?.par);
 		let won = crate::puzzle::is_puzzle_win(g.status());
-		let title = if won { "Puzzle complete" } else { g.board().name() };
-		let pad = if compact { 18. } else { 22. };
+		let pad = if compact { 16. } else { 22. };
 		let w = l.w - 2. * pad;
-		let title_size = if short {
-			21.
+		let title_size = if short || l.w < 360. {
+			19.
 		} else if compact {
-			26.
+			22.
 		} else {
-			28.
+			27.
 		};
-		// A header tip occupies the title slot on a phone. On a
-		// wider screen the title and counters share the left side instead.
-		let pointer = self.desk.controls.in_header;
-		if !pointer || !compact {
-			self.text(pad, y, w, title_size, title, INK, true, Justify::Left);
-		}
-		let mut stats = format!(
-			"{label} {filled}/{total}  ·  {moves} move{}",
-			if moves == 1 { "" } else { "s" }
-		);
-		if let Some(par) = par {
-			stats.push_str(&format!("  ·  Par {par}"));
-		}
-		if let Some(i) = play.deal {
-			stats.push_str(&format!("  ·  Deal {}/{}", i + 1, crate::puzzle::crown::DEALS));
-		}
-		let fs = if l.w < 360. {
-			14.
+		let fs = if l.w < 360. || short {
+			13.
 		} else if compact {
-			15.
+			14.
 		} else {
 			16.
 		};
-		let stats_y = if pointer && compact {
-			112.
-		} else if compact || (pointer && !short) {
-			y + title_size + 2.
-		} else {
-			y + 5.
-		};
-		if !(pointer && short) {
-			self.text(
-				pad,
-				stats_y,
-				w,
-				fs,
-				stats,
-				TEAL,
-				false,
-				if compact || (pointer && !short) { Justify::Left } else { Justify::Right },
-			);
+		let pointer = self.desk.controls.in_header;
+		let mut stats = format!("{moves} move{}", if moves == 1 { "" } else { "s" });
+		if let Some(par) = par {
+			stats.push_str(&format!("  ·  Par {par}"));
+		}
+		if !pointer || !compact {
+			self.text(pad, y, w, title_size, g.board().name(), INK, true, Justify::Left);
+		}
+		if !pointer || !short {
+			let sy = if pointer { 108. } else { y + title_size - fs - 1. };
+			self.text(pad, sy, w, fs, stats, TEAL, false, Justify::Right);
 		}
 		let guidance = crate::puzzle_catalog::guidance(g.board().name());
-		let objective = if let Some((rule, _)) = guidance {
-			rule
-		} else {
-			match g.board().name() {
-				"First Bloom" => "Match the centers of both flowers.",
-				"Twin Buds" => "Move the double ring with a helper.",
-				"Lantern Brook" => "Link three tiles between the lanterns.",
-				"Heron Ford" => "Cross the guardian to fill three flowers.",
-				"Sun Fan" => "Move the triple ring with two helpers.",
-				"Star Halo" => "Link four tiles around the star.",
-				"Moon Bridge" => "Link five tiles from lantern to lantern.",
-				"Firefly Ring" => "Link six tiles around the firefly.",
-				"Lily Delta" => "Reach the four lilies past the guardians.",
-				"Peacock Court" => "Fill five feathers. The red rival moves.",
-				"Crown Ascent" => "Match a ring to each leaf’s color.",
-				_ => match g.puzzle_goal() {
-					Goal::Crown => "Match the color of each goal.",
-					Goal::Bridge { .. } => "Connect the ends with a chain of tiles.",
-					Goal::Loop => "Connect the tiles in a closed loop.",
+		let objective = match g.board().name() {
+			"First Bloom" => "Match both flower centers.",
+			"Twin Buds" => "Help the double ring reach its flower.",
+			"Lantern Brook" => "Link the lanterns with three tiles.",
+			"Heron Ford" => "Match all three flowers.",
+			"Sun Fan" => "Guide the triple ring to its flower.",
+			"Star Halo" => "Loop four tiles around the star.",
+			"Moon Bridge" => "Link the lanterns with five tiles.",
+			"Firefly Ring" => "Loop six tiles around the firefly.",
+			"Lily Delta" => "Reach all four lilies.",
+			"Peacock Court" => "Fill all five feathers.",
+			"Crown Ascent" => "Match each leaf by color.",
+			"Blue Crossing" => "Cross the guardian in one move.",
+			"Side by Side" => "Guide the double ring to its flower.",
+			"Change Places" => "Swap tiles to reach both goals.",
+			"Dewdrop" => "Keep the bead and reach both goals.",
+			_ => crate::puzzle_catalog::by_name(g.board().name()).map_or_else(
+				|| match g.puzzle_goal() {
+					Goal::Crown => "Match each goal by color.",
+					Goal::Bridge { .. } => "Connect the ends with tiles.",
+					Goal::Loop => "Close the loop.",
 				},
-			}
+				|p| p.goal,
+			),
 		};
-		if !short && !pointer {
-			let wide = l.w >= 1100.;
+		let result = match par {
+			Some(p) if moves < p as usize => "Solved under par",
+			Some(p) if moves == p as usize => "Solved on par",
+			_ => "Solved",
+		};
+		let line = if won { result } else { objective };
+		if !pointer {
+			let single = short && !compact;
+			let x = if single { pad + 210. } else { pad };
+			let sy = if single {
+				y + 5.
+			} else if short {
+				82.
+			} else {
+				98.
+			};
 			self.text(
-				if wide { pad + 240. } else { pad },
-				if wide {
-					y + 6.
-				} else if compact {
-					stats_y + fs + 6.
-				} else {
-					y + 29.
-				},
-				if wide { w - 594. } else { w },
-				if compact { fs } else { fs - 1. },
-				visual::ring_text(self.palette, objective),
-				MUTED,
+				x,
+				sy,
+				if single { w - 380. } else { w - 40. },
+				fs,
+				visual::ring_text(self.palette, line),
+				if won { TEAL } else { MUTED },
 				false,
 				Justify::Left,
 			);
+			if !single {
+				let progress = if let Some(i) = play.deal {
+					format!("Deal {}   ·   {filled}/{total}", i + 1)
+				} else {
+					format!("{filled}/{total}")
+				};
+				self.text(pad, sy, w, fs, progress, MUTED, false, Justify::Right);
+			}
 		}
-		let note = if won && g.puzzle_goal() != Goal::Crown {
-			if par.is_some_and(|p| moves <= p as usize) {
-				"Pattern complete within par!".into()
-			} else {
-				"Pattern complete!".into()
-			}
-		} else if won {
-			match par {
-				Some(p) if moves <= p as usize => {
-					"Excellent! You matched every goal within par.".into()
-				}
-				Some(p) => format!("All goals matched. Try again in {p} moves."),
-				_ => "All goals matched.".into(),
-			}
-		} else if g.status().is_over() {
+		if won {
+			return;
+		}
+		self.rack_buttons(play, Player::One);
+		let note = if g.status().is_over() {
 			match g.board().name() {
-				"Side by Side" => "No helper beside the double ring. Try Undo.",
+				"A Helping Hand" | "Side by Side" => "No helper beside the double ring. Try Undo.",
+				"Strange Company" => "A double lost its helper. Try Undo.",
+				"Loose Threads" if total > filled && g.tiles().count() == 3 => {
+					"One shared color gives no braid link. Try Undo."
+				}
+				"Loose Threads" => "A triple needs two helpers. Try Undo.",
 				"Woven Bridge" => "Missing link. The braid needs both colors. Try Undo.",
 				_ => "Run ended. Undo or retry the puzzle.",
 			}
@@ -1539,37 +1527,32 @@ impl Paint<'_, '_, '_> {
 		} else if let Selection::Piece(node) = play.selection {
 			status::movement(g, node)
 		} else if matches!(play.selection, Selection::Bench(_)) {
-			"Choose a gold starting spot.".into()
+			"Tap a gold spot.".into()
 		} else if let Some((msg, _)) = &play.notice {
 			msg.clone()
 		} else if moves == 0 || matches!(play.selection, Selection::Spawn(_)) {
-			"Pick a tile below and place it on gold.".into()
+			"Place a tile on gold.".into()
 		} else if let Some((rule, _)) = guidance {
-			let text = if short {
-				rule
+			if rule == objective {
+				"Tap a tile to move it.".into()
 			} else {
-				crate::puzzle_catalog::by_name(g.board().name()).map_or(rule, |p| p.goal)
-			};
-			visual::ring_text(self.palette, text)
-		} else if moves == 1 && g.board().name() == "First Bloom" {
-			"Tap your tile, then the matching flower.".into()
+				visual::ring_text(self.palette, rule)
+			}
 		} else {
 			match g.board().name() {
-				"First Bloom" => "Each dot moves you one step.",
-				"Twin Buds" => "Keep the single ring beside the double ring.",
+				"First Bloom" if moves == 1 => "Tap your tile, then its flower.",
+				"Twin Buds" => "Keep a helper beside the double ring.",
 				"Lantern Brook" => "A double ring can link two colors.",
 				"Heron Ford" => "Cross the guardian on its plain ring.",
 				"Sun Fan" => "Keep two helpers beside the triple ring.",
 				"Star Halo" => "Link each tile to two neighbors.",
-				_ if moves == 1 => "Select your tile. Each mark is one step.",
 				"Moon Bridge" | "Firefly Ring" if filled >= total => {
-					"Make one connected shape with no branches."
+					"Connect the links without branches."
 				}
-				"Moon Bridge" | "Firefly Ring" => "Links glow when matches outweigh conflicts.",
-				"Lily Delta" => "Charcoal guardians stay in place.",
-				"Peacock Court" => "The red rival moves after you.",
-				_ if l.phone => "Match any ring to a leaf. Pinch to zoom.",
-				_ => "Match any ring to a leaf   ·   Scroll to zoom   ·   F to fit",
+				"Moon Bridge" | "Firefly Ring" => "Matches must outweigh conflicts.",
+				"Lily Delta" => "The guardians stay in place.",
+				"Peacock Court" => "The rival moves after you.",
+				_ => "Each mark moves you one step.",
 			}
 			.into()
 		};
@@ -1581,7 +1564,7 @@ impl Paint<'_, '_, '_> {
 			bar.spawn((
 				Text::new(note),
 				ui_text_font(self.f, fs),
-				TextColor(if won { GOLD } else { PAPER }),
+				TextColor(PAPER),
 				TextLayout::justify(Justify::Center),
 				Node { max_width: Val::Percent(100.), ..default() },
 			));
@@ -1950,7 +1933,7 @@ pub(super) fn handle_click(
 	touches: Res<Touches>,
 	mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
 ) {
-	if desk.controls.blocked() {
+	if desk.controls.blocked() || desk.completion.open() {
 		// Discard in-flight gestures, not the keyboard focus or selected tile.
 		desk.press = None;
 		desk.recent = None;
@@ -2109,7 +2092,12 @@ pub(super) fn handle_click(
 			return;
 		}
 		// The puzzle toolbar is handled by Bevy buttons.
-		if solo && !desk.covered() && screen.y < l.puzzle_viewport().min.y {
+		if solo
+			&& !desk.covered()
+			&& (screen.y < l.puzzle_viewport().min.y
+				|| (crate::puzzle::is_puzzle_win(play.game.status())
+					&& screen.y >= l.puzzle_viewport().max.y))
+		{
 			return;
 		}
 		desk.focus = None;

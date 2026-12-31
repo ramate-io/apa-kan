@@ -10,7 +10,7 @@ See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed ben
 
 **Learn by playing** starts with a one-step move. After three moves, play **First Steps** or keep learning about paths, helpers and contacts. Open **Tutorials** from any menu to start, resume or replay Basics, Puzzles, Head-to-Head or Tactics. Practice runs locally and leaves your collection, games and scores alone. See the [walkthrough and reset instructions](docs/tutorial/README.md).
 
-**Puzzles** recommends Sprout on the first visit. Swipe through Featured or open Playlists to browse 21 boards by topic or difficulty. **Continue** starts the first unsolved board. You can play any board at any time. First Bloom shares one best score across First Steps and Beginner. Revisit solved boards under Completed. Personal bests are stored on this device.
+**Puzzles** recommends The First Petal on the first visit. Swipe through Featured or open Playlists to browse 33 boards by topic or difficulty. **Continue** starts the first unsolved board. You can play any board at any time. First Bloom shares one best score across Warm-ups and Beginner. Revisit solved boards under Completed. Personal bests are stored on this device.
 
 **Head-to-Head** starts with all eleven tiles ready to play. Review your active deck before starting. Local hand-off and bot games give the second seat its own automatic eleven. Local and bot games support 5 minutes, 2 + 1 and untimed play. Challenges are untimed.
 
@@ -44,6 +44,18 @@ The color names below use the default Mosaic palette.
 
 | Board | Challenge | Par |
 | --- | --- | --- |
+| The First Petal | Choose a start exactly two steps from the flower. | 2 |
+| Two Roads | Allocate the near and far flowers to different strides. | 4 |
+| A Helping Hand | Place a neighbor beside the double before it departs. | 4 |
+| Strange Company | Use a neutral neighbor to support a double. | 6 |
+| Thorn Narrows | Choose a safe bank for each color beside the zags. | 6 |
+| Morning Dew | Find the bank where the bead matches its neighbor. | 6 |
+| Moon Pass | Cross with the Crescent Moon while the flank is empty. | 5 |
+| Trading Places | Use the single to swap the double onto a flower. | 5 |
+| Loose Threads | Connect two different braids through one tile. | 4 |
+| Three Sisters | Support the triple with two distinct friendly neighbors. | 6 |
+| The Stronger Bond | Bring enough matching strength to withstand two zag hits. | 7 |
+| The Night Garden | Connect four tiles and defend the guarded lantern. | 6 |
 | Sprout | Move one step to the flower. | 2 |
 | Stepping Stones | Count the middle site on a two-step walk. | 2 |
 | The Fork | Choose the path that reaches the flower. | 3 |
@@ -66,7 +78,7 @@ The color names below use the default Mosaic palette.
 | Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
 | Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 36, 39 |
 
-On **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On the other boards, fill every colored goal at once. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
+On **Loose Threads**, **The Night Garden**, **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On the other boards, fill every flower or leaf at once. Uncolored flowers accept any tile. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
 
 - A plain ring can match the same color on a neighboring tile.
 - A bead rewards a color match and adds a conflict when unmatched.
@@ -77,7 +89,7 @@ Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A 
 
 **Undo** (U or Z) reverses your action and the reply together. **Retry** (R) restarts the same deal. Pinch or scroll to zoom, drag with a finger or the right mouse button to pan, and use **Recenter** (F) to see the whole board.
 
-Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. The First Steps keys are `sprout`, `stones`, `fork`, `colors` and `bloom`. One New Rule uses `crossing`, `beside`, `exchange`, `thorn`, `dew` and `weave`. The remaining keys are `twin`, `brook`, `ford`, `fan`, `halo`, `delta`, `loop`, `plume` and `crown`. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
+Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. The [twelve First Steps keys](docs/puzzle-bounds.md#first-steps) start with `petal`. The Warm-ups keys are `sprout`, `stones`, `fork`, `colors` and `bloom`. One New Rule uses `crossing`, `beside`, `exchange`, `thorn`, `dew` and `weave`. The remaining keys are `twin`, `brook`, `ford`, `fan`, `halo`, `delta`, `loop`, `plume` and `crown`. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
 
 [Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use the same Developed C contacts as Head-to-Head. Omit crown slots when using either pattern.
 

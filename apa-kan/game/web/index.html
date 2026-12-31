@@ -61,6 +61,22 @@
 			background: var(--bg);
 			touch-action: none;
 		}
+		#puzzle-search {
+			position: absolute;
+			box-sizing: border-box;
+			height: 44px;
+			padding: 0 13px;
+			border: 1px solid #afc5bb;
+			border-radius: 24px;
+			color: var(--ink);
+			background: var(--bg);
+			font: 16px var(--body);
+		}
+		#puzzle-search::placeholder { color: var(--muted); }
+		@media (max-width: 359px) {
+			#puzzle-search::placeholder { font-size: 14px; }
+		}
+		#puzzle-search:focus { outline: 2px solid #066357; outline-offset: -2px; }
 		#status {
 			position: absolute;
 			inset: 0;
@@ -124,6 +140,7 @@
 		const canvas = document.getElementById("bevy-canvas");
 		const status = document.getElementById("status");
 		const focusCanvas = () => !canvas.closest("[inert]") && canvas.focus({ preventScroll: true });
+		const restoreFocus = () => document.activeElement?.id !== "puzzle-search" && focusCanvas();
 		canvas.addEventListener("pointerdown", focusCanvas);
 		// Winit reads game input from pointer events. Its separate touchstart
 		// listener unconditionally calls preventDefault, even during a scroll
@@ -131,8 +148,8 @@
 		canvas.addEventListener("touchstart", event => {
 			if (!event.cancelable) event.stopImmediatePropagation();
 		}, { passive: true });
-		window.addEventListener("resize", focusCanvas);
-		window.addEventListener("focus", focusCanvas);
+		window.addEventListener("resize", restoreFocus);
+		window.addEventListener("focus", restoreFocus);
 		focusCanvas();
 
 		// Bevy only advances on the web when winit gets a redraw (rAF) or an input

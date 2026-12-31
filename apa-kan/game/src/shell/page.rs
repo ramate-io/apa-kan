@@ -264,7 +264,7 @@ pub(super) fn tabs(c: &mut Commands, font: &UiFont, options: &[(&str, ShellBtn, 
 				width: percent(100),
 				flex_shrink: 0.,
 				flex_wrap: FlexWrap::Wrap,
-				column_gap: px(16),
+				column_gap: px(if options.len() > 3 { 9 } else { 16 }),
 				border: UiRect::bottom(px(1)),
 				..default()
 			},

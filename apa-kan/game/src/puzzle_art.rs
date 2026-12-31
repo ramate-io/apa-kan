@@ -37,11 +37,12 @@ pub(super) fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point>
 pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let board = game.board();
 	let mut art = match board.name() {
-		"Sprout" | "Stepping Stones" | "The Fork" | "Two Colors" => {
-			first_steps::paint(layout, game)
-		}
-		"Blue Crossing" | "Side by Side" | "Change Places" | "Thorn Path" | "Dewdrop"
-		| "Woven Bridge" => one_rule::paint(layout, game),
+		"The First Petal" | "Two Roads" | "Sprout" | "Stepping Stones" | "The Fork"
+		| "Two Colors" => first_steps::paint(layout, game),
+		"A Helping Hand" | "Strange Company" | "Thorn Narrows" | "Morning Dew" | "Moon Pass"
+		| "Trading Places" | "Loose Threads" | "Three Sisters" | "The Stronger Bond"
+		| "The Night Garden" | "Blue Crossing" | "Side by Side" | "Change Places"
+		| "Thorn Path" | "Dewdrop" | "Woven Bridge" => one_rule::paint(layout, game),
 		"First Bloom" | "Twin Buds" | "Heron Ford" | "Lantern Brook" | "Sun Fan" | "Star Halo" => {
 			garden(layout, game)
 		}

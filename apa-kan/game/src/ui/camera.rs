@@ -298,7 +298,7 @@ pub(super) fn camera_input(
 	mut desk: ResMut<super::Desk>,
 	mut last_viewport: Local<Option<[f32; 2]>>,
 ) {
-	let blocked = desk.controls.input == Input::Blocked;
+	let blocked = desk.controls.input == Input::Blocked || desk.completion.open();
 	let pinching = desk.controls.input == Input::Pinch;
 	if play.setup.is_some() || desk.covered() || blocked || (pinching && touches.iter().count() < 2)
 	{

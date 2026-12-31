@@ -36,7 +36,7 @@ The player moves an ivory tile before answering any questions. A failed landing 
 
 | Choose what comes next | Resume Basics | Choose a track |
 |---|---|---|
-| [![Play First Steps, keep learning or exit the chapter.](gallery/tutorial-phone-03-first-steps.png)](gallery/tutorial-phone-03-first-steps.png) | [![After leaving for Sprout the checkpoint resumes at counting marks.](gallery/tutorial-handoff-05-resumed.png)](gallery/tutorial-handoff-05-resumed.png) | [![Both learning playlists appear above the difficulty groups.](gallery/playlist-phone-cards.png)](gallery/playlist-phone-cards.png) |
+| [![Play First Steps, keep learning or exit the chapter.](gallery/tutorial-phone-03-first-steps.png)](gallery/tutorial-phone-03-first-steps.png) | [![After leaving for the first puzzle the checkpoint resumes at counting marks.](gallery/tutorial-handoff-05-resumed.png)](gallery/tutorial-handoff-05-resumed.png) | [![Learning playlists appear above the difficulty groups.](gallery/playlist-phone-cards.png)](gallery/playlist-phone-cards.png) |
 
 | Landscape | Desktop |
 |---|---|
@@ -58,7 +58,7 @@ The same blue hit meets one ring, two rings and then another single. The readout
 |---|---|---|
 | [![Only one braid color agrees. The contact adds no pressure.](gallery/tutorial-narrow-22-braid-wrong.png)](gallery/tutorial-narrow-22-braid-wrong.png) | [![Both braid colors agree on the narrow screen with Split rims.](gallery/tutorial-narrow-22-braid.png)](gallery/tutorial-narrow-22-braid.png) | [![Both braid colors agree on the phone with Nested bands.](gallery/tutorial-phone-22-braid.png)](gallery/tutorial-phone-22-braid.png) |
 
-## First Steps
+## Warm-ups (original First Steps)
 
 | Board | Opening | Finish |
 |---|---|---|

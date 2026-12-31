@@ -200,6 +200,18 @@ impl PuzzleSpec {
 			"" | "crown" | "crown-ascent" | "grove" | "grove-ascent" | "default" => {
 				return Ok(Self::grove().clone());
 			}
+			"petal" | "the-first-petal" => include_str!("../puzzles/petal.toml"),
+			"roads" | "two-roads" => include_str!("../puzzles/roads.toml"),
+			"helping" | "a-helping-hand" => include_str!("../puzzles/helping.toml"),
+			"company" | "strange-company" => include_str!("../puzzles/company.toml"),
+			"narrows" | "thorn-narrows" => include_str!("../puzzles/narrows.toml"),
+			"morning" | "morning-dew" => include_str!("../puzzles/morning.toml"),
+			"moon-pass" => include_str!("../puzzles/moon-pass.toml"),
+			"trading" | "trading-places" => include_str!("../puzzles/trading.toml"),
+			"threads" | "loose-threads" => include_str!("../puzzles/threads.toml"),
+			"sisters" | "three-sisters" => include_str!("../puzzles/sisters.toml"),
+			"bond" | "the-stronger-bond" => include_str!("../puzzles/bond.toml"),
+			"night-garden" | "the-night-garden" => include_str!("../puzzles/night-garden.toml"),
 			"sprout" => include_str!("../puzzles/sprout.toml"),
 			"stones" | "stepping-stones" => include_str!("../puzzles/stones.toml"),
 			"fork" | "the-fork" => include_str!("../puzzles/fork.toml"),

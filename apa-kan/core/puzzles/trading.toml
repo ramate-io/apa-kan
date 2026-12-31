@@ -1,0 +1,56 @@
+name = "Trading Places"
+description = "Fill the three pink flowers."
+par = 7
+
+[theme]
+name = "trading"
+background = [0.156, 0.08, 0.22]
+spawn = [1.0, 0.78, 0.38]
+crown = [1.0, 0.86, 0.55]
+node = [0.156, 0.08, 0.22]
+arc = [0.95, 0.78, 0.47]
+rim = [1.0, 0.94, 0.75]
+
+[board]
+name = "Trading Places"
+center = 0
+crowns = [2, 3, 4]
+
+[board.spawns]
+open = [0, 1]
+
+[board.geometry]
+kind = "graph"
+nodes = [[1.87, -1.27], [-1.87, -1.27], [0, 1.97], [3, 1.41], [-3, 1.41]]
+edges = [[1, 2], [2, 0], [0, 3], [1, 4]]
+paths = [
+    [[-1.87, -1.27], [-1.221, -0.565], [-0.692, 0.21], [-0.286, 1.055], [0, 1.97]],
+    [[0, 1.97], [0.286, 1.055], [0.692, 0.21], [1.221, -0.565], [1.87, -1.27]],
+    [[1.87, -1.27], [2.284, -0.655], [2.61, -0.004], [2.849, 0.685], [3, 1.41]],
+    [[-1.87, -1.27], [-2.284, -0.655], [-2.61, -0.004], [-2.849, 0.685], [-3, 1.41]],
+]
+
+[[crowns]]
+node = 2
+color = "pink"
+
+[[crowns]]
+node = 3
+color = "pink"
+
+[[crowns]]
+node = 4
+color = "pink"
+
+[[hand]]
+colors = ["pink", "orange"]
+dots = 2
+
+[[hand]]
+colors = ["pink"]
+dots = 1
+beads = ["pink"]
+
+[[hand]]
+colors = ["pink"]
+dots = 1

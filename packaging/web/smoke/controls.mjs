@@ -247,7 +247,12 @@ export async function keyboardPuzzle(browser, {watch, load, waitSnap, snap, shot
 			assert.equal(after.match.moves, Math.floor((i+1)/2));
 		}
 		assert((await snap(page)).match.status.startsWith("Won"));
+		await waitSnap(page, s => has(s, "Stepping Stones") && has(s, "View board"), "keyboard win dialog");
 		await shot(page, "keyboard-narrow-solved");
+		await page.keyboard.press("Escape");
+		await waitSnap(page, s => s.match?.over && has(s, "Continue"), "review solution");
+		await page.keyboard.press("KeyN");
+		await waitSnap(page, s => s.match?.board === "Stepping Stones" && !s.match.moves, "keyboard next puzzle");
 	} catch (error) {
 		await shot(page, "keyboard-failed").catch(() => {});
 		throw error;

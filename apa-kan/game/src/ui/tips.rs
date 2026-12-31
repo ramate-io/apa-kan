@@ -298,7 +298,7 @@ pub(super) fn input(
 			.into_iter()
 			.any(|p| (!solo || p == Player::One) && game.bench(p).len() > desk::RACK_SIZE);
 	let queued = play.remote.as_ref().is_some_and(|r| r.session.queued().is_some());
-	let available = !desk.covered() && help_available(&play, queued);
+	let available = !desk.covered() && !desk.completion.open() && help_available(&play, queued);
 	let idle = !desk.more
 		&& desk.idle()
 		&& play.selection == Selection::None
@@ -394,7 +394,10 @@ pub(super) fn input(
 				solo,
 				timed: game.clock().is_some(),
 				hold: game.pattern_hold().is_some() || queued,
-				safe: !matches!(game.board().name(), "Sprout" | "Stepping Stones"),
+				safe: !matches!(
+					game.board().name(),
+					"Sprout" | "Stepping Stones" | "The First Petal" | "Two Roads"
+				),
 				cropped: camera::cropped(&cam, &play, &layout),
 				large: game.board().node_count() > 7,
 				overflow,
