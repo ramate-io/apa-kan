@@ -68,7 +68,7 @@ pub(crate) const PUZZLES: &[Puzzle] = &[
 		key: "moon-pass",
 		name: "Moon Pass",
 		hint: "First Steps · Par 5",
-		goal: "Reach both flowers under the moon.",
+		goal: "Fill both flowers.",
 		extent: 4.85,
 	},
 	Puzzle {
@@ -282,9 +282,10 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 		"company" => ("Neutral neighbors can help.", "Which flower stays next to gold?"),
 		"narrows" => ("Zags hit their own color.", "Look at the guardian beside each path."),
 		"morning" => ("An unmatched bead adds pressure.", "Which path keeps the bead near blue?"),
-		"moon-pass" => {
-			("A crescent can survive a tie.", "Keep only the guardian next to the moon.")
-		}
+		"moon-pass" => (
+			"With one neighbor, the crescent survives a tie.",
+			"Count the blue zags on each guardian.",
+		),
 		"trading" => {
 			("A plain single can start a swap.", "Which tile can walk onto the left flower?")
 		}

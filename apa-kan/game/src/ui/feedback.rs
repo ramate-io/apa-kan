@@ -4,6 +4,10 @@ use super::*;
 use crate::game::{ActionOutcome, EdgeChannels};
 
 pub(super) fn effects(game: &Game, outcome: &ActionOutcome) -> Option<(String, f32)> {
+	if game.rules().solo && game.board().name() == "Moon Pass" && outcome.emblem.crescent_saves > 0
+	{
+		return Some(("One zag. The crescent breaks the tie.".into(), 5.));
+	}
 	if !game.rules().is_pattern() {
 		return None;
 	}
@@ -152,6 +156,13 @@ pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<Strin
 /// the two avoidance boards. The immunity of guardians is unchanged.
 pub(super) fn returned(g: &Game, outcome: &ActionOutcome) -> String {
 	match (g.board().name(), outcome.removals.as_slice()) {
+		("Moon Pass", [removed]) if removed.tile.emblem.is_crescent() => {
+			if removed.mismatches > 1 {
+				"Two zags beat the crescent. Try Undo.".into()
+			} else {
+				"The crescent needs just one neighbor. Try Undo.".into()
+			}
+		}
 		("Thorn Path" | "Dewdrop", [removed]) => {
 			let cause = if removed.bead_needed { "Unmatched bead" } else { "Zigzag hit" };
 			let defense = removed.matches.max(i32::from(removed.tile.n_rings));

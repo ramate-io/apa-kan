@@ -18,7 +18,7 @@ The [course tests](../apa-kan/core/src/puzzle/verify/course.rs) replay one winni
 | `company` | Use a neutral neighbor to support a double. | 6 | 3 |
 | `narrows` | Choose a safe bank for each color beside the zags. | 6 | 8 |
 | `morning` | Find the bank where the bead matches its neighbor. | 6 | 8 |
-| `moon-pass` | Cross with the Crescent Moon while the flank is empty. | 5 | 1 |
+| `moon-pass` | Compare a single zag and a double zag with the same Crescent Moon. | 5 | 1 |
 | `trading` | Use the single to swap the double onto a flower. | 5 | 3 |
 | `threads` | Connect two different braids through one tile. | 4 | 4 |
 | `sisters` | Support the triple with two distinct friendly neighbors. | 6 | 10 |
@@ -27,7 +27,7 @@ The [course tests](../apa-kan/core/src/puzzle/verify/course.rs) replay one winni
 
 All guardians stand beside landing sites. A tile must stop in the exposed position for its contacts to resolve. The movement and scoring rules are unchanged.
 
-- In **Moon Pass**, moving beside the guardian triggers a Crescent Moon save. Placing the other tile beside the moon before it leaves the pass removes that protection. Removing the emblem eliminates every win through par.
+- In **Moon Pass**, both paths lead to the blue flower. Each landing has one occupied neighbor. On the left, a single blue zag ties the one-ring tile’s defense and the Crescent Moon saves it. On the right, two blue zags on one guardian overpower it and send it back to hand. Adding a neighbor before leaving the left pass also cancels the save. Removing the emblem eliminates every win through par.
 - In **The Stronger Bond**, the braid matches the plain guardian for two. The friendly single adds the third point needed to survive two opposing zag hits. Replacing the braid with plain rings eliminates every win through par.
 - In **The Night Garden**, the guarded lantern needs the reverse arrangement. The friendly triple supplies the full braid match and the plain guardian adds one.
 

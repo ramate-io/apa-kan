@@ -44,6 +44,33 @@ fn neutral_support_and_distinct_helpers() {
 }
 
 #[test]
+fn moon_pass_compares_one_and_two_hits_from_a_single_neighbor() {
+	let mut g = game("moon-pass");
+	g.apply(add(0, 0)).unwrap();
+	let moon = g.tile_at(0).unwrap();
+	for (landing, guardian, hits) in [(1, 4, 1), (5, 6, 2)] {
+		let mut branch = g.clone();
+		let guard = branch.tile_at(guardian).unwrap();
+		assert_eq!(branch.edge_channels(moon, guard).zag_mismatch, hits);
+		assert_eq!(branch.occupied_adjacency_count(landing), 2); // origin and guard
+		let outcome = branch.apply(mv(0, landing)).unwrap();
+		assert_eq!(branch.occupied_adjacency_count(landing), 1);
+		assert_eq!(outcome.emblem.crescent_saves, u8::from(hits == 1));
+		if hits == 1 {
+			assert!(outcome.removals.is_empty());
+			assert_eq!(branch.tile_at(landing), Some(moon));
+			assert!(branch.legal_moves().contains(&mv(landing, 2)));
+		} else {
+			assert_eq!(outcome.removals.len(), 1);
+			assert_eq!(outcome.removals[0].tile, moon);
+			assert_eq!(outcome.removals[0].mismatches, 2);
+			assert!(branch.tile_at(landing).is_none());
+			assert!(branch.bench(Player::One).contains(&moon));
+		}
+	}
+}
+
+#[test]
 fn moon_pass_needs_the_crescent_and_an_empty_flank() {
 	let mut g = game("moon-pass");
 	g.apply(add(0, 0)).unwrap();

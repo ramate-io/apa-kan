@@ -9,7 +9,7 @@ const first = [
 	["company", "Strange Company", 6, [[0,0,3], [0,0,2], [0,0,4]]],
 	["narrows", "Thorn Narrows", 6, [[0,0,2], [0,0,1,3], ["board",2,4]]],
 	["morning", "Morning Dew", 6, [[0,0,2], [0,0,1,3], ["board",2,4]]],
-	["moon-pass", "Moon Pass", 5, [[0,0,1,2], [0,0,3]]],
+	["moon-pass", "Moon Pass", 5, [[0,0], ["board",0,1], ["board",1,2], [0,0,3]]],
 	["trading", "Trading Places", 5, [[0,0], [0,1,2,0,3]]],
 	["threads", "Loose Threads", 4, [[0,0], [0,1,2], [0,1]]],
 	["sisters", "Three Sisters", 6, [[0,0], [0,1], [0,2], ["board",1,4], ["board",0,3], ["board",2,5]]],
@@ -129,7 +129,23 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 
 	async function solve([key, name, par, routes], next) {
 		await opening(key, name);
-		if (key === "stones" || key === "crossing") {
+		if (key === "moon-pass") {
+			// Compare both guardians from the exact same starting position.
+			await route(...routes[0]);
+			const placed = (await snap(page)).match;
+			await route("board",0,5);
+			const lost = await wait(s => s.match.notice?.startsWith("Two zags"), "double zag capture");
+			assert.equal(lost.match.hand.length, placed.hand.length + 1);
+			await capture("moon-pass-double");
+			await tap("Undo");
+			const restored = await wait(s => s.match.moves === 1, "undo double zag");
+			assert.deepEqual(restored.match.hand, placed.hand);
+			await route(...routes[1]);
+			const saved = await wait(s => s.match.notice?.startsWith("One zag"), "crescent save");
+			assert.deepEqual(saved.match.hand, placed.hand);
+			await capture("moon-pass-single");
+			for (const rest of routes.slice(2)) await route(...rest);
+		} else if (key === "stones" || key === "crossing") {
 			// A rejected tap must keep the selected tile ready to move.
 			await route(0,0);
 			await page.touchscreen.tap(...(await snap(page)).match.nodes[0]);
