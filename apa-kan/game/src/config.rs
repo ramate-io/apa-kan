@@ -29,6 +29,8 @@ pub struct GameConfig {
 	/// Skip the interactive 7+4 bench draft even with a human seat: both
 	/// benches are picked like a bot game. `--skip-setup`.
 	pub skip_setup: bool,
+	/// A prevalidated local match from the H2H lobby.
+	pub prebuilt: Option<crate::deck::SetupRecord>,
 	pub width: u32,
 	pub height: u32,
 	pub rules: RuleSet,
@@ -66,6 +68,7 @@ impl Default for GameConfig {
 			screenshot_from_start: false,
 			screenshot_wait: 4.0,
 			skip_setup: false,
+			prebuilt: None,
 			width: 1280,
 			height: 900,
 			rules: RuleSet::default(),

@@ -257,6 +257,8 @@ fn play_state_from_config(cfg: &GameConfig) -> PlayState {
 			Ok(g) => (g, None),
 			Err(err) => fatal(&err),
 		}
+	} else if let Some(record) = cfg.prebuilt.as_ref() {
+		(Game::from_setup_record(cfg.rules, cfg.seed, record.clone()), None)
 	} else if screenshot.is_some() && !from_start {
 		(visual::demo_midgame(), None)
 	} else if screenshot.is_some() || !interactive_setup {
@@ -1804,6 +1806,12 @@ fn remote_sync(
 		}
 	}
 	let update = r.tick(time.elapsed().as_millis() as u64);
+	use apa_kan_view::GamePhase;
+	if matches!(r.phase, GamePhase::Playing | GamePhase::Finished | GamePhase::Cancelled) {
+		if let Some((starter, deal)) = r.pending_lineup.take() {
+			shell::lineup::unlock(starter, deal);
+		}
+	}
 	let picker_changed = match (r.player(), r.bench_prompt(), r.session.view()) {
 		(Some(player), Some((seed, round, public)), Some(v)) => {
 			let (Ok(rules), Ok(seeds)) = (v.rule_set(), apa_kan_tx::starter_seeds(v.v, &v.seats))
@@ -1811,7 +1819,7 @@ fn remote_sync(
 				play.warning = "Incompatible hosted deck".into();
 				return;
 			};
-			SetupSession::hosted_prompt(
+			let changed = SetupSession::hosted_prompt(
 				&mut play.setup,
 				rules,
 				player,
@@ -1819,7 +1827,27 @@ fn remote_sync(
 				round,
 				public,
 				(seeds, &v.owned),
-			)
+			);
+			if changed {
+				if let (Some(seeds), Some(session)) = (seeds, play.setup.as_ref()) {
+					let i = player.index();
+					if let Some(slots) = shell::lineup::hosted(
+						&rules,
+						&session.decks[i],
+						seeds[i],
+						&v.owned[i],
+						seed,
+						round,
+						&session.pick7[i],
+					) {
+						if r.choose_bench(slots).is_ok() {
+							r.pending_lineup = Some((seeds[i], seed));
+							play.setup = None;
+						}
+					}
+				}
+			}
+			changed
 		}
 		_ => play.setup.take().is_some(),
 	};
