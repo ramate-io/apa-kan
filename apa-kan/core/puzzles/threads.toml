@@ -1,0 +1,44 @@
+name = "Loose Threads"
+description = "Link the lanterns with three tiles."
+par = 4
+goal = { kind = "bridge", ends = [0, 2] }
+
+[theme]
+name = "threads"
+background = [0.156, 0.08, 0.22]
+spawn = [1.0, 0.78, 0.38]
+crown = [1.0, 0.86, 0.55]
+node = [0.156, 0.08, 0.22]
+arc = [0.95, 0.78, 0.47]
+rim = [1.0, 0.94, 0.75]
+
+[board]
+name = "Loose Threads"
+center = 0
+
+[board.spawns]
+open = [0, 1]
+
+[board.geometry]
+kind = "graph"
+nodes = [[-2.9, -1.2], [0, 1.9], [2.9, -1.2]]
+edges = [[0, 1], [1, 2]]
+paths = [
+    [[-2.9, -1.2], [-2.314, -0.295], [-1.636, 0.524], [-0.865, 1.255], [0.0, 1.9]],
+    [[0.0, 1.9], [0.586, 0.994], [1.264, 0.176], [2.035, -0.555], [2.9, -1.2]],
+]
+
+[[hand]]
+colors = ["blue", "green"]
+dots = 1
+braid = true
+
+[[hand]]
+colors = ["blue", "orange", "pink"]
+dots = 1
+braids = ["blue", "orange"]
+
+[[hand]]
+colors = ["blue", "green", "pink"]
+dots = 1
+braids = ["blue", "green"]

@@ -1,12 +1,12 @@
-//! Four miniature gardens. Grow stems, stones and blossoms from the
+//! Miniature gardens. Grow stems, stones and blossoms from the
 //! playable graph so the shared foreground can always trace the route.
 use super::*;
 
 pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let board = game.board();
 	let (soil, foliage) = match board.name() {
-		"Sprout" => ([0.055, 0.26, 0.23], [0.18, 0.58, 0.38]),
-		"Stepping Stones" => ([0.045, 0.19, 0.32], [0.13, 0.47, 0.49]),
+		"The First Petal" | "Sprout" => ([0.055, 0.26, 0.23], [0.18, 0.58, 0.38]),
+		"Two Roads" | "Stepping Stones" => ([0.045, 0.19, 0.32], [0.13, 0.47, 0.49]),
 		"The Fork" => ([0.22, 0.14, 0.32], [0.47, 0.29, 0.54]),
 		_ => ([0.26, 0.13, 0.20], [0.26, 0.48, 0.43]),
 	};
@@ -39,6 +39,13 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 		}
 	};
 	match board.name() {
+		"The First Petal" => {
+			for arc in board.arcs() {
+				let stem = arc.sample(12);
+				blade(stem[4], 2.56, 1.61);
+				blade(stem[7], 0.24, 1.26);
+			}
+		}
 		"Sprout" => {
 			let Some(arc) = board.arcs().first() else { return Vec::new() };
 			let stem = arc.sample(12);
@@ -52,7 +59,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 				}
 			}
 		}
-		"Stepping Stones" => {
+		"Two Roads" | "Stepping Stones" => {
 			// Cattails on the far bank and three flat, reflected river stones.
 			for x in [-2.72, -2.14, -1.55] {
 				let p = [x, 0.58];

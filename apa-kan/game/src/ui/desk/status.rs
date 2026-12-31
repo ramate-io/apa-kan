@@ -31,6 +31,22 @@ pub(super) fn movement(g: &Game, node: NodeId) -> String {
 	let steps = tile.dots;
 	let mv = !g.legal_destinations(node).is_empty();
 	let swap = !g.legal_swap_partners(node).is_empty();
+	if g.rules().solo {
+		match g.board().name() {
+			"Trading Places" if tile.bead_ring_count() > 0 => {
+				return "A bead can’t start a swap.".into()
+			}
+			"Trading Places" if swap => {
+				return "Tap a neighbor to swap with this plain single.".into()
+			}
+			"Strange Company"
+				if !g.move_is_supported(node, tile) && g.occupied_adjacency_count(node) > 0 =>
+			{
+				return "An unmatched bead gives no support.".into()
+			}
+			_ => {}
+		}
+	}
 	match (mv, swap) {
 		(false, false) if !g.move_is_supported(node, tile) => {
 			format!("Move needs support · {} of {} allies", g.support_count(node), tile.n_rings - 1)

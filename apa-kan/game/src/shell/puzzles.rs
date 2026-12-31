@@ -965,7 +965,8 @@ mod tests {
 		let mut shell = ShellState::default();
 		let base = GameConfig::default();
 		let mut game = crate::puzzle::PuzzleSpec::load("bloom")?.build_game()?;
-		shell.puzzles.select(Choice { key: "bloom", playlist: Some(&FIRST_STEPS) });
+		let warmups = Choice::restore(r#"["bloom","first-steps"]"#).ok_or("bad legacy save")?;
+		shell.puzzles.select(warmups);
 		assert!(shell.next_puzzle(&game, &base, None).is_none());
 		for action in [
 			Action::Add { bench_index: 0, node: 0 },
@@ -977,7 +978,7 @@ mod tests {
 		}
 		assert_eq!(completed_key(&game), Some("bloom"));
 		shell.back_to_playlist(game.board().name());
-		assert_eq!(shell.puzzles.detail, Some(&FIRST_STEPS));
+		assert_eq!(shell.puzzles.detail.map(|t| t.id), Some("warm-ups"));
 		let gap = shell.next_puzzle(&game, &base, None).ok_or("missing earlier board")?;
 		assert_eq!(gap.cfg.puzzle.as_ref().map(|x| x.name.as_str()), Some("Sprout"));
 		shell

@@ -1,0 +1,45 @@
+name = "A Helping Hand"
+description = "Fill the green and orange flowers."
+par = 4
+
+[theme]
+name = "helping"
+background = [0.037, 0.18, 0.16]
+spawn = [1.0, 0.78, 0.38]
+crown = [1.0, 0.86, 0.55]
+node = [0.037, 0.18, 0.16]
+arc = [0.95, 0.78, 0.47]
+rim = [1.0, 0.94, 0.75]
+
+[board]
+name = "A Helping Hand"
+center = 0
+crowns = [1, 2]
+
+[board.spawns]
+open = [0]
+
+[board.geometry]
+kind = "graph"
+nodes = [[0, -2.3], [-2.3, 1.9], [2.3, 1.9]]
+edges = [[0, 1], [0, 2]]
+paths = [
+    [[0.0, -2.3], [-0.764, -1.353], [-1.402, -0.338], [-1.914, 0.746], [-2.3, 1.9]],
+    [[0.0, -2.3], [0.764, -1.353], [1.402, -0.338], [1.914, 0.746], [2.3, 1.9]],
+]
+
+[[crowns]]
+node = 1
+color = "green"
+
+[[crowns]]
+node = 2
+color = "orange"
+
+[[hand]]
+colors = ["green"]
+dots = 1
+
+[[hand]]
+colors = ["green", "orange"]
+dots = 1

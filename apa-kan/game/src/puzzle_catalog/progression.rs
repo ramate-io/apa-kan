@@ -149,15 +149,15 @@ mod tests {
 				Advance::Next(Choice::featured(PUZZLES[(i + 1) % PUZZLES.len()].key))
 			);
 		}
-		let end = Choice { key: "bloom", playlist: Some(&FIRST_STEPS) };
+		let end = Choice { key: "night-garden", playlist: Some(&FIRST_STEPS) };
 		let first = FIRST_STEPS.resume(&scores);
 		assert_eq!(end.after_win(&scores), Advance::Next(first));
 		for key in FIRST_STEPS.keys {
 			scores.insert(key.to_string(), 99);
 		}
-		scores.remove("sprout");
+		scores.remove(first.key);
 		assert_eq!(first.after_win(&scores), Advance::StartShuffle);
-		scores.insert("sprout".to_owned(), 99);
+		scores.insert(first.key.to_owned(), 99);
 		assert_eq!(first.after_win(&scores), Advance::Next(first.next().unwrap()));
 		assert_eq!(end.after_win(&scores), Advance::StartShuffle);
 	}

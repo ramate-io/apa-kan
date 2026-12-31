@@ -1508,7 +1508,12 @@ impl Paint<'_, '_, '_> {
 		self.rack_buttons(play, Player::One);
 		let note = if g.status().is_over() {
 			match g.board().name() {
-				"Side by Side" => "No helper beside the double ring. Try Undo.",
+				"A Helping Hand" | "Side by Side" => "No helper beside the double ring. Try Undo.",
+				"Strange Company" => "A double lost its helper. Try Undo.",
+				"Loose Threads" if total > filled && g.tiles().count() == 3 => {
+					"One shared color gives no braid link. Try Undo."
+				}
+				"Loose Threads" => "A triple needs two helpers. Try Undo.",
 				"Woven Bridge" => "Missing link. The braid needs both colors. Try Undo.",
 				_ => "Run ended. Undo or retry the puzzle.",
 			}

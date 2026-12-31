@@ -1,0 +1,66 @@
+name = "The Night Garden"
+description = "Join both lanterns with four tiles."
+par = 6
+goal = { kind = "bridge", ends = [0, 3] }
+
+[theme]
+name = "night-garden"
+background = [0.185, 0.068, 0.122]
+spawn = [1.0, 0.78, 0.38]
+crown = [1.0, 0.86, 0.55]
+node = [0.185, 0.068, 0.122]
+arc = [0.95, 0.78, 0.47]
+rim = [1.0, 0.94, 0.75]
+
+[board]
+name = "The Night Garden"
+center = 0
+
+[board.spawns]
+open = [1, 2, 4]
+
+[board.geometry]
+kind = "graph"
+nodes = [[-3.25, 0.95], [-1.15, 0.9], [1.15, 0.9], [3.25, 0.95], [-1.85, -1.7], [-2.35, 2.85], [-4.15, -1.25]]
+edges = [[0, 1], [1, 2], [2, 3], [1, 4], [4, 0], [0, 5], [0, 6]]
+paths = [
+    [[-3.25, 0.95], [-2.723, 1.032], [-2.197, 1.051], [-1.673, 1.007], [-1.15, 0.9]],
+    [[-1.15, 0.9], [-0.575, 0.796], [0.0, 0.762], [0.575, 0.796], [1.15, 0.9]],
+    [[1.15, 0.9], [1.673, 1.007], [2.197, 1.051], [2.723, 1.032], [3.25, 0.95]],
+    [[-1.15, 0.9], [-1.442, 0.282], [-1.656, -0.358], [-1.792, -1.019], [-1.85, -1.7]],
+    [[-1.85, -1.7], [-2.319, -1.101], [-2.709, -0.459], [-3.019, 0.224], [-3.25, 0.95]],
+    [[-3.25, 0.95], [-2.939, 1.385], [-2.686, 1.846], [-2.49, 2.334], [-2.35, 2.85]],
+    [[-3.25, 0.95], [-3.376, 0.359], [-3.568, -0.204], [-3.826, -0.741], [-4.15, -1.25]],
+]
+
+[[hand]]
+colors = ["blue"]
+dots = 1
+beads = ["blue"]
+
+[[hand]]
+colors = ["blue", "orange"]
+dots = 1
+
+[[hand]]
+colors = ["orange", "green", "pink"]
+dots = 1
+braids = ["green", "pink"]
+
+[[hand]]
+colors = ["green", "pink"]
+dots = 1
+braid = true
+
+[[opponents]]
+node = 5
+kind = "fixed"
+colors = ["green", "pink"]
+dots = 1
+zags = ["green", "pink"]
+
+[[opponents]]
+node = 6
+kind = "fixed"
+colors = ["green"]
+dots = 1
