@@ -3,7 +3,6 @@ pub(super) mod search;
 use super::{page::*, DivisionMatch, GameConfig, Learn, ShellBtn, ShellState, StartMatch, UiFont};
 use crate::ui::{ui_text_font, ui_title_font};
 use bevy::prelude::*;
-use std::collections::BTreeMap;
 
 use crate::puzzle_catalog::progression::{levels, Advance, Levels, Shuffle};
 use crate::puzzle_catalog::{
@@ -853,22 +852,13 @@ fn entry(
 // Best results stay on this device, scoped to the currently selected account.
 // Desktop without a persisted key has one guest profile across launches.
 pub(super) fn storage_key() -> String {
-	#[cfg(not(target_arch = "wasm32"))]
-	if std::env::var_os("APAKAN_KEY_FILE").is_none()
-		&& std::env::var_os("APAKAN_RECOVERY_PHRASE").is_none()
-	{
+	if super::storage::guest() {
 		return "ododo.puzzles.v1.guest".into();
 	}
 	format!("ododo.puzzles.v1.{}", crate::identity::account_hex())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn storage_path(key: &str) -> Option<std::path::PathBuf> {
-	let base = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).or_else(|| {
-		std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share"))
-	})?;
-	Some(base.join("apa-kan").join(format!("{key}.json")))
-}
+use super::storage::{read, write};
 
 fn levels_key(profile: &str) -> String {
 	format!("ododo.shuffle.v1.{}", profile.trim_start_matches("ododo.puzzles.v1."))
@@ -876,43 +866,6 @@ fn levels_key(profile: &str) -> String {
 
 fn menu_key(profile: &str) -> String {
 	format!("ododo.playlist.v1.{}", profile.trim_start_matches("ododo.puzzles.v1."))
-}
-
-// Only failed writes use session memory. A denied browser may still allow
-// reading a stale score file, so prefer these newer results on the same key.
-static FALLBACK: std::sync::Mutex<BTreeMap<String, String>> =
-	std::sync::Mutex::new(BTreeMap::new());
-
-fn read(key: &str) -> Option<String> {
-	if let Some(raw) = FALLBACK.lock().ok().and_then(|cache| cache.get(key).cloned()) {
-		return Some(raw);
-	}
-	#[cfg(target_arch = "wasm32")]
-	let raw = crate::identity::local_get(key);
-	#[cfg(not(target_arch = "wasm32"))]
-	let raw = storage_path(key).and_then(|path| std::fs::read_to_string(path).ok());
-	raw
-}
-
-fn write(key: &str, raw: &str) {
-	#[cfg(target_arch = "wasm32")]
-	let saved = {
-		crate::identity::local_set(key, Some(raw));
-		crate::identity::local_get(key).as_deref() == Some(raw)
-	};
-	#[cfg(not(target_arch = "wasm32"))]
-	let saved = storage_path(key).is_some_and(|path| {
-		path.parent().is_some_and(|dir| {
-			std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, raw)).is_ok()
-		})
-	});
-	if let Ok(mut cache) = FALLBACK.lock() {
-		if saved {
-			cache.remove(key);
-		} else {
-			cache.insert(key.to_string(), raw.to_string());
-		}
-	}
 }
 
 fn load() -> Scores {
@@ -1007,7 +960,7 @@ mod tests {
 		let account = "account-test";
 		let mut menu = PuzzleMenu::default();
 		{
-			let mut fallback = FALLBACK.lock().map_err(|e| e.to_string())?;
+			let mut fallback = crate::shell::storage::FALLBACK.lock().map_err(|e| e.to_string())?;
 			fallback.insert(menu_key(guest), r#"["bloom","first-steps"]"#.to_string());
 			fallback.insert(menu_key(account), r#"["exchange","one-rule"]"#.to_string());
 			fallback.insert(levels_key(account), r#"["expert"]"#.to_owned());

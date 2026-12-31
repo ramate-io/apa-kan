@@ -297,7 +297,7 @@ fn gallery(
 		(Course::Basics, "Basics", "Read tiles and chain moves", tiles[1]),
 		(Course::Puzzle, "Puzzles", "Reach the last leaf", tiles[0]),
 		(Course::Duel, "Head-to-Head", "Break a Fan and defend yours", tiles[3]),
-		(Course::Tactics, "Tactics", "Draft, recover and match rings", tiles[2]),
+		(Course::Tactics, "Tactics", "Build a deck, recover and match rings", tiles[2]),
 	] {
 		let flow = &shell.learn;
 		let resume = flow.resume(course).filter(|&i| i > 0);
@@ -393,7 +393,7 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 		(Course::Basics, "Learn the basics", "Tiles, captures and movement"),
 		(Course::Puzzle, "Puzzles", "Fill the last leaf"),
 		(Course::Duel, "Head-to-Head", "Break a Fan and hold your own"),
-		(Course::Tactics, "Tactics", "Draft, recover, rings and emblems"),
+		(Course::Tactics, "Tactics", "Decks, recovery, rings and emblems"),
 	] {
 		if (course == Course::Basics) != welcome {
 			continue;

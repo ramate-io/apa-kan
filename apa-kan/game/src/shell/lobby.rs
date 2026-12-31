@@ -360,7 +360,7 @@ pub(super) fn build(
 			OpponentKind::Ranked => controls.push(copy(
 				c,
 				font,
-				"Find a player near your Elo. Your clock starts after the draft.",
+				"Find a player near your Elo. Your clock starts once both decks are ready.",
 				MUTED,
 			)),
 			OpponentKind::Local => controls.push(copy(
@@ -408,7 +408,7 @@ pub(super) fn build(
 			BorderColor::all(RULE),
 		))
 		.id();
-	let face = lib.face(c, 0, 44.);
+	let face = lib.face(c, lib.first_slot(), 44.);
 	let description = c
 		.spawn((
 			Text::new(lib.deck_name()),

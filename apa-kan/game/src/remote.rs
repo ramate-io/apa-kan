@@ -204,6 +204,7 @@ pub struct RemoteSession {
 	signing: Option<sign::Pending>,
 	reset_board: bool,
 	setup_attempt: Option<String>,
+	pub(crate) pending_lineup: Option<(u64, u64)>,
 	resigning: bool,
 }
 
@@ -248,6 +249,7 @@ impl RemoteSession {
 			signing: None,
 			reset_board: false,
 			setup_attempt: None,
+			pending_lineup: None,
 			resigning: false,
 		}
 	}
@@ -266,11 +268,11 @@ impl RemoteSession {
 			if self.signer().is_none() {
 				"Unlock your account"
 			} else if self.bench_prompt().is_some() {
-				"Choose your bench"
+				"Preparing your deck"
 			} else if self.live.pending() {
-				"Confirming bench"
+				"Confirming deck"
 			} else {
-				"Waiting for opponent’s bench"
+				"Waiting for opponent’s deck"
 			}
 		} else if self.session.queued().is_some() {
 			"Reply queued privately"
