@@ -18,7 +18,7 @@ Choose **Explore all placements** in the lobby, or open **Patterns** during a ma
 
 **Tiles → Collection** shows the 27 tiles in your starter collection. Filter by ring count and inspect a tile to see its character, rings, marks, emblem and cost.
 
-**Tiles → Decks** lets you save multiple named decks on this device. Choose **New deck** or **Edit active**, tap a tile to add or remove it, then choose **Save and use**. The browser asks for a name when you save. On desktop builds, type while editing and use Backspace to erase. Select a saved name to make that deck active. If you have no valid saved selection, the game supplies a legal eleven. Starter and owned collections have separate lists.
+**Tiles → Decks** lets you [save multiple named decks](docs/decks/README.md) on this device. Choose **New deck** or **Edit active**. Tap a portrait to inspect it, or use the action below it to change the deck. Finish with **Save and use** (**Save** on phones). The browser asks for a name when you save. On desktop builds, type while editing and use Backspace to erase. Select a saved name to make that deck active. If you have no valid saved selection, the game supplies a legal eleven. Starter and owned collections have separate lists.
 
 **Settings → Tile display** saves your choice on this device. Characters puts the portrait in the middle, the emblem at the top and marks along the lower rim. Minimal centers the dots or triangles. Both keep the edge patterns that show how neighboring tiles interact.
 
