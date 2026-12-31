@@ -530,75 +530,86 @@ pub(super) fn build(
 			BorderColor::all(RULE),
 		))
 		.id();
-	let mark = rosette(c, if mobile { 31. } else { 41. });
-	let brand = heading(c, font, "Ododo", if mobile { 28. } else { 35. });
-	c.entity(header).add_children(&[mark, brand]);
-	let nav = c
-		.spawn((
-			Node {
-				width: if mobile { percent(100) } else { Val::Auto },
-				justify_content: if mobile {
-					JustifyContent::SpaceEvenly
-				} else {
-					JustifyContent::Center
-				},
-				column_gap: px(if mobile { 0. } else { (size.x * 0.025).min(27.) }),
-				flex_grow: if mobile { 0. } else { 1. },
-				flex_shrink: 0.,
-				border: if mobile { UiRect::top(px(1)) } else { UiRect::default() },
-				..default()
-			},
-			BorderColor::all(RULE),
-		))
-		.id();
-	for (i, (name, page)) in [
-		("Puzzles", ShellPage::Puzzles),
-		("Head-to-Head", ShellPage::HeadToHead),
-		("Tiles", ShellPage::Tiles),
-		("Settings", ShellPage::Settings),
-	]
-	.into_iter()
-	.enumerate()
-	{
-		let tab = nav_button(
-			c,
-			font,
-			name,
-			ShellBtn::Page(page),
-			shell.page == page,
-			if size.x < 360. {
-				12.
-			} else if mobile {
-				14.
-			} else {
-				16.
-			},
-			if mobile { 56. } else { 78. },
-		);
+	let editing = shell.page == ShellPage::Tiles && shell.collection.editing();
+	let footer = if editing {
+		collection::editor_header(c, font, header, &shell.collection, mobile);
 		if mobile {
-			let glyph = icon(c, assets, i, 21., if shell.page == page { TEAL } else { MUTED });
-			c.entity(tab)
-				.insert(Node {
-					height: px(62),
-					flex_direction: FlexDirection::Column,
-					row_gap: px(3),
-					align_items: AlignItems::Center,
-					justify_content: JustifyContent::Center,
-					border: UiRect::bottom(px(3)),
-					..default()
-				})
-				.insert_children(0, &[glyph]);
+			collection::review_bar(c, font, &shell.collection, library)
+		} else {
+			None
 		}
-		c.entity(nav).add_child(tab);
-	}
-	if !mobile {
-		c.entity(header).add_child(nav);
 	} else {
-		let spacer = c.spawn(Node { flex_grow: 1., ..default() }).id();
-		c.entity(header).add_child(spacer);
-	}
-	let tutorials = button(c, font, "Tutorials", ShellBtn::Lesson(Learn::Help), Style::Link);
-	c.entity(header).add_child(tutorials);
+		let mark = rosette(c, if mobile { 31. } else { 41. });
+		let brand = heading(c, font, "Ododo", if mobile { 28. } else { 35. });
+		c.entity(header).add_children(&[mark, brand]);
+		let nav = c
+			.spawn((
+				Node {
+					width: if mobile { percent(100) } else { Val::Auto },
+					justify_content: if mobile {
+						JustifyContent::SpaceEvenly
+					} else {
+						JustifyContent::Center
+					},
+					column_gap: px(if mobile { 0. } else { (size.x * 0.025).min(27.) }),
+					flex_grow: if mobile { 0. } else { 1. },
+					flex_shrink: 0.,
+					border: if mobile { UiRect::top(px(1)) } else { UiRect::default() },
+					..default()
+				},
+				BorderColor::all(RULE),
+			))
+			.id();
+		for (i, (name, page)) in [
+			("Puzzles", ShellPage::Puzzles),
+			("Head-to-Head", ShellPage::HeadToHead),
+			("Tiles", ShellPage::Tiles),
+			("Settings", ShellPage::Settings),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			let tab = nav_button(
+				c,
+				font,
+				name,
+				ShellBtn::Page(page),
+				shell.page == page,
+				if size.x < 360. {
+					12.
+				} else if mobile {
+					14.
+				} else {
+					16.
+				},
+				if mobile { 56. } else { 78. },
+			);
+			if mobile {
+				let glyph = icon(c, assets, i, 21., if shell.page == page { TEAL } else { MUTED });
+				c.entity(tab)
+					.insert(Node {
+						height: px(62),
+						flex_direction: FlexDirection::Column,
+						row_gap: px(3),
+						align_items: AlignItems::Center,
+						justify_content: JustifyContent::Center,
+						border: UiRect::bottom(px(3)),
+						..default()
+					})
+					.insert_children(0, &[glyph]);
+			}
+			c.entity(nav).add_child(tab);
+		}
+		if !mobile {
+			c.entity(header).add_child(nav);
+		} else {
+			let spacer = c.spawn(Node { flex_grow: 1., ..default() }).id();
+			c.entity(header).add_child(spacer);
+		}
+		let tutorials = button(c, font, "Tutorials", ShellBtn::Lesson(Learn::Help), Style::Link);
+		c.entity(header).add_child(tutorials);
+		mobile.then_some(nav)
+	};
 	let root = c
 		.spawn((
 			ShellRoot(shell.page),
@@ -614,14 +625,24 @@ pub(super) fn build(
 		))
 		.id();
 	c.entity(frame).add_children(&[header, root]);
-	if mobile {
-		c.entity(frame).add_child(nav);
+	if let Some(bar) = footer {
+		c.entity(frame).add_child(bar);
 	}
 	let content = c
 		.spawn(Node {
 			width: px(width),
 			padding: UiRect {
-				top: px(if mobile { 21. } else { (size.y * 0.052).clamp(24., 58.) }),
+				top: px(if editing {
+					if mobile {
+						10.
+					} else {
+						22.
+					}
+				} else if mobile {
+					21.
+				} else {
+					(size.y * 0.052).clamp(24., 58.)
+				}),
 				bottom: px(42),
 				..default()
 			},

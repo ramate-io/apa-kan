@@ -525,7 +525,7 @@ async function reload(page) {
 }
 
 async function offlineBotGame(browser) {
-	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	const ctx = await browser.newContext({ hasTouch: true, viewport: { width: 1280, height: 800 } });
 	const page = await ctx.newPage();
 	watch(page, "offline");
 	await load(page, "/", "offline");
@@ -549,7 +549,19 @@ async function offlineBotGame(browser) {
 		const faces = s => s.buttons.filter(b => b.label && b.h > 100)
 			.sort((a, b) => a.y - b.y || a.x - b.x).map(b => b.label);
 		const initial = faces(pool);
-		if (initial.length !== 27) throw new Error("incomplete collection: "+initial.length);
+		const chosen = s => s.buttons.filter(b => b.label.startsWith("Swap slot ")).sort((a,b) => a.y-b.y);
+		const lineup = s => chosen(s).map(b=>b.label).join("|");
+		let savedLineup;
+		if (!allowLegacyWeb()) {
+			if (initial.length !== 6) throw new Error("Expected a 3 × 2 collection page");
+			let count = initial.length;
+			while (count < 27 && (await snap(page)).buttons.some(b => b.label === "Next ›")) {
+				await clickButton(page, "Next ›");
+				count += faces(await snap(page)).length;
+			}
+			if (count !== 27) throw Error("Incomplete collection: " + count);
+			await clickButton(page, "All");
+		}
 		await shot(page, "01-collection");
 		await clickButton(page, initial[1]);
 		await clickButton(page, "Decks");
@@ -559,14 +571,53 @@ async function offlineBotGame(browser) {
 			await clickButton(page, "Edit active");
 			await waitSnap(page, s => s.buttons.some(b => b.label === "Save and use"), "editing eleven");
 			await shot(page, "01-edit-eleven");
-			const chosen = snap => snap.buttons.filter(b => /^IN · /.test(b.label));
-			const selected = chosen(await snap(page));
-			if (selected.length !== 11) throw Error("Expected eleven selected tiles");
-			const first = selected.sort((a,b) => a.y - b.y)[0];
-			await page.mouse.click(first.x, first.y);
-			await waitSnap(page, s => chosen(s).length === 10, "deselect tile");
-			await page.mouse.click(first.x, first.y);
-			await waitSnap(page, s => chosen(s).length === 11, "restore tile");
+			const cards = s => s.buttons.filter(b => b.label.startsWith("Inspect ")).sort((a,b) => a.y-b.y || a.x-b.x);
+			const gallery = await snap(page);
+			if (chosen(gallery).length !== 11 || cards(gallery).length !== 6) throw Error("Incorrect editor counts");
+			await clickButton(page, "In deck");
+			const first = cards(await snap(page))[0].label;
+			await clickButton(page, first);
+			await waitSnap(page, s => s.buttons.some(b => b.label === "Remove from deck"), "selected detail");
+			await shot(page, "01-detail");
+			await clickButton(page, "Remove from deck");
+			await clickButton(page, "All tiles");
+			// The removed slot is the first selected tile in collection order.
+			for (let n=0; n<4 && !cards(await snap(page)).some(b=>b.label===first); n++) await clickButton(page, "Next ›");
+			await clickButton(page, first);
+			await clickButton(page, "Add to deck");
+			const full = await waitSnap(page, s => chosen(s).length === 11, "restored eleven");
+			const out = chosen(full).at(-1);
+			await page.mouse.click(out.x,out.y);
+			const options = s => s.buttons.filter(b => / pts? +· +[0-9] steps?$/.test(b.label));
+			await waitSnap(page, s => options(s).length > 0, "swap options");
+			const ready = s => s.buttons.some(b => b.label === "Confirm swap");
+			for (let n=0; n<3 && !ready(await snap(page)); n++) {
+				if (n) await clickButton(page, "Next ›");
+				for (const item of options(await snap(page))) {
+					await clickButton(page, item.label);
+					if (ready(await snap(page))) break;
+				}
+			}
+			await shot(page, "01-swap");
+			await clickButton(page, "Confirm swap");
+			const replaced = await waitSnap(page, s => chosen(s).length === 11, "confirmed swap");
+			if (chosen(replaced).at(-1).label === out.label) throw Error("Slot unchanged after swap");
+			savedLineup = lineup(replaced);
+			await page.setViewportSize({width:390,height:844});
+			const phone = await waitSnap(page, s => s.viewport?.[0] === 390 && cards(s).length===4, "two-column editor");
+			await shot(page, "01-phone-editor");
+			await tapPhoneButton(page, cards(phone)[0].label);
+			await shot(page, "01-phone-detail");
+			await tapPhoneButton(page, "‹ Back");
+			await tapPhoneButton(page, "Review ›");
+			const review = await waitSnap(page, s => chosen(s).length === 11, "phone review");
+			await shot(page, "01-phone-review");
+			await tapPhoneButton(page, chosen(review)[0].label);
+			await waitSnap(page,s=>options(s).length>0,"phone comparison");
+			await shot(page, "01-phone-swap");
+			await tapPhoneButton(page, "‹ Back");
+			await page.setViewportSize({width:1280,height:800});
+			await waitSnap(page, s=>s.viewport?.[0]===1280 && chosen(s).length===11,"desktop restored");
 			page.once("dialog", dialog => dialog.accept("Orchard"));
 			await clickButton(page, "Save and use");
 			await waitSnap(page, s => s.buttons.some(b => b.label.includes("Orchard")), "named eleven");
@@ -579,6 +630,10 @@ async function offlineBotGame(browser) {
 			await clickButton(page, "Decks");
 			await waitSnap(page, s => s.buttons.some(b => b.label.includes("Orchard")), "saved deck after reload");
 			await shot(page, "01-named-eleven");
+			await clickButton(page, "Edit active");
+			const reopened = await waitSnap(page, s => chosen(s).length === 11, "reload saved deck");
+			if (lineup(reopened) !== savedLineup) throw Error("Reload did not preserve exact slot order");
+			await clickButton(page, "Cancel");
 		}
 		await clickButton(page, "Head-to-Head");
 		await dismiss(page, "Duel");

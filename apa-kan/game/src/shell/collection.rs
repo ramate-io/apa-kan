@@ -12,10 +12,36 @@ pub(super) enum Tab {
 	Sleeves,
 }
 
+mod builder;
+pub(super) use builder::{editor_header, review_bar};
+
+#[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
+pub(super) enum Scope {
+	#[default]
+	All,
+	Selected,
+	Available,
+}
+#[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
+pub(super) enum Panel {
+	#[default]
+	Gallery,
+	Details(usize),
+	Review,
+	// Keep one side fixed while browsing candidates for the other side.
+	Swap {
+		fixed: usize,
+		taking_out: bool,
+		choice: usize,
+	},
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Action {
 	Tab(Tab),
 	Inspect(usize),
+	Show(Panel),
+	Scope(Scope),
 	Page(usize),
 	Filter(usize, usize),
 }
@@ -24,6 +50,8 @@ pub(super) enum Action {
 pub(super) struct Browser {
 	offline: bool,
 	editor: Option<Editor>,
+	panel: Panel,
+	scope: Scope,
 	message: String,
 	deleting: Option<String>,
 	tab: Tab,
@@ -36,32 +64,36 @@ impl Browser {
 	pub(super) fn in_decks(&self) -> bool {
 		self.tab == Tab::Decks
 	}
-	pub(super) fn in_catalog(&self) -> bool {
-		self.tab == Tab::Collection
+	pub(super) fn editing(&self) -> bool {
+		self.editor.is_some()
+	}
+	pub(super) fn back(&self) -> ShellBtn {
+		if self.panel == Panel::Gallery {
+			ShellBtn::Manage(Manage::Cancel)
+		} else {
+			ShellBtn::Browse(Action::Show(Panel::Gallery))
+		}
+	}
+	fn reset_gallery(&mut self) {
+		self.page = 0;
+		self.scope = Scope::All;
+		self.panel = Panel::Gallery;
 	}
 	pub(super) fn apply(&mut self, a: Action) {
+		self.message.clear();
 		match a {
 			Action::Tab(t) => {
 				self.tab = t;
 				self.editor = None;
 				self.deleting = None;
-				self.message.clear();
-				self.page = 0;
+				self.reset_gallery();
 			}
-			Action::Page(index) => self.page = index,
-			Action::Inspect(i) => {
-				self.tile = i;
-				if let Some(e) = &mut self.editor {
-					self.message.clear();
-					let k = i as u8;
-					if let Some(n) = e.slots.iter().position(|x| *x == k) {
-						e.slots.remove(n);
-					} else if e.slots.len() < 11 {
-						e.slots.push(k);
-					} else {
-						self.message = "Remove a tile before adding another.".into();
-					}
-				}
+			Action::Page(i) => self.page = i,
+			Action::Inspect(i) => self.tile = i,
+			Action::Show(p) => self.panel = p,
+			Action::Scope(scope) => {
+				self.page = 0;
+				self.scope = scope;
 			}
 			Action::Filter(n, i) => {
 				self.page = 0;
@@ -78,6 +110,8 @@ pub(super) enum Manage {
 	New,
 	Edit,
 	Clear,
+	Toggle(usize),
+	Replace(usize, usize),
 	Cancel,
 	Save,
 	Choose(usize),
@@ -92,6 +126,50 @@ struct Editor {
 	source: String,
 	owned: Vec<(u8, u64, u32)>,
 }
+impl Editor {
+	fn propose(&self, action: Manage, rules: &RuleSet, pool: &[Tile]) -> Result<Vec<u8>, String> {
+		let mut slots = self.slots.clone();
+		let slot = |i: usize| {
+			u8::try_from(i)
+				.ok()
+				.filter(|_| i < pool.len())
+				.ok_or("This tile is unavailable.")
+		};
+		match action {
+			Manage::Toggle(i) => {
+				let k = slot(i)?;
+				if let Some(n) = slots.iter().position(|&x| x == k) {
+					slots.remove(n);
+					return Ok(slots);
+				}
+				slots.push(k);
+			}
+			Manage::Replace(out, incoming) => {
+				if slots.len() != crate::deck::BENCH_SIZE || slots.contains(&slot(incoming)?) {
+					return Err("Choose a replacement outside the full deck.".into());
+				}
+				let out = slot(out)?;
+				let target =
+					slots.iter_mut().find(|x| **x == out).ok_or("Select a tile in the deck.")?;
+				*target = slot(incoming)?;
+			}
+			_ => return Err("Choose a tile.".into()),
+		}
+		if slots.len() == crate::deck::BENCH_SIZE {
+			lineup::validate(rules, pool, &slots)?;
+		} else {
+			let chosen = slots.iter().map(|&i| pool[usize::from(i)]).collect::<Vec<_>>();
+			let remaining = pool
+				.iter()
+				.enumerate()
+				.filter_map(|(i, &t)| (!slots.contains(&(i as u8))).then_some(t))
+				.collect::<Vec<_>>();
+			crate::deck::validate_draft(rules, &chosen, &remaining)?;
+		}
+		Ok(slots)
+	}
+}
+
 fn binding(owned: &[apa_kan_view::OwnedSlot]) -> Vec<(u8, u64, u32)> {
 	owned.iter().map(|s| (s.slot, s.instance_id, s.generation_id)).collect()
 }
@@ -121,13 +199,29 @@ impl Browser {
 		}
 	}
 	fn change(&mut self, action: Manage, rules: &RuleSet) -> Result<(), String> {
-		self.page = 0;
+		if !matches!(action, Manage::Toggle(_) | Manage::Replace(..) | Manage::Save) {
+			self.reset_gallery();
+		}
 		let (seed, pool, owned) =
 			source(rules, self.personal() && !crate::remote::owned_slots().is_empty());
 		let key = lineup::key(seed, &owned);
+		if matches!(action, Manage::Save | Manage::Toggle(_) | Manage::Replace(..)) {
+			let Some(e) = &mut self.editor else { return Ok(()) };
+			if e.source != key || e.owned != binding(&owned) {
+				return Err("Collection changed. Cancel and reopen the editor.".into());
+			}
+			if !matches!(action, Manage::Save) {
+				e.slots = e.propose(action, rules, &pool)?;
+				if self.panel != Panel::Review {
+					self.panel = Panel::Gallery;
+				}
+				return Ok(());
+			}
+		}
 		let mut book = lineup::Library::read(&key);
 		let active = book.active.clone();
 		match action {
+			Manage::Toggle(_) | Manage::Replace(..) => unreachable!(),
 			Manage::Online(on) => {
 				self.offline = !on;
 				self.editor = None;
@@ -161,9 +255,6 @@ impl Browser {
 			}
 			Manage::Save => {
 				let Some(e) = &self.editor else { return Ok(()) };
-				if e.source != key || e.owned != binding(&owned) {
-					return Err("Collection changed. Cancel and reopen the editor.".into());
-				}
 				lineup::validate(rules, &pool, &e.slots)?;
 				#[cfg(target_arch = "wasm32")]
 				let Some(name) = web_sys::window().and_then(|w| {
@@ -175,6 +266,7 @@ impl Browser {
 				let name = e.name.clone();
 				book.save(&name, e.original.as_deref(), &e.slots, &owned, rules, &pool)?;
 				self.editor = None;
+				self.reset_gallery();
 			}
 			Manage::Choose(i) => {
 				book.active = book.decks.keys().nth(i).cloned();
@@ -258,6 +350,7 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Library {
 	book: lineup::Library,
+	rules: RuleSet,
 	active: Option<String>,
 	slots: Vec<u8>,
 	seed: Option<u64>,
@@ -429,6 +522,7 @@ impl Library {
 	pub(super) fn refresh(&mut self, rules: &RuleSet, images: &mut Assets<Image>, personal: bool) {
 		let account = crate::identity::account();
 		let (seed, pool, owned) = source(rules, personal);
+		self.rules = *rules;
 		self.book = lineup::Library::read(&lineup::key(seed, &owned));
 		self.active = self.book.current(rules, &pool, &owned).map(|(n, _)| n.to_owned());
 		self.slots = self.book.resolved(rules, &pool, &owned).unwrap_or_default();
@@ -468,21 +562,8 @@ fn gallery(
 	names: bool,
 	mobile: bool,
 ) -> Entity {
-	let editing = state.editor.as_ref().filter(|_| !names);
-	let cols = if mobile {
-		if w < 400. {
-			3.
-		} else {
-			4.
-		}
-	} else if editing.is_some() && w >= 455. {
-		7.
-	} else if names {
-		(w / 105.).floor().clamp(3., 6.)
-	} else {
-		(w / 74.).floor().clamp(5., 7.)
-	};
-	let gap = if names || mobile { 6. } else { 3. };
+	let cols = if mobile || w < 399. { 2. } else { 3. };
+	let gap = 8.;
 	let cell = ((w - gap * (cols - 1.)) / cols).floor() - 1.;
 	let size = (cell - 10.).min(if mobile {
 		118.
@@ -505,16 +586,16 @@ fn gallery(
 		.tiles
 		.iter()
 		.enumerate()
-		.filter(|(i, _)| names || editing.is_some() || lib.slots.contains(&(*i as u8)))
+		.filter(|(i, _)| names || lib.slots.contains(&(*i as u8)))
 		.filter(|(_, entry)| {
 			!names || state.filter == 0 || entry.tile.n_rings as usize == state.filter
 		});
 	let count = items.clone().count();
-	let capacity = if mobile { cols as usize * 2 } else { count.max(1) };
+	let capacity = cols as usize * 2;
 	let pages = count.div_ceil(capacity).max(1);
 	let page = state.page.min(pages - 1);
 	for (i, entry) in items.skip(page * capacity).take(capacity) {
-		let active = editing.map_or(i == state.tile, |e| e.slots.contains(&(i as u8)));
+		let active = i == state.tile;
 		let owned = lib.owned.iter().any(|o| usize::from(o.slot) == i);
 		let paint = Paint { normal: if active { WASH } else { PAPER }, hover: WASH };
 		let card = c
@@ -542,33 +623,27 @@ fn gallery(
 			.id();
 		let face = lib.face(c, i, size);
 		c.entity(card).add_child(face);
-		if editing.is_some() {
-			let text = caption(
-				c,
-				font,
-				&format!("{}{}", if active { "In · " } else { "" }, entry.tile.cost()),
-			);
-			c.entity(card).add_child(text);
-		}
-		if names {
-			let text = c
-				.spawn((
-					Text::new(&entry.name),
-					crate::ui::ui_text_font(font, if cell < 100. { 12. } else { 14. }),
-					TextColor(INK),
-					TextLayout::justify(Justify::Center),
-				))
-				.id();
-			c.entity(card).add_child(text);
-		}
+		let title = heading(c, font, &entry.name, if cell < 165. { 16. } else { 18. });
+		let cost = caption(c, font, &builder::summary(entry.tile));
+		c.entity(card).add_children(&[title, cost]);
 		c.entity(panel).add_child(card);
 	}
 	if pages == 1 {
 		return panel;
 	}
+	paged(c, font, panel, page, pages, |i| ShellBtn::Browse(Action::Page(i)))
+}
+fn paged(
+	c: &mut Commands,
+	font: &UiFont,
+	panel: Entity,
+	page: usize,
+	pages: usize,
+	go: impl Fn(usize) -> ShellBtn,
+) -> Entity {
 	let previous = page.saturating_sub(1);
 	let next = (page + 1).min(pages - 1);
-	let go = |i| ShellBtn::Browse(Action::Page(i));
+
 	let stack = c
 		.spawn((column(8.), SwipePages { previous: go(previous), next: go(next) }))
 		.id();
@@ -702,21 +777,10 @@ pub(super) fn review(
 fn pool(c: &mut Commands, font: &UiFont, s: &ShellState, width: f32, lib: &Library) -> Entity {
 	let panel = c.spawn(column(14.)).id();
 	let mut state = s.collection.clone();
-	if s.review {
-		state.editor = None;
-	}
-	if state.editor.is_none() && !lib.slots.contains(&(state.tile as u8)) {
+	if !lib.slots.contains(&(state.tile as u8)) {
 		state.tile = lib.first_slot();
 	}
-	let title = caption(
-		c,
-		font,
-		&if let Some(e) = &state.editor {
-			format!("Collection   /   {} of 11 chosen", e.slots.len())
-		} else {
-			format!("{}   /   11 tiles", lib.deck_name())
-		},
-	);
+	let title = caption(c, font, &format!("{}   /   11 tiles", lib.deck_name()));
 	let grid = gallery(
 		c,
 		font,
@@ -740,6 +804,9 @@ pub(super) fn build(
 	host: &HostConfig,
 ) -> Entity {
 	let state = &s.collection;
+	if let Some(edit) = &state.editor {
+		return builder::view(c, font, state, edit, lib, width);
+	}
 	let wide = width >= 810.;
 	let root = c.spawn(column(17.)).id();
 	let title = heading(c, font, "Tiles", if wide { 56. } else { 39. });
@@ -823,142 +890,87 @@ fn decks(c: &mut Commands, font: &UiFont, s: &ShellState, width: f32, lib: &Libr
 			.filter_map(|k| lib.tiles.get(*k as usize).map(|t| t.tile))
 			.collect::<Vec<_>>()
 	};
-	if let Some(edit) = &b.editor {
-		let hand = data(&edit.slots);
-		items.push(heading(c, font, &edit.name, 30.));
-		#[cfg(not(target_arch = "wasm32"))]
-		items.push(caption(c, font, "Type to name · Backspace to erase"));
-		items.push(copy(c,font,"Tap tiles to add or remove them. Up to 5 rings of each color and 6 of each special type.",MUTED));
-		items.push(heading(
-			c,
-			font,
-			&format!(
-				"{} / 11 tiles   ·   {} / 17 points",
-				hand.len(),
-				crate::deck::bench_cost(&hand)
-			),
-			23.,
-		));
-		let counts = crate::game::TileColor::ALL
-			.into_iter()
-			.zip(crate::deck::color_ring_counts(&hand))
-			.filter(|(_, n)| *n > 0)
-			.map(|(color, n)| format!("{} {n}", lib.palette.name(color)))
-			.collect::<Vec<_>>()
-			.join("  ·  ");
-		if !counts.is_empty() {
-			items.push(copy(c, font, &counts, INK));
-			let types = crate::deck::capped_ring_types()
-				.iter()
-				.map(|&kind| {
-					format!("{} {}", kind.name(), crate::deck::type_ring_count(&hand, kind))
-				})
-				.collect::<Vec<_>>()
-				.join("  ·  ");
-			items.push(copy(c, font, &types, INK));
-		}
-		if !b.message.is_empty() {
-			items.push(copy(c, font, &b.message, RUST));
-		}
-		items.push(btn(c, "Save and use", Manage::Save, Style::Primary));
+	if !crate::remote::owned_slots().is_empty() {
 		items.push(choices(
 			c,
 			font,
-			"Edit deck",
+			"Collection",
 			&[
-				("Clear", ShellBtn::Manage(Manage::Clear), false),
-				("Cancel", ShellBtn::Manage(Manage::Cancel), false),
+				("Starter", ShellBtn::Manage(Manage::Online(false)), b.offline),
+				("Online", ShellBtn::Manage(Manage::Online(true)), !b.offline),
 			],
 		));
-	} else {
-		if !crate::remote::owned_slots().is_empty() {
-			items.push(choices(
-				c,
-				font,
-				"Collection",
-				&[
-					("Starter", ShellBtn::Manage(Manage::Online(false)), b.offline),
-					("Online", ShellBtn::Manage(Manage::Online(true)), !b.offline),
-				],
-			));
-		}
-		items.push(caption(c, font, "Active deck   /   On this device"));
-		items.push(heading(c, font, lib.deck_name(), 32.));
+	}
+	items.push(caption(c, font, "Active deck   /   On this device"));
+	items.push(heading(c, font, lib.deck_name(), 32.));
+	items.push(copy(
+		c,
+		font,
+		&format!("11 tiles   ·   {} / 17 points", crate::deck::bench_cost(&data(&lib.slots))),
+		MUTED,
+	));
+	if !lib.owned.is_empty() {
 		items.push(copy(
 			c,
 			font,
-			&format!("11 tiles   ·   {} / 17 points", crate::deck::bench_cost(&data(&lib.slots))),
+			"This collection is for online games. Offline play uses your starter collection.",
 			MUTED,
 		));
-		if !lib.owned.is_empty() {
-			items.push(copy(
-				c,
-				font,
-				"This collection is for online games. Offline play uses your starter collection.",
-				MUTED,
-			));
+	}
+	if !b.message.is_empty() {
+		items.push(copy(c, font, &b.message, RUST));
+	}
+	if lib.book.active.is_some() && lib.active.is_none() {
+		items.push(copy(
+			c,
+			font,
+			"Your saved deck needs a missing tile. A legal eleven is ready instead.",
+			RUST,
+		));
+	}
+	if let Some(name) = &b.deleting {
+		items.push(copy(
+			c,
+			font,
+			&format!("Remove “{name}” from this device? Your tiles stay in the collection."),
+			INK,
+		));
+		items.push(btn(c, "Delete deck", Manage::ConfirmDelete, Style::Action));
+		items.push(btn(c, "Cancel", Manage::Cancel, Style::Link));
+	} else {
+		items.push(button(c, font, "Use in Head-to-Head", ShellBtn::UseStarter, Style::Primary));
+		items.push(choices(
+			c,
+			font,
+			"Build",
+			&[
+				("New deck", ShellBtn::Manage(Manage::New), false),
+				("Edit active", ShellBtn::Manage(Manage::Edit), false),
+			],
+		));
+		if !lib.book.decks.is_empty() {
+			items.push(caption(c, font, "Select a saved deck"));
 		}
-		if !b.message.is_empty() {
-			items.push(copy(c, font, &b.message, RUST));
+		for (i, name) in lib.book.decks.keys().enumerate() {
+			let label = if lib.active.as_ref() == Some(name) {
+				format!("{name}  (active)")
+			} else {
+				name.clone()
+			};
+			items.push(btn(c, &label, Manage::Choose(i), Style::Action));
 		}
-		if lib.book.active.is_some() && lib.active.is_none() {
-			items.push(copy(
-				c,
-				font,
-				"Your saved deck needs a missing tile. A legal eleven is ready instead.",
-				RUST,
-			));
+		if lib.book.active.is_some() {
+			items.push(btn(c, "Remove saved deck", Manage::Delete, Style::Link));
 		}
-		if let Some(name) = &b.deleting {
-			items.push(copy(
-				c,
-				font,
-				&format!("Remove “{name}” from this device? Your tiles stay in the collection."),
-				INK,
-			));
-			items.push(btn(c, "Delete deck", Manage::ConfirmDelete, Style::Action));
-			items.push(btn(c, "Cancel", Manage::Cancel, Style::Link));
-		} else {
+		#[cfg(target_arch = "wasm32")]
+		if !crate::identity::is_locked() {
 			items.push(button(
 				c,
 				font,
-				"Use in Head-to-Head",
-				ShellBtn::UseStarter,
-				Style::Primary,
+				"Manage owned tiles",
+				ShellBtn::Account(AccountAction::MyTiles),
+				Style::Action,
 			));
-			items.push(choices(
-				c,
-				font,
-				"Build",
-				&[
-					("New deck", ShellBtn::Manage(Manage::New), false),
-					("Edit active", ShellBtn::Manage(Manage::Edit), false),
-				],
-			));
-			if !lib.book.decks.is_empty() {
-				items.push(caption(c, font, "Select a saved deck"));
-			}
-			for (i, name) in lib.book.decks.keys().enumerate() {
-				let label = if lib.active.as_ref() == Some(name) {
-					format!("{name}  (active)")
-				} else {
-					name.clone()
-				};
-				items.push(btn(c, &label, Manage::Choose(i), Style::Action));
-			}
-			if lib.book.active.is_some() {
-				items.push(btn(c, "Remove saved deck", Manage::Delete, Style::Link));
-			}
-			#[cfg(target_arch = "wasm32")]
-			if !crate::identity::is_locked() {
-				items.push(button(
-					c,
-					font,
-					"Manage owned tiles",
-					ShellBtn::Account(AccountAction::MyTiles),
-					Style::Action,
-				));
-			}
 		}
 	}
 	c.entity(side).add_children(&items);
@@ -970,6 +982,71 @@ fn decks(c: &mut Commands, font: &UiFont, s: &ShellState, width: f32, lib: &Libr
 mod tests {
 	use super::*;
 
+	#[test]
+	fn substitutions_preserve_order_and_never_mutate_the_preview() -> Result<(), String> {
+		let rules = RuleSet::pattern_maker();
+		let [pool, _] = crate::deck::starter_decks(&rules, [802, 144]);
+		let slots = lineup::Library::default().resolved(&rules, &pool, &[])?;
+		let edit = Editor { slots: slots.clone(), ..default() };
+		let out = usize::from(slots[3]);
+		let mut valid = 0;
+		let mut blocked = 0;
+		for i in 0..pool.len() {
+			if i == out {
+				continue;
+			}
+			let mut expected = slots.clone();
+			expected[3] = i as u8;
+			let preview = edit.propose(Manage::Replace(out, i), &rules, &pool);
+			if lineup::validate(&rules, &pool, &expected).is_ok() {
+				assert_eq!(preview?, expected);
+				valid += 1;
+			} else {
+				assert!(preview.is_err());
+				if !slots.contains(&(i as u8)) {
+					blocked += 1;
+				}
+			}
+		}
+		assert!(valid > 0 && blocked > 0);
+		assert!(edit.propose(Manage::Replace(out, 256), &rules, &pool).is_err());
+		assert_eq!(edit.slots, slots);
+		Ok(())
+	}
+
+	#[test]
+	fn inspect_and_back_preserve_both_selection_and_page() {
+		let mut b =
+			Browser { editor: Some(Editor { slots: vec![2, 7], ..default() }), ..default() };
+		b.apply(Action::Scope(Scope::Available));
+		b.apply(Action::Page(2));
+		b.apply(Action::Show(Panel::Details(8)));
+		let ShellBtn::Browse(back) = b.back() else { panic!("expected gallery") };
+		b.apply(back);
+		assert!(b.panel == Panel::Gallery && b.scope == Scope::Available);
+		assert_eq!(b.page, 2);
+		assert_eq!(b.editor.as_ref().unwrap().slots, vec![2, 7]);
+		b.apply(Action::Tab(Tab::Collection));
+		assert!(b.editor.is_none() && b.page == 0 && b.scope == Scope::All);
+	}
+
+	#[test]
+	fn additions_must_leave_a_legal_eleven() -> Result<(), String> {
+		let rules = RuleSet::pattern_maker();
+		let [pool, _] = crate::deck::starter_decks(&rules, [64, 32]);
+		let slots = lineup::Library::default().resolved(&rules, &pool, &[])?;
+		let mut e = Editor::default();
+		for &k in &slots {
+			e.slots = e.propose(Manage::Toggle(k.into()), &rules, &pool)?;
+		}
+		assert_eq!(e.slots, slots);
+		let extra = (0..pool.len()).find(|&k| !slots.contains(&(k as u8))).unwrap();
+		assert!(e.propose(Manage::Toggle(extra), &rules, &pool).is_err());
+		let last = usize::from(*slots.last().unwrap());
+		e.slots = e.propose(Manage::Toggle(last), &rules, &pool)?;
+		assert_eq!(e.propose(Manage::Toggle(last), &rules, &pool)?, slots);
+		Ok(())
+	}
 	#[test]
 	fn settings_cache_distinct_rims_and_invalidate_the_deck_on_change() {
 		let mut images = Assets::<Image>::default();

@@ -562,7 +562,9 @@ fn handle_clicks(
 			Learn::Back
 		}))
 	} else if keys.just_pressed(KeyCode::Escape) {
-		Some(if shell.review {
+		Some(if shell.page == ShellPage::Tiles && shell.collection.editing() {
+			shell.collection.back()
+		} else if shell.review {
 			ShellBtn::Review(false)
 		} else if shell.patterns.open {
 			ShellBtn::Guide(lobby::Action::Expand(false))
@@ -596,6 +598,17 @@ fn handle_clicks(
 						}
 						ShellBtn::Lesson(Learn::Exit) if shell.learn.screen == Screen::Help => {
 							pos.y < header
+						}
+						_ => pos.y >= header && pos.y < header + y,
+					}
+				} else if shell.page == ShellPage::Tiles && shell.collection.editing() {
+					match btn {
+						ShellBtn::Manage(collection::Manage::Cancel | collection::Manage::Save)
+						| ShellBtn::Browse(collection::Action::Show(collection::Panel::Gallery)) => pos.y < header,
+						ShellBtn::Browse(collection::Action::Show(collection::Panel::Review))
+							if mobile =>
+						{
+							pos.y >= header + y
 						}
 						_ => pos.y >= header && pos.y < header + y,
 					}
@@ -680,7 +693,7 @@ fn handle_clicks(
 				}
 				if !matches!(action, collection::Action::Inspect(_))
 					|| (!shell.review
-						&& shell.collection.in_catalog()
+						&& !shell.collection.in_decks()
 						&& page::content_width(bounds.size().x * bounds.inverse_scale_factor())
 							< 810.)
 				{
