@@ -1,9 +1,10 @@
-//! Exhaustive proofs for the two introductory tracks. Test-only, through par.
+//! Exhaustive proofs for the introductory tracks. Test-only, through par.
 #![allow(clippy::unwrap_used)]
 
 use super::*;
 use std::collections::HashMap;
 
+mod course;
 mod first_steps;
 mod one_rule;
 
@@ -51,7 +52,10 @@ impl From<&Game> for Position {
 
 fn successors(g: &Game) -> impl Iterator<Item = (Action, Game)> + '_ {
 	g.legal_actions().into_iter().map(|a| {
-		assert!(matches!(a, Action::Add { .. } | Action::Move { .. } | Action::Swap { .. }));
+		assert!(matches!(
+			a,
+			Action::Add { .. } | Action::Move { .. } | Action::Swap { .. } | Action::Claim { .. }
+		));
 		let mut child = g.clone();
 		child.apply(a).unwrap();
 		(a, child)

@@ -466,7 +466,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 	async function handoff() {
 		await firstChapter();
 		await tap("FirstSteps");
-		const opened = await wait(s => s.match?.board === "Sprout" && !s.match.intro, "real Sprout");
+		const opened = await wait(s => s.match?.board === "The First Petal" && !s.match.intro, "first scored puzzle");
 		assert(!opened.tutorial && !opened.match.moves && !opened.control_tip);
 		await capture("04-real-puzzle");
 		await page.evaluate(() => history.replaceState(null, "", location.pathname + "?smoke=1"));

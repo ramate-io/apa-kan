@@ -32,7 +32,9 @@ The existing `ododo.tutorial.v1` save keeps the welcome choice and each course�
 
 In **Puzzles → Featured**, swipe or use the arrows to browse playlists. Start or continue a playlist, or choose **View boards** to see its puzzles. **Playlists** lists every track with your progress. You can also choose **Play First Steps** at the end of First moves.
 
-A second after you solve a puzzle, a dialog offers the next board. Tap its name to play, or choose **View board** to study your solution. Tap **Continue** when you’re ready. If you skipped a board in a playlist, the playlist comes back to it. First Bloom appears in both First Steps and Beginner, so one win advances both. Once every board has a score, you can shuffle that playlist or replay it in order.
+**First Steps** runs from The First Petal to The Night Garden. It introduces movement, friendly support, guardians, the Crescent Moon emblem, swaps, all four ring types and linked patterns. Use **Hint** for an optional clue. The original five puzzles and their scores are in **Warm-ups**.
+
+A second after you solve a puzzle, a dialog offers the next board. Tap its name to play, or choose **View board** to study your solution. Tap **Continue** when you’re ready. If you skipped a board in a playlist, the playlist comes back to it. First Bloom appears in both Warm-ups and Beginner, so one win advances both. Once every board has a score, you can shuffle that playlist or replay it in order.
 
 To find a specific board, type part of its name into **Search puzzles**. Choosing a result starts a standalone puzzle. Search results, **Completed** and direct links continue in catalog order, wrapping after the last board. Clear the search to return to your previous tab.
 
@@ -52,7 +54,7 @@ When a tip is active, a burnt-orange rim frames the window. Play continues. Try 
 
 Open **Help** on a puzzle (under **•••** if needed) or **••• → Controls** in a match. Press **/** or **F1** to use the keyboard. Select the small chevron on the orange Help tip for **Next tip**, **Hide automatic tips** or **Reset tips**. Tap the chevron again or press Escape to fold the menu. A tap outside it still reaches the game. Use the left and right arrows to browse directly, or press Down to open the menu, Up or Down to move and Enter to choose. On Featured, open Help beside the counter and swipe or use the arrows while the tip is visible.
 
-Sprout and Stepping Stones stay uninterrupted. On later solo boards a settled camera, an unfamiliar tile or an overflowing hand can prompt one tip. The game remembers dismissals and successful controls. **Hide automatic tips** keeps manual Help available. **Reset tips** in board Help resets only `ododo.controls.v1`. It leaves lessons, decks and scores alone. If local storage is unavailable the preference lasts until the game closes.
+The First Petal and Two Roads stay uninterrupted, as do Sprout and Stepping Stones. On later solo boards a settled camera, an unfamiliar tile or an overflowing hand can prompt one tip. The game remembers dismissals and successful controls. **Hide automatic tips** keeps manual Help available. **Reset tips** in board Help resets only `ododo.controls.v1`. It leaves lessons, decks and scores alone. If local storage is unavailable the preference lasts until the game closes.
 
 In Head-to-Head, help is manual. Play and clocks continue while it is open. A Hold or queued reply takes priority. On phones, **Fit** restores the board, **Last move** follows the last play and **Focus tile** follows the selection. During a Hold use **Focus Hold**.
 

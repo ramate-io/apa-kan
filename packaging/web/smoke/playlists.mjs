@@ -3,6 +3,20 @@
 import assert from "node:assert/strict";
 
 const first = [
+	["petal", "The First Petal", 2, [[0,0,2]]],
+	["roads", "Two Roads", 4, [[0,0,1], [0,0,2]]],
+	["helping", "A Helping Hand", 4, [[0,0,1], [0,0,2]]],
+	["company", "Strange Company", 6, [[0,0,3], [0,0,2], [0,0,4]]],
+	["narrows", "Thorn Narrows", 6, [[0,0,2], [0,0,1,3], ["board",2,4]]],
+	["morning", "Morning Dew", 6, [[0,0,2], [0,0,1,3], ["board",2,4]]],
+	["moon-pass", "Moon Pass", 5, [[0,0,1,2], [0,0,3]]],
+	["trading", "Trading Places", 5, [[0,0], [0,1,2,0,3]]],
+	["threads", "Loose Threads", 4, [[0,0], [0,1,2], [0,1]]],
+	["sisters", "Three Sisters", 6, [[0,0], [0,1], [0,2], ["board",1,4], ["board",0,3], ["board",2,5]]],
+	["bond", "The Stronger Bond", 7, [[1,0,3], [0,0,1], [0,0,6], ["board",1,2]]],
+	["night-garden", "The Night Garden", 6, [[0,2], [2,4], ["board",2,3], [0,2], [0,1], ["board",4,0]]],
+];
+const warmups = [
 	["sprout", "Sprout", 2, [[0,0,1]]],
 	["stones", "Stepping Stones", 2, [[0,0,2]]],
 	["fork", "The Fork", 3, [[0,0,1,3]]],
@@ -23,13 +37,16 @@ const best = (s, name, moves) => s.buttons.filter(b =>
 
 export async function playlists(browser, helpers) {
 	await run(browser, helpers, false);
+	await run(browser, helpers, false, true);
 	await run(browser, helpers, true);
 }
 
-async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, puzzleRoute}, blocked) {
+async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, puzzleRoute}, blocked, original = false) {
 	const viewport = blocked ? {width:320, height:640} : {width:390, height:844};
 	const page = await browser.newPage({viewport, hasTouch:true, isMobile:true});
-	const profile = blocked ? "narrow" : "phone";
+	const profile = blocked ? "narrow" : original ? "warmups" : "phone";
+	const course = original ? warmups : first;
+	const courseName = original ? "Warm-ups" : "First Steps";
 	watch(page, "playlist-" + profile);
 	const wait = (test, msg) => waitSnap(page, test, "playlist " + msg);
 	const tap = label => tapPhoneButton(page, label);
@@ -57,6 +74,11 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 
 	async function opening(key, name) {
 		const start = await wait(s => s.match?.board === name && !s.match.intro && !s.match.moves, name);
+		if (key === "helping") {
+			await wait(s => s.control_tip === "Inspect", "first double");
+			await tap("Hold to inspect ×");
+			await wait(s => !s.control_tip, "dismiss double tip");
+		}
 		if (key === "crossing") {
 			await wait(s => s.control_tip === "Inspect" && has(s, "Hold to inspect ×"), "first guardian");
 			await capture("inspect-tip");
@@ -157,20 +179,20 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await wait(s => has(s, "Start First Steps") && has(s, "Start One New Rule"), "both cards");
 		assert(!has(await snap(page), "Shuffle First Steps"));
 		await capture("cards");
-		await tap("Start First Steps");
-		await solve(first[0], first[1][1]);
+		await tap("Start " + courseName);
+		await solve(course[0], course[1][1]);
 		if (blocked) {
 			await tap("View board");
 			await tap("Playlist");
-			await wait(s => has(s, "Continue First Steps") && best(s, "Sprout", 2), "session score");
+			await wait(s => has(s, "Continue First Steps") && best(s, first[0][1], 2), "session score");
 			await capture("denied-storage");
 			await tap("Continue First Steps");
-			await opening("stones", "Stepping Stones");
+			await opening(...first[1]);
 			return;
 		}
-		for (const track of [first, rules]) {
+		for (const track of (original ? [warmups, rules] : [first])) {
 			for (const [i, board] of track.entries()) {
-				if (board === first[0]) continue;
+				if (board === course[0]) continue;
 				await tap(i ? board[1] : "Start One New Rule");
 				await solve(board, track[i + 1]?.[1] ?? "Shuffle");
 			}
@@ -178,25 +200,27 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			const shuffled = await wait(s => s.match && !s.match.over && has(s, "Playlist"), "shuffled playlist");
 			assert(track.slice(0, -1).some(([, name]) => name === shuffled.match.board));
 			await tap("Playlist");
-			const title = track === first ? "First Steps" : "One New Rule";
+			const title = track === course ? courseName : "One New Rule";
 			await wait(s => has(s, "Replay " + title) && has(s, "Shuffle " + title)
 				&& has(s, "All playlists"), title + " completed");
-			await capture(track === first ? "first-steps" : "one-new-rule");
+			await capture(track === course ? "first-steps" : "one-new-rule");
 			await tap("All playlists");
 		}
-		await wait(s => has(s, "Replay First Steps") && has(s, "Replay One New Rule") &&
+		await wait(s => has(s, "Replay " + courseName), "playlist replay");
+		if (original) await wait(s => has(s, "Replay One New Rule") &&
 			has(s, "Continue Beginner"), "shared First Bloom result");
-		await tap("Replay First Steps");
-		await wait(s => s.match?.board === "Sprout" && !s.match.moves, "replay from first board");
+		await tap("Replay " + courseName);
+		await wait(s => s.match?.board === course[0][1] && !s.match.moves, "replay from first board");
 		await tap("Playlist");
 		await wait(s => has(s, "All playlists"), "playlist after replay");
 		await page.evaluate(() => history.replaceState(null, "", "/?smoke=1#/puzzles"));
 		await reload(page);
 		await tap("Completed");
-		await wait(s => [...first, ...rules].every(([, name, par]) => best(s, name, par)) &&
-			best(s, "Crown Ascent", 36), "eleven personal bests and old Crown score");
+		const completed = original ? [...warmups, ...rules] : first;
+		await wait(s => completed.every(([, name, par]) => best(s, name, par)) &&
+			best(s, "Crown Ascent", 36), "all personal bests and old Crown score");
 		await capture("completed");
-		log("Both playlists passed, including over-par replay, Undo and saved scores");
+		log(courseName + " passed, including replay and saved scores");
 	} catch (error) {
 		await capture("failed").catch(() => {});
 		throw error;

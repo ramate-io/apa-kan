@@ -394,7 +394,10 @@ pub(super) fn input(
 				solo,
 				timed: game.clock().is_some(),
 				hold: game.pattern_hold().is_some() || queued,
-				safe: !matches!(game.board().name(), "Sprout" | "Stepping Stones"),
+				safe: !matches!(
+					game.board().name(),
+					"Sprout" | "Stepping Stones" | "The First Petal" | "Two Roads"
+				),
 				cropped: camera::cropped(&cam, &play, &layout),
 				large: game.board().node_count() > 7,
 				overflow,

@@ -1,14 +1,41 @@
 # Puzzle checks after Developed C
 
-All 23 deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Carving rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
+All 35 deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Carving rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
 
 Puzzle opponents cannot be swapped. A guardian stays in place. After each successful nonwinning action a patrol moves if it can. This response is part of the same action. Captured player tiles return to their owner. Heron Ford’s guardian admits blue through its plain ring and blocks orange with its zigzag. Lily Delta’s guardians have blue and pink zigzags. The Peacock Court patrol has an orange zigzag. Their plain rings allow compatible tiles through.
 
-## Introductory playlists
+## First Steps
 
-The catalog has 21 distinct boards and 23 deals. **First Steps** includes the first four rows below, then First Bloom (`bloom`, par 4). First Bloom also opens Beginner and has a single personal best. **One New Rule** follows the remaining six rows in order. Both tracks allow skipping and replay.
+The twelve puzzles use their own score keys. The original five are now **Warm-ups**. Selecting an older saved First Steps board continues in Warm-ups. Both playlists accept over-par wins.
 
-[The test verifier](../apa-kan/core/src/puzzle/verify.rs) loads each puzzle by key and explores every legal ADD, MOVE and SWAP through par. It uses `Game::legal_actions`, `Game::apply` and the game's solo victory check. The bounded breadth-first search rejects any earlier win. It merges identical positions at their first depth and retains every shortest action sequence reaching them, including distinct initiators for the same swap. The visited count includes the initial state, failures and wins. It distinguishes complete tiles and owners on the board and in both ordered hands, the player to move, terminal outcome and each origin restriction with its age. These boards have only fixed opponents and the bound stays below the turn limit.
+The [course tests](../apa-kan/core/src/puzzle/verify/course.rs) replay one winning route per board. The bounded search checks for shorter wins and counts the shortest sequences, including branches where a removal can be claimed.
+
+| Key | Lesson | Par | Shortest |
+|---|---|---:|---:|
+| `petal` | Choose a start exactly two steps from the flower. | 2 | 1 |
+| `roads` | Allocate the near and far flowers to different strides. | 4 | 2 |
+| `helping` | Place a neighbor beside the double before it departs. | 4 | 1 |
+| `company` | Use a neutral neighbor to support a double. | 6 | 3 |
+| `narrows` | Choose a safe bank for each color beside the zags. | 6 | 8 |
+| `morning` | Find the bank where the bead matches its neighbor. | 6 | 8 |
+| `moon-pass` | Cross with the Crescent Moon while the flank is empty. | 5 | 1 |
+| `trading` | Use the single to swap the double onto a flower. | 5 | 3 |
+| `threads` | Connect two different braids through one tile. | 4 | 4 |
+| `sisters` | Support the triple with two distinct friendly neighbors. | 6 | 10 |
+| `bond` | Bring enough matching strength to withstand two zag hits. | 7 | 5 |
+| `night-garden` | Connect four tiles and defend the guarded lantern. | 6 | 14 |
+
+All guardians stand beside landing sites. A tile must stop in the exposed position for its contacts to resolve. The movement and scoring rules are unchanged.
+
+- In **Moon Pass**, moving beside the guardian triggers a Crescent Moon save. Placing the other tile beside the moon before it leaves the pass removes that protection. Removing the emblem eliminates every win through par.
+- In **The Stronger Bond**, the braid matches the plain guardian for two. The friendly single adds the third point needed to survive two opposing zag hits. Replacing the braid with plain rings eliminates every win through par.
+- In **The Night Garden**, the guarded lantern needs the reverse arrangement. The friendly triple supplies the full braid match and the plain guardian adds one.
+
+## Warm-ups and One New Rule
+
+The catalog has 33 distinct boards and 35 deals. **Warm-ups** includes the first four rows below, then First Bloom (`bloom`, par 4). First Bloom also opens Beginner and has a single personal best. **One New Rule** follows the remaining six rows in order. All three tracks allow skipping and replay.
+
+[The test verifier](../apa-kan/core/src/puzzle/verify.rs) loads each puzzle by key and explores every legal ADD, MOVE, SWAP and CLAIM through par. It uses `Game::legal_actions`, `Game::apply` and the game's solo victory check. The bounded breadth-first search rejects any earlier win. It merges identical positions at their first depth and retains every shortest action sequence reaching them, including distinct initiators for the same swap. The visited count includes the initial state, failures and wins. It distinguishes complete tiles and owners on the board and in both ordered hands, the player to move, terminal outcome and each origin restriction with its age. These boards have only fixed opponents and the bound stays below the turn limit.
 
 **Shortest** counts winning action sequences. **Raw** gives the legal action count before each action of the witness below. **Choices** gives the corresponding count of distinct successor positions. **Max** is the largest such count. A **fork** is a position on the witness with at least two distinct successors. Undo, Retry and camera inputs cost no puzzle actions. The search runs only in tests.
 
@@ -34,7 +61,7 @@ The target for One New Rule was at most three choices per action and two forks p
 
 ### Winning routes
 
-`A0→1` adds the first remaining tile to site 1. Hand indices and site numbers start at zero. `M1→2` moves from site 1 to site 2 and `S2→0` initiates a swap at site 2. The [First Steps](../apa-kan/core/src/puzzle/verify/first_steps.rs) and [One New Rule](../apa-kan/core/src/puzzle/verify/one_rule.rs) fixtures execute the new routes and their contrasts. The [browser replay](../packaging/web/smoke/playlists.mjs) includes First Bloom.
+`A0→1` adds the first remaining tile to site 1. Hand indices and site numbers start at zero. `M1→2` moves from site 1 to site 2 and `S2→0` initiates a swap at site 2. The [Warm-ups](../apa-kan/core/src/puzzle/verify/first_steps.rs) and [One New Rule](../apa-kan/core/src/puzzle/verify/one_rule.rs) fixtures execute the new routes and their contrasts. The [browser replay](../packaging/web/smoke/playlists.mjs) includes First Bloom.
 
 | Puzzle | Action sequence |
 |---|---|
@@ -87,7 +114,7 @@ cargo test --locked -p apa-kan-core --lib puzzle:: -- --nocapture
 cargo test --locked -p apa-kan --no-default-features --lib puzzle_art::
 ```
 
-For the new table alone, run `cargo test --locked -p apa-kan-core --lib puzzle::verify:: -- --nocapture --test-threads=1`. For a locally served [optimized web build](../packaging/web/README.md), set `SMOKE_URL` to its origin and run `SMOKE_PLAYLISTS=1 SMOKE_PUZZLES=1 SMOKE_TUTORIAL_ONLY=1 node packaging/web/smoke/smoke.mjs`. Chromium emulates phone input through both tracks and the six prior Beginner and Intermediate boards.
+For the new table alone, run `cargo test --locked -p apa-kan-core --lib puzzle::verify:: -- --nocapture --test-threads=1`. For a locally served [optimized web build](../packaging/web/README.md), set `SMOKE_URL` to its origin and run `SMOKE_PLAYLISTS=1 SMOKE_PUZZLES=1 SMOKE_TUTORIAL_ONLY=1 node packaging/web/smoke/smoke.mjs`. Chromium emulates phone input through all three tracks and the six prior Beginner and Intermediate boards.
 
 ## Optional first-time observation
 

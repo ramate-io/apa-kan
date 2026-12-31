@@ -1,6 +1,6 @@
 //! One order for the menu, saved scores and illustrated atlas.
 pub(crate) const CELL: u32 = 448;
-const COLUMNS: u32 = 3;
+const COLUMNS: u32 = 4;
 
 pub(crate) fn atlas_origin(index: usize) -> (u32, u32) {
 	let i = index as u32;
@@ -23,30 +23,114 @@ pub(crate) struct Puzzle {
 
 pub(crate) const PUZZLES: &[Puzzle] = &[
 	Puzzle {
+		key: "petal",
+		name: "The First Petal",
+		hint: "First Steps · Par 2",
+		goal: "Reach the green flower.",
+		extent: 4.1,
+	},
+	Puzzle {
+		key: "roads",
+		name: "Two Roads",
+		hint: "First Steps · Par 4",
+		goal: "Fill both blue flowers.",
+		extent: 4.1,
+	},
+	Puzzle {
+		key: "helping",
+		name: "A Helping Hand",
+		hint: "First Steps · Par 4",
+		goal: "Fill the green and orange flowers.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "company",
+		name: "Strange Company",
+		hint: "First Steps · Par 6",
+		goal: "Reach all three flowers.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "narrows",
+		name: "Thorn Narrows",
+		hint: "First Steps · Par 6",
+		goal: "Carry both tiles past the sentries.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "morning",
+		name: "Morning Dew",
+		hint: "First Steps · Par 6",
+		goal: "Bring both blues to the far bank.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "moon-pass",
+		name: "Moon Pass",
+		hint: "First Steps · Par 5",
+		goal: "Reach both flowers under the moon.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "trading",
+		name: "Trading Places",
+		hint: "First Steps · Par 5",
+		goal: "Fill the two pink flowers.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "threads",
+		name: "Loose Threads",
+		hint: "First Steps · Par 4",
+		goal: "Link the lanterns with three tiles.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "sisters",
+		name: "Three Sisters",
+		hint: "First Steps · Par 6",
+		goal: "Fill the three flowers.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "bond",
+		name: "The Stronger Bond",
+		hint: "First Steps · Par 7",
+		goal: "Fill all three flowers.",
+		extent: 4.85,
+	},
+	Puzzle {
+		key: "night-garden",
+		name: "The Night Garden",
+		hint: "First Steps · Par 6",
+		goal: "Join both lanterns with four tiles.",
+		extent: 5.15,
+	},
+	Puzzle {
 		key: "sprout",
 		name: "Sprout",
-		hint: "First Steps · Par 2",
+		hint: "Warm-ups · Par 2",
 		goal: "Move to the flower.",
 		extent: 4.1,
 	},
 	Puzzle {
 		key: "stones",
 		name: "Stepping Stones",
-		hint: "First Steps · Par 2",
+		hint: "Warm-ups · Par 2",
 		goal: "Cross two steps in one move.",
 		extent: 4.1,
 	},
 	Puzzle {
 		key: "fork",
 		name: "The Fork",
-		hint: "First Steps · Par 3",
+		hint: "Warm-ups · Par 3",
 		goal: "Choose the path to the flower.",
 		extent: 4.1,
 	},
 	Puzzle {
 		key: "colors",
 		name: "Two Colors",
-		hint: "First Steps · Par 4",
+		hint: "Warm-ups · Par 4",
 		goal: "Match each tile to its flower.",
 		extent: 4.1,
 	},
@@ -192,6 +276,24 @@ pub(crate) fn search(query: &str) -> Vec<&'static Puzzle> {
 pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 	let puzzle = by_name(name)?;
 	Some(match puzzle.key {
+		"petal" => ("Count both steps.", "Work back two steps from the flower."),
+		"roads" => ("Each dot counts one step.", "The long stride can cross a blue tile."),
+		"helping" => ("A double needs one helper.", "Which tile can leave gold on its own?"),
+		"company" => ("Neutral neighbors can help.", "Which flower stays next to gold?"),
+		"narrows" => ("Zags hit their own color.", "Look at the guardian beside each path."),
+		"morning" => ("An unmatched bead adds pressure.", "Which path keeps the bead near blue?"),
+		"moon-pass" => {
+			("A crescent can survive a tie.", "Keep only the guardian next to the moon.")
+		}
+		"trading" => {
+			("A plain single can start a swap.", "Which tile can walk onto the left flower?")
+		}
+		"threads" => ("A braid needs both colors.", "Which tile completes both braids?"),
+		"sisters" => ("A triple needs two neighbors.", "A full braid still counts as one helper."),
+		"bond" => ("Two hits need three matches.", "Which side flower helps at the crossing?"),
+		"night-garden" => {
+			("Build a chain of positive links.", "Protect the bead, then guard the left end.")
+		}
 		"sprout" => (puzzle.goal, "Place your tile on gold, then tap it to move."),
 		"stones" => (puzzle.goal, "The middle site counts as one step."),
 		"fork" => (puzzle.goal, "Which branch ends next to the flower?"),
@@ -226,6 +328,26 @@ pub(crate) struct Playlist {
 pub(crate) const FIRST_STEPS: Playlist = Playlist {
 	id: "first-steps",
 	title: "First Steps",
+	skill: Some("Learn to move, match and cross guarded paths"),
+	keys: &[
+		"petal",
+		"roads",
+		"helping",
+		"company",
+		"narrows",
+		"morning",
+		"moon-pass",
+		"trading",
+		"threads",
+		"sisters",
+		"bond",
+		"night-garden",
+	],
+};
+
+const WARM_UPS: Playlist = Playlist {
+	id: "warm-ups",
+	title: "Warm-ups",
 	skill: Some("Move and match plain tiles"),
 	keys: &["sprout", "stones", "fork", "colors", "bloom"],
 };
@@ -249,6 +371,7 @@ pub(crate) const PLAYLISTS: &[Playlist] = &[
 		skill: Some("Try one new trick on each small board"),
 		keys: &["crossing", "beside", "exchange", "thorn", "dew", "weave"],
 	},
+	WARM_UPS,
 	Playlist { id: "beginner", title: "Beginner", skill: None, keys: &["bloom", "twin", "brook"] },
 	Playlist {
 		id: "intermediate",
@@ -308,6 +431,12 @@ impl Choice {
 	pub fn restore(saved: &str) -> Option<Self> {
 		let (key, id): (&str, Option<&str>) = serde_json::from_str(saved).ok()?;
 		let key = PUZZLES.iter().find(|p| p.key == key)?.key;
+		// Before the twelve-board course, First Steps held the five warm-ups.
+		let id = if id == Some(FIRST_STEPS.id) && WARM_UPS.keys.contains(&key) {
+			Some(WARM_UPS.id)
+		} else {
+			id
+		};
 		let playlist = PLAYLISTS.iter().find(|p| Some(p.id) == id && p.keys.contains(&key));
 		Some(Self { key, playlist })
 	}
@@ -342,8 +471,8 @@ mod tests {
 			assert!(names.insert(puzzle.name) && keys.insert(puzzle.key));
 			assert!(PLAYLISTS.iter().any(|p| p.keys.contains(&puzzle.key)));
 		}
-		assert_eq!(PUZZLES.len(), 21);
-		assert_eq!(PUZZLES.len() - 1 + crate::puzzle::crown::DEALS, 23);
+		assert_eq!(PUZZLES.len(), 33);
+		assert_eq!(PUZZLES.len() - 1 + crate::puzzle::crown::DEALS, 35);
 	}
 
 	#[test]
@@ -361,9 +490,15 @@ mod tests {
 		let beginner = Choice::restore(r#"["bloom","beginner"]"#).unwrap_or_default();
 		assert_eq!(beginner.next().map(|c| c.key), Some("twin"));
 		assert_eq!(beginner.playlist.map(|p| p.progress(&scores)), Some(1));
-		assert_eq!(FIRST_STEPS.progress(&scores), 1);
+		assert_eq!(WARM_UPS.progress(&scores), 1);
+		assert_eq!(
+			Choice::restore(r#"["bloom","first-steps"]"#).unwrap().playlist,
+			Some(&WARM_UPS)
+		);
+		assert_eq!(FIRST_STEPS.progress(&scores), 0);
+		assert_eq!(FIRST_STEPS.keys.len(), 12);
 		let mut choice = FIRST_STEPS.resume(&scores);
-		assert_eq!(choice.key, "sprout");
+		assert_eq!(choice.key, "petal");
 		for &key in &FIRST_STEPS.keys[..FIRST_STEPS.keys.len() - 1] {
 			assert_eq!(choice.key, key);
 			assert_eq!(FIRST_STEPS.resume(&scores), choice);
@@ -371,10 +506,11 @@ mod tests {
 			choice = choice.next().unwrap_or_default();
 			assert_eq!(Choice::restore(&choice.save()?), Some(choice));
 		}
-		assert_eq!(choice.key, "bloom");
+		assert_eq!(choice.key, "night-garden");
 		assert_eq!(choice.next(), None);
+		scores.insert(choice.key.to_owned(), 6);
 		assert_eq!(FIRST_STEPS.progress(&scores), FIRST_STEPS.keys.len());
-		assert_eq!(FIRST_STEPS.resume(&scores).key, "sprout");
+		assert_eq!(FIRST_STEPS.resume(&scores).key, "petal");
 		assert_eq!(Choice::featured("bloom").next(), None);
 		assert_eq!(Choice::restore(r#"["unknown","first-steps"]"#), None);
 		assert_eq!(Choice::restore(r#"["crown","first-steps"]"#).and_then(Choice::next), None);

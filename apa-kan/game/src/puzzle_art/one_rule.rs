@@ -1,4 +1,4 @@
-//! Painted vignettes for One New Rule. Branches follow the actual arcs;
+//! Painted vignettes for the learning playlists. Branches follow the actual arcs;
 //! every socket and the live link outlines are drawn by the shared foreground.
 use super::*;
 
@@ -6,11 +6,25 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let board = game.board();
 	let (ground, foliage, accent) = match board.name() {
 		"Blue Crossing" => ([0.04, 0.23, 0.36], [0.09, 0.40, 0.51], [0.37, 0.85, 0.78]),
-		"Side by Side" => ([0.13, 0.29, 0.22], [0.30, 0.54, 0.32], [0.99, 0.56, 0.26]),
-		"Change Places" => ([0.27, 0.12, 0.29], [0.44, 0.24, 0.44], [0.96, 0.42, 0.56]),
-		"Thorn Path" => ([0.30, 0.10, 0.17], [0.56, 0.24, 0.25], [0.94, 0.32, 0.36]),
-		"Dewdrop" => ([0.045, 0.26, 0.26], [0.12, 0.46, 0.38], [0.32, 0.78, 0.95]),
-		"Woven Bridge" => ([0.12, 0.13, 0.32], [0.24, 0.30, 0.54], [0.94, 0.32, 0.32]),
+		"A Helping Hand" | "Side by Side" => {
+			([0.13, 0.29, 0.22], [0.30, 0.54, 0.32], [0.99, 0.56, 0.26])
+		}
+		"Trading Places" | "Change Places" => {
+			([0.27, 0.12, 0.29], [0.44, 0.24, 0.44], [0.96, 0.42, 0.56])
+		}
+		"Thorn Narrows" | "Thorn Path" => {
+			([0.30, 0.10, 0.17], [0.56, 0.24, 0.25], [0.94, 0.32, 0.36])
+		}
+		"Morning Dew" | "Dewdrop" => ([0.045, 0.26, 0.26], [0.12, 0.46, 0.38], [0.32, 0.78, 0.95]),
+		"Loose Threads" | "Woven Bridge" => {
+			([0.12, 0.13, 0.32], [0.24, 0.30, 0.54], [0.94, 0.32, 0.32])
+		}
+		"Strange Company" => ([0.08, 0.22, 0.29], [0.17, 0.41, 0.43], [0.94, 0.57, 0.25]),
+		"Three Sisters" => ([0.23, 0.11, 0.24], [0.49, 0.23, 0.37], [0.96, 0.47, 0.57]),
+		"The Stronger Bond" => ([0.04, 0.19, 0.23], [0.09, 0.38, 0.39], [0.96, 0.66, 0.28]),
+		"Moon Pass" | "The Night Garden" => {
+			([0.046, 0.105, 0.24], [0.115, 0.24, 0.36], [0.89, 0.32, 0.27])
+		}
 		_ => return Vec::new(),
 	};
 	let mut field = ArtPoly::new(ground, -2.95);
@@ -19,6 +33,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut ink = ArtPoly::new(INK, -2.65);
 	let mut silk = ArtPoly::new(accent, -2.55);
 	let mut gold = ArtPoly::new(GOLD, -2.45);
+	let mut moon = None;
 	let mut ivory = ArtPoly::new(CREAM, -2.35);
 
 	// A scalloped border of alternating seeds and paired leaflets.
@@ -63,7 +78,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 				}
 			}
 		}
-		"Woven Bridge" => {
+		"The Night Garden" | "Loose Threads" | "Woven Bridge" => {
 			// Two hanging lanterns and a woven reflection beneath the arch.
 			for row in 0..3 {
 				let y = -1.12 - 0.56 * row as f64;
@@ -85,7 +100,10 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 					ivory.disc(l, p, 0.042);
 				}
 			}
-			for [x, y] in [board.position(1), board.position(2)] {
+			let crate::puzzle::Goal::Bridge { ends } = game.puzzle_goal() else {
+				return Vec::new();
+			};
+			for [x, y] in ends.map(|id| board.position(id)) {
 				let p = [x, y];
 				ink.fill(l, &ellipse(p, 0., 0.93, 1.23));
 				silk.fill(l, &ellipse(p, 0., 0.85, 1.14));
@@ -109,7 +127,9 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 				for (i, s) in [(3, 1.), (6, -1.), (8, 1.)] {
 					let [x, y] = path[i];
 					let a = (path[i + 1][1] - y).atan2(path[i + 1][0] - x) + s * 1.16;
-					if board.name() == "Thorn Path" && (arc.from == 1 || arc.to == 1) {
+					if board.name() == "Thorn Narrows"
+						|| (board.name() == "Thorn Path" && (arc.from == 1 || arc.to == 1))
+					{
 						leaves.fill(l, &[path[i - 1], offset([x, y], a, 0.59), path[i + 1]]);
 					} else {
 						leaves.fill(l, &petal([x, y], a, 1.15, 0.28));
@@ -118,7 +138,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 				}
 			}
 			match board.name() {
-				"Dewdrop" => {
+				"Morning Dew" | "Dewdrop" => {
 					// Pointed water drop on a folded leaf.
 					let p = [-0.15, 0.56];
 					leaves.fill(l, &petal([-0.83, -0.5], 0.24, 1.82, 0.43));
@@ -137,7 +157,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 					ivory.fill(l, &ellipse([-0.39, 0.69], -0.37, 0.073, 0.18));
 					ivory.disc(l, [-0.43, 0.41], 0.056);
 				}
-				"Thorn Path" => {
+				"Thorn Narrows" | "Thorn Path" => {
 					// A curled rose at the heart of the bramble.
 					let p = [0.32, -0.11];
 					for i in 0..7 {
@@ -150,11 +170,33 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 						.collect();
 					gold.line(l, &spiral, 0.10, 0.028);
 				}
+				"Moon Pass" => {
+					// A thin crescent over the ridge, clear of the central crossing.
+					let mut sky = ArtPoly::new(ground, -2.3);
+					ivory.disc(l, [-1.92, 2.14], 0.86);
+					sky.disc(l, [-1.61, 2.32], 0.77);
+					ivory.fill(l, &ellipse([2.18, 1.77], 0., 0.06, 0.2));
+					ivory.fill(l, &ellipse([2.18, 1.77], 0., 0.2, 0.06));
+					moon = Some(sky);
+				}
+				"Strange Company" | "Three Sisters" | "The Stronger Bond" => {
+					for side in [-1., 1.] {
+						for i in 0..4 {
+							let a = FRAC_PI_2 + side * (0.43 + 0.15 * i as f64);
+							let tip = offset([0., 0.], a, 3.82);
+							leaves.fill(l, &petal(tip, a + PI + side * 0.5, 0.8, 0.17));
+							gold.disc(l, tip, 0.068);
+						}
+					}
+				}
 				_ => {
 					// Matched orange wings over the two shoots, or a pink
 					// moth crossing between the two gold starts.
-					let p =
-						if board.name() == "Side by Side" { [0., 1.05] } else { [-0.96, -1.97] };
+					let p = if matches!(board.name(), "A Helping Hand" | "Side by Side") {
+						[0., 1.05]
+					} else {
+						[-0.96, -1.97]
+					};
 					for s in [-1., 1.] {
 						for (angle, length, width) in [(0.89, 1.44, 0.44), (2.12, 1.07, 0.31)] {
 							let a = FRAC_PI_2 + s * angle;
@@ -183,5 +225,7 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 		}
 		gold.disc(l, p, 0.36);
 	}
-	vec![field, leaves, veins, ink, silk, gold, ivory]
+	let mut art = vec![field, leaves, veins, ink, silk, gold, ivory];
+	art.extend(moon);
+	art
 }

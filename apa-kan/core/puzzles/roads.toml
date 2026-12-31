@@ -1,0 +1,46 @@
+name = "Two Roads"
+description = "Fill both blue flowers."
+par = 4
+
+[theme]
+name = "roads"
+background = [0.037, 0.18, 0.16]
+spawn = [1.0, 0.78, 0.38]
+crown = [1.0, 0.86, 0.55]
+node = [0.037, 0.18, 0.16]
+arc = [0.95, 0.78, 0.47]
+rim = [1.0, 0.94, 0.75]
+
+[board]
+name = "Two Roads"
+center = 0
+crowns = [1, 2]
+
+[board.spawns]
+open = [0]
+
+[board.geometry]
+kind = "graph"
+nodes = [[0, -2.6], [-1.5, 0], [-0.45, 2.9], [2.5, -0.1]]
+edges = [[0, 1], [1, 2], [0, 3]]
+paths = [
+    [[0.0, -2.6], [-0.492, -2.018], [-0.906, -1.39], [-1.242, -0.717], [-1.5, 0.0]],
+    [[-1.5, 0.0], [-1.107, 0.678], [-0.801, 1.387], [-0.582, 2.128], [-0.45, 2.9]],
+    [[0.0, -2.6], [0.512, -1.863], [1.1, -1.2], [1.762, -0.613], [2.5, -0.1]],
+]
+
+[[crowns]]
+node = 1
+color = "blue"
+
+[[crowns]]
+node = 2
+color = "blue"
+
+[[hand]]
+colors = ["blue"]
+dots = 1
+
+[[hand]]
+colors = ["blue"]
+dots = 2
