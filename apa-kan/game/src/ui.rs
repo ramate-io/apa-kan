@@ -1168,6 +1168,19 @@ fn click_action(
 		return None;
 	}
 	if let Some(node) = hit_node(&play.game, layout, board_pos) {
+		// A tap on an empty goal explains how to reach it. Keep a selected
+		// hand tile ready for placement, and let actual moves resolve below.
+		if play.game.rules().solo
+			&& play.game.tile_at(node).is_none()
+			&& !play.game.board().is_spawn(node)
+			&& !matches!(play.selection, Selection::Piece(_))
+		{
+			if !matches!(play.selection, Selection::Bench(_)) {
+				play.selection = Selection::None;
+			}
+			play.warning = feedback::site_role(&play.game, node);
+			return None;
+		}
 		match play.selection {
 			// Legal targets come from the engine (team spawn zones, suicide
 			// bans). Other empty spawn-zone nodes still try the ADD so the
@@ -1475,7 +1488,14 @@ fn update_add_warning(play: &mut PlayState) {
 		Selection::Spawn(node) => {
 			let risky =
 				play.game.bench(player).iter().any(|t| play.game.would_overwhelm_add(*t, node));
-			if !risky {
+			if play.game.rules().solo {
+				play.warning = if risky {
+					"Choose a hand tile. Some won’t survive here."
+				} else {
+					"Choose a tile from your hand for this +."
+				}
+				.into();
+			} else if !risky {
 				play.warning = format!("Spawn {node}: pick an unplaced deck tile to ADD.");
 			} else {
 				play.warning = "Some tiles would be lost here.".into();
@@ -1491,11 +1511,27 @@ fn update_add_warning(play: &mut PlayState) {
 					.map(|s| s.to_string())
 					.collect();
 				if targets.is_empty() {
-					play.warning = "No legal site for this tile.".into();
+					play.warning = if play.game.rules().solo
+						&& play
+							.game
+							.board()
+							.spawns()
+							.iter()
+							.all(|&id| play.game.tile_at(id).is_some())
+					{
+						"Move a tile off a start to free a +."
+					} else {
+						"No legal site for this tile."
+					}
+					.into();
 				} else if bad.is_empty() {
 					play.warning = format!("Selected {} - click an ADD marker.", tile.kind_label());
 				} else {
-					play.warning = format!("Trade · Your tile falls at {}.", bad.join(", "));
+					play.warning = if play.game.rules().solo {
+						"Choose a + carefully. This tile may be captured.".into()
+					} else {
+						format!("Trade · Your tile falls at {}.", bad.join(", "))
+					};
 				}
 			}
 		}
@@ -2272,7 +2308,7 @@ fn refresh_view(
 
 	let palette = game.palette();
 	{
-		for poly in puzzle_view::art(layout, game) {
+		for poly in puzzle_view::art(layout, game, art.palette) {
 			spawn_filled_tris(
 				&mut commands,
 				&mut meshes,
@@ -2374,7 +2410,7 @@ fn refresh_view(
 					.id();
 				camera::attach_view(&mut commands, e);
 			}
-		} else if game.tile_at(id).is_none() {
+		} else if game.tile_at(id).is_none() && !puzzle_view::painted_node(game, mark) {
 			spawn_empty_node(
 				&mut commands,
 				&mut meshes,
@@ -2408,7 +2444,7 @@ fn refresh_view(
 				p,
 				layout.tile_radius + 4.0,
 				layout.tile_radius + 7.0,
-				rgb(visual::HIGHLIGHT_RGB),
+				rgb(puzzle_view::START),
 				visual::Z_HIGHLIGHT,
 			);
 		}
@@ -2488,7 +2524,7 @@ fn refresh_view(
 					p,
 					layout.tile_radius + 6.0,
 					layout.tile_radius + 9.0,
-					rgb(visual::HIGHLIGHT_RGB),
+					rgb(if game.rules().solo { puzzle_view::START } else { visual::HIGHLIGHT_RGB }),
 					visual::Z_HIGHLIGHT,
 				);
 			}

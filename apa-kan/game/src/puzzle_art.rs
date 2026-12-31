@@ -35,10 +35,18 @@ pub(super) fn ellipse(center: Point, angle: f64, rx: f64, ry: f64) -> Vec<Point>
 }
 
 pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
+	paint(layout, game, Default::default())
+}
+
+pub(crate) fn paint(
+	layout: &ViewLayout,
+	game: &Game,
+	palette: crate::visual::RingPalette,
+) -> Vec<ArtPoly> {
 	let board = game.board();
 	let mut art = match board.name() {
 		"The First Petal" | "Two Roads" | "Sprout" | "Stepping Stones" | "The Fork"
-		| "Two Colors" => first_steps::paint(layout, game),
+		| "Two Colors" => first_steps::paint(layout, game, palette),
 		"A Helping Hand" | "Strange Company" | "Thorn Narrows" | "Morning Dew" | "Moon Pass"
 		| "Trading Places" | "Loose Threads" | "Three Sisters" | "The Stronger Bond"
 		| "The Night Garden" | "Blue Crossing" | "Side by Side" | "Change Places"
@@ -49,30 +57,37 @@ pub fn world_polygons(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 		"Lily Delta" => lilies(layout, game),
 		"Peacock Court" => peacock(layout, game),
 		"Moon Bridge" | "Firefly Ring" => crate::pattern_art::world_polygons(layout, game),
-		_ => return Vec::new(),
+		_ => Vec::new(),
 	};
 	let mut ring = ArtPoly::new(INK, 0.2);
 	let mut socket = ArtPoly::new(CREAM, 0.25);
-	let mut gold = ArtPoly::new(GOLD, 0.25);
 	let mut well = ArtPoly::new(INK, 0.3);
+	let mut dots = Vec::new();
 	for (id, &center) in board.positions().iter().enumerate() {
-		if matches!(game.puzzle_goal(),crate::puzzle::Goal::Bridge{ends} if ends.contains(&(id as u8)))
+		if matches!(game.puzzle_goal(), crate::puzzle::Goal::Bridge { ends } if ends.contains(&(id as u8)))
 		{
 			ring.disc(layout, center, 0.446);
 			socket.disc(layout, center, 0.409);
 			well.disc(layout, center, 0.37);
-		} else if board.is_spawn(id as u8) {
-			ring.disc(layout, center, 0.208);
-			gold.disc(layout, center, 0.175);
-			well.disc(layout, center, 0.137);
-		} else if board.crowns().contains(&(id as u8)) {
-			ring.disc(layout, center, 0.23);
+		} else if game.is_crown_node(id as u8) {
+			// Every goal has the same ivory collar. A hollow center
+			// accepts any color, a filled center requires that ring.
+			ring.disc(layout, center, 0.29);
+			socket.disc(layout, center, 0.25);
+			well.disc(layout, center, 0.205);
+			if let Some(need) = game.crown_required_color(id as u8) {
+				let mut dot = ArtPoly::new(palette.rgb(need).map(|v| f32::from(v) / 255.), 0.35);
+				dot.disc(layout, center, 0.16);
+				dots.push(dot);
+			}
 		} else {
-			ring.disc(layout, center, 0.128);
-			socket.disc(layout, center, 0.096);
+			let r = f64::from(layout.node_radius / layout.scale).max(0.074);
+			ring.disc(layout, center, r * 1.56);
+			socket.disc(layout, center, r * 1.29);
 		}
 	}
-	art.extend([ring, socket, gold, well]);
+	art.extend([ring, socket, well]);
+	art.extend(dots);
 	art
 }
 
@@ -456,7 +471,7 @@ mod tests {
 	}
 
 	#[test]
-	fn first_bloom_reuses_the_gold_start() -> Result<(), String> {
+	fn first_bloom_reuses_the_start() -> Result<(), String> {
 		play_to_par("bloom", &[add(0, 0), step(0, 3), add(0, 0), step(0, 4)])
 	}
 

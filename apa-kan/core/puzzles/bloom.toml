@@ -1,5 +1,5 @@
 name = "First Bloom"
-description = "Place a tile on gold, then move it two steps to the flower of its color. Fill both flowers."
+description = "Place a tile on +, then move it two steps to the flower of its color. Fill both flowers."
 par = 4
 
 [theme]

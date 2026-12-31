@@ -34,7 +34,7 @@ During a match, pinch the board to zoom and drag to pan. **Fit** restores the wh
 
 ## Solo puzzles
 
-Choose **Puzzles**, select a tile from your hand and place it on a gold starting spot. Select the tile again to see its destinations. Move exactly one step per dot or triangle. On boards with colored goals, match any ring to the center of each goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Each placement, move or swap counts toward par. You can keep playing past it.
+Choose **Puzzles**, select a tile from your hand and place it on a **+**. Select the tile again to see where it can move. Tap an empty flower to see what belongs there. An open center accepts any color. Move exactly one step per dot or triangle. On boards with colored goals, match any ring to the center of each goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Each placement, move or swap counts toward par. You can keep playing past it.
 
 Each extra ring needs a different friendly neighbor at the starting site. The contact must match or tie from the moving tile’s side. A single plain ring can start a swap with an adjacent friendly tile. After a move or swap, each displaced tile must wait two more actions before returning to its previous site.
 
@@ -43,24 +43,24 @@ The color names below use the default Mosaic palette.
 | Board | Challenge | Par |
 | --- | --- | --- |
 | The First Petal | Choose a start exactly two steps from the flower. | 2 |
-| Two Roads | Allocate the near and far flowers to different strides. | 4 |
+| Two Roads | Cross each guardian with the tile that shares its color. | 4 |
 | A Helping Hand | Place a neighbor beside the double before it departs. | 4 |
-| Strange Company | Use a neutral neighbor to support a double. | 6 |
+| Strange Company | Find a friendly double that helps beside the guardian. | 6 |
 | Thorn Narrows | Choose a safe bank for each color beside the zags. | 6 |
-| Morning Dew | Find the bank where the bead matches its neighbor. | 6 |
+| Morning Dew | Find the bank where the bead matches its neighbor. | 5 |
 | Moon Pass | Cross with the Crescent Moon while the flank is empty. | 5 |
-| Trading Places | Use the single to swap the double onto a flower. | 5 |
-| Loose Threads | Connect two different braids through one tile. | 4 |
+| Trading Places | Start the swap with the plain single to move the double onto a flower. | 7 |
+| Loose Threads | Fill all three lanterns. Defend the middle tile against three zag hits. | 4 |
 | Three Sisters | Support the triple with two distinct friendly neighbors. | 6 |
 | The Stronger Bond | Bring enough matching strength to withstand two zag hits. | 7 |
-| The Night Garden | Connect four tiles and defend the guarded lantern. | 6 |
+| The Night Garden | Fill four lanterns and survive the zags on the left. | 6 |
 | Sprout | Move one step to the flower. | 2 |
 | Stepping Stones | Count the middle site on a two-step walk. | 2 |
 | The Fork | Choose the path that reaches the flower. | 3 |
 | Two Colors | Match two tiles to their flowers in either order. | 4 |
-| First Bloom | Match your two tiles to the two flowers. Both tiles start at the same gold site. | 4 |
+| First Bloom | Match your two tiles to the two flowers. Both tiles start at the same +. | 4 |
 | Blue Crossing | Count the occupied site as a step. | 2 |
-| Side by Side | Help the double ring leave the gold site. | 4 |
+| Side by Side | Help the double ring leave the start. | 4 |
 | Change Places | Swap adjacent tiles to reach the flowers. | 5 |
 | Thorn Path | Keep clear of the lapis zigzag. | 3 |
 | Dewdrop | Keep the bead beside a compatible color. | 4 |
@@ -76,7 +76,7 @@ The color names below use the default Mosaic palette.
 | Peacock Court | Reach five feather eyes while a rival patrols the central fan alongside a fixed guardian. | 18 |
 | Crown Ascent | Route eight tiles from six roots through the forks of the Tree of Life. There are no opponents. **Next deal** cycles through three hands and sets of leaf colors. | 32, 36, 39 |
 
-On **Loose Threads**, **The Night Garden**, **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On the other boards, fill every flower or leaf at once. Uncolored flowers accept any tile. Neighboring tiles link when both score more matches than conflicts. A mint line lights up along each link. Hold or double-click a tile to inspect its rings.
+On **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On **Loose Threads** and **The Night Garden**, keep every lantern occupied at once. On the other boards, fill every flower or leaf at once. Uncolored flowers accept any tile. Neighboring tiles link when both score more matches than conflicts. A check marks each scoring link while you play. A hollow circle on an edge means the contact is neutral. On a bridge, the chain must start and end on the lanterns. On a loop, every tile needs two links and the loop must surround the center. Hold or double-click a tile to inspect its rings.
 
 - A plain ring can match the same color on a neighboring tile.
 - A bead rewards a color match and adds a conflict when unmatched.

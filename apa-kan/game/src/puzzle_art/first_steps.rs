@@ -2,7 +2,11 @@
 //! playable graph so the shared foreground can always trace the route.
 use super::*;
 
-pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
+pub(super) fn paint(
+	l: &ViewLayout,
+	game: &Game,
+	palette: crate::visual::RingPalette,
+) -> Vec<ArtPoly> {
 	let board = game.board();
 	let (soil, foliage) = match board.name() {
 		"The First Petal" | "Sprout" => ([0.055, 0.26, 0.23], [0.18, 0.58, 0.38]),
@@ -123,7 +127,9 @@ pub(super) fn paint(l: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	let mut art = vec![field, shadow, leaf, vein, ivory];
 	for &id in board.crowns() {
 		let p = board.position(id);
-		let hue = game.crown_required_color(id).map_or(GOLD, crate::visual::tile_rgb);
+		let hue = game
+			.crown_required_color(id)
+			.map_or(foliage, |c| palette.rgb(c).map(|v| f32::from(v) / 255.));
 		let mut outline = ArtPoly::new(INK, -2.5);
 		let mut petals = ArtPoly::new(CREAM, -2.4);
 		let mut pollen = ArtPoly::new(hue, -2.3);

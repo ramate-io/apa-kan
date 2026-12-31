@@ -634,7 +634,7 @@ pub(super) fn build(
 		c.entity(content).add_child(notice);
 	}
 	let view = match shell.page {
-		ShellPage::Puzzles => puzzles::build(c, font, &shell.puzzles, width, assets),
+		ShellPage::Puzzles => puzzles::build(c, font, &shell.puzzles, width, assets, prefs.palette),
 		ShellPage::HeadToHead if shell.review => collection::review(c, font, shell, width, library),
 		ShellPage::HeadToHead => lobby::build(c, font, shell, width, library, assets),
 		ShellPage::Tiles => collection::build(c, font, shell, width, library, host),

@@ -150,12 +150,24 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			await checkNote("crossed", "Shared color");
 			await route(...routes[1]);
 		} else if (key === "company") {
+			// A neutral guardian alone cannot support a move.
+			await route(2,1);
+			await page.touchscreen.tap(...(await snap(page)).match.nodes[1]);
+			const pick = await wait(s => s.match.selection === "Piece(1)", "select plain double");
+			await page.touchscreen.tap(...pick.match.nodes[4]);
+			const blocked = await wait(s => s.match.warning.includes("friendly neighbor"), "guardian isn't a helper");
+			assert.equal(blocked.match.moves, 1);
+			await capture("company-guardian");
+			await undoTo(0);
 			await route(...routes[0]);
 			await route(0,1);
-			await checkNote("conflict", "An unmatched bead");
+			const lost = await checkNote("conflict", "Two neighbors miss the bead");
+			assert.equal(lost.hand.length, 2);
+			assert.deepEqual(lost.puzzle_progress, [0,3]);
 			await undoTo(1);
 			await route(...routes[1]);
-			await checkNote("helper", "A neutral neighbor");
+			const safe = await checkNote("helper", "A neutral neighbor");
+			assert.equal(safe.hand.length, 1);
 			for (const r of routes.slice(2)) await route(...r);
 		} else if (key === "morning") {
 			await route(...routes[0]);
@@ -178,17 +190,37 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			await checkNote("plain", "The plain single can swap");
 			for (const r of routes.slice(2)) await route(...r);
 		} else if (key === "threads") {
-			await route(...routes[0]);
+			// The left lantern is also a start, the right one needs a move.
+			const board = (await snap(page)).match;
+			await page.touchscreen.tap(...board.hand[0]);
+			await wait(s => s.match.selection === "Bench(0)", "select double");
+			await page.touchscreen.tap(...board.nodes[2]);
+			const goal = await wait(s => s.match.warning.includes("into this lantern"), "lantern role");
+			assert.equal(goal.match.moves, 0);
+			assert.equal(goal.match.selection, "Bench(0)");
+			await capture("threads-lantern");
+			await page.touchscreen.tap(...goal.match.nodes[1]);
+			await wait(s => s.match.moves === 1, "place at the middle lantern");
 			await route(1,0);
 			const full = await checkNote("full", "Both colors match");
-			assert.deepEqual(full.puzzle_progress, [1,2]);
+			assert.deepEqual(full.puzzle_progress, [2,3]);
+			// Swap which triple is left in hand. The partial braid ties
+			// the guardian's pressure and returns to hand on placement.
+			for (const r of routes.slice(2)) await route(...r);
+			const lost = await checkNote("returned", "Partial braid.");
+			assert.equal(lost.moves, 4);
+			assert.equal(lost.hand.length, 1);
+			assert.deepEqual(lost.puzzle_progress, [2,3]);
+			assert(!lost.over);
+			await undoTo(3);
+			await undoTo(2);
 			await undoTo(1);
 			await route(...routes[1]);
 			const partial = await checkNote("partial", "One shared color");
-			assert.deepEqual(partial.puzzle_progress, [0,2]);
+			assert.deepEqual(partial.puzzle_progress, [2,3]);
 			for (const r of routes.slice(2)) await route(...r);
 		} else if (key === "night-garden") {
-			// The same hand can lose a bead on the bridge or a braid by the lantern.
+			// First test an unmatched bead, then a braid without enough defense.
 			await route(0,2);
 			await route(1,1);
 			await checkNote("bead", "An unmatched bead added pressure");
@@ -201,7 +233,21 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			await undoTo(2);
 			await undoTo(1);
 			await undoTo(0);
-			for (const r of routes) await route(...r);
+			// Compare both braids at the same guarded lantern. Only the triple
+			// shares the third zag color. Undo and win with the double.
+			for (const r of routes.slice(0, -1)) await route(...r);
+			const ready = (await snap(page)).match;
+			assert.deepEqual(ready.puzzle_progress, [3,4]);
+			await capture("night-garden-choice");
+			await route("board",1,0);
+			const lost = await checkNote("triple", "All three zags hit");
+			assert.equal(lost.hand.length, 1);
+			assert.deepEqual(lost.puzzle_progress, [2,4]);
+			await undoTo(5);
+			await route(...routes.at(-1));
+			const finish = (await snap(page)).match;
+			assert.deepEqual(finish.puzzle_progress, [4,4]);
+			assert.match(finish.status, /winner: One, reason: Crown/);
 		} else if (key === "moon-pass") {
 			// Compare both guardians from the exact same starting position.
 			await route(...routes[0]);

@@ -91,7 +91,7 @@ pub fn write_png_view_preview(
 	let bg = visual::rgb8(game.palette().map(|p| p.background).unwrap_or(visual::BG_RGB));
 	let mut img = RgbaImage::from_pixel(width, height, rgba(bg[0], bg[1], bg[2], 255));
 	// Paint the node outlines above the playable edges as in the live camera.
-	let art = crate::puzzle_view::art(&layout, game);
+	let art = crate::puzzle_view::art(&layout, game, Default::default());
 	let (background, sockets) = art.split_at(art.partition_point(|p| p.z < visual::Z_ARC));
 	draw_grove_art(&mut img, background, &layout);
 	draw_arcs(&mut img, game, &layout);
@@ -181,6 +181,9 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 			);
 		}
 		if game.tile_at(id).is_some() {
+			continue;
+		}
+		if crate::puzzle_view::painted_node(game, mark) {
 			continue;
 		}
 		let fill = visual::node_fill_rgb(mark, game.palette());
@@ -1338,6 +1341,84 @@ mod tests {
 		n
 	}
 
+	#[test]
+	fn flower_centers_show_the_required_ring_or_an_open_socket() -> Result<(), String> {
+		let game = crate::puzzle::PuzzleSpec::load("bond")?.build_game()?;
+		let layout = png_layout(&game, 480, 480);
+		let center = |id| layout.board_to_image(game.board().position(id)).map(|v| v as u32);
+		let [x, y] = center(2);
+		for palette in visual::RingPalette::ALL {
+			let mut img = RgbaImage::new(480, 480);
+			draw_grove_art(&mut img, &crate::puzzle_view::art(&layout, &game, palette), &layout);
+			draw_nodes(&mut img, &game, &layout);
+			assert_eq!(img.get_pixel(x, y).0[..3], palette.rgb(TileColor::Green));
+			for id in [3, 6] {
+				let [x, y] = center(id);
+				assert!(img.get_pixel(x, y).0[..3].iter().all(|&v| v < 60));
+			}
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn puzzle_starts_and_checks_follow_the_live_position() -> Result<(), String> {
+		use crate::{
+			game::Action,
+			puzzle::PuzzleSpec,
+			puzzle_view::{art, START},
+		};
+		let mut g = PuzzleSpec::load("threads")?.build_game()?;
+		let l = png_layout(&g, 640, 640);
+		let paint = |g: &Game| {
+			let mut img = RgbaImage::new(640, 640);
+			draw_grove_art(&mut img, &art(&l, g, Default::default()), &l);
+			draw_nodes(&mut img, g, &l);
+			img
+		};
+		let [left, top, right] = [0, 1, 2].map(|id| l.board_to_image(g.board().position(id)));
+		let mid = l.board_to_image(g.board().arcs()[0].sample(3)[1]);
+		let start = paint(&g);
+		// Two mint starts with dark centers (+). The third lantern needs a move.
+		for point in [left, top] {
+			assert_eq!(px_near(&start, point, START, 0), 0);
+			assert!(px_near(&start, point, START, 10) > 40);
+		}
+		assert_eq!(px_near(&start, right, START, 10), 0);
+		let add = |bench_index, node| Action::Add { bench_index, node };
+		g.apply(add(0, 1))?;
+		assert_eq!(px_near(&paint(&g), top, START, 10), 0);
+		// Lantern occupancy has no scoring checks, even on a full braid.
+		g.apply(add(1, 0))?;
+		assert!(g.linked(0, 1));
+		assert_eq!(px_near(&paint(&g), mid, START, 10), 0);
+		g.apply(Action::Move { from: 1, to: 2 })?;
+		assert!(px_near(&paint(&g), top, START, 10) > 40);
+		g.apply(add(0, 1))?;
+		assert_eq!(g.puzzle_progress(), (2, 3));
+		assert!(px_near(&paint(&g), top, START, 10) > 40);
+
+		// A bridge still marks a scoring contact, then clears it on completion.
+		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
+		let mid = l.board_to_image(bridge.board().arcs()[0].sample(3)[1]);
+		bridge.apply(add(0, 0))?;
+		bridge.apply(Action::Move { from: 0, to: 1 })?;
+		bridge.apply(add(1, 0))?;
+		assert!(px_near(&paint(&bridge), mid, START, 10) > 0);
+		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
+		for action in [
+			add(0, 0),
+			Action::Move { from: 0, to: 1 },
+			add(0, 0),
+			Action::Move { from: 0, to: 2 },
+			add(0, 0),
+		] {
+			bridge.apply(action)?;
+		}
+		assert!(crate::puzzle::is_puzzle_win(bridge.status()));
+		assert_eq!(px_near(&paint(&bridge), mid, START, 10), 0);
+		Ok(())
+	}
+
 	/// Rebuild the shell's transparent medallions from the actual puzzle boards.
 	/// cargo test -p apa-kan --no-default-features --lib puzzle_atlas -- --ignored
 	#[test]
@@ -1362,7 +1443,7 @@ mod tests {
 			crate::puzzle_view::size_tiles(&mut layout, &game);
 			let mut img =
 				RgbaImage::from_pixel(canvas, canvas, rgb_of(game.palette().unwrap().background));
-			let art = crate::puzzle_view::art(&layout, &game);
+			let art = crate::puzzle_view::art(&layout, &game, Default::default());
 			let (back, front) = art.split_at(art.partition_point(|p| p.z < visual::Z_ARC));
 			draw_grove_art(&mut img, back, &layout);
 			draw_arcs(&mut img, &game, &layout);
