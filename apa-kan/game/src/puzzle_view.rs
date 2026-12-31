@@ -23,8 +23,8 @@ pub(crate) fn art(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	link.opacity = 0.33;
 	let radius = layout.tile_radius / layout.scale;
 	for arc in game.board().arcs() {
-		let l = game.tile_at(arc.from).is_some();
-		let r = game.tile_at(arc.to).is_some();
+		let (from, to) = crate::visual::contact_tiles(game, arc);
+		let (l, r) = (from.is_some(), to.is_some());
 		if !l && !r {
 			continue;
 		}

@@ -158,14 +158,8 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
 		let style =
 			contact::Style::new(layout.tile_radius, rgb_of(visual::board_arc_rgb(game.palette())));
-		contact::draw(
-			&mut layer,
-			&pts,
-			game.tile_at(arc.from),
-			game.tile_at(arc.to),
-			game.rules(),
-			style,
-		);
+		let (from, to) = visual::contact_tiles(game, arc);
+		contact::draw(&mut layer, &pts, from, to, game.rules(), style);
 	}
 	layer.paint(img, std::convert::identity);
 }

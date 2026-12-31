@@ -2264,14 +2264,15 @@ fn refresh_view(
 		_ => None,
 	};
 	for arc in board.arcs() {
+		let (from, to) = visual::contact_tiles(game, arc);
 		spawn_arc(
 			&mut commands,
 			&mut meshes,
 			&mut materials,
 			layout,
 			arc,
-			game.tile_at(arc.from),
-			game.tile_at(arc.to),
+			from,
+			to,
 			focus,
 			game.rules(),
 			palette,
