@@ -48,6 +48,8 @@ pub struct GameConfig {
 	pub host: crate::host::HostOverrides,
 	/// Solo puzzle (`--mode puzzle` / `--puzzle`). `None` is H2H.
 	pub puzzle: Option<PuzzleSpec>,
+	/// Initial Crown Ascent deal. Keep the original spec for retries.
+	pub puzzle_deal: usize,
 	/// Pan/zoom speeds and clamps (`assets/camera.toml`, `--camera-config`).
 	pub camera: CameraConfig,
 }
@@ -80,6 +82,7 @@ impl Default for GameConfig {
 			games_log_off: false,
 			host: crate::host::HostOverrides::default(),
 			puzzle: None,
+			puzzle_deal: 0,
 			camera: CameraConfig::default(),
 		}
 	}
@@ -89,6 +92,7 @@ impl GameConfig {
 	/// Load a puzzle board + hand and switch to the solo crown ruleset.
 	pub fn apply_puzzle(&mut self, name_or_path: &str) -> Result<(), String> {
 		self.puzzle = Some(PuzzleSpec::load(name_or_path)?);
+		self.puzzle_deal = 0;
 		self.rules = RuleSet::puzzle();
 		self.skip_setup = true;
 		self.bot1 = Actor::Human;

@@ -165,6 +165,7 @@ enum ShellBtn {
 	UseStarter,
 	Play,
 	PlayPuzzle(crate::puzzle_catalog::Choice),
+	Shuffle(Option<&'static crate::puzzle_catalog::Playlist>),
 	OpenMarket,
 	OpenLegal,
 	OpenPay,
@@ -207,8 +208,11 @@ pub fn plugin(app: &mut App) {
 			std::path::Path::new("menu-icons.png"),
 			&include_bytes!("../assets/menu-icons.png")[..],
 		);
-	let base = LobbyConfig::new(&app.world().resource::<crate::ui::ConfigRes>().0);
-	let shell = ShellState { learn: learn::Flow::load(), ladder: Ladder::load(), ..default() };
+	let cfg = &app.world().resource::<crate::ui::ConfigRes>().0;
+	let base = LobbyConfig::new(cfg);
+	let mut shell = ShellState { learn: learn::Flow::load(), ladder: Ladder::load(), ..default() };
+	// Native --puzzle launches skip the menu and its deep-link handler.
+	shell.puzzles.direct(cfg);
 	app.insert_resource(base)
 		.insert_resource(shell)
 		.init_resource::<HostRes>()
@@ -654,7 +658,10 @@ fn handle_clicks(
 			ShellBtn::Puzzle(action) => {
 				carousel.browsed = matches!(action, puzzles::PuzzleAction::Spotlight(_));
 				shell.puzzles.apply(action);
-				if !matches!(action, puzzles::PuzzleAction::Spotlight(_)) {
+				if matches!(
+					action,
+					puzzles::PuzzleAction::Show(_) | puzzles::PuzzleAction::Track(_)
+				) {
 					scroll.y = 0.;
 				}
 			}
@@ -779,15 +786,15 @@ fn handle_clicks(
 				Err(msg) => shell.notice = msg,
 			},
 			ShellBtn::PlayPuzzle(choice) => {
-				// An offer may temporarily replace the menu. Keep the explicit
-				// choice so it is still selected when the player returns.
 				shell.puzzles.select(choice);
-				shell.enter_lesson(&Route::Puzzles);
-				if shell.practice.is_some() {
+				shell.play_selection(&base.0, &mut start, &mut division);
+				scroll.y = 0.;
+			}
+			ShellBtn::Shuffle(track) => {
+				if shell.puzzles.start_shuffle(track).is_some() {
+					shell.play_selection(&base.0, &mut start, &mut division);
 					scroll.y = 0.;
-					return;
 				}
-				shell.launch_puzzle(choice, &base.0, &mut start, &mut division);
 			}
 			ShellBtn::OpenMarket => {
 				let _ = open_url(&host.0.market_url);

@@ -81,12 +81,12 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			assert(!closed.details && !closed.match.moves && closed.match.selection === "None");
 		}
 		const ready = await wait(s => s.frame > start.frame + 8 && has(s, "Playlist"), name + " ready");
-		assert(!ready.control_tip && !has(ready, "Next") && !ready.match.moves);
+		assert(!ready.control_tip && !has(ready, "Shuffle") && !has(ready, "Next") && !ready.match.moves);
 		await capture(key + "-opening");
 	}
 
 	async function won(moves, next) {
-		const s = await wait(s => s.match?.over && has(s, "Next") === next && has(s, "Retry"), "result");
+		const s = await wait(s => s.match?.over && has(s, next) && has(s, "Retry"), "result");
 		assert.match(s.match.status, /^Won .*winner: One, reason: (Crown|Pattern)/);
 		assert.equal(s.match.moves, moves);
 	}
@@ -125,7 +125,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 				await route(0,0,2);
 				await capture("fork-detour");
 				await route("board",2,4,3);
-				await won(4, true);
+				await won(4, next);
 				await capture("fork-over-par");
 				await tap("Retry");
 				await wait(s => !s.match.over && !s.match.moves, "retry The Fork");
@@ -154,9 +154,10 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await wait(s => has(s, "Sprout") && has(s, "Featured"), "new player selection");
 		await tap("Playlists");
 		await wait(s => has(s, "Start First Steps") && has(s, "Start One New Rule"), "both cards");
+		assert(!has(await snap(page), "Shuffle First Steps"));
 		await capture("cards");
 		await tap("Start First Steps");
-		await solve(first[0], true);
+		await solve(first[0], first[1][1]);
 		if (blocked) {
 			await tap("Playlist");
 			await wait(s => has(s, "Continue First Steps") && best(s, "Sprout", 2), "session score");
@@ -168,12 +169,16 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		for (const track of [first, rules]) {
 			for (const [i, board] of track.entries()) {
 				if (board === first[0]) continue;
-				await tap(i ? "Next" : "Start One New Rule");
-				await solve(board, i + 1 < track.length);
+				await tap(i ? board[1] : "Start One New Rule");
+				await solve(board, track[i+1]?.[1] ?? "Shuffle");
 			}
+			await tap("Shuffle");
+			const shuffled = await wait(s => s.match && !s.match.over && has(s, "Playlist"), "shuffled playlist");
+			assert(track.slice(0, -1).some(([, name]) => name === shuffled.match.board));
 			await tap("Playlist");
 			const title = track === first ? "First Steps" : "One New Rule";
-			await wait(s => has(s, "Replay " + title) && has(s, "All playlists"), title + " completed");
+			await wait(s => has(s, "Replay " + title) && has(s, "Shuffle " + title)
+				&& has(s, "All playlists"), title + " completed");
 			await capture(track === first ? "first-steps" : "one-new-rule");
 			await tap("All playlists");
 		}

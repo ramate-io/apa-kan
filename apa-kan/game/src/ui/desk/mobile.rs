@@ -56,10 +56,10 @@ impl Layout {
 
 	pub(in crate::ui) fn puzzle_viewport(&self) -> Rect {
 		let header = match (self.w < 765., self.h < 480.) {
-			(true, false) => 147.,
+			(true, false) => 130.,
 			(true, true) => 110.,
 			(false, true) => 90.,
-			(false, false) => 112.,
+			(false, false) => 130.,
 		};
 		let footer = if self.h < 480. { 118. } else { 132. };
 		Rect::new(0., header, self.w, self.h - footer)

@@ -198,6 +198,8 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 	})
 }
 
+pub(crate) mod progression;
+
 pub(crate) type Scores = std::collections::BTreeMap<String, usize>;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -272,17 +274,13 @@ pub(crate) struct Choice {
 
 impl Default for Choice {
 	fn default() -> Self {
-		Self { key: FIRST_STEPS.keys[0], playlist: Some(&FIRST_STEPS) }
+		Self::featured(FIRST_STEPS.keys[0])
 	}
 }
 
 impl Choice {
 	pub fn featured(key: &'static str) -> Self {
-		// Only an unambiguous topic joins a track from Featured. First Bloom
-		// follows whichever list the player picked, or stands alone here.
-		let mut tracks = PLAYLISTS.iter().filter(|p| p.keys.contains(&key));
-		let playlist = tracks.next().filter(|p| p.skill.is_some() && tracks.next().is_none());
-		Self { key, playlist }
+		Self { key, playlist: None }
 	}
 
 	pub fn next(self) -> Option<Self> {

@@ -1,6 +1,7 @@
 //! Puzzle actions share the match header's typography and rosette.
 //! The overflow row replaces the toolbar so it never covers a site.
 use super::*;
+use crate::puzzle_catalog::{index_of, progression::Advance, Playlist, PUZZLES};
 use desk::{INK, PAPER, RULE, TEAL};
 use PuzzleBtn::*;
 
@@ -8,9 +9,9 @@ use PuzzleBtn::*;
 pub(super) struct PuzzleHudRoot {
 	pub won: bool,
 	pub over: bool,
-	pub next: bool,
+	pub next: Option<Advance>,
 	pub hint: bool,
-	pub playlist: bool,
+	pub playlist: Option<&'static Playlist>,
 	pub deal: bool,
 	pub more: bool,
 }
@@ -48,7 +49,7 @@ impl PuzzleHudRoot {
 			actions.push((More, "Close"));
 			return actions;
 		}
-		actions.push((Home, if self.playlist { "Playlist" } else { "Puzzles" }));
+		actions.push((Home, if self.playlist.is_some() { "Playlist" } else { "Puzzles" }));
 		if !narrow || !self.won {
 			actions.push((Undo, "Undo"));
 		}
@@ -64,16 +65,13 @@ impl PuzzleHudRoot {
 		if !narrow || (!self.hint && !self.over) {
 			actions.push((Tips, "Help"));
 		}
-		if self.next {
-			actions.push((Next, "Next"));
-		}
 		if narrow || self.deal || !self.over {
 			actions.push((More, "•••"));
 		}
 		actions
 	}
 
-	pub(super) fn draw(self, c: &mut Commands, f: &UiFont, w: f32) {
+	pub(super) fn draw(self, c: &mut Commands, f: &UiFont, w: f32, h: f32) {
 		let narrow = w < 765.;
 		let small = w < 360.;
 		let pad = if narrow { 12. } else { 22. };
@@ -181,14 +179,73 @@ impl PuzzleHudRoot {
 				c.entity(root).add_child(spacer);
 			}
 		}
+		if let Some(next) = self.next {
+			let (caption, label) = match next {
+				Advance::Next(choice) => {
+					let name = PUZZLES[index_of(choice.key).expect("catalog choice")].name;
+					let caption = if let Some(t) = choice.playlist {
+						let n =
+							t.keys.iter().position(|k| *k == choice.key).unwrap_or_default() + 1;
+						format!("{}   ·   {n} of {}", t.title, t.keys.len())
+					} else {
+						"Up next".to_owned()
+					};
+					(caption, name)
+				}
+				Advance::StartShuffle => (
+					format!("{} complete", self.playlist.map_or("Playlist", |t| t.title)),
+					"Shuffle",
+				),
+				Advance::Draw => (self.playlist.map_or("Shuffle", |t| t.title).to_owned(), "Next"),
+			};
+			let footer_y = desk::Layout::new(w, h).puzzle_viewport().max.y;
+			let width = (w - 2. * pad).min(350.);
+			let foot = c
+				.spawn(Node {
+					position_type: PositionType::Absolute,
+					left: px((w - width) * 0.5 - pad),
+					top: px(footer_y - 7.),
+					width: px(width),
+					height: px(h - footer_y),
+					flex_direction: FlexDirection::Column,
+					align_items: AlignItems::Center,
+					justify_content: JustifyContent::Center,
+					row_gap: px(12),
+					..default()
+				})
+				.id();
+			let title = c.spawn((Text::new(caption), ui_text_font(f, 15.), TextColor(PAPER))).id();
+			let button = c
+				.spawn((
+					Button,
+					Next,
+					Node {
+						width: percent(100),
+						height: px(54),
+						align_items: AlignItems::Center,
+						justify_content: JustifyContent::Center,
+						column_gap: px(12),
+						border_radius: BorderRadius::all(px(10)),
+						..default()
+					},
+					BackgroundColor(PAPER),
+				))
+				.id();
+			let text = c.spawn((Text::new(label), ui_title_font(f, 21.), TextColor(INK))).id();
+			let arrow = symbol(c, Next);
+			c.entity(button).add_children(&[text, arrow]);
+			c.entity(foot).add_children(&[title, button]);
+			c.entity(root).add_child(foot);
+		}
 	}
 }
 
 pub(super) fn hover(
-	mut items: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<PuzzleBtn>)>,
+	mut items: Query<(&Interaction, &mut BackgroundColor, &PuzzleBtn), Changed<Interaction>>,
 ) {
-	for (interaction, mut color) in &mut items {
+	for (interaction, mut color, btn) in &mut items {
 		color.0 = match interaction {
+			Interaction::None if *btn == Next => PAPER,
 			Interaction::None => Color::NONE,
 			Interaction::Hovered => Color::srgb_u8(228, 239, 230),
 			Interaction::Pressed => Color::srgb_u8(205, 229, 217),
@@ -265,6 +322,12 @@ fn symbol(c: &mut Commands, action: PuzzleBtn) -> Entity {
 				stroke(12., 5., 6., 2., 0., false);
 			}
 		}
+		Next => {
+			stroke(9., 9., 16., 2., 0., false);
+			for sign in [-1., 1.] {
+				stroke(14., 9. + sign * 3., 9., 2., sign * -45., false);
+			}
+		}
 		Tips => {
 			stroke(9., 9., 17., 17., 0., true);
 			stroke(9., 6., 2., 2., 0., false);
@@ -287,9 +350,9 @@ mod tests {
 					let bar = PuzzleHudRoot {
 						won: over,
 						over,
-						next: over,
+						next: over.then_some(Advance::Draw),
 						hint,
-						playlist: true,
+						playlist: Some(&crate::puzzle_catalog::FIRST_STEPS),
 						deal: true,
 						more: false,
 					};
@@ -299,7 +362,7 @@ mod tests {
 						assert!(primary.iter().chain(&extra).any(|(a, _)| *a == action));
 					}
 					assert!(primary.contains(&(Home, "Playlist")));
-					assert_eq!(primary.contains(&(Next, "Next")), over);
+					assert!(!primary.iter().any(|(action, _)| *action == Next));
 					assert_eq!(extra.contains(&(GiveUp, "Give up")), !over);
 				}
 			}

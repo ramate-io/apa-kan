@@ -1038,10 +1038,13 @@ async function puzzlePath(browser) {
 		["Star Halo", [[1,4], [1,5], ["board",4,7], ["board",5,1], ["board",7,2], [1,6], [0,4,0], ["board",6,3]]],
 	];
 	for (const [i, [name, routes]] of boards.entries()) {
-		if (i) await tapPhoneButton(page, "›");
-		await waitSnap(page, s => s.buttons.some(b => b.label === name), name + " featured");
-		await shot(page, "learn-" + i + "-menu");
-		await tapPhoneButton(page, "Play puzzle");
+		if (i === 0) {
+			await waitSnap(page, s => s.buttons.some(b => b.label === name), name + " featured");
+			await shot(page, "learn-" + i + "-menu");
+			await tapPhoneButton(page, "Play puzzle");
+		} else {
+			await tapPhoneButton(page, name);
+		}
 		const opened = await waitSnap(page, s => s.match?.board === name, name);
 		await waitSnap(page, s => s.frame > opened.frame + 8 && !s.match.intro, name + " camera ready");
 		await shot(page, "learn-" + i + "-opening");
@@ -1049,15 +1052,34 @@ async function puzzlePath(browser) {
 		const m = (await snap(page)).match;
 		if (!m.over || !m.status.startsWith("Won") || m.moves !== i + 4) throw Error(name + " failed at par");
 		await shot(page, "learn-" + i + "-solved");
-		await tapPhoneButton(page, "Puzzles");
-		await waitSnap(page, s => s.screen === "shell" && s.buttons.some(b => b.label === "Completed"), "catalog");
 	}
+	await tapPhoneButton(page, "Puzzles");
+	await tapPhoneButton(page, "Shuffle");
+	await tapPhoneButton(page, "Clear all");
+	const empty = await waitSnap(page, s => s.buttons.some(b => b.label === "Select all"), "empty pool");
+	if (empty.buttons.some(b => b.label === "Start shuffle")) throw Error("Empty shuffle can start");
+	await tapPhoneButton(page, "Beginner");
+	await shot(page, "shuffle-beginner");
+	await tapPhoneButton(page, "Start shuffle");
+	const played = new Set();
+	for (let i = 0; i < 3; i++) {
+		const {match} = await waitSnap(page, s => s.match && !s.match.over && !s.match.intro, "shuffle draw");
+		const entry = boards.slice(0, 3).find(([name]) => name === match.board);
+		if (!entry || played.has(match.board)) throw Error("Unexpected shuffle draw " + match.board);
+		played.add(match.board);
+		for (const [index, ...stops] of entry[1]) await puzzleRoute(page, index, stops, true);
+		await tapPhoneButton(page, i === 2 ? "Puzzles" : "Next");
+	}
+	await waitSnap(page, s => s.screen === "shell" && s.buttons.some(b => b.label === "Start shuffle"), "shuffle return");
 	await page.evaluate(url => history.replaceState(null, "", url), smokeUrl(page.url()));
 	await reload(page);
 	await tapPhoneButton(page, "Completed");
 	await waitSnap(page, s => boards.every(([name], i) => s.buttons.some(b =>
 		b.label.startsWith(name) && b.label.includes((i + 4) + " moves"))), "six saved scores");
 	await shot(page, "learn-completed");
+	await tapPhoneButton(page, "Shuffle");
+	await tapPhoneButton(page, "Beginner");
+	await waitSnap(page, s => s.buttons.some(b => b.label === "Select all"), "restored Beginner-only selection");
 	await page.close();
 }
 
