@@ -104,6 +104,34 @@ pub const BEAD_SAMPLES_PER_PERIOD: f64 = 8.0;
 /// Packed unmatched **normal** colors on one half of a conflict diamond.
 pub const MAX_HITCH_COLORS: usize = 3;
 pub const ARC_SAMPLES: usize = 96;
+
+/// Many illustrated edges store 5–7 rounded samples of a quadratic. Subdividing
+/// the straight chords leaves a visible elbow at every sample. Recover the
+/// curve only if it agrees with *all* the authored points. Preserve intentional
+/// corners, straight lines and the exact Rosette circles.
+pub(crate) fn arc_path(arc: &ArcEdge) -> Vec<[f64; 2]> {
+	let n = arc.path.len();
+	if !(4..=7).contains(&n) {
+		return arc.sample(ARC_SAMPLES);
+	}
+	let a = arc.path[0];
+	let b = arc.path[n - 1];
+	let mid = n / 2;
+	let u = mid as f64 / (n - 1) as f64;
+	let bend: [f64; 2] =
+		std::array::from_fn(|i| (arc.path[mid][i] - (1. - u) * a[i] - u * b[i]) / (u * (1. - u)));
+	let point = |t: f64| -> [f64; 2] {
+		std::array::from_fn(|i| (1. - t) * a[i] + t * b[i] + t * (1. - t) * bend[i])
+	};
+	for (j, sample) in arc.path.iter().enumerate() {
+		let q = point(j as f64 / (n - 1) as f64);
+		if (0..2).any(|i| (q[i] - sample[i]).abs() > 0.002) {
+			return arc.sample(ARC_SAMPLES);
+		}
+	}
+	(0..ARC_SAMPLES).map(|i| point(i as f64 / (ARC_SAMPLES - 1) as f64)).collect()
+}
+
 /// Tile-ring layout in 22px-tile units; scaled by `radius / PREV_TILE_RADIUS_PX`.
 pub const TILE_RING_INSET: f32 = 1.7;
 pub const TILE_RING_GAP: f32 = 3.3;
@@ -1961,9 +1989,19 @@ pub fn owner_fill_rgb(player: Player) -> [f32; 3] {
 	}
 }
 
+/// Target a chord error of 1/8 physical pixel up to the 256-segment cap.
+/// r * (1 - cos(pi/n)) <= r * pi² / (2n²). Keep the cardinal points exact.
+pub(crate) fn circle_segments(radius_px: f32) -> u32 {
+	let n = std::f32::consts::TAU * radius_px.max(0.).sqrt();
+	(n.ceil() as u32).clamp(16, 256).next_multiple_of(4)
+}
+
 /// Pixel layout for a window whose camera origin is the window center, +Y up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewLayout {
+	/// Physical pixels per world unit for illustration detail only. Geometry
+	/// and hit testing remain in logical coordinates.
+	pub pixel_ratio: f32,
 	pub width: f32,
 	pub height: f32,
 	pub scale: f32,
@@ -2097,6 +2135,7 @@ impl ViewLayout {
 		let braid_amp_center = (BRAID_AMP_CENTER_UNITS * scale).max(1.4);
 
 		Self {
+			pixel_ratio: 1.,
 			width,
 			height,
 			scale,
@@ -2590,7 +2629,7 @@ pub fn zigzag_alongside(
 }
 
 /// Point and path-normal at normalized arc-length `t` in \[0, 1\].
-fn polyline_sample(pts: &[[f64; 2]], t: f64) -> ([f64; 2], (f64, f64)) {
+pub(crate) fn polyline_sample(pts: &[[f64; 2]], t: f64) -> ([f64; 2], (f64, f64)) {
 	if pts.len() < 2 {
 		return (pts.first().copied().unwrap_or([0.0, 0.0]), (0.0, 1.0));
 	}
@@ -3976,6 +4015,32 @@ mod tests {
 	#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 	use super::*;
+
+	#[test]
+	fn round_geometry_tracks_physical_radius_with_a_bounded_mesh() {
+		for radius in [1., 23., 180., 450., 900., 1600.] {
+			let n = circle_segments(radius);
+			assert_eq!(n % 4, 0);
+			assert!(f64::from(radius) * (1. - (PI / f64::from(n)).cos()) <= 0.125);
+		}
+		assert!(circle_segments(540.) > circle_segments(180.));
+		assert_eq!(circle_segments(1e6), 256);
+	}
+
+	#[test]
+	fn only_smooth_edges_that_follow_a_quadratic() {
+		let mut edge = Board::rosette_8().arcs()[0].clone();
+		assert_eq!(arc_path(&edge), edge.sample(ARC_SAMPLES));
+		edge.path = vec![[0., 0.], [0.25, 0.375], [0.5, 0.5], [0.75, 0.375], [1., 0.]];
+		let path = arc_path(&edge);
+		assert_eq!(path.first(), edge.path.first());
+		assert_eq!(path.last(), edge.path.last());
+		for [x, y] in path {
+			assert!((y - 2. * x * (1. - x)).abs() < 1e-10);
+		}
+		edge.path[3][1] = 0.;
+		assert_eq!(arc_path(&edge), edge.sample(ARC_SAMPLES));
+	}
 
 	#[test]
 	fn tutorial_color_words_track_rings_without_recoloring_destinations() {

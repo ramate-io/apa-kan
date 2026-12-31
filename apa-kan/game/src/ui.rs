@@ -21,6 +21,7 @@ mod camera;
 pub(crate) mod contact;
 mod desk;
 mod feedback;
+mod illustration;
 mod preferences;
 use desk::{handle_click, update_hud, Desk};
 pub(crate) use preferences::Preferences;
@@ -151,6 +152,7 @@ pub fn run_app(cfg: GameConfig) {
 			camera::camera_input,
 			camera::follow_placed,
 			camera::apply_board_root,
+			illustration::sync,
 			screenshot_capture,
 			record_division_result,
 		)
@@ -2308,7 +2310,7 @@ fn refresh_view(
 
 	let palette = game.palette();
 	{
-		for poly in puzzle_view::art(layout, game, art.palette) {
+		for poly in puzzle_view::overlays(layout, game) {
 			spawn_filled_tris(
 				&mut commands,
 				&mut meshes,
@@ -2403,7 +2405,9 @@ fn refresh_view(
 				let e = commands
 					.spawn((
 						DynamicView,
-						Mesh2d(meshes.add(Circle::new(radius))),
+						Mesh2d(
+							meshes.add(Circle::new(radius).mesh().resolution(round_detail(radius))),
+						),
 						MeshMaterial2d(materials.add(ColorMaterial::from(col))),
 						Transform::from_translation(p.extend(visual::Z_NODE + 0.05 * k as f32)),
 					))
@@ -2672,7 +2676,7 @@ fn spawn_arc(
 	palette: Option<crate::game::BoardPalette>,
 	inks: visual::RingPalette,
 ) {
-	let samples = arc.sample(visual::ARC_SAMPLES);
+	let samples = visual::arc_path(arc);
 	let pts: Vec<[f64; 2]> = samples
 		.iter()
 		.map(|p| {
@@ -2838,6 +2842,12 @@ fn polyline_mesh(pts: &[[f64; 2]], width: f32) -> Mesh {
 		.with_inserted_indices(Indices::U32(indices))
 }
 
+// Tile faces are reused across camera changes. Budget for a 3× display at
+// the default maximum zoom so pinching never invalidates their meshes.
+fn round_detail(radius: f32) -> u32 {
+	visual::circle_segments(radius * 3. * 2.6)
+}
+
 fn spawn_ring(
 	commands: &mut Commands,
 	meshes: &mut Assets<Mesh>,
@@ -2854,7 +2864,7 @@ fn spawn_ring(
 	let e = commands
 		.spawn((
 			DynamicView,
-			Mesh2d(meshes.add(Annulus::new(inner, outer))),
+			Mesh2d(meshes.add(Annulus::new(inner, outer).mesh().resolution(round_detail(outer)))),
 			MeshMaterial2d(materials.add(ColorMaterial::from(color))),
 			Transform::from_translation(pos.extend(z)),
 		))
@@ -2907,7 +2917,7 @@ fn spawn_tile(
 	let e = commands
 		.spawn((
 			DynamicView,
-			Mesh2d(meshes.add(Circle::new(radius))),
+			Mesh2d(meshes.add(Circle::new(radius).mesh().resolution(round_detail(radius)))),
 			MeshMaterial2d(materials.add(ColorMaterial::from(fill))),
 			Transform::from_translation(pos.extend(z)),
 		))

@@ -154,7 +154,7 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	let board = game.board();
 	let mut layer = ContactLayer::new();
 	for arc in board.arcs() {
-		let samples = arc.sample(visual::ARC_SAMPLES);
+		let samples = visual::arc_path(arc);
 		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
 		let style =
 			contact::Style::new(layout.tile_radius, rgb_of(visual::board_arc_rgb(game.palette())));
@@ -1436,6 +1436,7 @@ mod tests {
 			let mut layout = png_layout(&game, canvas, canvas);
 			layout.origin_y = 0.;
 			layout.scale = radius / extent;
+			layout.pixel_ratio = CELL as f32 / canvas as f32;
 			if key == "bridge" {
 				layout.board_origin[1] = 0.22;
 			}
@@ -1456,7 +1457,7 @@ mod tests {
 				}
 			}
 			let thumb =
-				image::imageops::resize(&img, CELL, CELL, image::imageops::FilterType::Triangle);
+				image::imageops::resize(&img, CELL, CELL, image::imageops::FilterType::CatmullRom);
 			let (x, y) = atlas_origin(i);
 			image::imageops::replace(&mut atlas, &thumb, i64::from(x), i64::from(y));
 		}
@@ -1482,7 +1483,14 @@ mod tests {
 		let rim = image::imageops::resize(&rim, CELL, CELL, image::imageops::FilterType::Triangle);
 		let (x, y) = atlas_origin(PUZZLES.len());
 		image::imageops::replace(&mut atlas, &rim, i64::from(x), i64::from(y));
-		atlas.save("assets/puzzle-atlas.png").unwrap();
+		// This atlas ships in the WASM bundle. Pay for compression at build time.
+		use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+		use image::ImageEncoder;
+		let mut bytes = Vec::new();
+		PngEncoder::new_with_quality(&mut bytes, CompressionType::Best, FilterType::Adaptive)
+			.write_image(atlas.as_raw(), width, height, image::ExtendedColorType::Rgba8)
+			.unwrap();
+		std::fs::write("assets/puzzle-atlas.png", bytes).unwrap();
 	}
 
 	#[test]

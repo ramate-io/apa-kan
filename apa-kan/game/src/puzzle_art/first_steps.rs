@@ -21,7 +21,7 @@ pub(super) fn paint(
 	let mut ivory = ArtPoly::new(CREAM, -2.6);
 	field.disc(l, [0., 0.], 3.85);
 	for r in [3.79, 3.91] {
-		leaf.line(l, &ellipse([0., 0.], 0., r, r), 0.025, 0.025);
+		leaf.line(l, &ellipse(l, [0., 0.], 0., r, r), 0.025, 0.025);
 	}
 	for i in 0..32 {
 		let a = i as f64 * TAU / 32.;
@@ -76,10 +76,10 @@ pub(super) fn paint(
 			}
 			for &p in board.positions() {
 				for r in [0.94, 1.19] {
-					leaf.line(l, &ellipse(p, 0., r, r * 0.42), 0.019, 0.019);
+					leaf.line(l, &ellipse(l, p, 0., r, r * 0.42), 0.019, 0.019);
 				}
-				shadow.fill(l, &ellipse(p, 0., 0.84, 0.55));
-				leaf.fill(l, &ellipse([p[0], p[1] + 0.10], 0., 0.79, 0.48));
+				shadow.fill(l, &ellipse(l, p, 0., 0.84, 0.55));
+				leaf.fill(l, &ellipse(l, [p[0], p[1] + 0.10], 0., 0.79, 0.48));
 				ivory.line(
 					l,
 					&[offset(p, 2.61, 0.67), offset(p, 2.10, 0.53), offset(p, 1.62, 0.50)],
@@ -120,7 +120,7 @@ pub(super) fn paint(
 				}
 				ivory.line(l, &[p, offset(p, FRAC_PI_2 + side * 0.37, 0.84)], 0.048, 0.);
 			}
-			ivory.fill(l, &ellipse(p, 0., 0.10, 0.49));
+			ivory.fill(l, &ellipse(l, p, 0., 0.10, 0.49));
 		}
 	}
 

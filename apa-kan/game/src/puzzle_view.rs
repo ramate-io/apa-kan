@@ -19,7 +19,8 @@ pub(crate) fn painted_node(game: &Game, mark: crate::visual::NodeMark) -> bool {
 			|| (mark == NodeMark::Crown && game.board().name() != "Crown Ascent"))
 }
 
-pub(crate) fn art(
+/// The illustration and goal colors are fixed for a given puzzle deal.
+pub(crate) fn illustration(
 	layout: &ViewLayout,
 	game: &Game,
 	palette: crate::visual::RingPalette,
@@ -27,11 +28,33 @@ pub(crate) fn art(
 	if !game.rules().solo {
 		return Vec::new();
 	}
-	let mut art = if game.board().name() == "Crown Ascent" {
+	if game.board().name() == "Crown Ascent" {
 		tree_art::world_polygons(layout)
 	} else {
 		crate::puzzle_art::paint(layout, game, palette)
-	};
+	}
+}
+
+/// PNG export splits the ordered layers at the arc plane. In Bevy each
+/// mesh has its own depth, so only the overlays need updating during play.
+pub(crate) fn art(
+	layout: &ViewLayout,
+	game: &Game,
+	palette: crate::visual::RingPalette,
+) -> Vec<ArtPoly> {
+	let mut art = illustration(layout, game, palette);
+	let mut live = overlays(layout, game);
+	let at = art.partition_point(|p| p.z < crate::visual::Z_ARC);
+	let after = live.split_off(live.partition_point(|p| p.z < crate::visual::Z_ARC));
+	art.splice(at..at, live);
+	art.extend(after);
+	art
+}
+
+pub(crate) fn overlays(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
+	if !game.rules().solo {
+		return Vec::new();
+	}
 	// One translucent ribbon per active contact. Keep both the bead gaps
 	// and the original illustration visible, including on Crown Ascent.
 	let mut wash = ArtPoly::new([1., 0.94, 0.78], -0.15);
@@ -66,7 +89,8 @@ pub(crate) fn art(
 		if !l && !r {
 			continue;
 		}
-		let path = crate::visual::contact::visible_path(&arc.sample(24), radius, l, r);
+		let points = crate::visual::arc_path(arc);
+		let path = crate::visual::contact::visible_path(&points, radius, l, r);
 		let linked =
 			game.puzzle_goal() != crate::puzzle::Goal::Crown && game.linked(arc.from, arc.to);
 		let (layer, width) = if linked { (&mut link, 0.64) } else { (&mut wash, 0.48) };
@@ -75,7 +99,7 @@ pub(crate) fn art(
 		// Count only mutual links. Keep the underlying channel visible
 		// on either side, and leave the final illustration unobstructed.
 		if linked && !solved {
-			let [x, y] = arc.sample(3)[1];
+			let ([x, y], _) = crate::visual::polyline_sample(&points, 0.5);
 			let r = f64::from(radius) * 0.36;
 			keyline.disc(layout, [x, y], r);
 			let tick =
@@ -83,11 +107,10 @@ pub(crate) fn art(
 			face.line(layout, &tick, r * 0.32, r * 0.32);
 		}
 	}
-	// PNG export splits the ordered layers at the arc plane.
-	let at = art.partition_point(|p| p.z < crate::visual::Z_ARC);
-	art.splice(at..at, [wash, link].into_iter().filter(|p| !p.tris.is_empty()));
-	art.extend([keyline, face, glyph].into_iter().filter(|p| !p.tris.is_empty()));
-	art
+	[wash, link, keyline, face, glyph]
+		.into_iter()
+		.filter(|p| !p.tris.is_empty())
+		.collect()
 }
 
 #[cfg(feature = "desktop")]
@@ -124,6 +147,25 @@ pub(crate) fn backing(role: Option<Kind>) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn illustration_detail_changes_without_moving_the_sites() -> Result<(), String> {
+		let game = crate::puzzle::PuzzleSpec::load("night-garden")?.build_game()?;
+		let mut fit = ViewLayout::from_window_with_deck(390., 844., 7);
+		size_tiles(&mut fit, &game);
+		let dense = ViewLayout { pixel_ratio: 3., ..fit };
+		let triangles = |layout| {
+			illustration(layout, &game, Default::default())
+				.iter()
+				.map(|layer| layer.tris.len())
+				.sum::<usize>()
+		};
+		assert!(triangles(&dense) > triangles(&fit));
+		for &site in game.board().positions() {
+			assert_eq!(fit.board_to_world(site), dense.board_to_world(site));
+		}
+		Ok(())
+	}
+
 	#[test]
 	fn fit_keeps_a_gap_between_capped_tiles_on_every_puzzle() {
 		for puzzle in crate::puzzle_catalog::PUZZLES.iter() {

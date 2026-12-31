@@ -151,6 +151,7 @@ SMOKE_URL=http://127.0.0.1:4173 SMOKE_TUTORIAL_ONLY=1 SMOKE_TUTORIAL=handoff nod
 ```
 
 - `SMOKE_TUTORIAL=all` covers practice, all three learning playlists, keyboard-only Sprout, the control tips, the six earlier introductory boards and local Head-to-Head. Single profiles are `desktop`, `phone`, `narrow`, `handoff`, `migration`, `tactics`, `skip`, `blocked`, `routes` and `play`.
+- Replace both tutorial flags with `SMOKE_DENSITY=2` to check the puzzle canvas and WebGL drawing buffer at 2×, including a resize. Use `1` and `3` for the other display scales. This profile also checks that selecting and placing a tile reuse the illustration.
 - To run a group independently, replace `SMOKE_TUTORIAL=handoff` with `SMOKE_PLAYLISTS=1` for First Steps, Warm-ups and One New Rule, `SMOKE_CONTROLS=1` for keyboard, camera and tips, `SMOKE_HOLD=1` for local draft and phone focus, or `SMOKE_PUZZLES=1` for the six earlier Beginner and Intermediate boards. Omit `SMOKE_TUTORIAL_ONLY` to also exercise the timed bot match and historical puzzle routes.
 - See the [walkthrough](../../docs/tutorial/README.md) for local save behavior and the [puzzle proofs](../../docs/puzzle-bounds.md) for exact moves and counts. After changing catalog order or art, regenerate the cover sheet with `cargo test --locked -p apa-kan --no-default-features --lib puzzle_atlas -- --ignored` and rerun the catalog test.
 
