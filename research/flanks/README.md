@@ -5,6 +5,31 @@ Cudgel is the new name for Rim, four consecutive sites on the outside boundary.
 The original archives and machine identifiers retain `rim` so their replays remain
 reproducible. The new study uses `cudgel` for that exact set of placements.
 
+## Recommendation
+
+**Playtest Cudgel as the fourth pattern.** In 40 games per book, it won
+13 games versus four with Short Arc. The paired change in win share was
++22.5 percentage points (95% interval +10 to +37.5). Nine Cudgel wins
+had no other winning family. In six, Cudgel was the only family the
+winner could legally complete on the decisive turn. Short Arc had three
+sole-family wins and zero wins with that stricter condition. An
+unbreakable finish was available in 14 games for Cudgel and seven for
+Short Arc. In `87100208-1-arc` and `87100226-0-arc` the bot preferred
+an immediate lockout to a winning Short Arc.
+
+The collector games support a stronger flank route. They give little
+evidence of a change in captures per decision. Seed still contributed
+to 24 of 40 wins with Cudgel, up from 19 with Short Arc. Diamond shared
+four of its five wins with Cudgel. Check whether players recognize both
+claims, especially when a reply can break just one.
+
+Emblem specialists went 15–1 in the Cudgel book and 13–2–1 with Short
+Arc. Seven of the 13 Cudgel wins went to that style. Excluding its
+matchups leaves five Cudgel wins versus one Short Arc win across 24
+games per book. This split is exploratory. Other styles still used
+emblems, and each style bundles many construction choices. No single
+ability can be credited for the results.
+
 ## Collector protocol
 
 Both bots play J7 on the #283 core at `9730f467`. Keep Crown, Diamond, Seed
@@ -157,7 +182,7 @@ column credits just one family, even when both mirror images survive.
 
 ## Reproduce the three books
 
-From this directory, use the repository toolchain and Python 3.11+ on Linux.
+From this directory, use the repository toolchain and Python 3.12 on Linux.
 The first archive includes the 40 A controls and the earlier five-tile games.
 The latter are ignored in the A/B/C comparison.
 

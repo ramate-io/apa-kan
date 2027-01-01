@@ -235,6 +235,8 @@ if abc or collectors:
                       ('Games reaching 80 actions','long')]:
         print('|',label+' (%)','|',metric(num,'games',100),'|')
     if collectors:
+        print('| Games starting a Hold with tested family (%) |',metric('target_chosen_games','games',100),'|')
+        print('| Games offering an unbreakable tested claim (%) |',metric('target_forced_games','games',100),'|')
         print('| Wins where only the tested family could start a Hold (%) |',metric('only_finish_win','games',100),'|')
         print('| Wins where only the tested family offered an unbreakable claim (%) |',metric('only_forced_win','games',100),'|')
     print()
@@ -256,7 +258,7 @@ for a in arms:
     print()
     print('##', 'Short Arc' if collectors and a=='arc' else titles[a])
     print()
-    print(f"{r['actions']} decisions, {r['captures']} opponent tiles captured and {r['gains']} gained by flip. {r['holds']} Hold wins, {r['lockouts']} lockouts and {r['draws']} draw{"" if r["draws"] == 1 else "s"}. The Hold counts exclude terminal moves without a reply ({r['terminal_masks']} with a pending mask).")
+    print(f"{r['actions']} decisions, {r['captures']} opponent tiles captured and {r['gains']} gained by flip. {r['holds']} Hold wins, {r['lockouts']} lockout{"" if r["lockouts"] == 1 else "s"} and {r['draws']} draw{"" if r["draws"] == 1 else "s"}. The Hold counts exclude terminal moves without a reply ({r['terminal_masks']} with a pending mask).")
     print()
     if abc or collectors:
         lengths = [row['actions'] for row in games if row['key'].endswith('-'+a)]
@@ -293,12 +295,26 @@ if collectors:
             d = sum(g['draws'] for g in group)
             cells.extend([f'{w}–{16-w-d}–{d}', str(sum(g.get(a+'_win',0) for g in victories))])
         print('|', ' | '.join(cells), '|')
+    print('\n### Sensitivity to emblem specialists\n')
+    print('This exploratory split removes games involving the emblem style. Other deck styles can still use emblems. Each cell counts wins including the tested family over games in the group.')
+    print()
+    print('| Matchups | Short Arc | Cudgel |')
+    print('|---|---:|---:|')
+    for include in (True, False):
+        cells = ['With emblem specialist' if include else 'Without emblem specialist']
+        for a in arms:
+            group = [g for g in games if g['key'].endswith('-'+a) and
+                     ('emblems' in (g['p1_style'], g['p2_style'])) == include]
+            cells.append(f"{sum(g.get(a+'_win',0) for g in group)}/{len(group)}")
+        print('|', ' | '.join(cells), '|')
+
     print('\n## Matched outcomes\n')
     print('Each row compares the same 40 seat assignments across both books. The two columns for a single book count games that met the condition under that book alone.')
     print()
     print('| Event | Both books | Short Arc book only | Cudgel book only | Neither |')
     print('|---|---:|---:|---:|---:|')
     for label,key in [('Tested family','target_win'),('Crown or tested family','edge_family'),
+                      ('Unbreakable tested claim available','target_forced_games'),
                       ('Seed','seed_win'),('Lockout','lockouts')]:
         counts = Counter(tuple(bool(rows[seed,swap,a][key.replace('target',a)]) for a in arms)
                          for seed in pairs for swap in (0,1))
