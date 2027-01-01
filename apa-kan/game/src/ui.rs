@@ -2356,15 +2356,7 @@ fn refresh_view(
 		_ => None,
 	};
 	for arc in board.arcs() {
-		let (mut from, mut to) = visual::contact_tiles(game, arc);
-		// The live capture flash and replay half-turn still show the casualties.
-		// Keep their scored contacts until their tiles disappear.
-		if game.rules().is_pattern() {
-			if let Some(active) = light.map(|(l, _)| l).or(pending) {
-				from = from.or_else(|| active.removed_at(arc.from));
-				to = to.or_else(|| active.removed_at(arc.to));
-			}
-		}
+		let (from, to) = visual::contact_tiles(game, arc, light.map(|(l, _)| l).or(pending));
 		spawn_arc(
 			&mut commands,
 			&mut meshes,
@@ -2577,14 +2569,6 @@ fn refresh_view(
 		if claim || (swap_partners.contains(&id) && layout.tile_radius >= 22.) {
 			let pos = world_v(layout, board.position(id)) + Vec2::Y * (layout.tile_radius + 10.);
 			spawn_label(&mut commands, &font, pos, if claim { "CLAIM" } else { "SWAP" });
-		}
-	}
-	// Solo keeps its separate capture feedback.
-	if game.rules().solo {
-		if let Some(active) = light.map(|(l, _)| l).or(pending) {
-			for arc in board.arcs() {
-				feedback::contact(&mut commands, &font, layout, game, arc, active);
-			}
 		}
 	}
 	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {

@@ -286,8 +286,8 @@ pub(crate) fn opening(g: &crate::game::Game) -> &'static str {
 		"Lantern Brook" => "Start on +. Each neighboring pair needs a shared color.",
 		_ => match g.puzzle_goal() {
 			Goal::Crown => "Place a tile on +, then tap it to move.",
-			Goal::Bridge { .. } => "Start on +. Use every tile in one chain of checked links.",
-			Goal::Loop => "Start on +. Each tile needs two checked links.",
+			Goal::Bridge { .. } => "Start on +. Use every tile in one chain of mint links.",
+			Goal::Loop => "Start on +. Each tile needs two mint links.",
 		},
 	}
 }
@@ -322,7 +322,7 @@ pub(crate) fn missing_link(g: &crate::game::Game) -> Option<&'static str> {
 			}
 			let (links, total) = g.puzzle_progress();
 			Some(if links < total {
-				"Look for a gap. A check means both tiles score a match."
+				"Look for a gap. A mint path means both tiles score a match."
 			} else {
 				"Use every tile in one unbranched chain between the lanterns."
 			})

@@ -151,9 +151,6 @@ impl contact::Ink for Rgba<u8> {
 	fn ring([r, g, b]: [u8; 3]) -> Self {
 		rgba(r, g, b, 255)
 	}
-	fn marker(_solo: bool) -> Self {
-		rgba(255, 247, 220, 255)
-	}
 	// The PNG exporter uses a dark board. Use lighter values of the two inks.
 	fn score(negative: bool) -> (Self, Self) {
 		if negative {
@@ -176,7 +173,7 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 			visual::board_arc_rgb(game.palette())
 		};
 		let style = contact::Style::new(layout.tile_radius, rgb_of(ink)).on_arc(arc);
-		let (from, to) = visual::contact_tiles(game, arc);
+		let (from, to) = visual::contact_tiles(game, arc, None);
 		contact::draw(&mut layer, &pts, from, to, game.rules(), style);
 	}
 	layer.paint(img, std::convert::identity);
@@ -1219,6 +1216,36 @@ mod tests {
 	}
 
 	#[test]
+	fn puzzle_and_j7_draw_identical_numbers_and_channels() {
+		use RingType::*;
+		use TileColor::*;
+		let tile = |ring| Tile::with_typed_rings(1, Player::One, &[ring], 1, 1);
+		let blue = tile((Blue, Normal));
+		for path in [[[0., 0.], [60., 0.], [120., 0.]], [[0., 0.], [60., -15.], [120., 0.]]] {
+			for other in [blue, tile((Green, Normal)), tile((Blue, Zag)), tile((Green, Zag))] {
+				let draw = |rules| {
+					let mut layer = ContactLayer::new();
+					contact::draw(
+						&mut layer,
+						&path,
+						Some(blue),
+						Some(other),
+						&rules,
+						contact::Style::new(20., rgba(0, 0, 0, 255)),
+					);
+					assert_eq!(layer.fills.len(), 1);
+					assert!(
+						layer.strokes.iter().any(|(z, ..)| *z > layer.strokes.last().unwrap().0),
+						"the number must be drawn above its outline"
+					);
+					(layer.strokes, layer.fills)
+				};
+				assert_eq!(draw(RuleSet::puzzle()), draw(RuleSet::pattern_maker()));
+			}
+		}
+	}
+
+	#[test]
 	fn curved_scores_clear_the_lane_in_both_directions() {
 		let tile =
 			Tile::with_typed_rings(1, Player::One, &[(TileColor::Blue, RingType::Normal)], 1, 1);
@@ -1344,9 +1371,6 @@ mod tests {
 		impl contact::Ink for Light {
 			fn ring([r, g, b]: [u8; 3]) -> Self {
 				Self(rgba(r, g, b, 255))
-			}
-			fn marker(_: bool) -> Self {
-				Self(rgba(38, 76, 68, 255))
 			}
 		}
 		let face =
@@ -1486,7 +1510,7 @@ mod tests {
 	}
 
 	#[test]
-	fn puzzle_starts_and_checks_follow_the_live_position() -> Result<(), String> {
+	fn puzzle_starts_and_links_follow_the_live_position() -> Result<(), String> {
 		use crate::{
 			game::Action,
 			puzzle::PuzzleSpec,
@@ -1522,13 +1546,17 @@ mod tests {
 		assert_eq!(g.puzzle_progress(), (2, 3));
 		assert!(px_near(&paint(&g), top, START, 10) > 40);
 
-		// A bridge still marks a scoring contact, then clears it on completion.
+		// A mutual bridge link has a mint ribbon, with no extra glyph over the score.
 		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
 		let mid = l.board_to_image(bridge.board().arcs()[0].sample(3)[1]);
 		bridge.apply(add(0, 0))?;
 		bridge.apply(Action::Move { from: 0, to: 1 })?;
 		bridge.apply(add(1, 0))?;
-		assert!(px_near(&paint(&bridge), mid, START, 10) > 0);
+		assert!(bridge.linked(0, 1));
+		assert!(crate::puzzle_view::overlays(&l, &bridge)
+			.iter()
+			.any(|layer| layer.color == crate::puzzle_view::LINK));
+		assert_eq!(px_near(&paint(&bridge), mid, START, 10), 0);
 		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
 		for action in [
 			add(0, 0),

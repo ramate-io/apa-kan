@@ -961,7 +961,7 @@ impl ArcPaint {
 		let (m, x) = ch.extremum_score();
 		if m == 0 && x == 0 {
 			// Keep the underlying channels for inspection. The board renders
-			// both zero-score cases as tile-specific halves and an open circle.
+			// both zero-score cases as tile-specific halves and a zero circle.
 			self.body = match self.body {
 				ArcBody::Hitch { from, to }
 					if ch.match_candidates() == 0 && from[0].is_some() && to[0].is_some() =>
@@ -1469,9 +1469,16 @@ pub fn arc_paint_with(from: Option<Tile>, to: Option<Tile>, mode: ZagMismatchCou
 
 /// After a puzzle win, show only the board path beneath each unfinished
 /// contact. Treating both ends as empty hides the preview and its backing.
-pub(crate) fn contact_tiles(game: &Game, arc: &ArcEdge) -> (Option<Tile>, Option<Tile>) {
-	let from = game.tile_at(arc.from);
-	let to = game.tile_at(arc.to);
+pub(crate) fn contact_tiles(
+	game: &Game,
+	arc: &ArcEdge,
+	light: Option<&CaptureLight>,
+) -> (Option<Tile>, Option<Tile>) {
+	// Keep the pre-removal contact visible for the lifetime of the capture
+	// flash or replay half-turn, including a simultaneous loss at both ends.
+	let light = light.filter(|_| game.rules().developed_contacts());
+	let at = |node| game.tile_at(node).or_else(|| light?.removed_at(node));
+	let (from, to) = (at(arc.from), at(arc.to));
 	let one_ended = from.is_some() != to.is_some();
 	if one_ended && game.rules().solo && crate::puzzle::is_puzzle_win(game.status()) {
 		return (None, None);
@@ -1514,8 +1521,7 @@ fn contact_paint(
 					}
 					Some(Mark::Mismatch(pressure))
 				}
-				_ if rules.is_pattern() => Some(Mark::Match(support)),
-				_ => None,
+				_ => Some(Mark::Match(support)),
 			};
 			(paint, mark)
 		}
@@ -4281,11 +4287,13 @@ mod tests {
 	}
 
 	#[test]
-	fn ordinary_mismatch_keeps_the_diamond_without_adding_pressure() {
+	fn ordinary_mismatch_keeps_the_hitch_and_scores_by_version() {
 		let green = Tile::with_rings(1, Player::One, &[TileColor::Green], 1, 1);
 		let blue = Tile::with_rings(2, Player::Two, &[TileColor::Blue], 1, 1);
-		for rules in [RuleSet::developed_c(), RuleSet::puzzle()] {
-			assert_eq!(EdgeChannels::between(green, blue, &rules).extremum_score(), (0, 0));
+		for (rules, pressure) in
+			[(RuleSet::developed_c(), 0), (RuleSet::puzzle(), 1), (RuleSet::pattern_maker(), 1)]
+		{
+			assert_eq!(EdgeChannels::between(green, blue, &rules).extremum_score(), (0, pressure));
 			let paint = arc_paint_for_rules(Some(green), Some(blue), &rules);
 			assert!(matches!(paint.body, ArcBody::Hitch { .. }));
 		}
@@ -4715,14 +4723,17 @@ mod tests {
 		}
 		assert!(!game.status().is_over());
 		for arc in game.board().arcs() {
-			assert_eq!(contact_tiles(&game, arc), (game.tile_at(arc.from), game.tile_at(arc.to)));
+			assert_eq!(
+				contact_tiles(&game, arc, None),
+				(game.tile_at(arc.from), game.tile_at(arc.to))
+			);
 		}
 
 		game.apply(Move { from: 5, to: 2 })?;
 		assert!(is_puzzle_win(game.status()));
 		let mut links = 0;
 		for arc in game.board().arcs() {
-			let drawn = contact_tiles(&game, arc);
+			let drawn = contact_tiles(&game, arc, None);
 			if let (Some(a), Some(b)) = (game.tile_at(arc.from), game.tile_at(arc.to)) {
 				assert_eq!(drawn, (Some(a), Some(b)));
 				links += 1;
@@ -6036,6 +6047,24 @@ mod tests {
 		assert!(cd.len() <= 150, "{} chars: {cd}", cd.len());
 		let ctl = help_text(&RuleSet::legacy_control());
 		assert_eq!(ctl, HELP_TEXT, "control runs keep the control footer");
+	}
+
+	#[test]
+	fn puzzle_capture_keeps_the_numbered_contact_until_return() -> Result<(), String> {
+		use crate::game::Action;
+		let mut game = crate::puzzle::PuzzleSpec::load("thorn")?.build_game()?;
+		game.apply(Action::Add { bench_index: 0, node: 0 })?;
+		let action = Action::Move { from: 0, to: 1 };
+		let outcome = game.apply(action)?;
+		let light = CaptureLight::from_action(action, &outcome).expect("return to hand");
+		let arc = game.board().arcs().iter().find(|a| a.from == 1 && a.to == 4).unwrap();
+		let mark = |light| {
+			let (a, b) = contact_tiles(&game, arc, light);
+			contact_paint(a, b, game.rules()).1
+		};
+		assert_eq!(mark(Some(&light)), Some(contact::Mark::Mismatch(2)));
+		assert_eq!(mark(None), None);
+		Ok(())
 	}
 
 	#[test]

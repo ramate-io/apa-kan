@@ -8,6 +8,7 @@ use crate::{
 
 // Starts are controls, so their ink stays independent of the six ring colors.
 pub(crate) const START: [f32; 3] = [0.54, 1., 0.87];
+pub(crate) const LINK: [f32; 3] = [0.54, 1., 0.85];
 const INK: [f32; 3] = [0.025, 0.115, 0.14];
 
 /// Shared artwork replaces the generic node fill for starts and flower
@@ -62,7 +63,7 @@ pub(crate) fn overlays(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 	// and the original illustration visible, including on Crown Ascent.
 	let mut wash = ArtPoly::new([1., 0.94, 0.78], -0.15);
 	wash.opacity = 0.17;
-	let mut link = ArtPoly::new([0.54, 1., 0.85], -0.14);
+	let mut link = ArtPoly::new(LINK, -0.14);
 	link.opacity = 0.33;
 	let radius = layout.tile_radius / layout.scale;
 	let mut keyline = ArtPoly::new(INK, 0.5);
@@ -87,28 +88,19 @@ pub(crate) fn overlays(layout: &ViewLayout, game: &Game) -> Vec<ArtPoly> {
 		}
 	}
 	for arc in game.board().arcs() {
-		let (from, to) = crate::visual::contact_tiles(game, arc);
+		let (from, to) = crate::visual::contact_tiles(game, arc, None);
 		let (l, r) = (from.is_some(), to.is_some());
 		if !l && !r {
 			continue;
 		}
 		let points = crate::visual::arc_path(arc);
 		let path = crate::visual::contact::visible_path(&points, radius, l, r);
+		// Mark mutual links without covering the shared numbered contact symbol.
 		let linked =
 			game.puzzle_goal() != crate::puzzle::Goal::Crown && game.linked(arc.from, arc.to);
 		let (layer, width) = if linked { (&mut link, 0.64) } else { (&mut wash, 0.48) };
 		let w = f64::from(radius) * width;
 		layer.line(layout, &path, w, w);
-		// Count only mutual links. Keep the underlying channel visible
-		// on either side, and leave the final illustration unobstructed.
-		if linked && !solved {
-			let ([x, y], _) = crate::visual::polyline_sample(&points, 0.5);
-			let r = f64::from(radius) * 0.36;
-			keyline.disc(layout, [x, y], r);
-			let tick =
-				[[x - r * 0.55, y], [x - r * 0.15, y - r * 0.40], [x + r * 0.55, y + r * 0.43]];
-			face.line(layout, &tick, r * 0.32, r * 0.32);
-		}
 	}
 	[wash, link, keyline, face, glyph]
 		.into_iter()

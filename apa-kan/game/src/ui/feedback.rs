@@ -1,7 +1,7 @@
 //! Board annotations read the same directed arc scores and resolved outcomes
 //! as search. The two parallel center contacts each get their own marker.
 use super::*;
-use crate::game::{ActionOutcome, EdgeChannels};
+use crate::game::ActionOutcome;
 
 /// A goal may also be a starting site. Handle those taps as placements.
 pub(super) fn site_role(g: &Game, node: NodeId) -> String {
@@ -166,67 +166,6 @@ pub(super) fn contacts(game: &Game, tile: Tile) -> Option<String> {
 		})
 		.collect::<Vec<_>>();
 	(!values.is_empty()).then(|| values.join("   ·   "))
-}
-
-pub(super) fn contact(
-	commands: &mut Commands,
-	font: &UiFont,
-	layout: &ViewLayout,
-	game: &Game,
-	arc: &crate::board::ArcEdge,
-	light: &visual::CaptureLight,
-) {
-	// During the brief light-up, a casualty is still on screen. Show the
-	// pre-removal contact that caused it, including a simultaneous trade.
-	if ![arc.from, arc.to].iter().any(|&n| light.removed_at(n).is_some()) {
-		return;
-	}
-	let occupant = |id| game.tile_at(id).or_else(|| light.removed_at(id));
-	let (Some(a), Some(b)) = (occupant(arc.from), occupant(arc.to)) else { return };
-	let score = game.edge_score(a, b);
-	let zs = (a.emblem.is_two_zag_zs() || b.emblem.is_two_zag_zs())
-		&& EdgeChannels::between_without_zs(a, b, game.rules()).extremum_score() != score;
-	let (label, bg) = match score {
-		(m, _) if m > 0 => (format!("+{m}"), Color::srgb_u8(0, 102, 86)),
-		(_, x) if x > 0 => (format!("-{x}"), Color::srgb_u8(149, 50, 21)),
-		_ => ("0".into(), Color::srgb_u8(70, 83, 80)),
-	};
-	let pos = world_v(layout, arc.sample(3)[1]);
-	let fs = if game.rules().solo {
-		layout.scale * 0.31
-	} else {
-		(layout.tile_radius * 0.47).clamp(9., 13.)
-	};
-	let size = Vec2::new(fs * 1.46, fs * 1.18);
-	let z = visual::Z_MARKER;
-	if zs {
-		let e = commands
-			.spawn((
-				DynamicView,
-				Sprite::from_color(desk::GOLD, size + Vec2::splat(3.)),
-				Transform::from_translation(pos.extend(z)),
-			))
-			.id();
-		camera::attach_view(commands, e);
-	}
-	let e = commands
-		.spawn((
-			DynamicView,
-			Sprite::from_color(bg, size),
-			Transform::from_translation(pos.extend(z + 0.01)),
-		))
-		.id();
-	camera::attach_view(commands, e);
-	let e = commands
-		.spawn((
-			DynamicView,
-			Text2d::new(label),
-			ui_text_font(font, fs),
-			TextColor(Color::WHITE),
-			Transform::from_translation(pos.extend(z + 0.02)),
-		))
-		.id();
-	camera::attach_view(commands, e);
 }
 
 /// A guardian can add pressure, but only allies can support a move.

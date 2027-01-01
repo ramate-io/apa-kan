@@ -5,7 +5,6 @@ use crate::visual::{self, ArcBody, ArcPaint, BraidLane, RuleSet, Tile, TileColor
 
 pub(crate) trait Ink: Copy {
 	fn ring(rgb: [u8; 3]) -> Self;
-	fn marker(solo: bool) -> Self;
 	/// Outline and numeral, followed by the much lighter interior.
 	fn score(negative: bool) -> (Self, Self) {
 		if negative {
@@ -128,14 +127,14 @@ pub(crate) fn draw<C: Ink>(
 	if length < 0.1 {
 		return;
 	}
-	let numbered = rules.is_pattern();
 	let (mut mid, _) = visual::polyline_sample(&visible, 0.5);
 	// Offset toward the outside of the printed circle. Use the chord so
 	// reversing the arc or flipping the screen Y axis keeps the same side.
 	let chord = std::array::from_fn::<_, 2, _>(|i| (pts[0][i] + pts[pts.len() - 1][i]) * 0.5);
 	let bend = [mid[0] - chord[0], mid[1] - chord[1]];
 	let norm = bend[0].hypot(bend[1]);
-	let beside = numbered && !style.paired && norm > 0.01;
+	// Site zero is an ordinary site on puzzle graphs, not a paired petal.
+	let beside = (rules.solo || !style.paired) && norm > 0.01;
 	let tile = f64::from(style.tile_radius);
 	let (r, stroke) = if beside {
 		// Allow for a bead or a second strand on the badge side. The two
@@ -146,12 +145,9 @@ pub(crate) fn draw<C: Ink>(
 			mid[i] += bend[i] / norm * (r + tile * 0.25);
 		}
 		(r, (r * 0.11).max(1.))
-	} else if numbered {
+	} else {
 		let r = (tile * 0.25).min(16.).min(length * 0.29);
 		(r, (r * 0.11).max(1.))
-	} else {
-		let r = (f64::from(style.width) * 1.05).min(length * 0.20);
-		(r, (r * 0.36).max(1.15).min(r * 0.65))
 	};
 	if beside && mark != Mark::Neutral {
 		lanes(surface, &visible, paint, style, color, true);
@@ -178,18 +174,13 @@ pub(crate) fn draw<C: Ink>(
 			vec![[x - r, y], [x, y - r], [x + r, y], [x, y + r], [x - r, y]]
 		}
 	};
-	let ink = if numbered {
-		let (ink, fill) = C::score(matches!(mark, Mark::Mismatch(_)));
-		let tris = symbol
-			.windows(2)
-			.map(|pair| [mid, pair[0], pair[1]].map(|p| p.map(|v| v as f32)))
-			.collect::<Vec<_>>();
-		surface.triangles(&tris, fill, visual::Z_ARC_OVER + 0.20);
-		score_label(surface, mid, r, mark, ink);
-		ink
-	} else {
-		C::marker(rules.solo)
-	};
+	let (ink, fill) = C::score(matches!(mark, Mark::Mismatch(_)));
+	let tris = symbol
+		.windows(2)
+		.map(|pair| [mid, pair[0], pair[1]].map(|p| p.map(|v| v as f32)))
+		.collect::<Vec<_>>();
+	surface.triangles(&tris, fill, visual::Z_ARC_OVER + 0.20);
+	score_label(surface, mid, r, mark, ink);
 	surface.stroke(&symbol, stroke as f32, ink, visual::Z_ARC_OVER + 0.25);
 }
 
@@ -466,31 +457,25 @@ mod tests {
 		let blue_braid = tile(&[(Blue, Braid)]);
 		let twist = tile(&[(Blue, Braid), (Orange, Braid)]);
 		let cancelled = tile(&[(Blue, Bead), (Green, Normal)]);
-		for rules in [RuleSet::puzzle(), RuleSet::developed_c()] {
+		for rules in [RuleSet::puzzle(), RuleSet::pattern_maker(), RuleSet::developed_c()] {
 			let bead_link = visual::arc_paint_for_rules(Some(blue), Some(blue_bead), &rules);
 			assert_eq!(bead_link.bead_match, Some(Blue));
 			assert!(!bead_link.has_normal_lane(), "the bead link already shows blue");
+			let miss = if rules.j7_contacts() { Mark::Mismatch(1) } else { Mark::Neutral };
 			for (a, b, mark) in [
-				(green, blue, Some(Mark::Neutral)),
-				(green, blue_zag, Some(Mark::Neutral)),
-				(green, blue_braid, Some(Mark::Neutral)),
-				(green, twist, Some(Mark::Neutral)),
-				(green, blue_bead, Some(Mark::Mismatch(1))),
-				(green, cancelled, Some(Mark::Neutral)),
-				(blue, blue_bead, None),
-				(blue, blue_zag, Some(Mark::Mismatch(1))),
-				(twist, twist, None),
-				(green, green, None),
+				(green, blue, miss),
+				(green, blue_zag, miss),
+				(green, blue_braid, miss),
+				(green, twist, miss),
+				(green, blue_bead, Mark::Mismatch(1)),
+				(green, cancelled, Mark::Neutral),
+				(blue, blue_bead, Mark::Match(1)),
+				(blue, blue_zag, Mark::Mismatch(1)),
+				(twist, twist, Mark::Match(2)),
+				(green, green, Mark::Match(1)),
 			] {
 				for (l, r) in [(a, b), (b, a)] {
-					let expected = if rules.is_pattern() && mark.is_none() {
-						Some(Mark::Match(
-							crate::game::EdgeChannels::between(l, r, &rules).extremum_score().0,
-						))
-					} else {
-						mark
-					};
-					assert_eq!(visual::contact_paint(Some(l), Some(r), &rules).1, expected);
+					assert_eq!(visual::contact_paint(Some(l), Some(r), &rules).1, Some(mark));
 				}
 			}
 		}

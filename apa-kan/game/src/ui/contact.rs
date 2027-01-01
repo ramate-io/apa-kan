@@ -8,13 +8,6 @@ impl visual::contact::Ink for Color {
 	fn ring([r, g, b]: [u8; 3]) -> Self {
 		Color::srgb_u8(r, g, b)
 	}
-	fn marker(solo: bool) -> Self {
-		if solo {
-			Color::srgb_u8(255, 247, 220)
-		} else {
-			Color::srgb_u8(38, 76, 68)
-		}
-	}
 }
 pub(super) struct World<'a, 'w, 's>(
 	pub &'a mut Commands<'w, 's>,
