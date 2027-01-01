@@ -25,7 +25,6 @@ pub(super) struct Layout {
 	pub h: f32,
 	pub phone: bool,
 	header: f32,
-	strip: f32,
 	split: f32,
 	x: f32,
 	right: f32,
@@ -44,14 +43,13 @@ impl Layout {
 		} else {
 			(h * 0.105).clamp(66., 92.)
 		};
-		let strip = if phone { 0. } else { (h * 0.15).clamp(74., 124.) };
 		let split = if phone { w } else { (w * 0.62).min(w - 306.).max(w * 0.46) };
 		let inset =
 			if phone { w * 0.049 } else { (w * 0.045).min((w - split - 264.).max(18.) / 2.) };
 		let x = if phone { inset } else { split + inset };
 		let right = w - inset;
 		let unit = if phone {
-			((h - header - strip) / 780.).clamp(0.69, 1.)
+			((h - header) / 780.).clamp(0.69, 1.)
 		} else {
 			((h - header - 40.) / 660.).clamp(0.48, 1.16)
 		};
@@ -64,17 +62,13 @@ impl Layout {
 			let v = Self::phone_viewport(w, h, top);
 			(v.center(), v.size().min_element())
 		} else {
-			(
-				Vec2::new(split / 2., (h + header + strip) * 0.5),
-				((h - header - strip) * 0.94).min(split * 0.91),
-			)
+			(Vec2::new(split / 2., (h + header) * 0.5), ((h - header) * 0.94).min(split * 0.91))
 		};
 		Self {
 			w,
 			h,
 			phone,
 			header,
-			strip,
 			split,
 			x,
 			right,
@@ -162,7 +156,7 @@ impl Layout {
 	pub fn grid(&self, i: usize, n: usize) -> (Vec2, f32) {
 		let cols = 7.min(n.max(1));
 		let rows = n.div_ceil(cols).max(1);
-		let (top, end) = (self.header + self.strip + 12., self.h - 20.);
+		let (top, end) = (self.header + 12., self.h - 20.);
 		let step = ((self.split - 32.) / cols as f32)
 			.min((end - top) / rows as f32)
 			.clamp(18., 104.);
@@ -291,6 +285,15 @@ impl Desk {
 		game: &Game,
 	) {
 		if !self.covered() {
+			return;
+		}
+		// The overview fills the screen. Its cards and header share the same paper.
+		if self.panel == Panel::Patterns && self.enlarged.is_none() {
+			commands.spawn((
+				DynamicView,
+				Sprite::from_color(PAPER, Vec2::new(l.w, l.h)),
+				Transform::from_xyz(0., 0., -10.),
+			));
 			return;
 		}
 		let z = if self.enlarged.is_some() { 10. } else { -10. };
@@ -524,17 +527,17 @@ impl Paint<'_, '_, '_> {
 	fn top_bar(&mut self, play: &PlayState, preferences: &Preferences) {
 		let l = self.l;
 		let mid = l.header / 2.;
-		let m = if l.phone { 14. } else { l.w * 0.045 };
+		let m = if l.phone { l.x } else { l.w * 0.045 };
 		let size = if l.phone || l.w < 640. { 28. } else { 40. };
 		let logo = shell::rosette(self.c, size);
 		self.c.spawn((Chrome, area(m, mid - size / 2., size, size))).add_child(logo);
 		let rules = match_rules(play);
 		let fs = if l.phone { 23. } else { 33. };
-		let show_word = if l.phone { l.w >= 444. } else { l.w >= 630. };
+		let show_word = if l.phone { l.w >= 366. } else { l.w >= 630. };
 		if show_word {
 			self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Ododo", INK, true, Justify::Left);
 		}
-		if let Some(book) = rules.pattern_book {
+		if rules.is_pattern() {
 			let x = m + if show_word {
 				if l.phone {
 					112.
@@ -545,9 +548,6 @@ impl Paint<'_, '_, '_> {
 				size + 6.
 			};
 			self.button(x, mid, 78., "Patterns", Command::Open(Panel::Patterns), false);
-			if !l.phone {
-				self.pattern_strip(book, play);
-			}
 		} else if !l.phone && l.w > 850. {
 			self.line(m + 192., mid - 13., 1., 26., RULE);
 			self.text(
@@ -594,8 +594,8 @@ impl Paint<'_, '_, '_> {
 				BackgroundColor(if preferences.characters { TEAL } else { MUTED }),
 			));
 			self.disc(track + if preferences.characters { 26. } else { 10. }, mid, 7.5, PAPER);
-		} else if !l.phone || l.w >= 372. {
-			let w = if l.phone { 90. } else { 128. };
+		} else if !l.phone {
+			let w = 128.;
 			self.button(
 				close - inspect - w,
 				mid,
@@ -620,8 +620,9 @@ impl Paint<'_, '_, '_> {
 		let w = l.right - x;
 		let u = l.unit;
 		let dark = p == Player::Two;
+		let name_width = if l.phone { w - 170. } else { w * 0.60 };
 		let name_h = if l.phone {
-			(w * 0.83 / label.chars().count().max(1) as f32).min(19.)
+			(name_width * 1.7 / label.chars().count().max(1) as f32).min(18.)
 		} else {
 			(28. * u).max(17.)
 		};
@@ -637,7 +638,7 @@ impl Paint<'_, '_, '_> {
 		self.text(
 			x + r * 2. + 8.,
 			mid - name_h * 0.62,
-			w * 0.60,
+			name_width,
 			name_h,
 			label,
 			INK,
@@ -992,8 +993,9 @@ impl Paint<'_, '_, '_> {
 		if drafting {
 			return;
 		}
-		let foot = if l.phone { l.h - 22. } else { l.top + 589. * u };
-		self.line(x, foot - 26. * u, width, 1., RULE);
+		let foot = if l.phone { l.h - Layout::footer_height(l.h) / 2. } else { l.top + 589. * u };
+		let divider = if l.phone { l.h - Layout::footer_height(l.h) } else { foot - 26. * u };
+		self.line(x, divider, width, 1., RULE);
 		if remote.is_some_and(|r| r.ranked_over()) {
 			self.button(x, foot, 128., "Back to lobby", Command::Leave, true);
 		} else if queued {
@@ -1074,7 +1076,8 @@ impl Paint<'_, '_, '_> {
 	fn panel(&mut self, play: &PlayState, cfg: &GameConfig) {
 		let l = self.l;
 		let g = shown(play);
-		let w = (l.w - 40.).min(460.);
+		let guide = self.desk.panel == Panel::Patterns && self.desk.enlarged.is_none();
+		let w = (l.w - 40.).min(if guide { 1250. } else { 460. });
 		let x = (l.w - w) / 2.;
 		let h = l.h;
 		let size = (h * 0.06).clamp(23., 42.);
@@ -1320,7 +1323,9 @@ impl Paint<'_, '_, '_> {
 						.as_ref()
 						.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting)
 				{
-					if rules.is_pattern() {
+					if rules.j7() {
+						crate::visual::SETUP_HELP_TEXT
+					} else if rules.is_pattern() {
 						"Pick 7, reveal, then 4. Cost limit 17. Count up to 5 rings per color and 6 each of zag, braid and bead."
 					} else {
 						"Pick seven tiles in secret, then four reserves. Each special type is capped at six rings."
@@ -1332,8 +1337,10 @@ impl Paint<'_, '_, '_> {
 				};
 				let keys = if rules.is_pattern() && play.setup.is_some() {
 					"Rosette costs one less. Other emblems cost one extra. Hold a tile to see its rings and cost."
+				} else if rules.j7() {
+					"Add circles to rings. Diamond pressure must exceed that defense. A capturing MOVE adds 1 defense on landing."
 				} else if rules.is_pattern() {
-					"Orange marks a Hold. Blue can break it. An open diamond means mismatch. A circle means zero."
+					"Orange marks a Hold. Blue can break it. Diamonds show pressure. Circles show matches or zero."
 				} else if play.remote.is_some() {
 					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
 				} else {

@@ -42,5 +42,5 @@ dots = 1
 [[opponents]]
 node = 4
 kind = "fixed"
-colors = ["blue"]
+colors = ["blue", "blue"]
 zags = ["blue"]

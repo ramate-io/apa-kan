@@ -117,26 +117,32 @@ pub fn write_png_view_preview(
 // Preserve stroke depth for both PNGs and transparent lesson layers.
 pub(crate) struct ContactLayer<C> {
 	strokes: Vec<(f32, Vec<[f64; 2]>, f32, C)>,
-	beads: Vec<(Vec<[[f32; 2]; 3]>, C)>,
+	fills: Vec<(f32, Vec<[[f32; 2]; 3]>, C)>,
 }
 impl<C: contact::Ink> contact::Surface<C> for ContactLayer<C> {
 	fn stroke(&mut self, pts: &[[f64; 2]], width: f32, color: C, z: f32) {
 		self.strokes.push((z, pts.to_vec(), width, color));
 	}
-	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: C, _: f32) {
-		self.beads.push((tris.to_vec(), color));
+	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: C, z: f32) {
+		self.fills.push((z, tris.to_vec(), color));
 	}
 }
 impl<C> ContactLayer<C> {
 	pub(crate) fn new() -> Self {
-		Self { strokes: Vec::new(), beads: Vec::new() }
+		Self { strokes: Vec::new(), fills: Vec::new() }
 	}
 	pub(crate) fn paint(mut self, img: &mut RgbaImage, rgba: impl Fn(C) -> Rgba<u8>) {
 		self.strokes.sort_by(|a, b| a.0.total_cmp(&b.0));
-		for (_, pts, width, color) in self.strokes {
+		// Keep the score backgrounds above beads but behind their digits.
+		self.fills.sort_by(|a, b| a.0.total_cmp(&b.0));
+		let mut fills = self.fills.into_iter().peekable();
+		for (z, pts, width, color) in self.strokes {
+			while let Some((_, tris, color)) = fills.next_if(|f| f.0 <= z) {
+				fill_tris(img, &tris, rgba(color));
+			}
 			stroke_polyline(img, &pts, rgba(color), f64::from(width));
 		}
-		for (tris, color) in self.beads {
+		for (_, tris, color) in fills {
 			fill_tris(img, &tris, rgba(color));
 		}
 	}
@@ -145,8 +151,13 @@ impl contact::Ink for Rgba<u8> {
 	fn ring([r, g, b]: [u8; 3]) -> Self {
 		rgba(r, g, b, 255)
 	}
-	fn marker(_solo: bool) -> Self {
-		rgba(255, 247, 220, 255)
+	// The PNG exporter uses a dark board. Use lighter values of the two inks.
+	fn score(negative: bool) -> (Self, Self) {
+		if negative {
+			(Self::ring([228, 186, 181]), Self::ring([54, 43, 44]))
+		} else {
+			(Self::ring([181, 212, 195]), Self::ring([38, 53, 47]))
+		}
 	}
 }
 
@@ -156,9 +167,13 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	for arc in board.arcs() {
 		let samples = visual::arc_path(arc);
 		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
-		let style =
-			contact::Style::new(layout.tile_radius, rgb_of(visual::board_arc_rgb(game.palette())));
-		let (from, to) = visual::contact_tiles(game, arc);
+		let ink = if game.rules().is_pattern() {
+			crate::rosette_art::circle_ink(arc.circle)
+		} else {
+			visual::board_arc_rgb(game.palette())
+		};
+		let style = contact::Style::new(layout.tile_radius, rgb_of(ink)).on_arc(arc);
+		let (from, to) = visual::contact_tiles(game, arc, None);
 		contact::draw(&mut layer, &pts, from, to, game.rules(), style);
 	}
 	layer.paint(img, std::convert::identity);
@@ -169,17 +184,6 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	for id in 0..board.node_count() as u8 {
 		let p = image_pt(layout, board.position(id));
 		let mark = visual::node_mark(game, id);
-		if let visual::NodeMark::TeamSpawn(team) = mark {
-			// Team zone outline, occupied or empty (tiles paint over the
-			// inside; the ring sits just outside the tile radius).
-			stroke_circle(
-				img,
-				tup(p),
-				f64::from(layout.tile_radius + 2.5),
-				rgb_of(visual::team_spawn_rgb(team)),
-				2.0,
-			);
-		}
 		if game.tile_at(id).is_some() {
 			continue;
 		}
@@ -188,7 +192,15 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		}
 		let fill = visual::node_fill_rgb(mark, game.palette());
 		match mark {
-			visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => {
+			visual::NodeMark::TeamSpawn(team) => {
+				let radius =
+					f64::from(layout.node_radius * 1.2).max(f64::from(layout.spawn_radius));
+				let pip = rgb_of(visual::team_spawn_rgb(team.other()));
+				fill_circle(img, tup(p), radius, rgb_of(fill));
+				stroke_circle(img, tup(p), radius, pip, 1.25);
+				fill_circle(img, tup(p), radius * 0.39, pip);
+			}
+			visual::NodeMark::OpenSpawn => {
 				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(fill))
 			}
 			visual::NodeMark::Center => {
@@ -1165,6 +1177,132 @@ mod tests {
 	}
 
 	#[test]
+	fn diamond_fills_stay_on_the_correct_side_of_the_curves() {
+		let game = Game::new(RuleSet::pattern_maker(), 17);
+		let layout = png_layout(&game, 1280, 960);
+		let mut img = RgbaImage::new(1280, 960);
+		let art = crate::puzzle_view::art(&layout, &game, Default::default());
+		assert_eq!(art.len(), 1);
+		assert_eq!(art[0].color, crate::rosette_art::circle_ink(0));
+		assert!(art[0].z < visual::Z_ARC);
+		assert_eq!(art[0].tris.len(), 8 * (4 + 2) * 24);
+		draw_grove_art(&mut img, &art, &layout);
+		let sample = |p| {
+			let [x, y] = layout.board_to_image(p);
+			*img.get_pixel(x.round() as u32, y.round() as u32)
+		};
+		// On the inner side of a diamond the straight chord is outside
+		// the green region. On the outer side it is inside. Reversing
+		// the arc sweeps would paint the opposite on both sides.
+		use crate::pattern_catalog::{RING_I, RING_O, RING_S};
+		for i in 0..8 {
+			let board = game.board();
+			assert_ne!(
+				crate::rosette_art::circle_ink(i as u8),
+				crate::rosette_art::circle_ink(((i + 1) % 8) as u8)
+			);
+			let [x, y] = board.position(RING_I[i]);
+			assert!(sample([x * 0.5, y * 0.5])[3] > 0, "petal {i}");
+			for shoulder in [RING_S[i], RING_S[(i + 7) % 8]] {
+				let [u, v] = board.position(shoulder);
+				let chord = |id| {
+					let [x, y] = board.position(id);
+					sample([(u + x) / 2., (v + y) / 2.])
+				};
+				assert_eq!(chord(RING_I[i]), Rgba([0; 4]));
+				assert!(chord(RING_O[i])[3] > 0);
+			}
+		}
+	}
+
+	#[test]
+	fn puzzle_and_j7_draw_identical_numbers_and_channels() {
+		use RingType::*;
+		use TileColor::*;
+		let tile = |ring| Tile::with_typed_rings(1, Player::One, &[ring], 1, 1);
+		let blue = tile((Blue, Normal));
+		for path in [[[0., 0.], [60., 0.], [120., 0.]], [[0., 0.], [60., -15.], [120., 0.]]] {
+			for other in [blue, tile((Green, Normal)), tile((Blue, Zag)), tile((Green, Zag))] {
+				let draw = |rules| {
+					let mut layer = ContactLayer::new();
+					contact::draw(
+						&mut layer,
+						&path,
+						Some(blue),
+						Some(other),
+						&rules,
+						contact::Style::new(20., rgba(0, 0, 0, 255)),
+					);
+					assert_eq!(layer.fills.len(), 1);
+					assert!(
+						layer.strokes.iter().any(|(z, ..)| *z > layer.strokes.last().unwrap().0),
+						"the number must be drawn above its outline"
+					);
+					(layer.strokes, layer.fills)
+				};
+				assert_eq!(draw(RuleSet::puzzle()), draw(RuleSet::pattern_maker()));
+			}
+		}
+	}
+
+	#[test]
+	fn curved_scores_clear_the_lane_in_both_directions() {
+		let tile =
+			Tile::with_typed_rings(1, Player::One, &[(TileColor::Blue, RingType::Normal)], 1, 1);
+		let mut path = [[0., 0.], [60., -15.], [120., 0.]];
+		for _ in 0..2 {
+			let mut layer = ContactLayer::new();
+			let style = contact::Style::new(20., rgba(0, 0, 0, 255));
+			contact::draw(
+				&mut layer,
+				&path,
+				Some(tile),
+				Some(tile),
+				&RuleSet::pattern_maker(),
+				style,
+			);
+			let (_, line, _, _) = &layer.strokes[0];
+			assert!((line.first().unwrap()[0] - 60.) * (line.last().unwrap()[0] - 60.) < 0.);
+			let (_, outline, width, _) = layer.strokes.last().unwrap();
+			assert!(outline.iter().all(|p| p[1] + f64::from(*width + style.width) * 0.5 < -15.));
+			path.reverse();
+		}
+	}
+
+	#[test]
+	fn even_a_full_rosette_keeps_adjacent_score_outlines_apart() {
+		// Stress every arc at once. Mismatch diamonds extend farther than circles.
+		let game = Game::new(RuleSet::pattern_maker(), 17);
+		let a = Tile::with_typed_rings(1, Player::One, &[(TileColor::Blue, RingType::Zag)], 1, 1);
+		let b =
+			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Blue, RingType::Normal)], 1, 1);
+		for (w, h) in [(390., 844.), (1280., 800.)] {
+			let layout = ViewLayout::from_window_with_deck(w, h, 11);
+			let mut badges: Vec<(f64, f64, f64)> = Vec::new();
+			for arc in game.board().arcs() {
+				let mut layer = ContactLayer::new();
+				let path: Vec<_> =
+					visual::arc_path(arc).iter().map(|p| image_pt(&layout, *p)).collect();
+				let style = contact::Style::new(layout.tile_radius, rgba(0, 0, 0, 255)).on_arc(arc);
+				contact::draw(&mut layer, &path, Some(a), Some(b), game.rules(), style);
+				let (_, outline, width, _) = layer.strokes.last().unwrap();
+				assert_eq!(outline.len(), 5);
+				let [x, y] = [outline[1][0], outline[0][1]];
+				let r = x - outline[0][0] + f64::from(*width) * 0.5;
+				for &(u, v, other) in &badges {
+					assert!(
+						(x - u).hypot(y - v) >= r + other,
+						"overlap at {}–{} on {w}px",
+						arc.from,
+						arc.to
+					);
+				}
+				badges.push((x, y, r));
+			}
+		}
+	}
+
+	#[test]
 	fn contact_symbols_are_outlines_and_preview_strokes_stop_halfway() {
 		use RingType::*;
 		use TileColor::*;
@@ -1187,12 +1325,23 @@ mod tests {
 			);
 			layer
 		};
-		for (b, n) in [(plain, 5), (other, 25)] {
+		let neutral = tile(&[(Orange, Zag)]);
+		for (b, n) in [(plain, 5), (other, 5), (neutral, 33)] {
 			let layer = render(accent, Some(b));
-			let (_, shape, width, _) = layer.strokes.last().unwrap();
+			let (_, shape, width, ink) = layer.strokes.last().unwrap();
 			assert_eq!(shape.len(), n);
+			if n == 5 {
+				assert!(ink[0] > ink[1], "negative diamonds use red");
+			} else {
+				assert!(ink[1] > ink[0], "zero circles use green");
+			}
 			assert!(visual::polyline_length(&[shape[0], shape[n - 1]]) < 1e-8);
-			assert!(layer.beads.is_empty());
+			assert_eq!(layer.fills.len(), 1, "only the badge fill");
+			let (z, tris, tint) = &layer.fills[0];
+			assert_eq!(tris.len(), n - 1);
+			assert!(*z < layer.strokes.last().unwrap().0);
+			assert_eq!(tint[0] > tint[1], n == 5);
+			assert!(tint[0].abs_diff(tint[1]) < ink[0].abs_diff(ink[1]));
 			assert!(shape.iter().all(|[x, y]| (x - 60.).hypot(*y) > f64::from(*width)));
 		}
 		let hint = render(triple, None);
@@ -1202,10 +1351,13 @@ mod tests {
 		assert!(hint.strokes[1..]
 			.iter()
 			.all(|(_, p, _, _)| (p.last().unwrap()[0] - split).abs() < 1e-5));
-		assert_eq!(render(triple, Some(triple)).strokes.len(), 3);
+		let positive = render(triple, Some(triple));
+		let (_, shape, _, ink) = positive.strokes.last().unwrap();
+		assert_eq!(shape.len(), 33);
+		assert!(ink[1] > ink[0], "positive circles use green");
 		let beads = render(tile(&[(Green, Bead)]), None);
 		assert_eq!(beads.strokes.len(), 1, "no line through the discs");
-		assert_eq!(beads.beads.len(), 1);
+		assert_eq!(beads.fills.len(), 1);
 	}
 
 	#[test]
@@ -1219,9 +1371,6 @@ mod tests {
 		impl contact::Ink for Light {
 			fn ring([r, g, b]: [u8; 3]) -> Self {
 				Self(rgba(r, g, b, 255))
-			}
-			fn marker(_: bool) -> Self {
-				Self(rgba(38, 76, 68, 255))
 			}
 		}
 		let face =
@@ -1247,7 +1396,7 @@ mod tests {
 		{
 			for (col, (a, b)) in cols.into_iter().enumerate() {
 				let x = 78 + 480 * col as i64;
-				let y = 72 + 144 * row as i64;
+				let y = 80 + 144 * row as i64;
 				let b = b.map(|mut t| {
 					t.owner = Player::Two;
 					t
@@ -1255,7 +1404,7 @@ mod tests {
 				let points = (0..=96)
 					.map(|i| {
 						let t = f64::from(i) / 96.;
-						[x as f64 + 324. * t, y as f64 - 35. * (std::f64::consts::PI * t).sin()]
+						[x as f64 + 324. * t, y as f64 - 26. * (std::f64::consts::PI * t).sin()]
 					})
 					.collect::<Vec<_>>();
 				let mut layer = ContactLayer::new();
@@ -1361,7 +1510,7 @@ mod tests {
 	}
 
 	#[test]
-	fn puzzle_starts_and_checks_follow_the_live_position() -> Result<(), String> {
+	fn puzzle_starts_and_links_follow_the_live_position() -> Result<(), String> {
 		use crate::{
 			game::Action,
 			puzzle::PuzzleSpec,
@@ -1397,13 +1546,17 @@ mod tests {
 		assert_eq!(g.puzzle_progress(), (2, 3));
 		assert!(px_near(&paint(&g), top, START, 10) > 40);
 
-		// A bridge still marks a scoring contact, then clears it on completion.
+		// A mutual bridge link has a mint ribbon, with no extra glyph over the score.
 		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
 		let mid = l.board_to_image(bridge.board().arcs()[0].sample(3)[1]);
 		bridge.apply(add(0, 0))?;
 		bridge.apply(Action::Move { from: 0, to: 1 })?;
 		bridge.apply(add(1, 0))?;
-		assert!(px_near(&paint(&bridge), mid, START, 10) > 0);
+		assert!(bridge.linked(0, 1));
+		assert!(crate::puzzle_view::overlays(&l, &bridge)
+			.iter()
+			.any(|layer| layer.color == crate::puzzle_view::LINK));
+		assert_eq!(px_near(&paint(&bridge), mid, START, 10), 0);
 		let mut bridge = PuzzleSpec::load("weave")?.build_game()?;
 		for action in [
 			add(0, 0),
@@ -1556,12 +1709,32 @@ mod tests {
 		let layout =
 			ViewLayout::from_window_with_deck(1280.0, 900.0, game.rules().bag_size as usize);
 		let at = |id: NodeId| layout.board_to_image(game.board().position(id));
-		for id in [17, 18, 19, 20] {
-			assert!(px_near(&img, at(id), visual::P1_SPAWN_RGB, 3) > 10, "P1 zone node {id}");
-			assert!(layout.board_to_world(game.board().position(id))[1] < layout.origin_y);
-		}
-		for id in [5, 6, 7, 8] {
-			assert!(px_near(&img, at(id), visual::P2_SPAWN_RGB, 3) > 10, "P2 zone node {id}");
+		// Sample the inverted center and the face separately. No team
+		// outline should extend to the old tile-sized radius.
+		let mut sites = RgbaImage::new(1280, 900);
+		draw_nodes(&mut sites, &game, &layout);
+		for (team, ids) in [(Player::One, [17, 18, 19, 20]), (Player::Two, [5, 6, 7, 8])] {
+			for id in ids {
+				let [x, y] = at(id);
+				let sample = |d: f32| *sites.get_pixel((x + d) as u32, y as u32);
+				assert_eq!(sample(0.), rgb_of(visual::team_spawn_rgb(team.other())));
+				// The annulus is only a few pixels across. Count full face
+				// pixels to avoid sampling a blended edge at fractional centers.
+				assert!(
+					px_near(
+						&sites,
+						at(id),
+						visual::team_spawn_rgb(team),
+						layout.spawn_radius.ceil() as i32
+					) > 10,
+					"site {id}"
+				);
+				assert_eq!(sample(layout.tile_radius + 2.5)[3], 0);
+				assert_eq!(
+					layout.board_to_world(game.board().position(id))[1] < layout.origin_y,
+					team == Player::One
+				);
+			}
 		}
 		for id in [2, 11, 14, 23] {
 			assert_eq!(

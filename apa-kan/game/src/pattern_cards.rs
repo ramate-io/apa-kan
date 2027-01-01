@@ -15,10 +15,12 @@ pub fn family_title(family: Family) -> &'static str {
 	match family {
 		Family::LongCrescent => "Long Crescent",
 		Family::Twins => "Twins",
-		Family::Crown => "Crown",
+		Family::Crown | Family::OuterCrown => "Crown",
 		Family::DoubleTriangle => "Double Triangle",
 		Family::Wheel => "Wheel",
 		Family::Fan => "Fan",
+		Family::Bulb => "Bulb",
+		Family::Seed => "Seed",
 	}
 }
 
@@ -28,14 +30,19 @@ pub fn placements(family: Family, side: Player) -> &'static [PatternMask] {
 	type Catalog = BTreeMap<Family, Vec<PatternMask>>;
 	static CATALOG: OnceLock<[Catalog; 2]> = OnceLock::new();
 	let catalog = CATALOG.get_or_init(|| {
-		let book = PatternBook::Developed;
+		let books = [PatternBook::Developed, PatternBook::Trio];
 		#[allow(clippy::expect_used)]
-		let set = PatternSet::compile(&Board::rosette_8(), book)
-			.expect("the built-in board supports the printed pattern book");
+		let sets = books.map(|book| {
+			PatternSet::compile(&Board::rosette_8(), book)
+				.expect("the built-in board supports the printed pattern book")
+		});
 		[Player::One, Player::Two].map(|side| {
 			let mut families = Catalog::new();
-			for &mask in set.masks(side) {
-				families.entry(mask.family).or_default().push(mask);
+			for &mask in sets.iter().flat_map(|set| set.masks(side)) {
+				let masks = families.entry(mask.family).or_default();
+				if !masks.contains(&mask) {
+					masks.push(mask);
+				}
 			}
 			for (&family, masks) in &mut families {
 				let example = nodes_to_bits(&card_example(family));
@@ -97,13 +104,13 @@ pub fn live_orientation(game: &Game, family: Family) -> Option<Vec<NodeId>> {
 	None
 }
 
-pub fn book_cards(book: PatternBook) -> [CardTemplate; 6] {
-	book.families().map(CardTemplate::for_family)
+pub fn book_cards(book: PatternBook) -> Vec<CardTemplate> {
+	book.families().iter().copied().map(CardTemplate::for_family).collect()
 }
 
-pub fn live_book_cards(game: &Game) -> Option<[CardTemplate; 6]> {
+pub fn live_book_cards(game: &Game) -> Option<Vec<CardTemplate>> {
 	let book = game.rules().pattern_book?;
-	Some(book_cards(book).map(|c| c.with_live_orientation(game)))
+	Some(book_cards(book).into_iter().map(|c| c.with_live_orientation(game)).collect())
 }
 
 /// Shared projection keeps the featured board, the guide and its close-up
@@ -144,7 +151,7 @@ pub fn mini_nodes(width: f32, height: f32) -> Vec<(NodeId, f32, f32)> {
 /// Use the actual printed arcs for the playable lesson, including the
 /// distinct parallel curves between the center and the inner sites.
 #[cfg(feature = "desktop")]
-pub(crate) fn mini_arcs() -> Vec<(NodeId, NodeId, Vec<(f32, f32)>)> {
+pub(crate) fn mini_arcs() -> Vec<(crate::board::ArcEdge, Vec<(f32, f32)>)> {
 	let p = Projection::new(1., 1.);
 	p.board
 		.arcs()
@@ -152,7 +159,7 @@ pub(crate) fn mini_arcs() -> Vec<(NodeId, NodeId, Vec<(f32, f32)>)> {
 		.map(|a| {
 			let samples =
 				a.sample(visual::ARC_SAMPLES).into_iter().map(|point| p.point(point)).collect();
-			(a.from, a.to, samples)
+			(a.clone(), samples)
 		})
 		.collect()
 }
@@ -349,7 +356,7 @@ pub fn draw_book_rail(img: &mut RgbaImage, game: &Game) {
 	let card_h = (h / 7).clamp(60, 160);
 	let gap = 10i32;
 	let x = (w as i32 - card_w as i32 - 16).max(0);
-	let total_h = 6 * card_h as i32 + 5 * gap;
+	let total_h = cards.len() as i32 * (card_h as i32 + gap) - gap;
 	let mut y = ((h as i32 - total_h) / 2).max(72);
 	for card in &cards {
 		let owned = owned_count_for_family(game, card.family, Player::One)
@@ -382,26 +389,29 @@ mod tests {
 	#[test]
 	fn catalog_matches_both_sides_including_printed_examples() {
 		let board = Board::rosette_8();
-		let set = PatternSet::compile(&board, PatternBook::Developed).unwrap();
-		for side in [Player::One, Player::Two] {
-			let mut seen = std::collections::BTreeSet::new();
-			for (family, count) in Family::ALL.into_iter().zip([24, 12, 5, 5, 4, 5]) {
-				let masks = placements(family, side);
-				assert_eq!(masks.len(), count);
-				if side == Player::One {
-					assert_eq!(masks[0].nodes(), card_example(family));
-				}
-				for mask in masks {
-					assert_eq!(mask.family, family);
-					assert!(set.masks(side).contains(mask));
-					assert!(seen.insert(mask.bits));
-					if family.is_printed_circle() {
-						let circle = board.circle_cycle(mask.provenance);
-						assert!(mask.nodes().iter().all(|id| circle.contains(id)));
+		for book in [PatternBook::Developed, PatternBook::Trio] {
+			let set = PatternSet::compile(&board, book).unwrap();
+			for side in [Player::One, Player::Two] {
+				let mut seen = std::collections::BTreeSet::new();
+				for &family in book.families() {
+					let count = set.masks(side).iter().filter(|mask| mask.family == family).count();
+					let masks = placements(family, side);
+					assert_eq!(masks.len(), count);
+					if side == Player::One {
+						assert_eq!(masks[0].nodes(), card_example(family));
+					}
+					for mask in masks {
+						assert_eq!(mask.family, family);
+						assert!(set.masks(side).contains(mask));
+						assert!(seen.insert(mask.bits));
+						if family.is_printed_circle() {
+							let circle = board.circle_cycle(mask.provenance);
+							assert!(mask.nodes().iter().all(|id| circle.contains(id)));
+						}
 					}
 				}
+				assert_eq!(seen.len(), set.masks(side).len());
 			}
-			assert_eq!(seen.len(), set.masks(side).len());
 		}
 	}
 
@@ -419,7 +429,7 @@ mod tests {
 
 	#[test]
 	fn cards_include_both_sizes() {
-		let empty = Game::empty(RuleSet::pattern_maker());
+		let empty = Game::empty(RuleSet::developed_c());
 		let cards = live_book_cards(&empty).unwrap();
 		assert_eq!(cards.iter().filter(|c| c.nodes.len() == 5).count(), 2);
 		assert!(live_orientation(&empty, Family::Twins).is_none());

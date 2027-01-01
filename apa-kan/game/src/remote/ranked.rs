@@ -183,7 +183,7 @@ fn begin(host: &HostConfig, pending: Pending) -> bool {
 				.ok()
 			};
 			Some((
-				sign(TxPayload::GameCreateOwnedV1 {
+				sign(TxPayload::GameCreateOwnedV2 {
 					owned,
 					seat: 1,
 					label: String::new(),

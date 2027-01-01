@@ -20,16 +20,22 @@ pub enum Family {
 	DoubleTriangle,
 	Wheel,
 	Fan,
+	OuterCrown,
+	Bulb,
+	Seed,
 }
 
 impl Family {
-	pub const ALL: [Family; 6] = [
+	pub const ALL: [Family; 9] = [
 		Self::LongCrescent,
 		Self::Twins,
 		Self::Crown,
 		Self::DoubleTriangle,
 		Self::Wheel,
 		Self::Fan,
+		Self::OuterCrown,
+		Self::Bulb,
+		Self::Seed,
 	];
 
 	pub fn id(self) -> &'static str {
@@ -40,6 +46,9 @@ impl Family {
 			Self::DoubleTriangle => "double-triangle",
 			Self::Wheel => "wheel",
 			Self::Fan => "fan",
+			Self::OuterCrown => "outer-crown",
+			Self::Bulb => "bulb",
+			Self::Seed => "seed",
 		}
 	}
 
@@ -62,6 +71,9 @@ impl Family {
 			Self::DoubleTriangle => "Three outer tips and both shoulders.",
 			Self::Wheel => "Four consecutive inner sites.",
 			Self::Fan => "Center and three consecutive inner sites.",
+			Self::OuterCrown => "Three consecutive outer tips and both shoulders between them.",
+			Self::Bulb => "Two inner sites one apart, joined by both shoulders and the outer tip.",
+			Self::Seed => "Three consecutive inner sites and the two shoulders between them.",
 		}
 	}
 
@@ -73,6 +85,9 @@ impl Family {
 			Self::DoubleTriangle => "D",
 			Self::Wheel => "O",
 			Self::Fan => "F",
+			Self::OuterCrown => "K",
+			Self::Bulb => "B",
+			Self::Seed => "S",
 		}
 	}
 
@@ -84,6 +99,9 @@ impl Family {
 			Self::DoubleTriangle => [0.38, 0.52, 0.94],
 			Self::Wheel => [0.96, 0.52, 0.16],
 			Self::Fan => [0.32, 0.78, 0.42],
+			Self::OuterCrown => [0.92, 0.28, 0.38],
+			Self::Bulb => [0.32, 0.78, 0.42],
+			Self::Seed => [0.95, 0.72, 0.18],
 		}
 	}
 }
@@ -287,37 +305,41 @@ mod tests {
 	}
 
 	#[test]
-	fn developed_is_stable_and_home_symmetric() {
-		let (book, total, counts) = (Developed, 55, [24, 12, 5, 5, 4, 5]);
-		assert_eq!(PatternBook::parse(book.id()), Ok(book));
-		let set = compile(book);
-		assert_eq!(set, compile(book));
-		for (player, home) in [(One, HOME_BOT), (Two, HOME_TOP)] {
-			let masks = set.masks(player);
-			assert_eq!(masks.len(), total);
-			assert_eq!(masks.iter().map(|m| m.bits).collect::<BTreeSet<_>>().len(), total);
-			for (family, count) in book.families().into_iter().zip(counts) {
-				assert_eq!(Family::parse(family.id()), Ok(family));
-				assert_eq!(masks.iter().filter(|m| m.family == family).count(), count);
+	fn books_are_stable_and_home_symmetric() {
+		for (book, total, counts) in
+			[(Developed, 55, &[24, 12, 5, 5, 4, 5][..]), (Trio, 15, &[5, 5, 5][..])]
+		{
+			assert_eq!(PatternBook::parse(book.id()), Ok(book));
+			let set = compile(book);
+			assert_eq!(set, compile(book));
+			for (player, home) in [(One, HOME_BOT), (Two, HOME_TOP)] {
+				let masks = set.masks(player);
+				assert_eq!(masks.len(), total);
+				assert_eq!(masks.iter().map(|m| m.bits).collect::<BTreeSet<_>>().len(), total);
+				for (family, count) in book.families().iter().copied().zip(counts.iter().copied()) {
+					assert_eq!(Family::parse(family.id()), Ok(family));
+					assert_eq!(masks.iter().filter(|m| m.family == family).count(), count);
+				}
+				for mask in masks {
+					assert_eq!(mask.bits & nodes_to_bits(&home), 0);
+					let five = book == Trio || matches!(mask.family, LongCrescent | DoubleTriangle);
+					assert_eq!(mask.bits.count_ones(), if five { 5 } else { 4 });
+					assert_eq!(mask.contains(0), matches!(mask.family, LongCrescent | Fan));
+					// In particular no Developed five contains any winning four.
+					assert_eq!(set.matches(player, mask.bits), [*mask]);
+				}
 			}
-			for mask in masks {
-				assert_eq!(mask.bits & nodes_to_bits(&home), 0);
-				let five = matches!(mask.family, LongCrescent | DoubleTriangle);
-				assert_eq!(mask.bits.count_ones(), if five { 5 } else { 4 });
-				assert_eq!(mask.contains(0), matches!(mask.family, LongCrescent | Fan));
-				// In particular no Developed five contains any winning four.
-				assert_eq!(set.matches(player, mask.bits), [*mask]);
+			let mut opposite = [0; 25];
+			for ring in [RING_I, RING_O, RING_S] {
+				for (i, n) in ring.into_iter().enumerate() {
+					opposite[n as usize] = ring[(i + 4) % 8];
+				}
 			}
-		}
-		let mut opposite = [0; 25];
-		for ring in [RING_I, RING_O, RING_S] {
-			for (i, n) in ring.into_iter().enumerate() {
-				opposite[n as usize] = ring[(i + 4) % 8];
+			for m in set.masks(One) {
+				let rotated =
+					m.nodes().iter().fold(0, |bits, &n| bits | (1 << opposite[n as usize]));
+				assert!(set.masks(Two).iter().any(|r| r.bits == rotated && r.family == m.family));
 			}
-		}
-		for m in set.masks(One) {
-			let rotated = m.nodes().iter().fold(0, |bits, &n| bits | (1 << opposite[n as usize]));
-			assert!(set.masks(Two).iter().any(|r| r.bits == rotated && r.family == m.family));
 		}
 		assert!(PatternBook::parse("classic").is_err());
 		assert!(PatternBook::parse("random").is_err());
@@ -331,15 +353,19 @@ mod tests {
 
 	#[test]
 	fn illustrated_masks_are_eligible_for_player_one() {
-		let set = compile(Developed);
-		for family in Family::ALL {
-			let nodes = card_example(family);
-			let bits = nodes_to_bits(&nodes);
-			assert!(set
-				.matches(One, bits)
-				.iter()
-				.any(|m| m.family == family && m.nodes() == nodes));
-			assert!(set.matches(Two, bits).is_empty());
+		for book in [Developed, Trio] {
+			let set = compile(book);
+			for &family in book.families() {
+				let nodes = card_example(family);
+				let bits = nodes_to_bits(&nodes);
+				assert!(set
+					.matches(One, bits)
+					.iter()
+					.any(|m| m.family == family && m.nodes() == nodes));
+				if book == Developed {
+					assert!(set.matches(Two, bits).is_empty());
+				}
+			}
 		}
 	}
 	#[test]

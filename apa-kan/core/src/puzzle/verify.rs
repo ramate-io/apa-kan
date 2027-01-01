@@ -117,3 +117,21 @@ fn verify(key: &str, route: &[Action]) -> Vec<Vec<Action>> {
 	);
 	wins
 }
+
+fn can_finish(g: &Game, remaining: u32) -> bool {
+	is_puzzle_win(g.status())
+		|| (remaining > 0 && successors(g).any(|(_, next)| can_finish(&next, remaining - 1)))
+}
+
+#[test]
+fn peacock_patrol_tips_a_tied_single_over_defense() {
+	let mut g = game("plume");
+	g.apply(add(4, 1)).unwrap();
+	g.apply(add(1, 0)).unwrap();
+	let green = g.bench(Player::One)[0];
+	let result = g.apply(add(0, 3)).unwrap();
+	assert_eq!(g.last_bot_moves(), &[(17, 10)]);
+	let r = &result.removals[0];
+	assert_eq!((r.tile, r.node, r.matches, r.mismatches), (green, 3, 1, 2));
+	assert!(g.bench(Player::One).contains(&green));
+}

@@ -1,6 +1,8 @@
-# Puzzle checks after Developed C
+# Puzzle checks under J7
 
-All 35 deals use the same movement, swap, directed arc scores, defense threshold, Crescent and Carving rules as competitive play. Each extra ring needs a distinct friendly neighbor that matches or ties at the origin. A move or swap blocks each displaced tile from returning to its origin for two more player actions.
+All 35 deals use J7 contact scoring. For each edge compare the largest match and pressure candidates. Equal candidates cancel. Otherwise only the larger value counts. Defense is rings plus positive contacts, with one extra for Crescent Moon beside exactly one occupied site. Pressure must **exceed** defense. A capturing MOVE in Head-to-Head gains one temporary defense. Solo guardians and patrols are immune.
+
+Movement support uses a separate comparison at the origin. Ignore failed normal and braid channels and include matched beads. Each distinct friendly neighbor that matches or ties under that comparison helps once. A move or swap blocks each displaced tile from returning to its origin for two more actions. Solo keeps its own objectives, hands and turns. Existing completions stay in their playlists, with earlier scores kept separately on revised deals.
 
 Puzzle opponents cannot be swapped. A guardian stays in place. After each successful nonwinning action a patrol moves if it can. This response is part of the same action. Captured player tiles return to their owner. Heron Ford’s guardian admits blue through its plain ring and blocks orange with its zigzag. Lily Delta’s guardians have blue and pink zigzags. The Peacock Court patrol has an orange zigzag. Their plain rings allow compatible tiles through.
 
@@ -15,27 +17,27 @@ The [course tests](../apa-kan/core/src/puzzle/verify/course.rs) replay one winni
 | `petal` | Choose a start exactly two steps from the flower. | 2 | 1 |
 | `roads` | Cross a guardian with a shared plain color. | 4 | 2 |
 | `helping` | Place a neighbor beside the double before it departs. | 4 | 1 |
-| `company` | Compare neutral support with two unmatched bead contacts. | 6 | 8 |
-| `narrows` | Choose a safe bank for each color beside the zags. | 6 | 8 |
+| `company` | Compare equal survival with different movement support. | 6 | 8 |
+| `narrows` | Choose a safe bank for each color beside the zags. | 6 | 2 |
 | `morning` | Compare plain and beaded blue beside green. | 5 | 4 |
-| `moon-pass` | Compare a single zag and a double zag with the same Crescent Moon. | 5 | 1 |
+| `moon-pass` | Compare two and three hits with the same Crescent Moon. | 5 | 1 |
 | `trading` | Start the swap with the plain pink single. | 7 | 98 |
 | `threads` | Survive three zag hits with a full braid. | 4 | 2 |
 | `sisters` | Support the triple with two distinct friendly neighbors. | 6 | 10 |
-| `bond` | Bring enough matching strength to withstand two zag hits. | 7 | 5 |
-| `night-garden` | Fill four lanterns and defend the left one against matching zags. | 6 | 14 |
+| `bond` | Complete a braid to tie four pressure. | 7 | 5 |
+| `night-garden` | Fill four lanterns and defend the left one against matching zags. | 6 | 66 |
 
 The course uses the standard movement and scoring rules. Each comparison can be replayed with Undo.
 
 - In **Two Roads**, either two-dot tile can reach a flower across the guardian with the same plain color. The other guardian blocks passage. The occupied site counts as one step.
-- In **Strange Company**, put the orange double on the left and try each blue double in the middle. The plain double survives and supports the orange double through a neutral contact. The beaded double takes one hit from the orange tile and one from the fixed green guardian. Two hits tie its defense and send it back to hand. Removing the guardian leaves one hit, so the tile survives but gives no support.
-- In **Morning Dew**, take each blue tile to the landing by the green guardian. The bead returns to hand. The plain tile survives. The bead matches the guardian on the short path.
+- In **Strange Company**, try both blue doubles at 1 beside orange at 0. Each survives two pressure against two defense. The plain miss permits support. The unmatched bead blocks it. Only the plain helper enables 0 → 3.
+- In **Thorn Narrows**, the wrong bank gives two pressure against one defense. The safe bank gives one. Placing the next tile too soon adds another miss. Finish the first crossing first.
+- In **Morning Dew** and **Dewdrop**, two unmatched beads on the same edge give two pressure. The plain blue single beside the green bead takes just one and stays. Remove only the guardian’s bead and the blue bead survives too. The short bank in Morning Dew has a plain blue match. It satisfies the blue bead and supplies the positive score.
 - In **Trading Places**, bring each pink single beside the same double. Only the plain single can initiate. All 98 shortest action sequences require a swap. They include both sides of the board and different placement orders.
-- In **Loose Threads**, fill all three lanterns. Either triple can help the double move right. The middle triple takes three hits from the pink zag guardian. The plain guardian and the left tile each supply one match. A complete braid adds two more from the right, giving four defense. A partial braid adds zero, leaving the triple at its base defense of three. The tie sends it back to hand. Removing the zag guardian lets the same partial braid win. Removing the plain guardian prevents every win through par.
-
-- In **Moon Pass**, both paths lead to the blue flower. Each landing has one occupied neighbor. On the left, a single blue zag ties the one-ring tile’s defense and the Crescent Moon saves it. On the right, two blue zags on one guardian overpower it and send it back to hand. Adding a neighbor before leaving the left pass also cancels the save. Removing the emblem eliminates every win through par.
-- In **The Stronger Bond**, the braid matches the plain guardian for two. The friendly single adds the third point needed to survive two opposing zag hits. Replacing the braid with plain rings eliminates every win through par.
-- In **The Night Garden**, all four lanterns accept any tile. On move six, try each braid at the left lantern. The friendly braid supplies two matches and the plain guardian adds one. The green and pink double takes two hits and survives. The triple also carries orange, so the third zag hits and the tie sends it back to hand. Removing just that zag allows the old seven-move arrangement to win with a neutral middle contact.
+- In **Loose Threads**, either triple supports the double’s departure. Save the complete braid for the middle. Three rings plus two defense beat three pressure. The partial braid adds one pressure instead, so the triple returns at four against three. Removing the sentry lets that order win by occupancy.
+- In **Moon Pass**, two blue zags tie the single’s two defense with Crescent. Three zags overpower it. Adding a second neighbor removes the bonus. Without Crescent no solution exists through five.
+- In **The Stronger Bond**, three zags and Carving give four pressure. The other guardian covers both braid colors. Its pink bead cancels a plain match, but the braid scores two. The friendly blue single provides support without adding pressure. Orange adds a fifth pressure. Replacing the braid with plain rings or replacing blue with orange prevents every win through seven.
+- In **The Night Garden**, the friendly braid adds two defense. The double survives three pressure against four defense. Two orange zags plus Carving add three hits against the triple. It falls at six against five. A blue zag on that same sentry also blocks the blue single. All 66 shortest wins put the braided double at 0 and the triple at 1. Remove the carved sentry and the triple can stay, allowing the seven-action recovery.
 
 ## Warm-ups and One New Rule
 
@@ -83,7 +85,7 @@ The target for One New Rule was at most three choices per action and two forks p
 | Dewdrop | `A0→0 M0→2 A0→0 M0→1` |
 | Woven Bridge | `A0→0 M0→1 A0→0 M0→2 A0→0` |
 
-The Fork also accepts `A0→0 M0→2 M2→4 M4→3` in four moves. Two Colors accepts either color first. Changing only the guardian color blocks Blue Crossing. On Side by Side the same double cannot move alone. Every shortest Change Places route uses a swap. The exposed tile returns to hand after the zigzag hit on Thorn Path or the unmatched bead on Dewdrop. Woven Bridge requires a positive link at each end. In a controlled variant, changing one color of the central braid makes one contact neutral and prevents the win without adding pressure.
+The Fork also accepts `A0→0 M0→2 M2→4 M4→3` in four moves. Two Colors accepts either color first. Changing only the guardian color blocks Blue Crossing. On Side by Side the same double cannot move alone. Every shortest Change Places route uses a swap. The exposed tile returns to hand after the zigzag hit on Thorn Path or the unmatched bead on Dewdrop. Woven Bridge requires a positive link at each end. In a controlled variant, changing one color of the plain middle tile makes one contact neutral and prevents the win without adding pressure.
 
 ## Original thirteen deals
 
@@ -107,7 +109,25 @@ Finishes count distinct assignments of tiles to goal sites, ignoring reachabilit
 
 Each tile earns one point for entering play plus the distance from the nearest spawn divided by its stride, rounded up. Counted traversal makes every move worth at most one more point. Adjacent swaps can raise only one of the two distances, and captures decrease the total. The smallest sum across compatible layouts gives a lower bound on the number of actions.
 
-All thirteen deals have legal replays that attain the bound. The Crown Ascent solver interleaves the eight climbs to bring helpers into position. Each of the other boards has a replay in `puzzle_art`. The engine checks support, traversal, captures, the return window and puzzle-specific win conditions on those routes.
+All thirteen deals have legal replays that attain the bound. The Crown Ascent solver replays a fixed interleaving for each deal and rejects any removal. Each action passes through the engine before the route is returned. Each of the other boards has a replay in `puzzle_art`. The engine checks support, traversal, captures, the return window and puzzle-specific win conditions on those routes.
+
+### Crown Ascent witnesses
+
+These schedules retain all three hands, assigned leaves and pars. The search for deal three considered both shortest assignments of the blue tiles and alternative exact-stride stops. Moving the double through 49 and holding the green single at 38 gives the triple two helpers at 37. The solver [stores original hand slots](../apa-kan/core/src/puzzle/crown.rs). The replays here use the compacted hand index at each ADD.
+
+Timings are single unoptimized Linux test runs on the candidate based on `0389c00e`. They include constructing and validating the schedule, excluding the separate test replay. Runtime varies with machine load.
+
+**Deal 1** · 32 actions · 21.1 ms
+
+`A1→10 A0→0 A4→11 M11→34 A4→11 A2→5 A2→6 M5→44 M0→3 A1→0 M3→39 M39→59 M0→3 M3→28 M28→56 A0→5 M5→23 M44→51 M23→21 M21→43 M43→54 M54→55 M6→46 M46→53 M11→49 M10→48 M48→63 M34→36 M36→60 M60→61 M49→39 M39→58`
+
+**Deal 2** · 36 actions · 13.2 ms
+
+`A0→10 A1→0 A2→11 M11→49 A2→11 M11→47 A3→11 M47→48 M10→47 M47→37 M48→62 M62→70 M70→63 M11→32 A0→10 M0→44 A1→6 M44→51 M6→46 M46→53 M32→28 M10→32 M28→55 M32→28 M28→56 A0→10 M10→34 M34→33 M33→36 M37→59 M36→37 M37→60 M60→69 M69→61 M49→39 M39→58`
+
+**Deal 3** · 39 actions · 30.5 ms
+
+`A3→10 A3→11 M11→47 M47→33 A0→12 A1→0 M10→47 A2→10 M47→49 M33→36 M36→37 M37→38 M12→48 A1→11 M10→47 M47→37 M37→61 M38→39 M49→38 M38→59 M39→57 M57→67 M67→58 M48→63 M11→34 M34→32 M32→43 M43→54 M54→55 A0→6 M6→46 M46→28 M28→56 M0→44 M44→51 A0→6 M6→45 M45→52 M52→53`
 
 The Beginner puzzles introduce exact strides, one helper for a double ring and a three-tile bridge. The Intermediate puzzles add a guardian, two helpers for a triple ring and a four-tile loop. Each puzzle adds one action to par.
 
@@ -120,11 +140,11 @@ cargo test --locked -p apa-kan-core --lib puzzle:: -- --nocapture
 cargo test --locked -p apa-kan --no-default-features --lib puzzle_art::
 ```
 
-For the new table alone, run `cargo test --locked -p apa-kan-core --lib puzzle::verify:: -- --nocapture --test-threads=1`. For a locally served [optimized web build](../packaging/web/README.md), set `SMOKE_URL` to its origin and run `SMOKE_PLAYLISTS=1 SMOKE_PUZZLES=1 SMOKE_TUTORIAL_ONLY=1 node packaging/web/smoke/smoke.mjs`. Chromium emulates phone input through all three tracks and the six prior Beginner and Intermediate boards.
+For the new table alone, run `cargo test --locked -p apa-kan-core --lib puzzle::verify:: -- --nocapture --test-threads=1`. For a locally served [optimized web build](../packaging/web/README.md), set `SMOKE_URL` to its origin and run `SMOKE_PLAYLISTS=1 SMOKE_PUZZLES=1 SMOKE_TUTORIAL_ONLY=1 node packaging/web/smoke/smoke.mjs`. Chromium exercises mouse and emulated touch input through all three tracks, plus phone input on six Beginner and Intermediate boards. Set `SMOKE_TUTORIAL=play` to follow the Crown Ascent link, cycle through all three deals and solve the third at par.
 
 ## Optional first-time observation
 
-With consent, give a new player a fresh profile and ask them to reach a flower, then try the next board independently. Avoid demonstrating a move. For each board record device and input, unaided completion, rejected attempts and legal detours, Undo or Retry use, and whether they opened Hint or Help. Ask what they expected at the first confusing point and note their own words. Separate any completion after coaching from unaided results. The search counts measure available options. They cannot establish how difficult a board feels to a new player.
+With consent, give a new player a fresh profile and ask them to reach a flower, then try the next board independently. Avoid demonstrating a move. For each board record device and input, unaided completion, rejected attempts and legal detours, Undo or Retry use, and whether they opened Hint or Help. Before revealing the result in Strange Company, ask which tiles will survive and which can move. Record the predictions separately. Separate any completion after coaching from unaided results. The search counts measure available options. They cannot establish how difficult a board feels to a new player.
 
 ## Tactics
 

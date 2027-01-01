@@ -54,13 +54,13 @@ dots = 1
 [[opponents]]
 node = 4
 kind = "fixed"
-colors = ["blue"]
+colors = ["blue", "blue"]
 dots = 1
 zags = ["blue"]
 
 [[opponents]]
 node = 6
 kind = "fixed"
-colors = ["blue", "blue"]
+colors = ["blue", "blue", "blue"]
 dots = 1
 zags = ["blue"]

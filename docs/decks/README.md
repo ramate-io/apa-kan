@@ -6,7 +6,7 @@ Open **Tiles → Decks**. Choose **New deck** to start empty or **Edit active** 
 |---|---|
 | ![Six portraits and a list of all eleven selected tiles](desktop.png) | ![Four portraits with cost and Review at the bottom](phone.png) |
 
-Tap a portrait to see its movement, marks, rings and emblem. Use the action below the portrait to add or remove a tile. Each physical copy can occupy one slot. The deck has room for 11 tiles and 17 points, up to five rings of each color and up to six each of beads, braids and zags.
+Tap a portrait to see its movement, marks, rings and emblem. Use the action below the portrait to add or remove a tile. Each physical copy can occupy one slot. The deck has room for 11 tiles with separate limits of 22 construction points and 22 movement marks, up to five rings of each color and up to six each of beads, braids and zags.
 
 ## Making a swap
 

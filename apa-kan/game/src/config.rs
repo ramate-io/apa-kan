@@ -318,7 +318,7 @@ fn parse_u32(flag: &str, value: &str) -> Result<u32, String> {
 
 pub fn usage() -> &'static str {
 	"apa-kan [--bot1 human|greedy|minimax|mcts] [--bot2 ACTOR] [--seed N]
-  Developed Pattern Maker (Reduced Extremum)
+  Pattern Maker (J7, Crown / Seed / Bulb, 22 points and 22 movement)
   Options: --skip-setup --time-control off|5+0|2+1 --think-ms N --delay-ms N
   Search: --search-profile NAME --search SPEC --bot-config PATH --search-threads N --list-search-profiles
   Display: --width PX --height PX --screenshot PATH --from-start

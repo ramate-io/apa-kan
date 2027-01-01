@@ -1,14 +1,22 @@
 //! One contact renderer for the board, lesson overlays and headless PNGs.
-//! Keep both ends of a zero-score contact visible. The center symbol
+//! Keep both ends of a zero-score contact visible. The score symbol
 //! reports the outcome independently of which channels contributed.
 use crate::visual::{self, ArcBody, ArcPaint, BraidLane, RuleSet, Tile, TileColor};
 
 pub(crate) trait Ink: Copy {
 	fn ring(rgb: [u8; 3]) -> Self;
-	fn marker(solo: bool) -> Self;
+	/// Outline and numeral, followed by the much lighter interior.
+	fn score(negative: bool) -> (Self, Self) {
+		if negative {
+			(Self::ring([145, 93, 89]), Self::ring([243, 230, 223]))
+		} else {
+			(Self::ring([80, 111, 96]), Self::ring([230, 238, 230]))
+		}
+	}
 }
 
 pub(crate) trait Surface<C: Ink> {
+	const DOWN: f64 = 1.;
 	fn stroke(&mut self, pts: &[[f64; 2]], width: f32, color: C, z: f32);
 	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: C, z: f32);
 }
@@ -16,6 +24,7 @@ pub(crate) trait Surface<C: Ink> {
 #[derive(Clone, Copy)]
 pub(crate) struct Style<C> {
 	pub tile_radius: f32,
+	pub(crate) paired: bool,
 	pub width: f32,
 	pub neutral_width: f32,
 	pub neutral: C,
@@ -26,18 +35,25 @@ impl<C: Ink> Style<C> {
 	pub fn new(tile_radius: f32, neutral: C) -> Self {
 		Self {
 			tile_radius,
+			paired: false,
 			palette: visual::RingPalette::default(),
 			width: (tile_radius * 0.22).max(2.35),
 			neutral_width: (tile_radius * 0.075).max(1.35),
 			neutral,
 		}
 	}
+	/// The two arcs of a center petal share a narrow gap with their neighbors.
+	pub fn on_arc(mut self, arc: &crate::board::ArcEdge) -> Self {
+		self.paired = visual::arc_touches_center(arc, 0);
+		self
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mark {
 	Neutral,
-	Mismatch,
+	Match(i32),
+	Mismatch(i32),
 }
 
 // Distance from the empty endpoint to the midpoint of the playable gap.
@@ -103,7 +119,7 @@ pub(crate) fn draw<C: Ink>(
 	}
 	let color = |c| C::ring(style.palette.rgb(c));
 	let Some(mark) = mark else {
-		lanes(surface, &visible, paint, style, color);
+		lanes(surface, &visible, paint, style, color, false);
 		return;
 	};
 
@@ -111,30 +127,151 @@ pub(crate) fn draw<C: Ink>(
 	if length < 0.1 {
 		return;
 	}
-	let r = (f64::from(style.width) * 1.05).min(length * 0.20);
-	let stroke = (r * 0.36).max(1.15).min(r * 0.65);
-	let trim = length * 0.5 + r + stroke * 0.65;
-	let left = visual::shorten_polyline_end(&visible, trim);
-	let right = visual::shorten_polyline_start(&visible, trim);
-	let mut sides = [paint; 2];
-	if mark == Mark::Neutral {
-		style.width *= 0.73;
-		sides = [
-			visual::arc_paint_for_rules(from, None, rules),
-			visual::arc_paint_for_rules(None, to, rules),
-		];
+	let (mut mid, _) = visual::polyline_sample(&visible, 0.5);
+	// Offset toward the outside of the printed circle. Use the chord so
+	// reversing the arc or flipping the screen Y axis keeps the same side.
+	let chord = std::array::from_fn::<_, 2, _>(|i| (pts[0][i] + pts[pts.len() - 1][i]) * 0.5);
+	let bend = [mid[0] - chord[0], mid[1] - chord[1]];
+	let norm = bend[0].hypot(bend[1]);
+	// Site zero is an ordinary site on puzzle graphs, not a paired petal.
+	let beside = (rules.solo || !style.paired) && norm > 0.01;
+	let tile = f64::from(style.tile_radius);
+	let (r, stroke) = if beside {
+		// Allow for a bead or a second strand on the badge side. The two
+		// inner shoulders also need room for one another's badges.
+		style.width *= 0.75;
+		let r = (tile * 0.36).min(17.);
+		for i in 0..2 {
+			mid[i] += bend[i] / norm * (r + tile * 0.25);
+		}
+		(r, (r * 0.11).max(1.))
+	} else {
+		let r = (tile * 0.25).min(16.).min(length * 0.29);
+		(r, (r * 0.11).max(1.))
+	};
+	if beside && mark != Mark::Neutral {
+		lanes(surface, &visible, paint, style, color, true);
+	} else {
+		// On a tie, let each endpoint show its own artwork up to the midpoint.
+		let trim = length * 0.5 + if beside { 0. } else { r + stroke * 0.65 };
+		let left = visual::shorten_polyline_end(&visible, trim);
+		let right = visual::shorten_polyline_start(&visible, trim);
+		let mut sides = [paint; 2];
+		if mark == Mark::Neutral {
+			style.width *= 0.73;
+			sides = [
+				visual::arc_paint_for_rules(from, None, rules),
+				visual::arc_paint_for_rules(None, to, rules),
+			];
+		}
+		lanes(surface, &left, sides[0], style, color, beside);
+		lanes(surface, &right, sides[1], style, color, beside);
 	}
-	lanes(surface, &left, sides[0], style, color);
-	lanes(surface, &right, sides[1], style, color);
-	let (mid, _) = visual::polyline_sample(&visible, 0.5);
 	let symbol = match mark {
-		Mark::Neutral => visual::circle_polyline(mid, r * 0.81, 24),
-		Mark::Mismatch => {
+		Mark::Neutral | Mark::Match(_) => visual::circle_polyline(mid, r * 0.84, 32),
+		Mark::Mismatch(_) => {
 			let [x, y] = mid;
 			vec![[x - r, y], [x, y - r], [x + r, y], [x, y + r], [x - r, y]]
 		}
 	};
-	surface.stroke(&symbol, stroke as f32, C::marker(rules.solo), visual::Z_ARC_OVER + 0.25);
+	let (ink, fill) = C::score(matches!(mark, Mark::Mismatch(_)));
+	let tris = symbol
+		.windows(2)
+		.map(|pair| [mid, pair[0], pair[1]].map(|p| p.map(|v| v as f32)))
+		.collect::<Vec<_>>();
+	surface.triangles(&tris, fill, visual::Z_ARC_OVER + 0.20);
+	score_label(surface, mid, r, mark, ink);
+	surface.stroke(&symbol, stroke as f32, ink, visual::Z_ARC_OVER + 0.25);
+}
+
+// Tiny upright stroke glyphs use the same coordinates on the board, lesson and PNG.
+// Scores fit one digit (up to six zags plus the emblem bonus).
+fn score_label<C: Ink, S: Surface<C>>(
+	surface: &mut S,
+	[x, y]: [f64; 2],
+	r: f64,
+	mark: Mark,
+	ink: C,
+) {
+	let value = match mark {
+		Mark::Neutral => 0,
+		Mark::Match(n) => n,
+		Mark::Mismatch(n) => -n,
+	};
+	let scale = if value < 0 { 0.90 } else { 1. };
+	let mut line = |points: &[[f64; 2]], offset: f64| {
+		let path: Vec<_> = points
+			.iter()
+			.map(|[u, v]| [x + (u + offset) * r * scale, y + S::DOWN * v * r * scale])
+			.collect();
+		surface.stroke(&path, (r * 0.14).max(1.) as f32, ink, visual::Z_ARC_OVER + 0.28);
+	};
+	if value != 0 {
+		line(&[[-0.56, 0.], [-0.16, 0.]], 0.);
+	}
+	if value > 0 {
+		line(&[[-0.36, -0.2], [-0.36, 0.2]], 0.);
+	}
+	let digit: &[[f64; 2]] = match value.abs() {
+		0 => &[
+			[-0.25, -0.26],
+			[-0.12, -0.42],
+			[0.12, -0.42],
+			[0.25, -0.26],
+			[0.25, 0.26],
+			[0.12, 0.42],
+			[-0.12, 0.42],
+			[-0.25, 0.26],
+			[-0.25, -0.26],
+		],
+		1 => &[[-0.16, -0.22], [0.03, -0.4], [0.03, 0.4]],
+		2 => &[
+			[-0.2, -0.26],
+			[-0.1, -0.4],
+			[0.13, -0.4],
+			[0.22, -0.27],
+			[0.22, -0.12],
+			[-0.2, 0.32],
+			[-0.2, 0.4],
+			[0.22, 0.4],
+		],
+		3 => &[
+			[-0.2, -0.4],
+			[0.18, -0.4],
+			[0.2, -0.24],
+			[0.03, 0.],
+			[0.2, 0.17],
+			[0.2, 0.3],
+			[0.1, 0.4],
+			[-0.2, 0.4],
+		],
+		4 => &[[0.13, 0.4], [0.13, -0.4], [-0.23, 0.12], [0.26, 0.12]],
+		5 => &[
+			[0.2, -0.4],
+			[-0.18, -0.4],
+			[-0.2, 0.],
+			[0.11, 0.],
+			[0.2, 0.12],
+			[0.2, 0.28],
+			[0.11, 0.4],
+			[-0.2, 0.4],
+		],
+		6 => &[
+			[0.17, -0.4],
+			[-0.03, -0.4],
+			[-0.2, -0.15],
+			[-0.2, 0.28],
+			[-0.1, 0.4],
+			[0.1, 0.4],
+			[0.2, 0.28],
+			[0.2, 0.11],
+			[0.11, 0.],
+			[-0.2, 0.],
+		],
+		7 => &[[-0.21, -0.4], [0.2, -0.4], [-0.06, 0.4]],
+		_ => unreachable!("one contact cannot exceed seven points"),
+	};
+	line(digit, if value == 0 { 0. } else { 0.25 });
 }
 
 // Keep secondary strands centered around their own lane. In particular a
@@ -145,6 +282,7 @@ fn lanes<C: Ink>(
 	paint: ArcPaint,
 	style: Style<C>,
 	color: impl Fn(TileColor) -> C,
+	beside_score: bool,
 ) {
 	if pts.len() < 2 {
 		return;
@@ -161,7 +299,10 @@ fn lanes<C: Ink>(
 	let width = (style.width / (density as f32).sqrt()).min((len * 0.52) as f32).max(1.);
 	let unit = f64::from(width);
 	let stripe = unit * 0.63;
-	let lanes = paint.lane_offsets(unit * 2.2);
+	// With two channels, the lanes sit a full pitch on either side.
+	// Bring them closer together to keep the outer beads clear of a score.
+	let pitch = if beside_score && channels == 2 { 1.15 } else { 2.2 };
+	let lanes = paint.lane_offsets(unit * pitch);
 	let zag_amp = (unit * 0.76).min(len * 0.25);
 	let teeth = (len / (unit * 4.)).round().clamp(1., 2.);
 	let stripe_w = width * visual::STRIPE_STRAND_WIDTH_SCALE;
@@ -316,24 +457,25 @@ mod tests {
 		let blue_braid = tile(&[(Blue, Braid)]);
 		let twist = tile(&[(Blue, Braid), (Orange, Braid)]);
 		let cancelled = tile(&[(Blue, Bead), (Green, Normal)]);
-		for rules in [RuleSet::puzzle(), RuleSet::pattern_maker()] {
+		for rules in [RuleSet::puzzle(), RuleSet::pattern_maker(), RuleSet::developed_c()] {
 			let bead_link = visual::arc_paint_for_rules(Some(blue), Some(blue_bead), &rules);
 			assert_eq!(bead_link.bead_match, Some(Blue));
 			assert!(!bead_link.has_normal_lane(), "the bead link already shows blue");
+			let miss = if rules.j7_contacts() { Mark::Mismatch(1) } else { Mark::Neutral };
 			for (a, b, mark) in [
-				(green, blue, Some(Mark::Neutral)),
-				(green, blue_zag, Some(Mark::Neutral)),
-				(green, blue_braid, Some(Mark::Neutral)),
-				(green, twist, Some(Mark::Neutral)),
-				(green, blue_bead, Some(Mark::Mismatch)),
-				(green, cancelled, Some(Mark::Neutral)),
-				(blue, blue_bead, None),
-				(blue, blue_zag, Some(Mark::Mismatch)),
-				(twist, twist, None),
-				(green, green, None),
+				(green, blue, miss),
+				(green, blue_zag, miss),
+				(green, blue_braid, miss),
+				(green, twist, miss),
+				(green, blue_bead, Mark::Mismatch(1)),
+				(green, cancelled, Mark::Neutral),
+				(blue, blue_bead, Mark::Match(1)),
+				(blue, blue_zag, Mark::Mismatch(1)),
+				(twist, twist, Mark::Match(2)),
+				(green, green, Mark::Match(1)),
 			] {
 				for (l, r) in [(a, b), (b, a)] {
-					assert_eq!(visual::contact_paint(Some(l), Some(r), &rules).1, mark);
+					assert_eq!(visual::contact_paint(Some(l), Some(r), &rules).1, Some(mark));
 				}
 			}
 		}

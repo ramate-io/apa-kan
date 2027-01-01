@@ -341,7 +341,7 @@ async fn signed_draft(personal: bool, ranked: bool, resign: bool) {
 			0,
 			GENESIS_PREV,
 			if ranked {
-				TxPayload::GameCreateOwnedV1 {
+				TxPayload::GameCreateOwnedV2 {
 					owned: vec![],
 					seat: 1,
 					label: String::new(),
@@ -390,7 +390,7 @@ async fn signed_draft(personal: bool, ranked: bool, resign: bool) {
 				if cancel {
 					TxPayload::GameCancel
 				} else {
-					TxPayload::GameCreateOwnedV1 {
+					TxPayload::GameCreateOwnedV2 {
 						owned: vec![],
 						seat: 1,
 						label: String::new(),
@@ -469,7 +469,7 @@ async fn signed_draft(personal: bool, ranked: bool, resign: bool) {
 		assert_eq!(
 			v.v,
 			if ranked {
-				apa_kan_view::OWNED_GAME_SCHEMA
+				apa_kan_view::J7_OWNED_GAME_SCHEMA
 			} else {
 				apa_kan_view::STARTER_GAME_SCHEMA
 			}

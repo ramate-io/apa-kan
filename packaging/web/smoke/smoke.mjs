@@ -499,7 +499,7 @@ async function localHold(browser) {
 	await clickButton(page, "Lock in deck");
 	await waitSnap(page, s => s.match?.hand.length === 11 && !s.match.setup, "local eleven");
 	await clickButton(page, "Patterns");
-	await waitSnap(page, s => s.buttons.some(b => b.label === "Close"), "guide open");
+	await waitSnap(page, s => ["Crown", "Seed", "Bulb", "Close"].every(label => s.buttons.some(b => b.label === label)), "guide open");
 	await pair("developed-guide");
 	await clickButton(page, "Crown");
 	await clickButton(page, "Next");
@@ -700,7 +700,8 @@ async function offlineBotGame(browser) {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await waitSnap(page, (s) => s.viewport?.[0] === 390, "portrait layout");
 	await shot(page, "04c-phone");
-	await clickButton(page, "Characters");
+	await clickButton(page, "•••");
+	await clickButton(page, "Switch artwork");
 	await waitSnap(page, (s) => s.characters, "character tiles");
 	await shot(page, "04d-phone-characters");
 	await page.setViewportSize({ width: 1280, height: 800 });
@@ -961,18 +962,28 @@ async function hostedJoin(browser) {
 	// A reader-only checkpoint can still serve a schema-4 web image.
 	const previousClient = allowLegacyWeb() && !await pa.evaluate(() => typeof window.apakanDeck === "function");
 	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1)
-		: previousClient || release?.compatibility?.projection === 4 ? 4 : 5;
+		: previousClient || release?.compatibility?.projection === 4 ? 4
+		: allowLegacyWeb() ? 5 : release?.compatibility?.projection ?? 7;
 	if (!allowLegacyWeb()) {
 		const setup = saved.game.record.setup;
 		for (const seat of ["p1", "p2"]) {
-			const ids = [...setup[seat + "_pick7"], ...setup[seat + "_extend"]].map(t => t.id);
+			const tiles = [...setup[seat + "_pick7"], ...setup[seat + "_extend"]];
+			const ids = tiles.map(t => t.id);
+			if (version === 7) {
+				const cost = tiles.reduce((n, t) => n + t.n_rings + (t.emblem === "rosette" ? -1 : t.emblem && t.emblem !== "none" ? 1 : 0), 0);
+				const movement = tiles.reduce((n, t) => n + t.dots, 0);
+				if (saved.game.record.rules.game !== "j7" || !(cost <= 22 && movement <= 22)) {
+					throw Error("Invalid signed J7 deck for " + seat);
+				}
+				log(seat + " signed J7 deck " + cost + " points, " + movement + " movement");
+			}
 			if (ids.length !== 11 || new Set(ids).size !== 11) throw Error("Expected eleven signed tiles per seat");
 		}
 		log("verified both signed elevens");
 	}
 	if (OWNED) {
 		const {record} = saved.game;
-		if (version !== 5 || new Set(owned).size !== 2 || JSON.stringify(saved.owned) !== JSON.stringify(record.owned)) {
+		if (![5, 7].includes(version) || new Set(owned).size !== 2 || JSON.stringify(saved.owned) !== JSON.stringify(record.owned)) {
 			throw Error("Signed replacements missing or mixed between accounts");
 		}
 		for (const [i,instance] of owned.entries()) {

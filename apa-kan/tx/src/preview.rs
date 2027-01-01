@@ -203,11 +203,21 @@ impl PreviewKey {
 			.then_some(id)
 		};
 		let (creator, a, seed_commit, version) = match &create.tx.body.payload {
-			GameCreateOwnedV1 { seat, preview_pk: Some(pk), seed_commit, owned, .. } => {
+			GameCreateOwnedV1 { seat, preview_pk: Some(pk), seed_commit, owned, .. }
+			| GameCreateOwnedV2 { seat, preview_pk: Some(pk), seed_commit, owned, .. } => {
 				if view.owned.get(seat.checked_sub(1)? as usize)? != owned {
 					return None;
 				}
-				(seat, pk, seed_commit, apa_kan_view::OWNED_GAME_SCHEMA)
+				(
+					seat,
+					pk,
+					seed_commit,
+					if matches!(create.tx.body.payload, GameCreateOwnedV2 { .. }) {
+						apa_kan_view::J7_OWNED_GAME_SCHEMA
+					} else {
+						apa_kan_view::OWNED_GAME_SCHEMA
+					},
+				)
 			}
 			GameCreateStarterV1 { seat, preview_pk: Some(pk), seed_commit, .. } => {
 				(seat, pk, seed_commit, apa_kan_view::STARTER_GAME_SCHEMA)
@@ -225,7 +235,7 @@ impl PreviewKey {
 		let b = match &join.tx.body.payload {
 			GameJoin { preview_pk: Some(b), .. } if peer_owned.is_empty() => b,
 			GameJoinOwnedV1 { preview_pk: Some(b), owned, .. }
-				if version == apa_kan_view::OWNED_GAME_SCHEMA && owned == peer_owned =>
+				if apa_kan_view::uses_owned_decks(version) && owned == peer_owned =>
 			{
 				b
 			}

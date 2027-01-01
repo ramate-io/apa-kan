@@ -296,7 +296,7 @@ fn gallery(
 	for (course, name, topic, tile) in [
 		(Course::Basics, "Basics", "Read tiles and chain moves", tiles[1]),
 		(Course::Puzzle, "Puzzles", "Reach the last leaf", tiles[0]),
-		(Course::Duel, "Head-to-Head", "Break a Fan and defend yours", tiles[3]),
+		(Course::Duel, "Head-to-Head", "Break a Seed and defend yours", tiles[3]),
 		(Course::Tactics, "Tactics", "Build a deck, recover and match rings", tiles[2]),
 	] {
 		let flow = &shell.learn;
@@ -392,7 +392,7 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 	for (course, name, subtitle) in [
 		(Course::Basics, "Learn the basics", "Tiles, captures and movement"),
 		(Course::Puzzle, "Puzzles", "Fill the last leaf"),
-		(Course::Duel, "Head-to-Head", "Break a Fan and hold your own"),
+		(Course::Duel, "Head-to-Head", "Break a Seed and hold your own"),
 		(Course::Tactics, "Tactics", "Decks, recovery, rings and emblems"),
 	] {
 		if (course == Course::Basics) != welcome {
@@ -483,7 +483,7 @@ fn instructions(
 		&crate::visual::ring_text(
 			lib.palette,
 			if p.course == Course::Duel && p.step == 2 && p.solved {
-				"Your Fan holds."
+				"Your Seed holds."
 			} else {
 				p.lesson.title
 			},
@@ -688,7 +688,13 @@ fn instructions(
 					format!(
 						"{} {}",
 						lib.palette.name(tile.rings[slot]),
-						if tile.ring_is_zag(slot) { "zigzag" } else { "plain" }
+						if tile.zag_ring_count() == 2 {
+							"×2 zags"
+						} else if tile.ring_is_zag(slot) {
+							"zigzag"
+						} else {
+							"plain"
+						}
 					)
 				} else {
 					format!(
@@ -985,13 +991,17 @@ fn board(
 	let label_size = (size.x * 0.039).clamp(13., 18.);
 	let preview = edges::preview(p);
 	if duel {
-		// Join only the four sites in the live Fan. Home sites and the
-		// three remaining pieces of a broken Fan stay visually separate.
-		let mask = if lesson.gold.contains(&0) { &lesson.gold } else { &lesson.outline };
-		if mask.len() == 4 && mask.contains(&0) {
-			let color = if lesson.gold.contains(&0) { RUST } else { TEAL };
-			for &site in mask.iter().filter(|&&id| id != 0) {
-				line(c, stage, point(0), point(site), diameter * 0.32, color);
+		// A Seed follows the printed edges from inner site to shoulder.
+		let (mask, color) =
+			if lesson.gold.len() == 5 { (&lesson.gold, RUST) } else { (&lesson.outline, TEAL) };
+		if mask.len() == 5 {
+			use crate::pattern_catalog::{RING_I, RING_S};
+			for (i, &shoulder) in RING_S.iter().enumerate() {
+				if mask.contains(&shoulder) {
+					for inner in [RING_I[i], RING_I[(i + 1) % 8]] {
+						line(c, stage, point(shoulder), point(inner), diameter * 0.32, color);
+					}
+				}
 			}
 		}
 	} else {
@@ -1262,7 +1272,7 @@ fn board(
 		note(c, f, stage, size * Vec2::new(0.50, 0.33), &effect, INK, label_size);
 		for (i, (defense, pressure)) in contact.scores.into_iter().enumerate() {
 			let pos = Vec2::new(centers[3 + i].x, size.y * 0.79);
-			let color = if pressure >= defense { RUST } else { TEAL };
+			let color = if contact.removed.contains(&(3 + i as u8)) { RUST } else { TEAL };
 			note(c, f, stage, pos, &format!("{pressure} / {defense}"), color, label_size);
 		}
 		note(c, f, stage, size * Vec2::new(0.5, 0.94), "Pressure / defense", MUTED, label_size);
@@ -1300,13 +1310,13 @@ fn board(
 	}
 	if duel && p.step > 0 {
 		let status = if p.solved && p.step == 2 {
-			"Fan held"
+			"Seed held"
 		} else if p.phase != 0 {
-			"Fan broken"
+			"Seed broken"
 		} else if p.step == 1 && !p.solved {
-			"Rival’s Fan"
+			"Rival’s Seed"
 		} else {
-			"Your Fan"
+			"Your Seed"
 		};
 		note(c, f, stage, Vec2::new(size.x * 0.15, label_size), status, TEAL, label_size);
 	}

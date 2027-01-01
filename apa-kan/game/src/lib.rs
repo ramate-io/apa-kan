@@ -33,6 +33,7 @@ mod puzzle_view;
 pub mod remote;
 pub mod render;
 pub mod rivals;
+mod rosette_art;
 pub mod route;
 #[cfg(feature = "desktop")]
 pub mod shell;

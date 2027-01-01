@@ -1,10 +1,7 @@
-//! Both presentations use the printed book's site sets and Rosette 8
-//! projection. A highlighted family in the strip follows the actual Hold.
+//! The pattern guide and its detail view share the same legal placements.
 use super::*;
 use crate::pattern::Family;
-use crate::pattern_cards::{
-	book_cards, family_title, mini_circles, mini_nodes, placements, CardTemplate,
-};
+use crate::pattern_cards::{family_title, mini_circles, mini_nodes, placements};
 use crate::pattern_catalog::PatternBook;
 
 /// Dialog-only state. Neither paging nor switching seat changes active play.
@@ -16,6 +13,14 @@ pub(in crate::ui) struct Placement {
 }
 
 impl Placement {
+	fn home(self) -> [crate::board::NodeId; 4] {
+		if self.side == Player::One {
+			crate::pattern::HOME_BOT
+		} else {
+			crate::pattern::HOME_TOP
+		}
+	}
+
 	fn first(family: Family, play: &PlayState, local: Option<Player>) -> Self {
 		let side = local
 			.or_else(|| play.setup.as_ref().and_then(SetupSession::actor_player))
@@ -47,87 +52,62 @@ impl Paint<'_, '_, '_> {
 						2. * r,
 					)
 				},
-				BorderColor::all(if focus { INK } else { RULE }),
+				BorderColor::all(if focus { Color::srgb_u8(208, 133, 44) } else { RULE }),
 			));
 		}
 	}
 
-	fn diagram(&mut self, center: Vec2, size: f32, card: &CardTemplate) {
-		if size >= 95. {
-			self.traces(center, size, None);
-		}
-		let radius = (size * 0.047).max(2.2);
-		for (id, x, y) in mini_nodes(size, size) {
-			let x = center.x + x - 0.5 * size;
-			let y = center.y + y - 0.52 * size;
-			if card.nodes.contains(&id) {
-				self.disc(x, y, radius + 0.75, INK);
-				self.disc(x, y, radius, rgb(card.rgb));
-			} else if id == 0 {
-				self.disc(x, y, radius * 0.75, MUTED);
-				self.disc(x, y, radius * 0.44, PAPER);
+	fn diagram(&mut self, view: Placement, center: Vec2, size: f32, numbers: bool) {
+		let mask = placements(view.family, view.side)[view.index];
+		let cx = center.x - size * 0.5;
+		let cy = center.y - size * 0.52;
+		let circle = view.family.is_printed_circle().then_some(mask.provenance);
+		self.traces(center, size, circle);
+
+		let home = view.home();
+		for (id, px, py) in mini_nodes(size, size) {
+			let (x, y) = (cx + px, cy + py);
+			// A single bordered site owns its label. Independent root nodes
+			// can change drawing order when Bevy recycles them between pages.
+			let selected = mask.contains(id);
+			let excluded = home.contains(&id);
+			let (r, border, fill, edge) = if selected {
+				(size * 0.048, 1., TEAL, PAPER)
+			} else if excluded {
+				(size * 0.029, 0., RULE, RULE)
 			} else {
-				self.disc(x, y, (size * 0.019).max(1.), Color::srgb_u8(155, 178, 169));
-			}
-		}
-	}
-
-	pub(super) fn pattern_strip(&mut self, book: PatternBook, play: &PlayState) {
-		let game = shown(play);
-		let l = self.l;
-		let step = (l.split / 6.).min(162.);
-		let left = (l.split - step * 6.) * 0.5;
-		let y = l.header;
-		let fs = (step / 5.2).clamp(10., 14.);
-		let wrap = step < 110.;
-		let labels = if wrap { fs * 2.7 } else { fs * 1.5 };
-		let size = (l.strip - labels).min(step);
-		for (i, mut card) in book_cards(book).into_iter().enumerate() {
-			let x = left + i as f32 * step;
-			let active = game
-				.pattern_report()
-				.and_then(|r| {
-					r.hits
-						.iter()
-						.find(|hit| hit.mask.family == card.family)
-						.map(|hit| (hit.player, hit.mask))
-				})
-				.or_else(|| {
-					let hold = game.pattern_hold().filter(|_| !game.status().is_over())?;
-					hold.masks.iter().find(|m| m.family == card.family).map(|m| (hold.player, *m))
-				});
-			let mut placement = Placement::first(card.family, play, self.local);
-			if let Some((side, mask)) = active {
-				placement.side = side;
-				placement.index = placements(card.family, side)
-					.iter()
-					.position(|m| m.bits == mask.bits)
-					.unwrap_or(0);
-				self.line(x + 2., y + 2., step - 4., 3., TEAL);
-			}
-			card.nodes = placements(card.family, placement.side)[placement.index].nodes();
-			self.desk.buttons.push((
-				Rect::new(x, y, x + step, y + l.strip),
-				Command::Open(Panel::Placement(placement)),
+				(size * 0.024, 1., PAPER, Color::srgb_u8(131, 158, 145))
+			};
+			let mut site = self.c.spawn((
+				Chrome,
+				ZIndex(1),
+				Node {
+					border: UiRect::all(Val::Px(border)),
+					border_radius: BorderRadius::MAX,
+					justify_content: JustifyContent::Center,
+					align_items: AlignItems::Center,
+					..area(x - r, y - r, r * 2., r * 2.)
+				},
+				BorderColor::all(edge),
+				BackgroundColor(fill),
 			));
-			let center = Vec2::new(x + step / 2., y + (l.strip - labels) * 0.5);
-			self.diagram(center, size, &card);
-			let mut name = family_title(card.family).to_owned();
-			if wrap {
-				name = name.replace(' ', "\n");
+			if selected && numbers && size >= 180. {
+				site.with_children(|p| {
+					p.spawn((
+						Text::new(id.to_string()),
+						ui_text_font(self.f, r * 0.9),
+						TextColor(PAPER),
+					));
+				});
+			} else if excluded {
+				site.with_children(|p| {
+					p.spawn((
+						Node { width: Val::Px(r), height: Val::Px(2.), ..default() },
+						BackgroundColor(MUTED),
+					));
+				});
 			}
-			self.text(
-				x,
-				y + l.strip - labels,
-				step,
-				fs,
-				name,
-				if active.is_some() { TEAL } else { INK },
-				false,
-				Justify::Center,
-			);
 		}
-		self.line(0., y + l.strip, l.split, 1., RULE);
 	}
 
 	pub(super) fn pattern_guide(
@@ -139,67 +119,133 @@ impl Paint<'_, '_, '_> {
 		top: f32,
 	) {
 		let h = self.l.h;
-		let fs = (h * 0.019).clamp(11., 15.).min(w / 23.);
-		let heading = (h * 0.048).clamp(21., 34.).min((w - 64.) / 8.);
-		self.text(x, top, w - 64., heading, "Winning patterns", INK, true, Justify::Left);
-		let y = top + (heading * 1.45).max(38.);
+		let count = book.families().len();
+		let stacked = count == 3 && w < 620. && h > w;
+		let cols = if stacked {
+			1
+		} else if count == 3 || w >= 650. || h < 550. {
+			3
+		} else {
+			2
+		};
+		let gap = (w * 0.014).clamp(8., 16.);
+		let width = (w - (cols - 1) as f32 * gap) / cols as f32;
+		let fs = (h * 0.019).clamp(11., 16.).min(w / 24.);
+		let heading = (h * 0.055).clamp(22., 44.).min((w - 70.) / 8.);
+		let title = if count == 3 { "Three ways to win" } else { "Winning patterns" };
+		self.text(x, top, w - 64., heading, title, INK, true, Justify::Left);
+		let intro = top + (heading * 1.45).max(38.);
 		self.text(
 			x,
-			y,
+			intro,
 			w,
 			fs,
-			"Hold the same sites through one reply. Your home is excluded. Enemy home counts.",
+			"Keep the same sites through one opposing reply. Your home sites are excluded.",
 			MUTED,
 			false,
 			Justify::Left,
 		);
-		self.text(
-			x,
-			y + fs * 3.5,
-			w,
-			fs,
-			"Choose a pattern to explore its placements.",
-			TEAL,
-			false,
-			Justify::Left,
-		);
-		let start = y + fs * 5.8;
-		let cols = if h < 550. { 3 } else { 2 };
-		let row = (h * 0.94 - start) / (6 / cols) as f32;
-		let col = w / cols as f32;
-		let size = (row - 3.5 * fs).min(col).max(25.);
-		for (i, mut card) in book_cards(book).into_iter().enumerate() {
-			let left = x + (i % cols) as f32 * col;
+		let start = intro + fs * if w < 560. { 4.6 } else { 3.2 };
+		let row = (h * 0.94 - start + gap) / count.div_ceil(cols) as f32;
+		let height = row - gap;
+		let title_size = (fs * 1.7).min(width / 7.8);
+		let padding = if stacked { 12. } else { (width * 0.059).clamp(7., 18.) };
+		let caption = if stacked { height >= fs * 11. } else { height > 265. && width >= 148. };
+		let body = fs.min(width / 13.);
+		let top_space = padding
+			+ title_size * 1.55
+			+ if caption { body * if width < 200. { 5.6 } else { 4.4 } } else { 0. };
+		let bottom_space = padding + fs * 1.8;
+		let size = if stacked {
+			(height - 8.).min(width * 0.45)
+		} else {
+			(height - top_space - bottom_space).min(width - 4.).max(0.)
+		};
+		let text_width = width - 2. * padding - if stacked { size } else { 0. };
+		let game = shown(play);
+		for (i, &family) in book.families().iter().enumerate() {
+			let left = x + (i % cols) as f32 * (width + gap);
 			let y = start + (i / cols) as f32 * row;
-			let view = Placement::first(card.family, play, self.local);
-			let masks = placements(view.family, view.side);
-			card.nodes = masks[0].nodes();
-			self.line(left + 2., y, col - 4., 1., RULE);
-			self.diagram(Vec2::new(left + col / 2., y + size * 0.5), size, &card);
+			let active = game
+				.pattern_report()
+				.and_then(|r| {
+					r.hits
+						.iter()
+						.find(|hit| hit.mask.family == family)
+						.map(|hit| (hit.player, hit.mask))
+				})
+				.or_else(|| {
+					let hold = game.pattern_hold().filter(|_| !game.status().is_over())?;
+					hold.masks.iter().find(|m| m.family == family).map(|m| (hold.player, *m))
+				});
+			let mut view = Placement::first(family, play, self.local);
+			if let Some((side, mask)) = active {
+				view.side = side;
+				view.index =
+					placements(family, side).iter().position(|m| m.bits == mask.bits).unwrap_or(0);
+			}
 			self.desk.buttons.push((
-				Rect::new(left, y, left + col, y + row),
+				Rect::new(left, y, left + width, y + height),
 				Command::Open(Panel::Placement(view)),
 			));
-			// The whole illustrated card is a target, including its count.
-			let mut node = area(left, y + size, col, fs * 1.7);
-			node.justify_content = JustifyContent::Center;
-			node.align_items = AlignItems::Center;
-			self.c.spawn((Chrome, Button, node)).with_children(|p| {
+			self.c.spawn((
+				Chrome,
+				ZIndex(-1),
+				Node {
+					border: UiRect::all(Val::Px(if active.is_some() { 2. } else { 1. })),
+					border_radius: BorderRadius::all(Val::Px(14.)),
+					..area(left, y, width, height)
+				},
+				BorderColor::all(if active.is_some() { TEAL } else { RULE }),
+				BackgroundColor(Color::srgb_u8(255, 253, 246)),
+			));
+			let mut name = area(left + padding, y + padding, text_width, title_size * 1.28);
+			name.align_items = AlignItems::Center;
+			self.c.spawn((Chrome, Button, name)).with_children(|p| {
 				p.spawn((
-					Text::new(family_title(card.family)),
-					ui_title_font(self.f, (fs * 1.32).min(col / 7.4)),
+					Text::new(family_title(family)),
+					ui_title_font(self.f, title_size),
 					TextColor(INK),
 				));
 			});
+			if caption {
+				self.text(
+					left + padding,
+					y + padding + title_size * 1.5,
+					text_width,
+					body,
+					family.short_instruction(),
+					MUTED,
+					false,
+					Justify::Left,
+				);
+			}
+			if size >= 36. {
+				self.diagram(
+					view,
+					if stacked {
+						Vec2::new(left + width - size * 0.5 - padding * 0.5, y + height * 0.5)
+					} else {
+						Vec2::new(left + 0.5 * width, y + (top_space + height - bottom_space) * 0.5)
+					},
+					size,
+					false,
+				);
+			}
+			let label = if active.is_some() {
+				format!("{} · View sites ›", view.side.label())
+			} else {
+				format!("{} placements   ›", placements(family, view.side).len())
+			};
 			self.text(
-				left,
-				y + size + fs * 1.75,
-				col,
-				fs,
-				format!("{} placements   ›", masks.len()),
+				left + padding,
+				y + height - bottom_space,
+				text_width,
+				fs.min(width / 10.),
+				label,
 				TEAL,
 				false,
-				Justify::Center,
+				Justify::Left,
 			);
 		}
 	}
@@ -248,59 +294,8 @@ impl Paint<'_, '_, '_> {
 		let footer = h * 0.94 - 23.;
 		let legend = footer - 30. - fs * 1.55;
 		let size = (legend - start).min(w * 1.08).max(1.);
-		let cx = middle - size * 0.5;
-		let cy = (start + legend) * 0.5 - size * 0.52;
-		let circle = view.family.is_printed_circle().then_some(mask.provenance);
-		self.traces(Vec2::new(middle, (start + legend) * 0.5), size, circle);
-
-		let home = if view.side == Player::One {
-			crate::pattern::HOME_BOT
-		} else {
-			crate::pattern::HOME_TOP
-		};
-		for (id, px, py) in mini_nodes(size, size) {
-			let (x, y) = (cx + px, cy + py);
-			// A single bordered site owns its label. Independent root nodes
-			// can change drawing order when Bevy recycles them between pages.
-			let selected = mask.contains(id);
-			let excluded = home.contains(&id);
-			let (r, border, fill, edge) = if selected {
-				(size * 0.054, 1., TEAL, PAPER)
-			} else if excluded {
-				(size * 0.032, 0., GOLD, GOLD)
-			} else {
-				(size * if id == 0 { 0.027 } else { 0.018 }, 1.5, PAPER, MUTED)
-			};
-			let mut site = self.c.spawn((
-				Chrome,
-				ZIndex(1),
-				Node {
-					border: UiRect::all(Val::Px(border)),
-					border_radius: BorderRadius::MAX,
-					justify_content: JustifyContent::Center,
-					align_items: AlignItems::Center,
-					..area(x - r, y - r, r * 2., r * 2.)
-				},
-				BorderColor::all(edge),
-				BackgroundColor(fill),
-			));
-			if selected && size >= 180. {
-				site.with_children(|p| {
-					p.spawn((
-						Text::new(id.to_string()),
-						ui_text_font(self.f, r * 0.9),
-						TextColor(PAPER),
-					));
-				});
-			} else if excluded {
-				site.with_children(|p| {
-					p.spawn((
-						Node { width: Val::Px(r), height: Val::Px(2.), ..default() },
-						BackgroundColor(RUST),
-					));
-				});
-			}
-		}
+		self.diagram(view, Vec2::new(middle, (start + legend) * 0.5), size, true);
+		let home = view.home();
 		let sites = mask.nodes().iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
 		self.text(
 			x,

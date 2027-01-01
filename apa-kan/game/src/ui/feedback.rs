@@ -1,7 +1,7 @@
 //! Board annotations read the same directed arc scores and resolved outcomes
 //! as search. The two parallel center contacts each get their own marker.
 use super::*;
-use crate::game::{ActionOutcome, EdgeChannels};
+use crate::game::ActionOutcome;
 
 /// A goal may also be a starting site. Handle those taps as placements.
 pub(super) fn site_role(g: &Game, node: NodeId) -> String {
@@ -40,29 +40,39 @@ fn lesson(g: &Game, outcome: &ActionOutcome) -> Option<&'static str> {
 		"A Helping Hand" if tile.n_rings == 2 && g.support_count(node) > 0 => {
 			"One helper. The double can move."
 		}
-		"Strange Company" => {
-			let contact = neighbors()
-				.find(|&other| other.owner == tile.owner && g.edge_score(tile, other).0 == 0)?;
-			if g.edge_channels(tile, contact).bead_mismatch > 0 {
-				"An unmatched bead gives no support."
+		"Strange Company"
+			if matches!(node, 0 | 1)
+				&& g.tile_at(0).is_some_and(|t| t.has_color(crate::game::TileColor::Orange))
+				&& g.tile_at(1).is_some() =>
+		{
+			if g.support_count(0) == 0 {
+				"Support 0/1. Both survive, but the unmatched bead can’t help."
 			} else {
-				"A neutral neighbor on your side counts as a helper."
+				"Support 1/1. The plain miss adds pressure and still helps."
 			}
 		}
-		"Thorn Narrows" if moved && neighbors().any(|t| t.owner == Player::Two) => {
-			"Different color. The zag misses."
+		"Thorn Narrows"
+			if moved
+				&& neighbors().any(|t| {
+					t.owner == Player::Two && g.edge_channels(tile, t).zag_mismatch == 0
+				}) =>
+		{
+			"The zags miss. Finish crossing before adding another tile."
 		}
 		"Morning Dew" if moved => {
 			let guard = neighbors().find(|t| t.owner == Player::Two)?;
-			if g.edge_channels(tile, guard).bead_match > 0 {
-				"The bead matches the guardian."
-			} else if g.edge_score(tile, guard) == (0, 0) {
-				"Plain ring. A different color is neutral."
+			let edge = g.edge_channels(tile, guard);
+			if tile.bead_ring_count() > 0 && edge.bead_mismatch == 0 && edge.normal_match > 0 {
+				"Blue satisfies the bead. The plain ring adds one defense."
+			} else if tile.bead_ring_count() == 0 && edge.bead_mismatch == 1 {
+				"One unmatched bead. One pressure ties one defense."
 			} else {
 				return None;
 			}
 		}
-		"Moon Pass" if outcome.emblem.crescent_saves > 0 => "One zag. The crescent breaks the tie.",
+		"Moon Pass" if outcome.emblem.crescent_saves > 0 => {
+			"Two zags. The crescent raises defense to two."
+		}
 		"Trading Places" => {
 			let other = neighbors().find(|other| tile.n_rings != other.n_rings)?;
 			if tile.bead_ring_count() + other.bead_ring_count() > 0 {
@@ -76,14 +86,20 @@ fn lesson(g: &Game, outcome: &ActionOutcome) -> Option<&'static str> {
 			if g.edge_channels(tile, other).braid_match > 0 {
 				"Both colors match. A full braid scores two."
 			} else {
-				"One shared color still helps movement. The braid scores zero."
+				"One shared color. The failed braid adds pressure but still helps."
 			}
+		}
+		"Woven Bridge" if node == 0 && tile.braid_ring_count() > 0 && g.support_count(0) == 1 => {
+			"No link yet. The single helps the braid move to the other lantern."
 		}
 		"Three Sisters" if neighbors().any(|other| g.edge_score(tile, other).0 == 2) => {
 			"Two matches on one tile count as one helper."
 		}
-		"The Stronger Bond" | "The Night Garden" if moved && g.tile_score(node) == Some((3, 2)) => {
-			"Three matches withstand two zag hits."
+		"The Stronger Bond" if moved && g.tile_score(node) == Some((4, 4)) => {
+			"Two rings plus a full braid. Four defense ties four pressure."
+		}
+		"The Night Garden" if node == 0 && g.tile_score(node) == Some((4, 3)) => {
+			"The braid adds two defense. Four beats three pressure."
 		}
 		_ => return None,
 	};
@@ -120,7 +136,7 @@ pub(super) fn effects(game: &Game, outcome: &ActionOutcome) -> Option<(String, f
 pub(super) fn tile_summary(game: &Game, tile: Tile) -> Option<String> {
 	let (node, _) = game.tiles().find(|(_, t)| t.id == tile.id)?;
 	let (defense, pressure) = game.tile_score(node)?;
-	if game.rules().solo {
+	if game.rules().solo && tile.n_rings == 1 {
 		return Some(format!("Site {node}  ·  Defense {defense}  ·  Pressure {pressure}"));
 	}
 	let support = game.support_count(node);
@@ -152,67 +168,6 @@ pub(super) fn contacts(game: &Game, tile: Tile) -> Option<String> {
 	(!values.is_empty()).then(|| values.join("   ·   "))
 }
 
-pub(super) fn contact(
-	commands: &mut Commands,
-	font: &UiFont,
-	layout: &ViewLayout,
-	game: &Game,
-	arc: &crate::board::ArcEdge,
-	light: &visual::CaptureLight,
-) {
-	// During the brief light-up, a casualty is still on screen. Show the
-	// pre-removal contact that caused it, including a simultaneous trade.
-	if ![arc.from, arc.to].iter().any(|&n| light.removed_at(n).is_some()) {
-		return;
-	}
-	let occupant = |id| game.tile_at(id).or_else(|| light.removed_at(id));
-	let (Some(a), Some(b)) = (occupant(arc.from), occupant(arc.to)) else { return };
-	let score = game.edge_score(a, b);
-	let zs = (a.emblem.is_two_zag_zs() || b.emblem.is_two_zag_zs())
-		&& EdgeChannels::between_without_zs(a, b, game.rules()).extremum_score() != score;
-	let (label, bg) = match score {
-		(m, _) if m > 0 => (format!("+{m}"), Color::srgb_u8(0, 102, 86)),
-		(_, x) if x > 0 => (format!("-{x}"), Color::srgb_u8(149, 50, 21)),
-		_ => ("0".into(), Color::srgb_u8(70, 83, 80)),
-	};
-	let pos = world_v(layout, arc.sample(3)[1]);
-	let fs = if game.rules().solo {
-		layout.scale * 0.31
-	} else {
-		(layout.tile_radius * 0.47).clamp(9., 13.)
-	};
-	let size = Vec2::new(fs * 1.46, fs * 1.18);
-	let z = visual::Z_MARKER;
-	if zs {
-		let e = commands
-			.spawn((
-				DynamicView,
-				Sprite::from_color(desk::GOLD, size + Vec2::splat(3.)),
-				Transform::from_translation(pos.extend(z)),
-			))
-			.id();
-		camera::attach_view(commands, e);
-	}
-	let e = commands
-		.spawn((
-			DynamicView,
-			Sprite::from_color(bg, size),
-			Transform::from_translation(pos.extend(z + 0.01)),
-		))
-		.id();
-	camera::attach_view(commands, e);
-	let e = commands
-		.spawn((
-			DynamicView,
-			Text2d::new(label),
-			ui_text_font(font, fs),
-			TextColor(Color::WHITE),
-			Transform::from_translation(pos.extend(z + 0.02)),
-		))
-		.id();
-	camera::attach_view(commands, e);
-}
-
 /// A guardian can add pressure, but only allies can support a move.
 pub(super) fn company_block(g: &Game, node: NodeId) -> Option<&'static str> {
 	if g.board().name() != "Strange Company" {
@@ -227,7 +182,7 @@ pub(super) fn company_block(g: &Game, node: NodeId) -> Option<&'static str> {
 		.clone()
 		.any(|other| other.owner == tile.owner && g.edge_channels(tile, other).bead_mismatch > 0)
 	{
-		Some("An unmatched bead gives no support.")
+		Some("Support 0/1. An unmatched bead gives no support.")
 	} else if neighbors.any(|other| other.owner != tile.owner) {
 		Some("The guardian can’t help you move. Add a friendly neighbor.")
 	} else {
@@ -267,44 +222,21 @@ pub(super) fn missed_landing(g: &Game, from: NodeId, to: NodeId) -> Option<Strin
 
 /// Describe the decisive contact while the captured tile returns to hand.
 pub(super) fn returned(g: &Game, outcome: &ActionOutcome) -> String {
-	match (g.board().name(), outcome.removals.as_slice()) {
-		("Strange Company", [removed]) if removed.bead_needed => {
-			"Two neighbors miss the bead. Two hits send it back. Try Undo.".into()
+	let [r] = outcome.removals.as_slice() else {
+		return "Captured tiles return to your hand.".into();
+	};
+	let cause = match g.board().name() {
+		"Loose Threads" if r.node == 1 && g.tile_at(0).is_some() && g.tile_at(2).is_some() => {
+			"Partial braid"
 		}
-		("Loose Threads", [removed]) if removed.node == 1 => {
-			if g.tile_at(0).is_some() && g.tile_at(2).is_some() {
-				"Partial braid. Three hits tie three defense. Try Undo.".into()
-			} else {
-				"Three hits send the triple back. Fill the side lanterns first.".into()
-			}
-		}
-		("Moon Pass", [removed]) if removed.tile.emblem.is_crescent() => {
-			if removed.mismatches > 1 {
-				"Two zags beat the crescent. Try Undo.".into()
-			} else {
-				"The crescent needs just one neighbor. Try Undo.".into()
-			}
-		}
-		("Thorn Narrows", [_]) => "Same color. The zag hits. Try Undo.".into(),
-		("Morning Dew", [_]) => "Unmatched bead. One hit sends it back. Try Undo.".into(),
-		("The Night Garden", [removed]) if removed.bead_needed => {
-			"An unmatched bead added pressure. Try Undo.".into()
-		}
-		("The Night Garden", [removed]) if removed.mismatches == 3 => {
-			"All three zags hit the triple. A tie sends it back. Try Undo.".into()
-		}
-		("The Stronger Bond" | "The Night Garden", [removed]) => {
-			let defense = removed.matches.max(i32::from(removed.tile.n_rings));
-			format!("Zags hit for {} against {defense} defense. Try Undo.", removed.mismatches)
-		}
-		("Thorn Path" | "Dewdrop", [removed]) => {
-			let cause = if removed.bead_needed { "Unmatched bead" } else { "Zigzag hit" };
-			let defense = removed.matches.max(i32::from(removed.tile.n_rings));
-			format!(
-				"{cause} · {} pressure vs {defense} defense. Back in hand. Try Undo.",
-				removed.mismatches
-			)
-		}
-		_ => "Captured tiles return to your hand.".into(),
-	}
+		"Moon Pass" if r.tile.emblem.is_crescent() && r.matches == 2 => "Three zags",
+		"Moon Pass" if r.tile.emblem.is_crescent() => "Crescent needs one neighbor",
+		"Thorn Narrows" if matches!(outcome.action, Action::Add { .. }) => "Extra neighbor",
+		"Thorn Narrows" | "Thorn Path" => "Zigzag hit",
+		"The Night Garden" if r.node == 0 && r.mismatches == 6 => "Six zag hits",
+		"The Stronger Bond" if r.node == 1 => "Exposed braid",
+		_ if r.bead_needed => "Unmatched bead",
+		_ => "Returned",
+	};
+	format!("{cause} · {} pressure vs {} defense. Back in hand. Try Undo.", r.mismatches, r.matches)
 }

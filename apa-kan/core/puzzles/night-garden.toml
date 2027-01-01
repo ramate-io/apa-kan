@@ -62,5 +62,7 @@ zags = ["green", "pink", "orange"]
 [[opponents]]
 node = 6
 kind = "fixed"
-colors = ["green"]
+colors = ["orange", "orange", "blue"]
+emblem = "zs"
+zags = ["orange", "blue"]
 dots = 1

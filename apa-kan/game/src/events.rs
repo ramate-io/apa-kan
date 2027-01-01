@@ -80,8 +80,13 @@ pub fn for_outcome(outcome: &ActionOutcome, game: &Game) -> Vec<Notice> {
 	}
 	if let Some(hold) = game.pattern_hold().filter(|_| !game.status().is_over()) {
 		out.push(
-			Notice::new(format!("Hold by {p}"), Tone::Player(mover))
-				.with_sub(hold.masks.iter().map(|m| m.family.id()).collect::<Vec<_>>().join(", ")),
+			Notice::new(format!("Hold by {p}"), Tone::Player(mover)).with_sub(
+				hold.masks
+					.iter()
+					.map(|m| crate::pattern_cards::family_title(m.family))
+					.collect::<Vec<_>>()
+					.join(", "),
+			),
 		);
 	}
 	if let Some(end) = end_notice(game) {

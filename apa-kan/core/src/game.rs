@@ -2503,32 +2503,50 @@ impl EdgeChannels {
 	}
 	/// Per-type candidates as received by `tile`, before winner selection.
 	pub fn between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
-		let mut ch = Self::between_without_zs(tile, other, rules);
-		// Every endpoint evaluates its own score. In legacy records only the
-		// bearer gets the bonus. Developed checks both emblems once per arc.
-		if ch.zag_mismatch > 0
-			&& (tile.emblem.is_two_zag_zs()
-				|| (rules.developed_contacts() && other.emblem.is_two_zag_zs()))
-		{
-			ch.zag_mismatch += 1;
-		}
-		ch
+		Self::between_without_zs(tile, other, rules).with_zs(tile, other, rules)
 	}
 
-	/// The same candidates without Two Zag Zs, for measuring its effect.
-	pub fn between_without_zs(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+	pub(crate) fn for_support(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		Self::movement_candidates(tile, other, rules).with_zs(tile, other, rules)
+	}
+
+	// A matched bead still helps a mover. Failed normal and braid channels
+	// affect pressure but never revoke support on their own.
+	fn movement_candidates(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
 		let mut ch = Self::raw_between(tile, other, rules);
-		if rules.developed_contacts() {
+		if rules.developed_movement() {
 			ch.normal_mismatch = 0;
 			ch.braid_mismatch = 0;
 		}
 		ch
 	}
 
+	fn with_zs(mut self, tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		// Every endpoint evaluates its own score. In legacy records only the
+		// bearer gets the bonus. Developed checks both emblems once per arc.
+		if self.zag_mismatch > 0
+			&& (tile.emblem.is_two_zag_zs()
+				|| (rules.developed_contacts() && other.emblem.is_two_zag_zs()))
+		{
+			self.zag_mismatch += 1;
+		}
+		self
+	}
+
+	/// The same candidates without Two Zag Zs, for measuring its effect.
+	pub fn between_without_zs(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		if !rules.j7_contacts() {
+			return Self::movement_candidates(tile, other, rules);
+		}
+		let mut ch = Self::raw_between(tile, other, rules);
+		ch.bead_match = 0;
+		ch
+	}
+
 	/// Ring predicates before emblems and reduction. For Developed a 1 in
 	/// normal or braid mismatch indicates an active failed channel. An
 	/// inactive channel has neither a match nor a failure. Use [`Self::between`]
-	/// for scoring and MOVE support.
+	/// for scoring and [`Self::for_support`] for MOVE.
 	pub fn raw_between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
 		let developed = rules.developed_contacts();
 		let mut ch = Self::default();
@@ -2944,6 +2962,8 @@ pub struct RuleSet {
 
 	/// Draft cost limit in Developed C (legacy total rings, 0 disables the limit).
 	pub bench_ring_cap: u8,
+	/// Total printed movement across the bench. Zero leaves legacy decks uncapped.
+	pub bench_movement_cap: u8,
 	/// Max rings of any one color on the picked 11-tile bench (0 = off).
 	/// `--bench-color-ring-cap`. Counted by ring slots across every type;
 	/// duplicate rings on the same tile count individually. Emblems consume
@@ -2954,8 +2974,9 @@ pub struct RuleSet {
 	/// `--mirror-palette permute`.
 	pub mirror_palette: bool,
 
-	/// Some(Developed) for new games. None for puzzles and signed v1 Control.
+	/// Crown, Seed and Bulb for new games, Developed for older H2H records. None for puzzles and signed v1 Control.
 	pub pattern_book: Option<PatternBook>,
+
 	/// Single-player puzzle board with its own goal and no opposing seat.
 	pub solo: bool,
 }
@@ -3069,9 +3090,11 @@ impl RuleSet {
 			opening_double: true,
 
 			bench_ring_cap: 0,
+			bench_movement_cap: 0,
 			bench_color_ring_cap: 0,
 			mirror_palette: false,
 			pattern_book: None,
+
 			solo: false,
 		}
 	}
@@ -3098,6 +3121,16 @@ impl RuleSet {
 	/// The only ruleset for new head-to-head matches.
 	pub fn pattern_maker() -> Self {
 		Self {
+			bench_ring_cap: 22,
+			bench_movement_cap: 22,
+			pattern_book: Some(PatternBook::Trio),
+			..Self::developed_c()
+		}
+	}
+
+	/// Frozen rules for pre-J7 recordings and signed matches.
+	pub fn developed_c() -> Self {
+		Self {
 			pattern_book: Some(PatternBook::Developed),
 			capture_mode: CaptureMode::Local,
 			starting_bench_size: 0,
@@ -3121,7 +3154,7 @@ impl RuleSet {
 	pub fn folds_beads_into_normal(self) -> bool {
 		self.bead_scoring == BeadScoring::SharedChannel
 	}
-	/// Solo and Pattern Maker share the Developed contact and emblem rules.
+	/// Shared raw channels for solo, Developed C and J7.
 	pub fn developed_contacts(self) -> bool {
 		self.solo || self.is_pattern()
 	}
@@ -3129,6 +3162,13 @@ impl RuleSet {
 	/// travel together. Legacy control replays keep their pair cooldown.
 	pub fn developed_movement(self) -> bool {
 		self.solo || self.is_pattern()
+	}
+	/// Solo shares contact arithmetic with J7 without entering a pattern match.
+	pub fn j7_contacts(self) -> bool {
+		self.solo || self.j7()
+	}
+	pub fn j7(self) -> bool {
+		self.pattern_book == Some(PatternBook::Trio)
 	}
 	pub fn is_pattern(self) -> bool {
 		self.pattern_book.is_some()
@@ -4848,7 +4888,7 @@ impl Game {
 	}
 
 	fn defense(&self, matches: i32, rings: u8) -> i32 {
-		if self.rules.developed_contacts() {
+		if self.rules.developed_contacts() && !self.rules.j7_contacts() {
 			matches.max(i32::from(rings))
 		} else {
 			matches + i32::from(rings)
@@ -4977,10 +5017,12 @@ impl Game {
 		(raw, changed)
 	}
 
-	/// Overwhelm using the live capture threshold (`eff` vs `n_rings` /
-	/// `weight`). Crescent Moon with exactly one occupied neighbor needs
-	/// `eff > n_rings`; every other case stays `eff >= weight`.
-	pub fn overwhelms(tile: Tile, occupied_adj: u8, effective: i32) -> bool {
+	/// J7 survives equality. A lone neighbor gives Crescent one extra defense.
+	pub fn overwhelms(&self, tile: Tile, occupied_adj: u8, effective: i32) -> bool {
+		if self.rules.j7_contacts() {
+			let moon = tile.emblem.is_crescent() && occupied_adj == 1;
+			return effective > i32::from(tile.n_rings) + i32::from(moon);
+		}
 		if tile.emblem.is_crescent() && occupied_adj == 1 {
 			effective > i32::from(tile.n_rings.max(1))
 		} else {
@@ -4988,18 +5030,24 @@ impl Game {
 		}
 	}
 
-	/// Ordinary `eff >= weight` test, ignoring Crescent Moon. Used to count
+	/// Base threshold without Crescent Moon. Used to count
 	/// crescent saves.
-	pub fn overwhelms_without_crescent(tile: Tile, effective: i32) -> bool {
+	pub fn overwhelms_without_crescent(&self, tile: Tile, effective: i32) -> bool {
+		if self.rules.j7_contacts() {
+			return effective > i32::from(tile.n_rings);
+		}
 		effective >= i32::from(tile.n_rings)
 	}
 
 	/// Defense and total emitted mismatches. In Developed C the ring count
-	/// is a floor for defense. The legacy rules add it to emitted matches.
+	/// is a floor. J7 adds rings, positive contacts and applicable Moon protection.
 	pub fn tile_score(&self, node: NodeId) -> Option<(i32, i32)> {
 		let tile = self.tile_at(node)?;
 		let (m, x) = self.contact_totals(node, tile, None);
-		Some((self.defense(m, tile.n_rings), x))
+		let moon = self.rules.j7_contacts()
+			&& tile.emblem.is_crescent()
+			&& self.occupied_adjacency_count(node) == 1;
+		Some((self.defense(m, tile.n_rings) + i32::from(moon), x))
 	}
 
 	pub fn is_overwhelmed(&self, node: NodeId) -> bool {
@@ -5009,7 +5057,7 @@ impl Game {
 		let Some(tile) = self.tile_at(node) else {
 			return false;
 		};
-		Self::overwhelms(
+		self.overwhelms(
 			tile,
 			self.occupied_adjacency_count(node),
 			self.effective_for_tile(node, tile),
@@ -5021,7 +5069,7 @@ impl Game {
 		if self.tile_at(node).is_some() {
 			return false;
 		}
-		Self::overwhelms(
+		self.overwhelms(
 			tile,
 			self.occupied_adjacency_count(node),
 			self.effective_for_tile(node, tile),
@@ -5038,6 +5086,15 @@ impl Game {
 		node: NodeId,
 		tile: Tile,
 		just_added: Option<NodeId>,
+	) -> (bool, bool, bool) {
+		self.bead_capture_with_bonus(node, tile, just_added, 0)
+	}
+	fn bead_capture_with_bonus(
+		&self,
+		node: NodeId,
+		tile: Tile,
+		just_added: Option<NodeId>,
+		landing_bonus: i32,
 	) -> (bool, bool, bool) {
 		let mut contrib = false;
 
@@ -5062,11 +5119,11 @@ impl Game {
 			without_m += m0;
 			without_x += x0;
 		}
-		let with = self.pressure(with_m, with_x, tile.n_rings);
-		let without = self.pressure(without_m, without_x, tile.n_rings);
+		let with = self.pressure(with_m, with_x, tile.n_rings) - landing_bonus;
+		let without = self.pressure(without_m, without_x, tile.n_rings) - landing_bonus;
 
 		let adj = self.occupied_adjacency_count(node);
-		let needed = Self::overwhelms(tile, adj, with) && !Self::overwhelms(tile, adj, without);
+		let needed = self.overwhelms(tile, adj, with) && !self.overwhelms(tile, adj, without);
 		let spawn = just_added == Some(node) && tile.n_rings == 2 && needed && single_bead_neighbor;
 		(contrib, needed, spawn)
 	}
@@ -5127,7 +5184,7 @@ impl Game {
 	/// The same site reached from both SWAP destinations is evaluated once.
 	pub fn collect_captures_for(&self, action: Action) -> Vec<Removal> {
 		let cascade = !self.rules.is_pattern() && self.rules.capture_mode == CaptureMode::Cascade;
-		match action {
+		let mut removals: Vec<Removal> = match action {
 			Action::Pass | Action::Recover => Vec::new(),
 			Action::Claim { node } if self.claims_allowed() => {
 				self.claim_removal(node).into_iter().collect()
@@ -5140,7 +5197,20 @@ impl Game {
 				.into_iter()
 				.filter_map(|node| self.removal_at(node))
 				.collect(),
+		};
+		// Resolve all targets first. Only the mover receives the temporary defense.
+		if self.rules.j7_contacts() && removals.iter().any(|r| r.tile.owner != self.current) {
+			if let Action::Move { to, .. } = action {
+				removals.retain_mut(|r| {
+					if r.node != to {
+						return true;
+					}
+					r.matches += 1;
+					r.mismatches > r.matches
+				});
+			}
 		}
+		removals
 	}
 
 	fn claims_allowed(&self) -> bool {
@@ -5186,8 +5256,8 @@ impl Game {
 			}
 			if tile.emblem.is_crescent() {
 				let eff = self.effective_for_tile(node, tile);
-				if Self::overwhelms_without_crescent(tile, eff)
-					&& !Self::overwhelms(tile, self.occupied_adjacency_count(node), eff)
+				if self.overwhelms_without_crescent(tile, eff)
+					&& !self.overwhelms(tile, self.occupied_adjacency_count(node), eff)
 				{
 					trigger.crescent_saves = trigger.crescent_saves.saturating_add(1);
 				}
@@ -5285,7 +5355,7 @@ impl Game {
 		!self.board.neighbors(node).iter().any(|&nb| {
 			self.tile_at(nb).is_some_and(|t| {
 				t.owner != me
-					&& Self::overwhelms(
+					&& self.overwhelms(
 						t,
 						self.occupied_adjacency_count_with(nb, Some(node)),
 						self.effective_for_tile_with(nb, t, extra),
@@ -6019,8 +6089,17 @@ impl Game {
 			if !diagnostics {
 				continue;
 			}
+			// A capturing mover can still fall despite the landing bonus. Keep
+			// that defense when measuring whether beads decided its removal.
+			let bonus = if self.rules.j7_contacts()
+				&& matches!(action,Action::Move{to,..} if to==rem.node)
+			{
+				rem.matches - self.tile_score(rem.node).map_or(rem.matches, |score| score.0)
+			} else {
+				0
+			};
 			let (contrib, needed, spawn) =
-				self.classify_bead_capture(rem.node, rem.tile, just_added);
+				self.bead_capture_with_bonus(rem.node, rem.tile, just_added, bonus);
 			rem.bead_contrib = contrib;
 			rem.bead_needed = needed;
 			rem.spawn_two_ring_single_bead = spawn;
@@ -14480,7 +14559,7 @@ mod tests {
 	fn pattern_deal_and_human_bot_setup_agree_on_caps() {
 		let rules = RuleSet::pattern_maker();
 		let game = Game::new(rules, 300);
-		assert_eq!(game.rules().pattern_book, Some(PatternBook::Developed));
+		assert_eq!(game.rules().pattern_book, Some(PatternBook::Trio));
 		assert_eq!(game.rules().bench_color_ring_cap, 5);
 		let rec = game.setup_record().unwrap();
 		let mut manual = rec.clone();
@@ -14494,7 +14573,8 @@ mod tests {
 			assert_eq!(bench, rec.bench(p).as_slice());
 			assert!(crate::deck::respects_type_cap(bench));
 			assert!(crate::deck::max_color_rings(bench) <= 5);
-			assert!(crate::deck::bench_cost(bench) <= 17);
+			assert!(crate::deck::bench_cost(bench) <= u32::from(rules.bench_ring_cap));
+			assert!(crate::deck::movement_sum(bench) <= u32::from(rules.bench_movement_cap));
 		}
 	}
 
@@ -14650,7 +14730,7 @@ mod pattern_turns {
 	use crate::game::TileColor::{Blue, Green};
 
 	fn position() -> Game {
-		let mut game = Game::empty(RuleSet::default());
+		let mut game = Game::empty(RuleSet::developed_c());
 		game.force_post_opening();
 		game
 	}
@@ -14670,9 +14750,9 @@ mod pattern_turns {
 	}
 
 	#[test]
-	fn new_games_use_developed_c_and_alternate_three_opening_adds() {
+	fn new_games_use_trio_and_alternate_three_opening_adds() {
 		let rules = RuleSet::default();
-		assert_eq!(rules.pattern_book, Some(PatternBook::Developed));
+		assert_eq!(rules.pattern_book, Some(PatternBook::Trio));
 		assert!(!rules.capture_mode.allows_claim());
 		assert!(!rules.control_wins_active());
 		assert_eq!(rules.turn_limit, 200);

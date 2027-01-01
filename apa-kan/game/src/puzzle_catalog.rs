@@ -286,8 +286,8 @@ pub(crate) fn opening(g: &crate::game::Game) -> &'static str {
 		"Lantern Brook" => "Start on +. Each neighboring pair needs a shared color.",
 		_ => match g.puzzle_goal() {
 			Goal::Crown => "Place a tile on +, then tap it to move.",
-			Goal::Bridge { .. } => "Start on +. Use every tile in one chain of checked links.",
-			Goal::Loop => "Start on +. Each tile needs two checked links.",
+			Goal::Bridge { .. } => "Start on +. Use every tile in one chain of mint links.",
+			Goal::Loop => "Start on +. Each tile needs two mint links.",
 		},
 	}
 }
@@ -322,7 +322,7 @@ pub(crate) fn missing_link(g: &crate::game::Game) -> Option<&'static str> {
 			}
 			let (links, total) = g.puzzle_progress();
 			Some(if links < total {
-				"Look for a gap. A check means both tiles score a match."
+				"Look for a gap. A mint path means both tiles score a match."
 			} else {
 				"Use every tile in one unbranched chain between the lanterns."
 			})
@@ -340,13 +340,15 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 		"petal" => ("Count both steps.", "Work back two steps from the flower."),
 		"roads" => ("Cross a guardian of your color.", "Count the guardian as the first step."),
 		"helping" => ("A double needs one helper.", "Which tile can leave the + on its own?"),
-		"company" => ("Neutral neighbors can help.", "Which blue double can support orange?"),
-		"narrows" => ("Zags hit their own color.", "Look at the guardian beside each path."),
-		"morning" => ("An unmatched bead adds pressure.", "Which blue can stand beside green?"),
-		"moon-pass" => (
-			"With one neighbor, the crescent survives a tie.",
-			"Count the blue zags on each guardian.",
+		"company" => (
+			"Survival and support differ.",
+			"Try each blue double in the middle. Can orange leave?",
 		),
+		"narrows" => ("Zags hit their own color.", "Finish one crossing before starting the next."),
+		"morning" => ("An unmatched bead adds pressure.", "Keep the blue and green beads apart."),
+		"moon-pass" => {
+			("One neighbor gives the crescent +1 defense.", "Count the blue zags on each guardian.")
+		}
 		"trading" => (
 			"A plain single can start a swap.",
 			"Which lavender-pink single can trade with the double?",
@@ -356,10 +358,13 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 			"Move the double right. Which triple can match both its colors?",
 		),
 		"sisters" => ("A triple needs two neighbors.", "A full braid still counts as one helper."),
-		"bond" => ("Two hits need three matches.", "Which side flower helps at the crossing?"),
+		"bond" => (
+			"The braid can add two defense.",
+			"Try blue on the right. Move the braid before adding orange.",
+		),
 		"night-garden" => (
 			"Count the zags that match your tile.",
-			"Which braid can avoid the third hit on the left?",
+			"Which braid avoids the orange zags on the left?",
 		),
 		"sprout" => (puzzle.goal, "Place your tile on +, then tap it to move."),
 		"stones" => (puzzle.goal, "The middle site counts as one step."),
@@ -373,7 +378,7 @@ pub(crate) fn guidance(name: &str) -> Option<(&'static str, &'static str)> {
 			("A plain single can start a swap.", "Swap from a flower to move the double ring.")
 		}
 		"thorn" => ("Blue zigzags hit blue rings.", "Which path stays clear of the guardian?"),
-		"dew" => ("An unmatched bead adds pressure.", "Keep the bead away from green."),
+		"dew" => ("An unmatched bead adds pressure.", "Two unmatched beads give two pressure."),
 		"weave" => ("A braid needs both colors.", "Match blue and green on the same tile."),
 		_ => return None,
 	})
@@ -581,6 +586,25 @@ mod tests {
 		assert_eq!(Choice::featured("bloom").next(), None);
 		assert_eq!(Choice::restore(r#"["unknown","first-steps"]"#), None);
 		assert_eq!(Choice::restore(r#"["crown","first-steps"]"#).and_then(Choice::next), None);
+		Ok(())
+	}
+
+	#[test]
+	fn woven_bridge_names_the_unlinked_end() -> Result<(), String> {
+		use crate::game::{Action::*, TileColor};
+		let mut spec = crate::puzzle::PuzzleSpec::load("weave")?;
+		spec.hand[2].rings[2] = TileColor::Orange;
+		for (first, second, side) in [(1, 2, "Right"), (2, 1, "Left")] {
+			let mut g = spec.build_game()?;
+			let place = Add { bench_index: 0, node: 0 };
+			for action in
+				[place, Move { from: 0, to: first }, place, Move { from: 0, to: second }, place]
+			{
+				assert_eq!(missing_link(&g), None);
+				g.apply(action)?;
+			}
+			assert!(missing_link(&g).is_some_and(|hint| hint.starts_with(side)));
+		}
 		Ok(())
 	}
 

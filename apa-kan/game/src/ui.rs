@@ -2349,12 +2349,14 @@ fn refresh_view(
 			);
 		}
 	}
+	let pending = viewed.and_then(|e| e.pending.as_ref());
+	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
 	let focus = match play.selection {
 		Selection::Piece(n) if live && game.rules().developed_contacts() => Some(n),
 		_ => None,
 	};
 	for arc in board.arcs() {
-		let (from, to) = visual::contact_tiles(game, arc);
+		let (from, to) = visual::contact_tiles(game, arc, light.map(|(l, _)| l).or(pending));
 		spawn_arc(
 			&mut commands,
 			&mut meshes,
@@ -2374,19 +2376,6 @@ fn refresh_view(
 	for id in 0..board.node_count() as NodeId {
 		let p = world_v(layout, board.position(id));
 		let mark = visual::node_mark(game, id);
-		if let visual::NodeMark::TeamSpawn(team) = mark {
-			// Team zone outline, drawn occupied or empty so the zone reads.
-			spawn_ring(
-				&mut commands,
-				&mut meshes,
-				&mut materials,
-				p,
-				layout.tile_radius + 1.5,
-				layout.tile_radius + 3.5,
-				rgb(visual::team_spawn_rgb(team)),
-				visual::Z_NODE,
-			);
-		}
 		if game.tile_at(id).is_none() && !game.rules().solo {
 			let target = add_targets.contains(&id) || dests.contains(&id);
 			let spawn =
@@ -2398,34 +2387,27 @@ fn refresh_view(
 			} else {
 				layout.node_radius
 			};
-			let border = if target {
-				Color::srgb(0.62, 0.32, 0.10)
-			} else if spawn {
-				Color::srgb(0.32, 0.51, 0.45)
+			// Home sites use the tile back and an inverted pip. A placed
+			// piece covers the site completely, even on the opponent's side.
+			let sage = Color::srgb(0.32, 0.51, 0.45);
+			let (border, fill, pip, dot) = if target {
+				let ink = Color::srgb(0.62, 0.32, 0.10);
+				let (pip, dot) = match mark {
+					visual::NodeMark::TeamSpawn(team) => (art::owner(team), 0.30),
+					_ => (ink, 0.20),
+				};
+				(ink, desk::GOLD, pip, dot)
+			} else if let visual::NodeMark::TeamSpawn(team) = mark {
+				(art::owner(Player::Two), art::owner(team), art::owner(team.other()), 0.39)
 			} else {
-				Color::srgb(0.51, 0.63, 0.58)
+				let ink = if spawn { sage } else { Color::srgb(0.51, 0.63, 0.58) };
+				let dot = if spawn || mark == visual::NodeMark::Center { 0.41 } else { 0. };
+				(ink, desk::PAPER, ink, dot)
 			};
-			for (k, (radius, col)) in [
-				(r, border),
-				(
-					(r - (layout.scale * 0.016).max(1.3)).max(1.),
-					if target { desk::GOLD } else { desk::PAPER },
-				),
-				(
-					if spawn || target || mark == visual::NodeMark::Center {
-						if target {
-							r * 0.20
-						} else {
-							r * 0.41
-						}
-					} else {
-						0.
-					},
-					border,
-				),
-			]
-			.into_iter()
-			.enumerate()
+			for (k, (radius, col)) in
+				[(r, border), ((r - (layout.scale * 0.016).max(1.3)).max(1.), fill), (r * dot, pip)]
+					.into_iter()
+					.enumerate()
 			{
 				if radius <= 0. {
 					continue;
@@ -2589,16 +2571,6 @@ fn refresh_view(
 			spawn_label(&mut commands, &font, pos, if claim { "CLAIM" } else { "SWAP" });
 		}
 	}
-	let pending = viewed.and_then(|e| e.pending.as_ref());
-	let light = if live { play.light.as_ref().map(|l| (l, play.light_t)) } else { None };
-	// A half position shows the tiles about to be captured, lit, and the cause.
-	if game.rules().developed_contacts() {
-		if let Some(active) = light.map(|(l, _)| l).or(pending) {
-			for arc in board.arcs() {
-				feedback::contact(&mut commands, &font, layout, game, arc, active);
-			}
-		}
-	}
 	if let Some((light, t)) = light.or(pending.map(|l| (l, 0.2))) {
 		draw_capture_light(
 			&mut commands,
@@ -2714,6 +2686,8 @@ fn spawn_arc(
 		.collect();
 	let neutral = if rules.solo {
 		rgb(visual::board_arc_rgb(palette))
+	} else if rules.is_pattern() {
+		rgb(crate::rosette_art::circle_ink(arc.circle))
 	} else {
 		Color::srgb_u8(165, 192, 178)
 	};
@@ -2724,7 +2698,10 @@ fn spawn_arc(
 		from,
 		to,
 		rules,
-		contact::Style { palette: inks, ..contact::Style::new(layout.tile_radius, neutral) },
+		contact::Style {
+			palette: inks,
+			..contact::Style::new(layout.tile_radius, neutral).on_arc(arc)
+		},
 	);
 }
 

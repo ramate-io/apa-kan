@@ -154,7 +154,7 @@ pub fn request_starter_challenge(host: &HostConfig) -> bool {
 				return None;
 			}
 			let seed_commit = seed_commitment(&stream, &identity::deal_salt(&stream)?);
-			let payload = TxPayload::GameCreateOwnedV1 {
+			let payload = TxPayload::GameCreateOwnedV2 {
 				owned: owned_slots(),
 				seat: 1,
 				label: String::new(),
@@ -177,7 +177,7 @@ pub fn request_starter_challenge(host: &HostConfig) -> bool {
 				.filter(|r| r.ok)
 				.and_then(|r| serde_json::from_slice::<TxResponse>(&r.bytes).ok())
 				.filter(|r| {
-					r.view.v == apa_kan_view::OWNED_GAME_SCHEMA
+					r.view.v == apa_kan_view::J7_OWNED_GAME_SCHEMA
 						&& r.view.id == id && Some(r.receipt.tx_id.clone()) == tx.id_hex().ok()
 				})
 				.map(|_| id)
@@ -435,7 +435,7 @@ impl RemoteSession {
 				let Some(payload) = self.session.bench_transaction() else { return };
 				payload
 			}
-			(GamePhase::Open, None) if view.v == apa_kan_view::OWNED_GAME_SCHEMA => {
+			(GamePhase::Open, None) if apa_kan_view::uses_owned_decks(view.v) => {
 				TxPayload::GameJoinOwnedV1 {
 					label: String::new(),
 					preview_pk: self.live.preview_public(),

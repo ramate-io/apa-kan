@@ -3,12 +3,19 @@ use super::*;
 
 pub(in crate::ui) const RACK_SIZE: usize = 4;
 const GUTTER: f32 = 36.;
-const FOOTER: f32 = 44.;
 const TURN_BAR: f32 = 60.;
 
 impl Layout {
+	pub(super) fn footer_height(h: f32) -> f32 {
+		if h < 700. {
+			44.
+		} else {
+			54.
+		}
+	}
+
 	pub(super) fn row_height(w: f32, h: f32) -> f32 {
-		((w - 2. * GUTTER) / RACK_SIZE as f32).min((h * 0.096).clamp(46., 88.))
+		((w - 2. * GUTTER) / RACK_SIZE as f32).min((h * 0.084).clamp(54., 80.))
 	}
 
 	// Both hands have a little air above their tiles. Budget the extra
@@ -27,7 +34,7 @@ impl Layout {
 
 	pub(super) fn seat_top(&self, p: Player) -> f32 {
 		if p == Player::One {
-			self.h - FOOTER - Self::seat_height(self.w, self.h)
+			self.h - Self::footer_height(self.h) - Self::seat_height(self.w, self.h)
 		} else {
 			self.top
 		}
@@ -35,13 +42,13 @@ impl Layout {
 
 	pub(super) fn phone_viewport(w: f32, h: f32, top: f32) -> Rect {
 		let seat = Self::seat_height(w, h);
-		Rect::new(0., top + seat, w, h - FOOTER - seat - TURN_BAR)
+		Rect::new(0., top + seat, w, h - Self::footer_height(h) - seat - TURN_BAR)
 	}
 
 	// Hit areas are at least 44px wide. Reserve the rest for the turn title.
-	fn camera_slots(&self) -> [f32; 4] {
-		let label = (self.w * 0.186).clamp(65., 84.);
-		[self.right - 2. * label - 44., self.right - 2. * label, self.right - label, self.right]
+	fn camera_slots(&self) -> [f32; 3] {
+		let label = (self.w * 0.225).clamp(78., 96.);
+		[self.right - label - 48., self.right - label, self.right]
 	}
 
 	// Bounds in logical screen coordinates. The board root has its own
@@ -50,7 +57,7 @@ impl Layout {
 		if self.phone {
 			Self::phone_viewport(self.w, self.h, self.top)
 		} else {
-			Rect::new(0., self.header + self.strip, self.split, self.h)
+			Rect::new(0., self.header, self.split, self.h)
 		}
 	}
 
@@ -127,8 +134,14 @@ impl Layout {
 		let step = ((self.w - 2. * GUTTER) / RACK_SIZE as f32).min(110.);
 		let x = self.w / 2. + ((i - first) as f32 - (len - 1) as f32 / 2.) * step;
 		let y = self.rack_y(p, solo);
-		let r =
-			(step * 0.445).min(if solo { 32. } else { Self::row_height(self.w, self.h) * 0.445 });
+		let r = if solo {
+			(step * 0.445).min(32.)
+		} else {
+			(step * 0.40)
+				.min(Self::row_height(self.w, self.h) * 0.42)
+				.max(24.)
+				.min(step * 0.445)
+		};
 		Some((self.world(Vec2::new(x, y)), r))
 	}
 
@@ -190,27 +203,20 @@ impl Paint<'_, '_, '_> {
 		let space = slots[0] - l.x;
 		let size = (space * 1.78 / title.chars().count().max(1) as f32).min(21.);
 		self.text(l.x, mid - size * 0.64, space, size, title, INK, true, Justify::Left);
-		let focus = if play.selection == Selection::None && shown(play).pattern_hold().is_some() {
-			"Focus Hold"
-		} else {
-			"Focus tile"
+		let context = match play.selection {
+			Selection::None if shown(play).pattern_hold().is_some() => {
+				Some(("Focus Hold", camera::Target::Selection))
+			}
+			Selection::None if play.history.is_live() && play.last_board_node.is_some() => {
+				Some(("Last move", camera::Target::Last))
+			}
+			Selection::None => None,
+			_ => Some(("Focus tile", camera::Target::Selection)),
 		};
-		for (i, (label, action)) in [
-			("Fit", camera::Target::Fit),
-			("Last move", camera::Target::Last),
-			(focus, camera::Target::Selection),
-		]
-		.into_iter()
-		.enumerate()
-		{
-			self.button(
-				slots[i],
-				mid,
-				slots[i + 1] - slots[i],
-				label,
-				Command::Zoom(action),
-				false,
-			);
+		let fit = if context.is_some() { slots[0] } else { l.right - 48. };
+		self.button(fit, mid, 48., "Fit", Command::Zoom(camera::Target::Fit), false);
+		if let Some((label, target)) = context {
+			self.button(slots[1], mid, slots[2] - slots[1], label, Command::Zoom(target), false);
 		}
 		if !message.is_empty() {
 			let size = if message.chars().count() > 44 { 11. } else { 13. };

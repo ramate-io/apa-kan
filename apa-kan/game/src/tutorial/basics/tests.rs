@@ -68,8 +68,8 @@ fn only_the_blue_zag_takes_the_rival_and_shows_both_hits_before_discard() -> Res
 			assert!(p.feedback.contains(if index == 0 { "matches" } else { "Green" }));
 			continue;
 		}
-		assert_eq!(placed.tile_effective_weight(3), Some(1));
-		assert_eq!(placed.tile_effective_weight(4), Some(1));
+		assert_eq!(placed.tile_effective_weight(3), Some(2));
+		assert_eq!(placed.tile_effective_weight(4), Some(2));
 		assert_eq!(placed.overwhelmed_nodes(), [4]);
 		assert_eq!(casualties.len(), 1);
 		assert_eq!(casualties[0].node, 4);
@@ -276,13 +276,13 @@ fn start_with_one_move_then_cross_empty_compatible_and_blocked_paths() {
 #[test]
 fn compare_each_contact_and_show_both_endpoint_scores_before_removal() {
 	for (exercise, wrong, why, right, effect, scores, removed) in [
-		(Miss, 1, "link", 0, (0, 0), [(2, 0), (1, 0)], vec![]),
-		(Capture, 0, "matches", 2, (0, 1), [(2, 1), (1, 1)], vec![4]),
-		(Resist, 0, "matches", 2, (0, 1), [(2, 1), (2, 1)], vec![]),
-		(Trade, 0, "matches", 2, (0, 1), [(1, 1), (1, 1)], vec![3, 4]),
+		(Miss, 1, "link", 0, (0, 1), [(2, 1), (1, 1)], vec![]),
+		(Capture, 0, "matches", 2, (0, 2), [(2, 2), (1, 2)], vec![4]),
+		(Resist, 0, "matches", 2, (0, 2), [(2, 2), (2, 2)], vec![]),
+		(Trade, 0, "matches", 2, (0, 3), [(2, 3), (1, 3)], vec![3, 4]),
 		(Cancel, 0, "nothing hits", 2, (0, 0), [(2, 0), (2, 0)], vec![]),
-		(Bead, 0, "hit", 1, (1, 0), [(2, 0), (2, 0)], vec![]),
-		(Braid, 0, "incomplete", 1, (2, 0), [(2, 0), (2, 0)], vec![]),
+		(Bead, 0, "hit", 1, (1, 0), [(3, 0), (3, 0)], vec![]),
+		(Braid, 0, "incomplete", 1, (2, 0), [(4, 0), (4, 0)], vec![]),
 	] {
 		let mut p = practice(exercise.index());
 		let before = p.lesson.pieces.clone();
@@ -291,11 +291,13 @@ fn compare_each_contact_and_show_both_endpoint_scores_before_removal() {
 		assert!(!p.solved && p.feedback.contains(why), "{exercise:?}: {}", p.feedback);
 		assert_eq!(p.lesson.pieces, before);
 		assert_eq!(p.selected, Some(Hand(wrong)));
+		assert_eq!(p.phase, 0);
 		let preview = p.contact.as_ref().unwrap();
+		assert!(preview.removed.is_empty());
 		if exercise == Bead {
-			assert_eq!(preview.effect, (0, 1));
-		} else if exercise == Braid {
 			assert_eq!(preview.effect, (0, 0));
+		} else if exercise == Braid {
+			assert_eq!(preview.effect, (0, 1));
 		}
 		p.input(Hand(right));
 		assert!(p.contact.is_none());

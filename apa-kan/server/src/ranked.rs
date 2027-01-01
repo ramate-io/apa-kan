@@ -445,7 +445,7 @@ async fn pair(s: &AppState, tx: SignedTx) -> Result<Search, TxError> {
 		return Err(TxError::Unauthorized);
 	}
 	let (cancel, owned) = match &b.payload {
-		TxPayload::GameCreateOwnedV1 { seat: 1, preview_pk: None, owned, .. }
+		TxPayload::GameCreateOwnedV2 { seat: 1, preview_pk: None, owned, .. }
 			if owned.len() <= 27 =>
 		{
 			(false, owned.clone())
@@ -699,7 +699,7 @@ mod tests {
 			if cancel {
 				TxPayload::GameCancel
 			} else {
-				TxPayload::GameCreateOwnedV1 {
+				TxPayload::GameCreateOwnedV2 {
 					label: String::new(),
 					seat: 1,
 					owned: vec![],

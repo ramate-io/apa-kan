@@ -119,7 +119,9 @@ pub fn owned_decks(
 	seeds: [u64; 2],
 	owned: &[Vec<OwnedSlot>; 2],
 ) -> Result<[Vec<Tile>; 2], String> {
-	if *rules != RuleSet::pattern_maker() || owned.iter().any(|set| set.len() > 27) {
+	if (*rules != RuleSet::pattern_maker() && *rules != RuleSet::developed_c())
+		|| owned.iter().any(|set| set.len() > 27)
+	{
 		return Err("owned draft requires Developed C and at most 27 replacements per seat".into());
 	}
 	let mut decks = starter_decks(rules, seeds);

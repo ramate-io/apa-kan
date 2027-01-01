@@ -38,6 +38,16 @@ pub const GAME_SCHEMA: u32 = 3;
 pub const STARTER_GAME_SCHEMA: u32 = 4;
 /// Signed starter replacements with per-account inventory admission.
 pub const OWNED_GAME_SCHEMA: u32 = 5;
+/// J7 seeded game records and personal games respectively.
+pub const J7_GAME_SCHEMA: u32 = 6;
+pub const J7_OWNED_GAME_SCHEMA: u32 = 7;
+
+pub fn uses_owned_decks(version: u32) -> bool {
+	matches!(version, OWNED_GAME_SCHEMA | J7_OWNED_GAME_SCHEMA)
+}
+pub fn uses_starter_seeds(version: u32) -> bool {
+	version == STARTER_GAME_SCHEMA || uses_owned_decks(version)
+}
 pub use apa_kan_core::owned::{owned_decks, OwnedSlot};
 fn no_swaps(changes: &[Vec<OwnedSlot>; 2]) -> bool {
 	changes.iter().all(Vec::is_empty)
@@ -46,7 +56,8 @@ fn no_swaps(changes: &[Vec<OwnedSlot>; 2]) -> bool {
 pub fn hosted_rules(version: u32) -> Result<RuleSet, String> {
 	match version {
 		LEGACY_GAME_SCHEMA => Ok(RuleSet::legacy_control()),
-		GAME_SCHEMA | STARTER_GAME_SCHEMA | OWNED_GAME_SCHEMA => Ok(RuleSet::pattern_maker()),
+		GAME_SCHEMA | STARTER_GAME_SCHEMA | OWNED_GAME_SCHEMA => Ok(RuleSet::developed_c()),
+		J7_GAME_SCHEMA | J7_OWNED_GAME_SCHEMA => Ok(RuleSet::pattern_maker()),
 		_ => Err(format!("unsupported hosted game version {version}")),
 	}
 }
@@ -150,7 +161,14 @@ impl GameRecord {
 		if game.turn_count() != 0 {
 			return Err("GameRecord::begin needs an opening position".into());
 		}
-		let v = if game.setup_record().is_some_and(|r| r.starter_seeds.is_some()) {
+		let personal = game.setup_record().is_some_and(|r| r.starter_seeds.is_some());
+		let v = if game.rules().j7() {
+			if personal {
+				J7_OWNED_GAME_SCHEMA
+			} else {
+				J7_GAME_SCHEMA
+			}
+		} else if personal {
 			STARTER_GAME_SCHEMA
 		} else if game.rules().is_pattern() {
 			GAME_SCHEMA
@@ -185,12 +203,10 @@ impl GameRecord {
 
 	pub fn rule_set(&self) -> Result<RuleSet, String> {
 		let rules = hosted_rules(self.v)?;
-		if self.v != OWNED_GAME_SCHEMA && !no_swaps(&self.owned) {
+		if !uses_owned_decks(self.v) && !no_swaps(&self.owned) {
 			return Err("unexpected inventory in earlier game".into());
 		}
-		if matches!(self.v, STARTER_GAME_SCHEMA | OWNED_GAME_SCHEMA)
-			!= self.setup.starter_seeds.is_some()
-		{
+		if uses_starter_seeds(self.v) != self.setup.starter_seeds.is_some() {
 			return Err("starter deck mode does not match game version".into());
 		}
 		if self.rules.to_rules()? != rules {
@@ -207,7 +223,7 @@ impl GameRecord {
 		}
 		let setup = self.setup.to_validated_record_with_owned(
 			&rules,
-			(self.v == OWNED_GAME_SCHEMA).then_some(&self.owned),
+			uses_owned_decks(self.v).then_some(&self.owned),
 		)?;
 		let game = Game::from_setup_record(rules, self.seed, setup);
 		if game.budget_token_count(Player::One) != self.p1_tokens
@@ -515,7 +531,7 @@ impl HostedGameView {
 	/// Resolve the signed game version even while the deal is still sealed.
 	pub fn rule_set(&self) -> Result<RuleSet, String> {
 		let rules = hosted_rules(self.v)?;
-		if self.v != OWNED_GAME_SCHEMA && !no_swaps(&self.owned)
+		if !uses_owned_decks(self.v) && !no_swaps(&self.owned)
 			|| self
 				.owned
 				.iter()
@@ -524,9 +540,7 @@ impl HostedGameView {
 		{
 			return Err("unexpected owned tiles".into());
 		}
-		if matches!(self.v, STARTER_GAME_SCHEMA | OWNED_GAME_SCHEMA)
-			&& self.draft.is_some() == self.game.is_some()
-		{
+		if uses_starter_seeds(self.v) && self.draft.is_some() == self.game.is_some() {
 			return Err("expected a personal draft or its completed record".into());
 		}
 		if let Some(g) = &self.game {
@@ -753,7 +767,7 @@ mod tests {
 		assert!(legacy.setup.draft.is_none());
 		assert_eq!(legacy.opening().unwrap().rules(), &RuleSet::legacy_control());
 		let rec = GameRecord::begin("new", &opening(13)).unwrap();
-		assert_eq!(rec.v, GAME_SCHEMA);
+		assert_eq!(rec.v, J7_GAME_SCHEMA);
 		assert!(rec.setup.draft.is_some());
 		let mut bad = rec.clone();
 		bad.v = LEGACY_GAME_SCHEMA;

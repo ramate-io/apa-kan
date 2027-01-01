@@ -62,7 +62,9 @@ For other interruptions, inspect traffic and the last release record before retr
 
 ## Hosted play from v0.2.0
 
-The current [manifest](compatibility.json) declares rules 3, game projection 5 and bench draft reader 3. Upgrade all readers before accepting owned games (`game.create_owned_v1`). The server retains signed replay for historical v1 and match-seeded v3 games. Direct previews stay opt-in.
+The current [manifest](compatibility.json) declares rules 6, game projection 7 and bench draft reader 3. New signed matches start with `game.create_owned_v2`. Previous signed streams retain v1 Control or v3–5 Developed C. Direct previews stay opt-in.
+
+Use the explicit Developed cutover for **all services** from the random-packs release. Drain old ranked tickets before switching writers, check signed replay on a disposable database copy, and verify the server and client together on staging before promotion. Test a saved eleven, both signed seats and an older match in progress. Keep the v7 reader on rollback once a new create has been accepted. Use a compatible build that understands both create versions and preserves the rules of existing matches.
 
 Within the same rules version, a bench reader upgrade checks the new server with the old client and records that combination before switching web and admin. The hosted smoke checks the older lobby at that checkpoint and both signed draft rounds on the new client. Keep the upgraded reader when rolling back the web client. An earlier server cannot replay the new signed games.
 

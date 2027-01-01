@@ -1,7 +1,7 @@
 //! Hold the resolved contact on screen before showing simultaneous removals.
 //! A wrong attempt keeps the same preview and hand for another try.
 use super::*;
-use crate::game::Removal;
+use crate::game::{Emblem, Removal};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Contact {
@@ -24,45 +24,45 @@ pub(super) fn lesson(exercise: Basic) -> Lesson {
 	let miss = tile("melets", 2, &[Orange, Green], 1).with_capture(CaptureMark::Triangle);
 	match exercise {
 		Miss => {
-			l.title = "A harmless miss";
+			l.title = "A plain miss";
 			l.task = "Place a tile on gold that shares no color with the blue tile.";
 			l.hint = "Look for two plain rings without blue.";
-			l.success = "A plain miss makes no link and adds no pressure. Both tiles stay.";
+			l.success = "One pressure ties one defense. Both stay. A plain miss between friendly tiles can still support a move.";
 			l.hand = vec![miss, plain];
 		}
 		Capture | Resist | Trade | Cancel => {
-			let choice = |name, id, color, zag| {
-				let mut t = if exercise == Trade {
-					tile(name, id, &[color], 1)
-				} else {
-					tile(name, id, &[Orange, color], 1)
-				}
+			// The plain tile constructor deduplicates colors. Keep both zag slots.
+			let mut attack = Tile::with_typed_rings(3, One, &[(Blue, RingType::Zag); 2], 2, 1)
 				.with_capture(CaptureMark::Triangle);
-				t.ring_type[usize::from(t.n_rings) - 1] = RingType::from_zag(zag);
-				t
-			};
-			l.hand = vec![
-				choice("hartish", 1, Blue, false),
-				choice("melets", 2, Green, true),
-				choice("tissen", 3, Blue, true),
-			];
-			l.hint = "Find a zigzag the same color as the rival’s plain blue ring.";
+			attack.character = CharacterId::parse("tissen").unwrap_or_else(CharacterId::faceless);
+			if exercise == Cancel {
+				attack.rings[0] = Orange;
+				attack.ring_type[0] = RingType::Normal;
+			}
+			if exercise == Trade {
+				attack.emblem = Emblem::TwoZagZs;
+			}
+			let mut green = miss;
+			green.ring_type[1] = RingType::Zag;
+			l.hand = vec![plain, green, attack];
+			l.hint = "Look for two blue zigzags on the same tile.";
 			match exercise {
 				Capture => {
 					l.title = "Take the blue tile";
-					l.task = "A zigzag hits its own color on a neighbor.\n\nPlace a tile on gold that takes the rival and survives.";
-					l.success = "Your double stays. The single falls. Your triangle sends the rival to the discard pile.";
+					l.task = "The same single faces two hits this time.\n\nPlace a tile that takes it and stays.";
+					l.success = "Two pressure beats one defense. Your double survives the tie. Your triangle discards the rival.";
 				}
 				Resist => {
-					l.title = "One more ring";
-					l.task = "The rival gained a second ring.\n\nTry the same hit on gold.";
-					l.success = "Both doubles survive one hit. Defense is the higher of ring count and total match.";
-					neighbor = Tile { owner: Two, ..tile("captain", 5, &[Blue, Teal], 1) };
+					l.title = "Crescent Moon";
+					l.task = "The single gained a crescent.\n\nTry the same two hits on gold.";
+					l.success = "With exactly one occupied neighbor the crescent adds one defense. Two pressure ties two defense.";
+					neighbor.emblem = Emblem::CrescentMoon;
 				}
 				Trade => {
 					l.title = "A double loss";
-					l.task = "Both tiles now have one ring.\n\nMake a hit that removes both.";
-					l.success = "Both fell together. A hit can take your tile too.";
+					l.task =
+						"Carving adds one hit when a zag hits.\n\nPlace a tile that removes both.";
+					l.success = "Both fall together. Only a capturing MOVE gains one temporary defense. ADD and SWAP get none.";
 				}
 				_ => {
 					l.title = "An even tie";
@@ -78,16 +78,14 @@ pub(super) fn lesson(exercise: Basic) -> Lesson {
 			l.hand = vec![plain, tile("harteld", 2, &[Green, Blue], 1)];
 			if exercise == Bead {
 				neighbor.ring_type[1] = RingType::Bead;
-				// No plain match on a miss, so the bead's pressure is visible.
-				l.hand[0] = tile("hartish", 1, &[Orange, Teal], 1);
 				l.title = "Match the bead";
 				l.task =
-					"An unmatched bead adds pressure.\n\nMake a positive link with the green bead.";
+					"An unmatched bead adds pressure.\n\nSatisfy the green bead and make a plain match.";
 				l.hint = "The bead needs green on the other tile.";
-				l.success = "The green bead matches. Equal matches on one contact count once.";
+				l.success =
+					"Green clears the bead penalty. The plain blue match supplies one defense.";
 			} else {
-				// Use two braids here. A plain blue ring would create its
-				// own positive contact even with an incomplete braid.
+				// Compare two braids so no plain match cancels the pressure.
 				neighbor.ring_type[..2].fill(RingType::Braid);
 				for candidate in &mut l.hand {
 					candidate.ring_type[..2].fill(RingType::Braid);
@@ -116,12 +114,12 @@ pub(super) fn resolve(p: &mut Practice, placed: &Game, removals: Vec<Removal>) -
 	let gone = |id| removals.iter().any(|r| r.node == id);
 	let hit = effect.1 > 0;
 	let correct = match p.basic() {
-		Some(Miss) => effect == (0, 0) && !tied,
+		Some(Miss) => effect == (0, 1) && removals.is_empty(),
 		Some(Capture) => hit && gone(4) && !gone(3),
-		Some(Resist) => hit && removals.is_empty(),
+		Some(Resist) => effect == (0, 2) && removals.is_empty(),
 		Some(Trade) => hit && gone(3) && gone(4),
 		Some(Cancel) => tied,
-		Some(Bead) => channels.bead_match > 0 && effect.0 > 0,
+		Some(Bead) => channels.bead_mismatch == 0 && effect.0 > 0,
 		Some(Braid) => channels.braid_match > 0 && effect.0 > 0,
 		_ => return false,
 	};
@@ -134,8 +132,8 @@ pub(super) fn resolve(p: &mut Practice, placed: &Game, removals: Vec<Removal>) -
 	if !correct {
 		p.feedback = match p.basic() {
 			Some(Miss) => "Plain blue makes a link. Try a tile with no blue.",
-			Some(Bead) => "No green for the bead. Both tiles take one hit.",
-			Some(Braid) => "Blue alone leaves the braid incomplete. No link and no pressure.",
+			Some(Bead) => "The unmatched bead’s hit cancels the blue match.",
+			Some(Braid) => "Blue alone leaves the braid incomplete. Each tile takes one pressure.",
 			Some(Cancel) => "Orange matches but nothing hits blue. Try a blue zigzag.",
 			_ if tile.zag_ring_count() > 0 => "Green zigzags hit green. The rival has blue.",
 			_ => "Plain blue matches. Look for a zigzag that hits blue.",
@@ -146,9 +144,10 @@ pub(super) fn resolve(p: &mut Practice, placed: &Game, removals: Vec<Removal>) -
 	if hit {
 		p.phase = 1;
 		p.feedback = match p.basic() {
-			Some(Resist) => "One hit each. Neither reaches two defense. Both stay.",
-			Some(Trade) => "Both take one hit. Each reaches its defense at the same time.",
-			_ => "One hit each. A tile falls when pressure reaches its defense.",
+			Some(Miss) => "A plain miss adds one pressure. A tile falls only above its defense.",
+			Some(Resist) => "One ring plus the crescent gives the single two defense.",
+			Some(Trade) => "Both take three hits. Check both totals before removing either tile.",
+			_ => "Two blue zags hit blue. Both take two pressure. Only the single falls.",
 		};
 	} else {
 		p.solve();

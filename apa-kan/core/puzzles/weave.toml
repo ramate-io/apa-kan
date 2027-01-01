@@ -40,4 +40,3 @@ braid = true
 [[hand]]
 colors = ["pink", "blue", "green"]
 dots = 1
-braids = ["blue", "green"]

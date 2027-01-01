@@ -64,115 +64,40 @@ pub fn deal(spec: &PuzzleSpec, index: usize) -> PuzzleSpec {
 	result
 }
 
-/// Preferred stops per tile, in hand order. The solver still has to find
-/// an interleaving that supplies support at every origin and keeps shared
-/// corridors clear. A route is only accepted after the actual engine wins.
-fn climbs(index: usize) -> [&'static [u8]; 8] {
-	match index {
-		0 => [
-			&[0, 3, 39, 59],
-			&[10, 48, 63],
-			&[5, 23, 21, 43, 54, 55],
-			&[0, 3, 28, 56],
-			&[5, 44, 51],
-			&[6, 46, 53],
-			&[11, 34, 36, 60, 61],
-			&[11, 49, 39, 58],
-		],
-		1 => [
-			&[10, 47, 37, 59],
-			&[10, 32, 28, 56],
-			&[0, 44, 51],
-			&[10, 34, 33, 36, 37, 60, 69, 61],
-			&[11, 49, 39, 58],
-			&[11, 47, 48, 62, 70, 63],
-			&[6, 46, 53],
-			&[11, 32, 28, 55],
-		],
-		_ => [
-			&[10, 48, 63],
-			&[0, 3, 28, 56],
-			&[0, 44, 51],
-			&[0, 34, 36, 38, 59],
-			&[10, 34, 33, 36, 37, 38, 39, 57, 67, 58],
-			&[11, 34, 32, 43, 54, 55],
-			&[10, 47, 37, 61],
-			&[6, 45, 52, 53],
-		],
-	}
-}
+/// (Original hand slot, destination) for each action. Index by the original
+/// slot so a climb stays identifiable as the hand compacts. The three schedules
+/// attain the geometric bounds without a search on the client.
+#[rustfmt::skip]
+const ASCENTS: [&[(usize, u8)]; DEALS] = [
+	&[
+		(1, 10), (0, 0), (6, 11), (6, 34), (7, 11), (4, 5), (5, 6), (4, 44),
+		(0, 3), (3, 0), (0, 39), (0, 59), (3, 3), (3, 28), (3, 56), (2, 5),
+		(2, 23), (4, 51), (2, 21), (2, 43), (2, 54), (2, 55), (5, 46), (5, 53),
+		(7, 49), (1, 48), (1, 63), (6, 36), (6, 60), (6, 61), (7, 39), (7, 58),
+	],
+	&[
+		(0, 10), (2, 0), (4, 11), (4, 49), (5, 11), (5, 47), (7, 11), (5, 48),
+		(0, 47), (0, 37), (5, 62), (5, 70), (5, 63), (7, 32), (1, 10), (2, 44),
+		(6, 6), (2, 51), (6, 46), (6, 53), (7, 28), (1, 32), (7, 55), (1, 28),
+		(1, 56), (3, 10), (3, 34), (3, 33), (3, 36), (0, 59), (3, 37), (3, 60),
+		(3, 69), (3, 61), (4, 39), (4, 58),
+	],
+	&[
+		(3, 10), (4, 11), (4, 47), (4, 33), (0, 12), (2, 0), (3, 47), (6, 10),
+		(3, 49), (4, 36), (4, 37), (4, 38), (0, 48), (5, 11), (6, 47), (6, 37),
+		(6, 61), (4, 39), (3, 38), (3, 59), (4, 57), (4, 67), (4, 58), (0, 63),
+		(5, 34), (5, 32), (5, 43), (5, 54), (5, 55), (1, 6), (1, 46), (1, 28),
+		(1, 56), (2, 44), (2, 51), (7, 6), (7, 45), (7, 52), (7, 53),
+	],
+];
 
 pub(super) fn coordinated_ascent(game: &super::Game) -> Option<Vec<super::Action>> {
-	use super::{Action, Game, HashSet, Player::One};
+	use super::{Action, Player::One};
 	if game.board_count(One) != 0
 		|| game.bench(One).len() != 8
 		|| game.board().name() != "Crown Ascent"
 	{
 		return None;
-	}
-	// Every route is simple and there are no swaps or captures. The eight
-	// cursors determine occupancy and the bench, and an origin never recurs.
-	fn schedule(
-		g: &Game,
-		routes: &[&[u8]; 8],
-		rings: &[u8; 8],
-		at: [usize; 8],
-		seen: &mut HashSet<[usize; 8]>,
-		plan: &mut Vec<Action>,
-	) -> bool {
-		if super::is_crown_win(g.status()) {
-			return true;
-		}
-		if !seen.insert(at) {
-			return false;
-		}
-		// Bring in support before moving an existing helper away. Prefer
-		// continuing an active climb when two candidates tie.
-		let mut order = [0, 1, 2, 3, 4, 5, 6, 7];
-		order.sort_by_key(|&i| {
-			let from = at[i].checked_sub(1).map(|n| routes[i][n]);
-			let to = routes[i].get(at[i]);
-			let mut priority = match (from, rings[i]) {
-				(_, 1) => 0,
-				(None, _) => 1,
-				(_, n) => i32::from(n),
-			};
-			for (site, tile) in g.tiles() {
-				if tile.n_rings == 1 || g.is_crown_node(site) {
-					continue;
-				}
-				let adjacent = g.board().neighbors(site);
-				if to.is_some_and(|n| adjacent.contains(n)) {
-					priority += i32::from(tile.n_rings) + 1;
-				} else if from.is_some_and(|n| adjacent.contains(&n)) {
-					priority -= 1;
-				}
-			}
-			(-priority, from.is_none())
-		});
-		for i in order {
-			let Some(&node) = routes[i].get(at[i]) else { continue };
-			if g.tile_at(node).is_some() {
-				continue;
-			}
-			let action = if at[i] == 0 {
-				Action::Add { bench_index: at[..i].iter().filter(|&&n| n == 0).count(), node }
-			} else {
-				Action::Move { from: routes[i][at[i] - 1], to: node }
-			};
-			let mut next = g.clone();
-			if next.apply(action).is_err() {
-				continue;
-			}
-			let mut cursor = at;
-			cursor[i] += 1;
-			plan.push(action);
-			if schedule(&next, routes, rings, cursor, seen, plan) {
-				return true;
-			}
-			plan.pop();
-		}
-		false
 	}
 	let hand = game.bench(One);
 	let index = (0..DEALS).find(|&i| {
@@ -183,10 +108,25 @@ pub(super) fn coordinated_ascent(game: &super::Game) -> Option<Vec<super::Action
 				tile.ring_colors() == expected.ring_colors() && tile.dots == expected.dots
 			})
 	})?;
-	let routes = climbs(index);
-	let rings = std::array::from_fn(|i| hand[i].n_rings);
-	let mut plan = vec![];
-	schedule(game, &routes, &rings, [0; 8], &mut HashSet::new(), &mut plan).then_some(plan)
+	let mut g = game.clone();
+	let mut sites = [None; 8];
+	let mut plan = Vec::with_capacity(ASCENTS[index].len());
+	for &(slot, node) in ASCENTS[index] {
+		let action = match sites[slot] {
+			None => Action::Add {
+				bench_index: sites[..slot].iter().filter(|s| s.is_none()).count(),
+				node,
+			},
+			Some(from) => Action::Move { from, to: node },
+		};
+		// A returned tile would invalidate both the recorded stops and hand order.
+		if !g.apply(action).ok()?.removals.is_empty() {
+			return None;
+		}
+		sites[slot] = Some(node);
+		plan.push(action);
+	}
+	super::is_crown_win(g.status()).then_some(plan)
 }
 
 #[cfg(test)]
@@ -195,7 +135,7 @@ mod tests {
 
 	use super::*;
 	use crate::game::Action;
-	use crate::puzzle::{is_crown_win, solve_crown};
+	use crate::puzzle::is_crown_win;
 
 	#[test]
 	fn triple_ring_climb_needs_two_distinct_helpers() -> Result<(), String> {
@@ -228,10 +168,16 @@ mod tests {
 			}
 			assert!(spec.crowns.iter().all(|slot| slot.color.is_some()));
 			let mut game = spec.build_game().unwrap();
-			let plan = solve_crown(&game).expect("deal should be solvable");
+			let start = std::time::Instant::now();
+			let plan = coordinated_ascent(&game).expect("deal should be solvable");
+			println!("deal {} solved in {} actions ({:?})", index + 1, plan.len(), start.elapsed());
 			assert_eq!(plan.len() as u32, par(index), "deal {}", index + 1);
 			for &action in &plan {
-				game.apply(action).expect("every action must be legal");
+				assert!(game
+					.apply(action)
+					.expect("every action must be legal")
+					.removals
+					.is_empty());
 			}
 			assert!(is_crown_win(game.status()));
 			assert_eq!(game.crown_progress(), (8, 8));

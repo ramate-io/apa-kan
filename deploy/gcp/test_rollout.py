@@ -54,10 +54,26 @@ class Releases(unittest.TestCase):
         result, _ = select(current, source, "all", 0)
         self.assertEqual(result["compatibility"], COMPAT)
 
-    def test_pack_draw_reader_is_a_one_way_coordinated_release(self):
-        from rollout import RANKED
-        old = dict(self.live, compatibility=RANKED)
+    def test_j7_needs_all_services_and_keeps_new_readers(self):
+        from rollout import PACKS, J7
+        self.assertEqual(COMPAT, J7)
+        old = dict(self.live, compatibility=PACKS)
         source = dict(self.next, compatibility=COMPAT, sources={})
+        with self.assertRaisesRegex(ValueError, "Explicit rules transition"):
+            select(old, source, "all", 0)
+        for service in ORDER:
+            with self.assertRaisesRegex(ValueError, "complete"):
+                select(old, source, service, 0, developed=True)
+        upgraded, _ = select(old, source, "all", 0, developed=True)
+        self.assertEqual(upgraded["compatibility"], J7)
+        for service in (*ORDER, "all"):
+            with self.assertRaisesRegex(ValueError, "Explicit rules transition"):
+                select(upgraded, old, service, 0)
+
+    def test_pack_draw_reader_is_a_one_way_coordinated_release(self):
+        from rollout import RANKED, PACKS
+        old = dict(self.live, compatibility=RANKED)
+        source = dict(self.next, compatibility=PACKS, sources={})
         for service in ORDER:
             with self.assertRaisesRegex(ValueError, "together"):
                 select(old, source, service, 0)

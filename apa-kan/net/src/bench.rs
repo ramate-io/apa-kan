@@ -50,7 +50,7 @@ impl Session {
 		let v = self.view().ok_or("No game")?;
 		let rules = v.rule_set()?;
 		let decks = match starter_seeds(v.v, &v.seats)? {
-			Some(seeds) if v.v == apa_kan_view::OWNED_GAME_SCHEMA => {
+			Some(seeds) if apa_kan_view::uses_owned_decks(v.v) => {
 				owned_decks(&rules, seeds, &v.owned)?
 			}
 			Some(seeds) => starter_decks(&rules, seeds),

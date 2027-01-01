@@ -59,12 +59,14 @@ dots = 1
 [[opponents]]
 node = 4
 kind = "fixed"
-colors = ["blue", "green"]
+colors = ["blue", "green", "blue"]
+emblem = "zs"
 dots = 1
 zags = ["blue", "green"]
 
 [[opponents]]
 node = 5
 kind = "fixed"
-colors = ["blue", "green"]
+colors = ["blue", "green", "pink"]
+beads = ["pink"]
 dots = 1

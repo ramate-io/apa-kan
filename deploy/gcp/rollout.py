@@ -52,10 +52,12 @@ DEVELOPED = dict(ACCESS_V1, rules=3, projection=4, bench_draft=2)
 
 OWNED = dict(DEVELOPED, projection=5, bench_draft=3)
 RANKED = dict(OWNED, ranked=1)
+PACKS = dict(RANKED, random_packs=1)
+J7 = dict(PACKS, rules=6, projection=7)
 
 
 def transition(old, new):
-    return ((old, new) in ((ACCESS_V1, DEVELOPED), (ACCESS_V1, OWNED), (DEVELOPED, OWNED))
+    return ((old, new) in ((PACKS, J7), (ACCESS_V1, DEVELOPED), (ACCESS_V1, OWNED), (DEVELOPED, OWNED))
             or (old in (ACCESS_V1, DEVELOPED, OWNED) and new == RANKED))
 
 

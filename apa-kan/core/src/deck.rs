@@ -244,7 +244,8 @@ thread_local! {
 	/// Live bench caps while [`pick_setup`] / [`pick_from_pool`] run on this
 	/// thread (0 = off). Nested guards restore the previous values.
 	static LEGACY_PICKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-	static BENCH_COST_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+	static BENCH_MOVEMENT_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+ static BENCH_COST_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 	static BENCH_COLOR_RING_CAP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 	static COLOR_CAP_SKIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 	static RING_CAP_SKIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -272,6 +273,10 @@ pub fn within_ring_cap(tiles: &[Tile]) -> bool {
 pub fn within_color_cap(tiles: &[Tile]) -> bool {
 	let cap = BENCH_COLOR_RING_CAP.with(|c| c.get());
 	cap == 0 || color_ring_counts(tiles).iter().all(|&n| n <= u32::from(cap))
+}
+
+pub fn movement_sum(tiles: &[Tile]) -> u32 {
+	tiles.iter().map(|t| u32::from(t.dots)).sum()
 }
 
 pub fn ring_sum(tiles: &[Tile]) -> u32 {
@@ -334,6 +339,10 @@ pub fn format_active_caps(tiles: &[Tile]) -> String {
 	if cost_cap > 0 {
 		parts.push(format!("cost {}/{cost_cap}", bench_cost(tiles)));
 	}
+	let movement = BENCH_MOVEMENT_CAP.with(|c| c.get());
+	if movement > 0 {
+		parts.push(format!("movement {}/{movement}", movement_sum(tiles)));
+	}
 	let color_cap = BENCH_COLOR_RING_CAP.with(|c| c.get());
 	if color_cap > 0 {
 		parts.push(format!("max-color {}/{color_cap}", max_color_rings(tiles)));
@@ -350,6 +359,10 @@ pub fn bench_cap_reason(tiles: &[Tile]) -> String {
 	let cost = bench_cost(tiles);
 	if cost_cap > 0 && cost > u32::from(cost_cap) {
 		return format!("cost {cost}/{cost_cap}");
+	}
+	let cap = BENCH_MOVEMENT_CAP.with(|c| c.get());
+	if cap > 0 && movement_sum(tiles) > u32::from(cap) {
+		return format!("movement {}/{cap}", movement_sum(tiles));
 	}
 	let color_cap = BENCH_COLOR_RING_CAP.with(|c| c.get());
 	if color_cap > 0 {
@@ -413,6 +426,7 @@ fn note_pick_failure() {
 pub struct BenchCapGuard {
 	prev_legacy: bool,
 	prev_cost: u8,
+	prev_move: u8,
 	prev_color: u8,
 }
 
@@ -421,12 +435,14 @@ impl BenchCapGuard {
 		let prev_legacy = LEGACY_PICKER.with(|c| c.replace(!rules.is_pattern() && !rules.solo));
 		let prev_cost = BENCH_COST_CAP.with(|c| c.replace(rules.bench_ring_cap));
 		let prev_color = BENCH_COLOR_RING_CAP.with(|c| c.replace(rules.bench_color_ring_cap));
-		Self { prev_legacy, prev_cost, prev_color }
+		let prev_move = BENCH_MOVEMENT_CAP.with(|c| c.replace(rules.bench_movement_cap));
+		Self { prev_legacy, prev_cost, prev_color, prev_move }
 	}
 }
 
 impl Drop for BenchCapGuard {
 	fn drop(&mut self) {
+		BENCH_MOVEMENT_CAP.with(|c| c.set(self.prev_move));
 		LEGACY_PICKER.with(|c| c.set(self.prev_legacy));
 		BENCH_COST_CAP.with(|c| c.set(self.prev_cost));
 		BENCH_COLOR_RING_CAP.with(|c| c.set(self.prev_color));
@@ -700,7 +716,13 @@ fn repair_collection(
 			let originals = deck[..want].to_vec();
 			for (i, tile) in deck.iter_mut().take(want).enumerate() {
 				let c = TileColor::ALL[i % TileColor::ALL.len()];
-				*tile = Tile::mono(tile.id, owner, c, 1, tile.dots);
+				*tile = Tile::mono(
+					tile.id,
+					owner,
+					c,
+					1,
+					if rules.bench_movement_cap > 0 { 1 } else { tile.dots },
+				);
 			}
 			for (i, original) in originals.into_iter().enumerate() {
 				let single = std::mem::replace(&mut deck[i], original);
@@ -951,6 +973,7 @@ pub fn has_legal_prefixed(prefix: &[Tile], rest: &[Tile], k: usize) -> bool {
 /// branch never clones tile vectors, re-counts a prefix or sorts a suffix.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DraftBudget {
+	movement: u32,
 	cost: u32,
 	colors: [u32; 6],
 	types: [u8; 4],
@@ -961,12 +984,16 @@ impl DraftBudget {
 		let limit = |cap: u8| if cap == 0 { u32::MAX } else { u32::from(cap) };
 		Self {
 			cost: BENCH_COST_CAP.with(|c| limit(c.get())),
+			movement: BENCH_MOVEMENT_CAP.with(|c| limit(c.get())),
 			colors: [BENCH_COLOR_RING_CAP.with(|c| limit(c.get())); 6],
 			types: [RING_TYPE_CAP; 4],
 		}
 	}
 
 	fn take(mut self, tile: Tile) -> Option<Self> {
+		if self.movement != u32::MAX {
+			self.movement = self.movement.checked_sub(u32::from(tile.dots))?;
+		}
 		self.cost = self.cost.checked_sub(u32::from(tile.cost()))?;
 		for (&color, typ) in tile.ring_colors().iter().zip(tile.ring_type) {
 			let slots = &mut self.colors[color as usize];
@@ -991,8 +1018,8 @@ fn find_legal_extension(prefix: &[Tile], rest: &[Tile], k: usize) -> Option<Vec<
 		return Some(Vec::new());
 	}
 	let mut order: Vec<_> = (0..rest.len()).filter(|&i| budget.take(rest[i]).is_some()).collect();
-	// Group interchangeable copies for the sibling pruning below. Tile IDs,
-	// dots and capture marks cannot affect completion.
+	// Group interchangeable copies for the sibling pruning below. Tile IDs
+	// and capture marks cannot affect completion. Budget equality also checks movement.
 	order.sort_unstable_by_key(|&i| {
 		let t = &rest[i];
 		(t.cost(), t.n_rings, t.rings, t.ring_type, i)
@@ -1015,7 +1042,11 @@ fn dfs_extension(
 	if need == 0 {
 		return true;
 	}
-	if order.len() < need {
+	if order.len() < need
+		|| (budget.movement != u32::MAX
+			&& order.iter().map(|&i| u32::from(rest[i].dots)).min().unwrap_or(0) * need as u32
+				> budget.movement)
+	{
 		return false;
 	}
 	// Even a full budget can admit zero-cost Rosettes. The cheapest
@@ -1841,7 +1872,7 @@ mod tests {
 
 	#[test]
 	fn cost_and_ring_count_are_independent() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::developed_c();
 		let mut tiles = rosette_bench();
 		assert_eq!(tiles[10].cost(), 0);
 		assert_eq!((ring_sum(&tiles), bench_cost(&tiles)), (18, 17));
@@ -1912,7 +1943,7 @@ mod tests {
 
 	#[test]
 	fn cheapest_extension_conflicts_with_color_limit() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::developed_c();
 		let mut tiles = rosette_bench();
 		tiles[0] = green_n(1, 3);
 		tiles[2] = normal_tile(3, TileColor::Orange);
@@ -1931,7 +1962,7 @@ mod tests {
 
 	#[test]
 	fn all_four_extension_tiles_can_cost_zero() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::developed_c();
 		let mut tiles = rosette_bench();
 		for tile in &mut tiles[..3] {
 			tile.emblem = Emblem::TwoZagZs;
@@ -1947,7 +1978,7 @@ mod tests {
 
 	#[test]
 	fn auto_and_bot_picks_find_the_only_legal_eleven() {
-		let rules = RuleSet::default();
+		let rules = RuleSet::developed_c();
 		let mut deck = rosette_bench();
 		deck.extend((12..=27).map(|id| green_n(id, 3).with_emblem(Emblem::Blocker)));
 		let other = deck.iter().map(|&t| Tile { id: t.id + 27, owner: Player::Two, ..t }).collect();
@@ -1970,6 +2001,36 @@ mod tests {
 	}
 
 	#[test]
+	fn j7_budgets_are_independent_and_prefixes_must_be_completable() {
+		let rules = RuleSet::pattern_maker();
+		let mut hand: Vec<_> = (0..11)
+			.map(|i| {
+				Tile::with_typed_rings(
+					i,
+					Player::One,
+					&[(TileColor::ALL[i as usize % 6], RingType::Normal); 2],
+					2,
+					2,
+				)
+			})
+			.collect();
+		assert_eq!((bench_cost(&hand), movement_sum(&hand)), (22, 22));
+		validate_draft(&rules, &hand, &[]).unwrap();
+		let last = hand[10];
+		hand[10] = last.with_emblem(Emblem::Blocker);
+		assert_eq!(validate_draft(&rules, &hand, &[]).unwrap_err(), "cost 23/22");
+		hand[10] = last;
+		hand[10].dots = 3;
+		assert_eq!(validate_draft(&rules, &hand, &[]).unwrap_err(), "movement 23/22");
+		assert!(validate_draft(&rules, &hand[..7], &hand[7..]).is_err());
+		hand.push(last);
+		validate_draft(&rules, &hand[..7], &hand[7..]).unwrap();
+		assert_eq!(
+			with_bench_caps(&rules, || find_legal_extension(&hand[..10], &hand[10..], 1)),
+			Some(vec![1])
+		);
+	}
+	#[test]
 	fn joint_feasibility_agrees_with_exhaustive_physical_subsets() {
 		// Exercise both affordable duplicates and identical-looking rings
 		// whose different emblems change which subsets are feasible.
@@ -1978,6 +2039,9 @@ mod tests {
 		pool.push(green(12).with_emblem(Emblem::Rosette));
 		pool.push(green(13).with_emblem(Emblem::Rosette));
 		pool.push(green_n(14, 3).with_emblem(Emblem::Blocker));
+		for (i, t) in pool.iter_mut().enumerate() {
+			t.dots = 1 + (i % 3) as u8;
+		}
 		for rotation in 0..pool.len() {
 			pool.rotate_left(1);
 			for n in [0, 4, 7, 10, 11] {
@@ -1986,7 +2050,8 @@ mod tests {
 				for_each_combination(rest.len(), BENCH_SIZE - n, |idx| {
 					let mut bench = chosen.to_vec();
 					bench.extend(combo_tiles(rest, idx));
-					found = bench_cost(&bench) <= 17
+					found = bench_cost(&bench) <= 22
+						&& movement_sum(&bench) <= 22
 						&& max_color_rings(&bench) <= 5
 						&& capped_overflow(&bench).is_none();
 					!found
@@ -2105,7 +2170,7 @@ mod tests {
 					color_ring_counts(&bench)
 				);
 				assert!(max_color_rings(&bench) <= 5);
-				assert!(bench_cost(&bench) <= 17);
+				assert!(bench_cost(&bench) <= 22 && movement_sum(&bench) <= 22);
 				assert!(zag_ring_count(&bench) <= RING_TYPE_CAP);
 				assert!(braid_ring_count(&bench) <= RING_TYPE_CAP);
 				assert!(bead_ring_count(&bench) <= RING_TYPE_CAP);
@@ -2188,7 +2253,11 @@ mod tests {
 			for p in [Player::One, Player::Two] {
 				let bench = rec.bench(p);
 				assert_eq!(bench.len(), 11);
-				assert!(bench_cost(&bench) <= 17, "seed {seed} cost {}", bench_cost(&bench));
+				assert!(
+					bench_cost(&bench) <= 22 && movement_sum(&bench) <= 22,
+					"seed {seed} cost {}",
+					bench_cost(&bench)
+				);
 				assert!(
 					max_color_rings(&bench) <= 5,
 					"seed {seed} max color {}",
