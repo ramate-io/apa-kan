@@ -527,13 +527,13 @@ impl Paint<'_, '_, '_> {
 	fn top_bar(&mut self, play: &PlayState, preferences: &Preferences) {
 		let l = self.l;
 		let mid = l.header / 2.;
-		let m = if l.phone { 14. } else { l.w * 0.045 };
+		let m = if l.phone { l.x } else { l.w * 0.045 };
 		let size = if l.phone || l.w < 640. { 28. } else { 40. };
 		let logo = shell::rosette(self.c, size);
 		self.c.spawn((Chrome, area(m, mid - size / 2., size, size))).add_child(logo);
 		let rules = match_rules(play);
 		let fs = if l.phone { 23. } else { 33. };
-		let show_word = if l.phone { l.w >= 444. } else { l.w >= 630. };
+		let show_word = if l.phone { l.w >= 366. } else { l.w >= 630. };
 		if show_word {
 			self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Ododo", INK, true, Justify::Left);
 		}
@@ -594,8 +594,8 @@ impl Paint<'_, '_, '_> {
 				BackgroundColor(if preferences.characters { TEAL } else { MUTED }),
 			));
 			self.disc(track + if preferences.characters { 26. } else { 10. }, mid, 7.5, PAPER);
-		} else if !l.phone || l.w >= 372. {
-			let w = if l.phone { 90. } else { 128. };
+		} else if !l.phone {
+			let w = 128.;
 			self.button(
 				close - inspect - w,
 				mid,
@@ -620,8 +620,9 @@ impl Paint<'_, '_, '_> {
 		let w = l.right - x;
 		let u = l.unit;
 		let dark = p == Player::Two;
+		let name_width = if l.phone { w - 170. } else { w * 0.60 };
 		let name_h = if l.phone {
-			(w * 0.83 / label.chars().count().max(1) as f32).min(19.)
+			(name_width * 1.7 / label.chars().count().max(1) as f32).min(18.)
 		} else {
 			(28. * u).max(17.)
 		};
@@ -637,7 +638,7 @@ impl Paint<'_, '_, '_> {
 		self.text(
 			x + r * 2. + 8.,
 			mid - name_h * 0.62,
-			w * 0.60,
+			name_width,
 			name_h,
 			label,
 			INK,
@@ -992,8 +993,9 @@ impl Paint<'_, '_, '_> {
 		if drafting {
 			return;
 		}
-		let foot = if l.phone { l.h - 22. } else { l.top + 589. * u };
-		self.line(x, foot - 26. * u, width, 1., RULE);
+		let foot = if l.phone { l.h - Layout::footer_height(l.h) / 2. } else { l.top + 589. * u };
+		let divider = if l.phone { l.h - Layout::footer_height(l.h) } else { foot - 26. * u };
+		self.line(x, divider, width, 1., RULE);
 		if remote.is_some_and(|r| r.ranked_over()) {
 			self.button(x, foot, 128., "Back to lobby", Command::Leave, true);
 		} else if queued {

@@ -700,7 +700,8 @@ async function offlineBotGame(browser) {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await waitSnap(page, (s) => s.viewport?.[0] === 390, "portrait layout");
 	await shot(page, "04c-phone");
-	await clickButton(page, "Characters");
+	await clickButton(page, "•••");
+	await clickButton(page, "Switch artwork");
 	await waitSnap(page, (s) => s.characters, "character tiles");
 	await shot(page, "04d-phone-characters");
 	await page.setViewportSize({ width: 1280, height: 800 });
