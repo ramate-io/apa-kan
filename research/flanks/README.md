@@ -1,3 +1,81 @@
+# Five-tile patterns with and without Trident
+
+**Research only. Do not merge.** This study runs in a disposable copy
+of J7 at `9730f467` from #283. No changes to the client, hosted play or
+the default book. The runner and archives are local to this directory.
+
+## Books and geometry
+
+The matched control is the four-tile **Cudgel** book from the earlier
+studies. Both experimental books change all four formations at once.
+They keep the one-reply Hold rule, home exclusions, J7 contacts, four
+native emblems, eleven-tile decks and 22/22 limits. Only the last
+comparison isolates the effect of adding Trident.
+
+| Five-tile family | Confirmed example in path order | Eligible per seat |
+|---|---|---:|
+| Crown | 10, 11, 13, 14, 15 | 5 |
+| Bow | 10, 11, 12, 14, 15 | 5 |
+| Seed | 9, 11, 12, 14, 16 | 5 |
+| Bulb | 9, 11, 13, 14, 16 | 5 |
+| Trident | 8, 9, 11, 12, 14 | 4 |
+
+Crown runs from tip to tip. The offset version beginning on a shoulder
+is excluded. Bow moves the middle site inward. Seed and Bulb turn the
+two endpoints inward as well, with the middle respectively inside or
+outside. Trident connects three successive shoulders via two adjacent
+petals. None needs site zero. Occupation order is free.
+
+The two new books use `quartet` and `trident` in recordings. The Rust
+study reuses the core's mask machinery and existing family slots.
+[The independent check](five.py) rotates these exact examples in board
+coordinates and excludes home sites for each seat. Every replay checks
+all 20 or 24 eligible placements per seat and compares the actual hands
+to the controls. The older starter controls retain their original
+`rim` identifier. Both sets of controls use the same four-tile Cudgel.
+
+## Design and audit
+
+The 20 starter pairs from the Scythe comparison and 20 collector pairs
+from the Cudgel comparison play each book in both seat orders. Reuse
+all 80 control recordings. Score 160 new games. The same exactplay
+minimax bots search the live book at 33,000 nodes and 650 iterations
+on both sides. No tuning, depth probe, retries for unfavorable games or
+early stopping. The pilot repeats both new books at seed 760012 and
+regenerates a collector control byte for byte. These runs are excluded.
+
+At replay the runner applies every legal move using the core. An offer
+counts once per decision if any action removes an opposing tile.
+Conditional selection counts decisions with a capture divided by
+decisions offering one. Captures per 100 decisions count tiles, so a
+multi-capture counts more than once in that measure. The stricter
+clearance measure requires a one-away shape with its gap occupied by
+the opponent before play, removal on that very site and preservation
+of all the other sites. Moving a blocker away or flipping it does not
+qualify. This excludes indirect pressure and preparatory captures
+earlier in a sequence. A Hold counts only if the defender gets a reply.
+
+## Reproduce the five-tile comparison
+
+Use the repository Rust toolchain and Python 3.12. From this directory
+with a fresh output folder, run the following commands.
+
+```sh
+python3 build.py
+python3 run.py --five --pilot
+WORKERS=4 python3 run.py --five
+python3 run.py --five --replay
+python3 five_report.py > five-results.md
+```
+
+To replay the supplied recordings, replace the pilot and scoring commands
+with `python3 -m zipfile -e five-recordings.zip out`. The runner reads
+the 80 controls directly from `abc-candidates.zip` and `collector-games.zip`.
+Resuming a scoring run verifies games already in `out`. Four workers is
+the global ceiling used on the benchmark machine.
+
+---
+
 # Cudgel versus Short Arc with collector decks
 
 Research only. Do not merge. The client and its default pattern book stay unchanged.

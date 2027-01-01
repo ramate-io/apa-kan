@@ -17,6 +17,9 @@ fn book() -> &'static str {
 
 fn name(f: Family) -> &'static str {
 	match f {
+		Family::Arc if matches!(book(), "quartet" | "trident") => "bow",
+		Family::Diamond if matches!(book(), "quartet" | "trident") => "bulb",
+		Family::DoubleTriangle if book() == "trident" => "trident",
 		Family::DoubleTriangle => "flanks",
 		Family::Arc => book(),
 		_ => f.id(),
@@ -51,6 +54,7 @@ fn main() {
 		(args.len() == 4).then(|| serde_json::from_reader(std::io::stdin()).unwrap());
 	let inspect = args.get(3).is_some_and(|arg| arg == "inspect");
 	let mut frames = Vec::new();
+	let audit = inspect && std::env::var_os("STUDY_CAPTURE_AUDIT").is_some();
 	let rules = RuleSet::pattern_maker();
 	assert!(rules.j7());
 	assert_eq!((rules.bench_ring_cap, rules.bench_movement_cap), (22, 22));
@@ -97,12 +101,18 @@ fn main() {
 	let expected = match (flanks, book()) {
 		(true, "arc") => 5,
 		(false, "arc") => 14,
+		(false, "quartet" | "trident") => 5,
 		(false, "scythe" | "rim" | "cudgel") => 10,
 		_ => panic!("invalid study book"),
 	};
 	let hands = [Player::One, Player::Two].map(|p| {
 		let masks = g.pattern_set().unwrap().masks(p);
-		assert_eq!(masks.len(), 16 + expected);
+		let total = match book() {
+			"quartet" => 20,
+			"trident" => 24,
+			_ => 16 + expected,
+		};
+		assert_eq!(masks.len(), total);
 		let target = if flanks { Family::DoubleTriangle } else { Family::Arc };
 		assert_eq!(masks.iter().filter(|m| m.family == target).count(), expected);
 		assert_eq!(g.bench(p).len(), 11);
@@ -158,7 +168,24 @@ fn main() {
 		}
 		let near: BTreeSet<_> = g.pattern_threats(p).iter().map(|t| name(t.mask.family)).collect();
 		let a = legal[idx];
+		if audit {
+			let mut options = vec![];
+			for (index, &action) in legal.iter().enumerate() {
+				let mut child = g.clone();
+				let outcome = child.apply(action).unwrap();
+				let nodes: Vec<_> =
+					outcome.removals.iter().filter(|r| r.tile.owner != p).map(|r| r.node).collect();
+				if !nodes.is_empty() {
+					options.push(json!([index, nodes, child.pattern_occupancy(p)]));
+				}
+			}
+			frames.last_mut().unwrap()["captures"] = json!(options);
+		}
 		let outcome = g.apply(a).unwrap();
+		if audit {
+			frames.last_mut().unwrap()["after"] =
+				json!([Player::One, Player::Two].map(|side| g.pattern_occupancy(side)));
+		}
 		for bot in &mut bots {
 			bot.advance(&g);
 		}

@@ -19,9 +19,30 @@ with tempfile.TemporaryDirectory() as tmp:
     code = src.read_text()
     key = 'Self::BookA => &[Crown, Arc, Diamond, Seed],'
     assert code.count(key) == 1
-    code = code.replace(key, """Self::BookA if std::env::var_os("STUDY_FLANKS").is_some() =>
+    code = code.replace(key, """Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("trident") =>
+                &[Crown, Arc, Seed, Diamond, DoubleTriangle],
+            Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("quartet") =>
+                &[Crown, Arc, Seed, Diamond],
+            Self::BookA if std::env::var_os("STUDY_FLANKS").is_some() =>
                 &[Crown, DoubleTriangle, Diamond, Seed],
             """ + key)
+    # Five-tile books reuse the public family slots in this disposable build.
+    key = "let inner = |offset: usize| RING_I[(i + offset) % 8];"
+    assert code.count(key) == 1
+    code = code.replace(key, key + """
+            if book == PatternBook::BookA &&
+                matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("quartet" | "trident")) {
+                let [l, r] = [RING_S[prev], RING_S[i]];
+                match family {
+                    Crown => add(&[a, l, b, r, c]),
+                    Arc => add(&[a, l, inner(0), r, c]),
+                    Seed => add(&[inner(7), l, inner(0), r, inner(1)]),
+                    Diamond => add(&[inner(7), l, b, r, inner(1)]),
+                    DoubleTriangle => add(&[RING_S[(i+6)%8], inner(7), l, inner(0), r]),
+                    _ => unreachable!(),
+                }
+                continue;
+            }""")
     # The two candidates occupy the Arc slot. Only the generated masks change.
     branch = 'Arc => {'
     assert code.count(branch) == 1
