@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     add(&[a, b, c, RING_S[prev]]);
                     add(&[a, b, c, RING_S[i]]);
                 }
-                Arc if std::env::var("STUDY_BOOK").as_deref() == Ok("rim") => {
+                Arc if matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("rim" | "cudgel")) => {
                     add(&[a, RING_S[prev], b, RING_S[i]]);
                     add(&[RING_S[prev], b, RING_S[i], c]);
                 }

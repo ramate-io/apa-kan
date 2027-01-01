@@ -1,17 +1,103 @@
-# Comparing Short Arc, Scythe and Rim
+# Cudgel versus Short Arc with collector decks
+
+Research only. Do not merge. The client and its default pattern book stay unchanged.
+Cudgel is the new name for Rim, four consecutive sites on the outside boundary.
+The original archives and machine identifiers retain `rim` so their replays remain
+reproducible. The new study uses `cudgel` for that exact set of placements.
+
+## Collector protocol
+
+Both bots play J7 on the #283 core at `9730f467`. Keep Crown, Diamond, Seed
+and the one-reply Hold rule. Swap only Short Arc (14 legal placements per
+seat) for Cudgel (10). Both minimax bots search the active book using
+exactplay, 33,000 nodes and 650 iterations. No depth probe or tuning.
+
+Five construction styles play a round robin. Each of the ten matchups
+gets two fresh pairs of decks. Each pair plays both seats under both
+books for 80 games. Seeds 87100200 through 87100239 generate 40 independent
+inventories. Each pair uses its even seed for play. A separate pilot pair
+at 87100000 was played twice per book to check determinism and excluded.
+
+Each inventory contains 4,096 samples from the J7 core tile generator.
+The optimizer chooses eleven distinct prints under the client caps of
+22 cost, 22 movement, five rings per color and six each of braid, bead
+and zag. Every hand goes through the client validator. Matching IDs
+across seats or duplicates within either chosen hand fail the run.
+The client abilities are Crescent Moon, Carving, Blocker and Rosette.
+This is a stress test of optimized preferences, with no guarantee these
+are optimal decks or typical player collections. The earlier thirteen-emblem
+research rules are outside this comparison.
+
+The optimizer rewards movement, preferred colors, ring count, triangle
+marks and ability diversity. Style weights in [collectors.py](collectors.py)
+favor single normals, braid density, attacks with beads and zags,
+active emblems or mixed coverage. No objective uses game outcomes or
+the selected pattern book. Rosette can bring the physical ring count
+above the construction budget. All forty hands spent 22 movement.
+
+The table averages the eight fresh hands built for each style. Active
+emblems exclude the Rosette discount.
+
+| Style | Cost | Movement | Rings | Normals | Braids | Beads | Zags | Active emblems | Rosettes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Normal | 20.88 | 22.00 | 14.75 | 14.62 | 0.00 | 0.00 | 0.12 | 6.12 | 0.00 |
+| Braid | 22.00 | 22.00 | 25.50 | 12.25 | 6.00 | 2.12 | 5.12 | 0.75 | 4.25 |
+| Attack | 22.00 | 22.00 | 19.00 | 4.50 | 2.50 | 6.00 | 6.00 | 4.25 | 1.25 |
+| Emblems | 22.00 | 22.00 | 11.12 | 9.88 | 0.75 | 0.00 | 0.50 | 10.88 | 0.00 |
+| Balanced | 22.00 | 22.00 | 24.25 | 21.00 | 1.12 | 1.00 | 1.12 | 0.62 | 2.88 |
+
+Two recorded examples show the difference between independent and shared
+claims.
+
+* In `87100208-1-cudgel` the braid deck moved 7 to 4 on action 40. Only
+  Cudgel was available. None of nine replies could break sites 23, 24, 2
+  and 4. P1 moved 3 to 14 and P2 won.
+* In `87100212-1-cudgel` the balanced deck moved 16 to 13 on action 27.
+  That completed two Cudgels along 10, 11, 13, 14 and 15, plus Diamond
+  and Crown. None of ten replies could break any of the four claims.
+  This is one win, counted under three families.
+
+## Reproduction
+
+Use the repository toolchain and Python 3.12 from this directory.
+[collectors.json](collectors.json) freezes both inventories' selected
+hands per matchup, including the pilot. Regenerating the manifest with
+`OPENBLAS_NUM_THREADS=1 python3 collectors.py` requires SciPy 1.17.0.
+The supplied manifest needs only the standard library.
+
+```sh
+python3 build.py
+python3 run.py --collectors --pilot
+WORKERS=4 python3 run.py --collectors
+python3 run.py --collectors --replay
+python3 report.py --collectors > collector-results.md
+```
+
+For replay only, replace the pilot and scoring commands with
+`python3 -m zipfile -e collector-games.zip out`. Scoring reuses and
+validates completed games, so start with a fresh output directory to
+rescore all games. Replay validates tile identity, legal action indices,
+state hashes, captures, flips, Holds and results. The report checks every
+placement against the perimeter and enumerates replies from the replay.
+See the [paired results](collector-results.md), [games](collector-games.csv),
+[placements](collector-placements.csv) and [recordings](collector-games.zip).
+
+---
+
+# Earlier starter comparison of Short Arc, Scythe and Cudgel
 
 Research only. Do not merge. This extends the original [five-tile Flanks study](#flanks-versus-short-arc).
 No code or configuration outside the research directory changes.
 
 ## What to playtest
 
-**Try Rim first for a dedicated flank route.** Four consecutive sites along
+**Try Cudgel first for a dedicated flank route.** Four consecutive sites along
 the outside won 10/40 games, nine as the sole winning family. Short Arc
-and Scythe won six each. Crown or Rim won 15 distinct games, compared
+and Scythe won six each. Crown or Cudgel won 15 distinct games, compared
 with eight for Crown or Scythe and eight for Crown or Short Arc. Seed
-still led all three books. The Rim win share difference from Short Arc
+still led all three books. The Cudgel win share difference from Short Arc
 was +10 percentage points (paired 95% interval −7.5 to +25). These are
-exploratory results. Human readability and specialist decks remain untested.
+exploratory results. That study used starter decks. Human readability remains untested.
 
 **Scythe works as a four-tile pattern.** It offered a legal finish in 14
 games, up from two for the earlier five-tile Flanks. On 26 of its 32
@@ -51,7 +137,7 @@ other three families stay identical across books.
 |---|---|---|---:|---:|
 | A | Short Arc | 10, 13, 14, 16 on one printed circle | 14 | 30 |
 | B | Scythe | Tips 10, 13 and 15 plus 11 or 14 | 10 | 26 |
-| C | Rim | 10, 11, 13, 14 or any four consecutive boundary sites | 10 | 26 |
+| C | Cudgel | 10, 11, 13, 14 or any four consecutive boundary sites | 10 | 26 |
 
 Reuse all 40 Book A control games from `games.zip`. Play 40 new games for
 each candidate with the same 20 starter pairs, both seat assignments,

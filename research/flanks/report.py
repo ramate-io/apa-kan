@@ -10,9 +10,13 @@ from pathlib import Path
 
 out = Path('out')
 abc = '--abc' in sys.argv
-arms = ('arc', 'scythe', 'rim') if abc else ('arc', 'flanks')
-prefix = 'abc-' if abc else ''
-titles = dict(arc='Book A', scythe='Book B · Scythe', rim='Book C · Rim', flanks='Flanks book')
+collectors = '--collectors' in sys.argv
+if collectors:
+    pairs = {r['seed']: r for r in json.loads(Path('collectors.json').read_text())['scored']}
+assert not (collectors and abc)
+arms = ('arc', 'cudgel') if collectors else (('arc', 'scythe', 'rim') if abc else ('arc', 'flanks'))
+prefix = 'collector-' if collectors else 'abc-' if abc else ''
+titles = dict(cudgel='Cudgel', arc='Book A', scythe='Book B · Scythe', rim='Book C · Rim', flanks='Flanks book')
 # Independent check against the perimeter in board order, including the seam.
 rim = [24,2,4,5,7,8,10,11,13,14,15,17,19,20,22,23]*2
 homes = [{17,18,19,20}, {5,6,7,8}]
@@ -21,13 +25,13 @@ shared = {}
 
 
 def check_geometry(side, seat, arm):
-    counts = dict(arc=14, scythe=10, rim=10, flanks=5)
+    counts = dict(arc=14, scythe=10, rim=10, cudgel=10, flanks=5)
     assert Counter(f for f,_ in side) == {arm:counts[arm], 'crown':5, 'diamond':5, 'seed':6}
     fixed = [(f,n) for f,n in side if f != arm]
     assert shared.setdefault(seat, fixed) == fixed
     assert not any(homes[seat].intersection(n) for _,n in side)
-    if arm in ('rim','scythe'):
-        windows = [rim[i:i+4] for i in range(16)] if arm=='rim' else [
+    if arm in ('rim','cudgel','scythe'):
+        windows = [rim[i:i+4] for i in range(16)] if arm!='scythe' else [
             rim[i:i+5:2]+[rim[i+offset]] for i in range(0,16,2) for offset in (1,3)]
         expected = {tuple(sorted(w)) for w in windows if not homes[seat].intersection(w)}
         assert {tuple(sites) for f,sites in side if f==arm} == expected
@@ -56,7 +60,8 @@ rows = {}
 games = []
 matches = {}
 evidence = defaultdict(list)
-for seed in range(87021100, 87021140, 2):
+placements = defaultdict(Counter)
+for seed in (pairs if collectors else range(87021100, 87021140, 2)):
     for swap in (0,1):
         for arm in arms:
             key = f'{seed}-{swap}-{arm}'
@@ -69,6 +74,9 @@ for seed in range(87021100, 87021140, 2):
             if swap:
                 hands.reverse()
             assert matches.setdefault(seed,hands) == hands
+            if collectors:
+                assert hands == [[{k:v for k,v in tile.items() if k!='owner'} for tile in h]
+                                 for h in pairs[seed]['hands']]
             masks = detail['masks']
             for seat,side in enumerate(masks):
                 check_geometry(side,seat,arm)
@@ -80,7 +88,7 @@ for seed in range(87021100, 87021140, 2):
                              draws=int(not game['winner']))
             assert counts['holds'] == bool(game['hits'])
             wins = {f for f,_ in game['hits']}
-            if abc:
+            if abc or collectors:
                 if wins:
                     enemy_home = homes[2 - game['winner']]
                     counts['edge_win'] = int(any(f==arm and enemy_home.isdisjoint(ns)
@@ -91,6 +99,11 @@ for seed in range(87021100, 87021140, 2):
             for f in wins:
                 counts[f+'_win'] = 1
                 counts[f+'_sole'] = int(len(wins)==1)
+            if collectors:
+                for seat, side in enumerate(masks, 1):
+                    for f,sites in side:
+                        if f==arm:
+                            placements[arm, seat, tuple(sites)]['games'] += 1
             for i,(t,frame) in enumerate(zip(turns,detail['frames']),1):
                 counts.update({k:t[k] for k in ['captures','gains']})
                 counts['gain_moves'] += bool(t['gains'])
@@ -108,7 +121,7 @@ for seed in range(87021100, 87021140, 2):
                 own = frame['occ'][player]
                 enemy = frame['occ'][1-player]
                 counts['occupied'] += (own|enemy).bit_count()
-                if abc:
+                if abc or collectors:
                     tip_counts(counts, own, frame, arm, groups[player], player)
                 for f in [arm]+families:
                     lines = [l for l in frame['lines'] if l['mask'][0]==f]
@@ -125,6 +138,16 @@ for seed in range(87021100, 87021140, 2):
                         if value:
                             counts[f+'_'+label] += 1
                             counts[f+'_'+label+'_games'] = 1
+                    if collectors and f == arm and lines:
+                        winning_turn = f in wins and i == len(turns)-1
+                        counts['only_finish_win'] += int(winning_turn and len(t['offers'])==1)
+                        counts['only_forced_win'] += int(winning_turn and
+                            {l['mask'][0] for l in forced_lines}=={f})
+                        for sites in {tuple(l['mask'][1]) for l in lines}:
+                            slot = placements[arm, t['p'], sites]
+                            slot['offers'] += 1
+                            slot['armed'] += any(tuple(l['mask'][1])==sites for l in taken)
+                            slot['wins'] += winning_turn and [f,list(sites)] in game['hits']
                     if f == arm and lines:
                         evidence[f].append(dict(game=key, turn=i, seat=t['p'], played=t['action'],
                             armed=bool(taken), gains=t['gains'], near=near, win=f in wins and i==len(turns)-1,
@@ -134,7 +157,11 @@ for seed in range(87021100, 87021140, 2):
                 assert bool(near_targets)==(arm in t['near'])
                 counts['blocked'] += bool(near_targets) and all(m & enemy for m in near_targets)
             rows[seed,swap,arm]=counts
-            games.append(dict(key=key,reason=game['reason'],winner=game['winner'],
+            styles = {}
+            if collectors:
+                first, second = pairs[seed]['styles'][::1-2*swap]
+                styles = dict(p1_style=first, p2_style=second)
+            games.append(dict(key=key,**styles,reason=game['reason'],winner=game['winner'],
                               surviving=' + '.join(sorted(wins)),**dict(counts)))
 assert len(matches)==20 and len(games)==40*len(arms)
 with open(prefix+'games.csv','w') as stream:
@@ -165,7 +192,12 @@ def metric(num,den,scale):
 
 print('# Matched results')
 print()
-if abc:
+if collectors:
+    print('80 verified games, 40 per book. Both use J7, 22/22, Crown, Diamond and Seed. Differences are Cudgel minus Short Arc. Paired 95% intervals resample 20 independent deck pairs 10,000 times, preserving both seats and books. Percent differences are percentage points.')
+    print()
+    print('| Metric | Short Arc | Cudgel | Difference and 95% interval |')
+    print('|---|---:|---:|---:|')
+elif abc:
     print('A uses Short Arc, B uses Scythe and C uses four consecutive perimeter sites (Rim). All include Crown, Diamond and Seed.')
     print()
     print('120 verified games, 40 per book. Paired 95% intervals use 10,000 bootstrap samples of the 20 independent deck pairs, preserving seats and treatments. Percent differences are percentage points.')
@@ -191,10 +223,10 @@ for label,num,den,scale in [
     ('Diamond win (%)','diamond_win','games',100),
     ('Seed win (%)','seed_win','games',100),
     ('Lockout (%)','lockouts','games',100),('First seat win (%)','p1','games',100)]:
-    if abc:
+    if abc or collectors:
         label = label.replace('Short Arc or Flanks','Tested family')
     print('|',label,'|',metric(num,den,scale),'|')
-if abc:
+if abc or collectors:
     for label,num in [('Games offering tested family','target_offer_games'),
                       ('Games offering only tested family at least once','independent_games'),
                       ('Games with a tested-family win clear of both homes','edge_win'),
@@ -202,13 +234,16 @@ if abc:
                       ('Games won with Crown or tested family','edge_family'),
                       ('Games reaching 80 actions','long')]:
         print('|',label+' (%)','|',metric(num,'games',100),'|')
+    if collectors:
+        print('| Wins where only the tested family could start a Hold (%) |',metric('only_finish_win','games',100),'|')
+        print('| Wins where only the tested family offered an unbreakable claim (%) |',metric('only_forced_win','games',100),'|')
     print()
     print('## Outer tips and independent finishes')
     print()
     print('Each cell counts decisions / distinct games. A lateral offer uses no home sites on either side. Independent means no other family could be completed by any legal action at that decision.')
     print()
-    print('| Event | A | B | C |')
-    print('|---|---:|---:|---:|')
+    print('| Event | Short Arc | Cudgel |' if collectors else '| Event | A | B | C |')
+    print('|---|' + '---:|'*len(arms))
     for label,k in [('Independent finish available','independent'),('Lateral finish available','lateral'),
                     ('Crown and tested family both available','overlap'),
                     ('Three eligible tips already held','ready'),
@@ -219,11 +254,11 @@ if abc:
 for a in arms:
     r=totals[a]
     print()
-    print('##', titles[a])
+    print('##', 'Short Arc' if collectors and a=='arc' else titles[a])
     print()
     print(f"{r['actions']} decisions, {r['captures']} opponent tiles captured and {r['gains']} gained by flip. {r['holds']} Hold wins, {r['lockouts']} lockouts and {r['draws']} draw{"" if r["draws"] == 1 else "s"}. The Hold counts exclude terminal moves without a reply ({r['terminal_masks']} with a pending mask).")
     print()
-    if abc:
+    if abc or collectors:
         lengths = [row['actions'] for row in games if row['key'].endswith('-'+a)]
         print(f"Median length was {median(lengths):g} actions, ranging from {min(lengths)} to {max(lengths)}. {r['long']} games lasted at least 80 actions. P1 won {r['p1']} times.")
         print()
@@ -238,4 +273,51 @@ for a in arms:
     print()
     print(f"On {r['blocked']} of {r[a+'_near']} decisions one site short of the tested family, opponents occupied every candidate gap. Of {r[a+'_chosen']} Holds armed in that family, {r[a+'_flip']} included a flip gain and {r[a+'_surprise']} started without any one-away placement in the family.")
 print()
-print('One away counts geometry before play. A legal finish can also arise by flipping a tile during a move. Unbreakable means no legal reply removes that particular claim. Family counts can overlap. Sole family means every surviving claim belongs to that family. Intervals describe sampling variation for these bots and starters. They are exploratory, with no adjustment for multiple comparisons.')
+cohort = 'collector decks' if collectors else 'starters'
+print(f'One away counts geometry before play. A legal finish can also arise by flipping a tile during a move. Unbreakable means no legal reply removes that particular claim. Family counts can overlap. Sole family means every surviving claim belongs to that family. Intervals describe sampling variation for these bots and {cohort}. They are exploratory, with no adjustment for multiple comparisons.')
+
+if collectors:
+    print('\n## Collector styles\n')
+    print('Each style faced the other four with two fresh deck pairs per matchup, in both seats. Each row covers 16 games per book. The final column in each book counts victories that included the tested pattern.')
+    print()
+    print('| Style | Short Arc W–L–D | With Arc | Cudgel W–L–D | With Cudgel |')
+    print('|---|---:|---:|---:|---:|')
+    for style in sorted({row['p1_style'] for row in games}):
+        cells = [style.title()]
+        for a in arms:
+            group = [g for g in games if g['key'].endswith('-'+a)
+                     and style in (g['p1_style'],g['p2_style'])]
+            assert len(group) == 16
+            victories = [g for g in group if g['winner'] and g[f"p{g['winner']}_style"] == style]
+            w = len(victories)
+            d = sum(g['draws'] for g in group)
+            cells.extend([f'{w}–{16-w-d}–{d}', str(sum(g.get(a+'_win',0) for g in victories))])
+        print('|', ' | '.join(cells), '|')
+    print('\n## Matched outcomes\n')
+    print('Each row compares the same 40 seat assignments across both books. The two columns for a single book count games that met the condition under that book alone.')
+    print()
+    print('| Event | Both books | Short Arc book only | Cudgel book only | Neither |')
+    print('|---|---:|---:|---:|---:|')
+    for label,key in [('Tested family','target_win'),('Crown or tested family','edge_family'),
+                      ('Seed','seed_win'),('Lockout','lockouts')]:
+        counts = Counter(tuple(bool(rows[seed,swap,a][key.replace('target',a)]) for a in arms)
+                         for seed in pairs for swap in (0,1))
+        print('|',label,'|',' | '.join(str(counts[t]) for t in [(1,1),(1,0),(0,1),(0,0)]),'|')
+
+
+    print('\n## Winning placements\n')
+    print('Counts are per exact placement. The same game can credit several placements. Offers count distinct decisions, including alternatives the player passed up. The CSV lists all placements, including those with zero wins.')
+    print()
+    print('| Family | Seat | Sites | Offers | Holds | Wins |')
+    print('|---|---:|---|---:|---:|---:|')
+    with open('collector-placements.csv','w') as stream:
+        table = csv.writer(stream, lineterminator='\n')
+        table.writerow(['family','seat','sites','offers','holds','wins'])
+        assert len(placements)==48
+        for (a,seat,sites), counts in sorted(placements.items()):
+            assert counts['games']==40
+            row = ['Short Arc' if a=='arc' else 'Cudgel',seat,' '.join(map(str,sites)),
+                   counts['offers'],counts['armed'],counts['wins']]
+            table.writerow(row)
+            if counts['wins']:
+                print('|',' | '.join(map(str,row)),'|')
