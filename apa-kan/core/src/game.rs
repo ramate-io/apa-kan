@@ -2958,7 +2958,7 @@ pub struct RuleSet {
 	/// `--mirror-palette permute`.
 	pub mirror_palette: bool,
 
-	/// Book A for new games, Developed for older H2H records. None for puzzles and signed v1 Control.
+	/// Crown, Seed and Bulb for new games, Developed for older H2H records. None for puzzles and signed v1 Control.
 	pub pattern_book: Option<PatternBook>,
 
 	/// Single-player puzzle board with its own goal and no opposing seat.
@@ -3107,7 +3107,7 @@ impl RuleSet {
 		Self {
 			bench_ring_cap: 22,
 			bench_movement_cap: 22,
-			pattern_book: Some(PatternBook::BookA),
+			pattern_book: Some(PatternBook::Trio),
 			..Self::developed_c()
 		}
 	}
@@ -3148,7 +3148,7 @@ impl RuleSet {
 		self.solo || self.is_pattern()
 	}
 	pub fn j7(self) -> bool {
-		self.pattern_book == Some(PatternBook::BookA)
+		self.pattern_book == Some(PatternBook::Trio)
 	}
 	pub fn is_pattern(self) -> bool {
 		self.pattern_book.is_some()
@@ -14539,7 +14539,7 @@ mod tests {
 	fn pattern_deal_and_human_bot_setup_agree_on_caps() {
 		let rules = RuleSet::pattern_maker();
 		let game = Game::new(rules, 300);
-		assert_eq!(game.rules().pattern_book, Some(PatternBook::BookA));
+		assert_eq!(game.rules().pattern_book, Some(PatternBook::Trio));
 		assert_eq!(game.rules().bench_color_ring_cap, 5);
 		let rec = game.setup_record().unwrap();
 		let mut manual = rec.clone();
@@ -14553,7 +14553,8 @@ mod tests {
 			assert_eq!(bench, rec.bench(p).as_slice());
 			assert!(crate::deck::respects_type_cap(bench));
 			assert!(crate::deck::max_color_rings(bench) <= 5);
-			assert!(crate::deck::bench_cost(bench) <= 17);
+			assert!(crate::deck::bench_cost(bench) <= u32::from(rules.bench_ring_cap));
+			assert!(crate::deck::movement_sum(bench) <= u32::from(rules.bench_movement_cap));
 		}
 	}
 
@@ -14729,9 +14730,9 @@ mod pattern_turns {
 	}
 
 	#[test]
-	fn new_games_use_book_a_and_alternate_three_opening_adds() {
+	fn new_games_use_trio_and_alternate_three_opening_adds() {
 		let rules = RuleSet::default();
-		assert_eq!(rules.pattern_book, Some(PatternBook::BookA));
+		assert_eq!(rules.pattern_book, Some(PatternBook::Trio));
 		assert!(!rules.capture_mode.allows_claim());
 		assert!(!rules.control_wins_active());
 		assert_eq!(rules.turn_limit, 200);

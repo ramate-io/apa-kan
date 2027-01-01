@@ -22,13 +22,13 @@ pub(super) struct Guide {
 
 impl Default for Guide {
 	fn default() -> Self {
-		Self { open: false, family: 2, side: Player::One, site: 0 }
+		Self { open: false, family: 0, side: Player::One, site: 0 }
 	}
 }
 
 impl Guide {
 	fn family(&self) -> crate::pattern::Family {
-		PatternBook::BookA.families()[self.family]
+		PatternBook::Trio.families()[self.family]
 	}
 	fn count(&self) -> usize {
 		placements(self.family(), self.side).len()
@@ -37,7 +37,7 @@ impl Guide {
 		match a {
 			Action::Family(d) => {
 				self.family = (self.family as i32 + d)
-					.rem_euclid(PatternBook::BookA.families().len() as i32) as usize;
+					.rem_euclid(PatternBook::Trio.families().len() as i32) as usize;
 				self.site = 0;
 			}
 			Action::Expand(on) => self.open = on,
@@ -196,7 +196,7 @@ fn guide(
 	let counter = caption(
 		c,
 		font,
-		&format!("Pattern {} of {}", g.family + 1, PatternBook::BookA.families().len()),
+		&format!("Pattern {} of {}", g.family + 1, PatternBook::Trio.families().len()),
 	);
 	let title = heading(c, font, family_title(g.family()), if width < 400. { 25. } else { 32. });
 	c.entity(text).add_children(&[counter, title]);
@@ -446,7 +446,7 @@ mod tests {
 		for side in [Player::One, Player::Two] {
 			g.apply(Action::Side(side));
 			let mut total = 0;
-			for _ in PatternBook::BookA.families() {
+			for _ in PatternBook::Trio.families() {
 				let count = g.count();
 				total += count;
 				g.apply(Action::Site(-1));
@@ -459,7 +459,7 @@ mod tests {
 				g.apply(Action::Family(1));
 				assert_eq!(g.site, 0);
 			}
-			assert_eq!(total, 30);
+			assert_eq!(total, 15);
 		}
 	}
 }

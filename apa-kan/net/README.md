@@ -35,7 +35,7 @@ These processes get different guest accounts.
 For persistence, set a different private `APAKAN_KEY_FILE` per seat before
 launching and use `umask 077`. Never reuse a development key in production.
 
-New matches use J7 and Book A. Choose 11 of 27 tiles for at most
+New matches use J7 with Crown, Seed and Bulb. Choose 11 of 27 tiles for at most
 22 points and 22 movement, with at most five rings per color and six each of zag, braid
 and bead. Each tile costs its ring count plus its emblem adjustment,
 with a minimum of zero. A single-ring Rosette can complete a full budget.

@@ -299,11 +299,11 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await tap("Next");
 		await practice("Duel", 2);
 		await capture("23-rival-fan");
-		await select("Site(18)");
+		await select("Site(0)");
 		await capture("23-selected");
-		await wrong("Site(17)");
-		await select("Site(18)");
-		await phase("Site(0)");
+		await wrong("Site(9)");
+		await select("Site(0)");
+		await phase("Site(1)");
 		await capture("24-broken-fan");
 		await solve("Next");
 		await capture("25-ivory-fan");

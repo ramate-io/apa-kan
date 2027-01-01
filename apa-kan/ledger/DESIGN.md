@@ -334,7 +334,7 @@ check the record against those accounts. This grants no economic assets.
 Any future change to the starter generator needs a new signed mode so
 existing users and records retain their original decks.
 
-Projection 7 uses `game.create_owned_v2` for J7, Book A and separate
+Projection 7 uses `game.create_owned_v2` for J7, the Crown, Seed and Bulb patterns, and separate
 22-point construction and movement limits. The join still signs the parent
 hash using `game.join_owned_v1`. Projection 6 identifies J7 seeded recordings.
 Historical signed creates retain their original rules throughout replay.

@@ -1,4 +1,4 @@
-//! The public Developed formations and their Rosette 8 geometry.
+//! The head-to-head formations and their Rosette 8 geometry.
 
 use std::collections::BTreeSet;
 
@@ -16,22 +16,22 @@ pub const RING_S: [NodeId; 8] = [2, 5, 8, 11, 14, 17, 20, 23];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PatternBook {
 	Developed,
-	BookA,
+	Trio,
 }
 
 impl PatternBook {
 	pub fn parse(s: &str) -> Result<Self, String> {
 		match s.trim().to_ascii_lowercase().as_str() {
 			"developed" => Ok(Self::Developed),
-			"book-a" => Ok(Self::BookA),
-			_ => Err(format!("unknown pattern book '{s}' (expected developed or book-a)")),
+			"trio" => Ok(Self::Trio),
+			_ => Err(format!("unknown pattern book '{s}' (expected developed or trio)")),
 		}
 	}
 
 	pub fn id(self) -> &'static str {
 		match self {
 			Self::Developed => "developed",
-			Self::BookA => "book-a",
+			Self::Trio => "trio",
 		}
 	}
 
@@ -39,7 +39,7 @@ impl PatternBook {
 		use Family::*;
 		match self {
 			Self::Developed => &[LongCrescent, Twins, Crown, DoubleTriangle, Wheel, Fan],
-			Self::BookA => &[Crown, Arc, Diamond, Seed],
+			Self::Trio => &[OuterCrown, Seed, Bulb],
 		}
 	}
 }
@@ -54,9 +54,9 @@ pub fn card_example(family: Family) -> Vec<NodeId> {
 		DoubleTriangle => vec![2, 4, 5, 7, 24],
 		Wheel => vec![1, 3, 6, 9],
 		Fan => vec![0, 1, 3, 6],
-		Arc => vec![4, 7, 8, 9],
-		Diamond => vec![1, 2, 23, 24],
-		Seed => vec![0, 3, 5, 6],
+		OuterCrown => vec![10, 11, 13, 14, 15],
+		Seed => vec![9, 11, 12, 14, 16],
+		Bulb => vec![9, 11, 13, 14, 16],
 	}
 }
 
@@ -118,20 +118,10 @@ pub(crate) fn generate(
 						}
 					}
 				}
-				Arc => {
-					let circle = board.circle_cycle(i as u8);
-					for start in 0..circle.len() {
-						let run: [NodeId; 4] =
-							std::array::from_fn(|k| circle[(start + k) % circle.len()]);
-						if !run.contains(&0) {
-							add(&run)
-						}
-					}
-				}
-				Diamond => add(&[inner(0), RING_S[prev], b, RING_S[i]]),
-				Seed => add(&[0, inner(0), RING_S[i], inner(1)]),
+				Seed => add(&[inner(7), RING_S[prev], inner(0), RING_S[i], inner(1)]),
+				Bulb => add(&[inner(7), RING_S[prev], b, RING_S[i], inner(1)]),
 				Crown => add(&[a, b, c, inner(0)]),
-				DoubleTriangle => add(&[a, b, c, RING_S[prev], RING_S[i]]),
+				OuterCrown | DoubleTriangle => add(&[a, b, c, RING_S[prev], RING_S[i]]),
 				Wheel => add(&[inner(0), inner(1), inner(2), inner(3)]),
 				Fan => add(&[0, inner(0), inner(1), inner(2)]),
 			}

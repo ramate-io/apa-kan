@@ -499,7 +499,7 @@ async function localHold(browser) {
 	await clickButton(page, "Lock in deck");
 	await waitSnap(page, s => s.match?.hand.length === 11 && !s.match.setup, "local eleven");
 	await clickButton(page, "Patterns");
-	await waitSnap(page, s => s.buttons.some(b => b.label === "Close"), "guide open");
+	await waitSnap(page, s => ["Crown", "Seed", "Bulb", "Close"].every(label => s.buttons.some(b => b.label === label)), "guide open");
 	await pair("developed-guide");
 	await clickButton(page, "Crown");
 	await clickButton(page, "Next");

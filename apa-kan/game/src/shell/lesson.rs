@@ -985,17 +985,16 @@ fn board(
 	let label_size = (size.x * 0.039).clamp(13., 18.);
 	let preview = edges::preview(p);
 	if duel {
-		// Join only the four sites in the live Seed. Home sites and the
-		// three remaining pieces of a broken Seed stay visually separate.
-		let mask = if lesson.gold.contains(&0) { &lesson.gold } else { &lesson.outline };
-		if mask.len() == 4 && mask.contains(&0) {
-			let color = if lesson.gold.contains(&0) { RUST } else { TEAL };
-			let shoulder =
-				mask.iter().find(|n| crate::pattern_catalog::RING_S.contains(n)).copied();
-			for &site in mask.iter().filter(|&&id| id != 0 && Some(id) != shoulder) {
-				line(c, stage, point(0), point(site), diameter * 0.32, color);
-				if let Some(end) = shoulder {
-					line(c, stage, point(end), point(site), diameter * 0.32, color);
+		// A Seed follows the printed edges from inner site to shoulder.
+		let (mask, color) =
+			if lesson.gold.len() == 5 { (&lesson.gold, RUST) } else { (&lesson.outline, TEAL) };
+		if mask.len() == 5 {
+			use crate::pattern_catalog::{RING_I, RING_S};
+			for (i, &shoulder) in RING_S.iter().enumerate() {
+				if mask.contains(&shoulder) {
+					for inner in [RING_I[i], RING_I[(i + 1) % 8]] {
+						line(c, stage, point(shoulder), point(inner), diameter * 0.32, color);
+					}
 				}
 			}
 		}

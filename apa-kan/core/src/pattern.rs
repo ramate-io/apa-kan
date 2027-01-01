@@ -20,8 +20,8 @@ pub enum Family {
 	DoubleTriangle,
 	Wheel,
 	Fan,
-	Arc,
-	Diamond,
+	OuterCrown,
+	Bulb,
 	Seed,
 }
 
@@ -33,8 +33,8 @@ impl Family {
 		Self::DoubleTriangle,
 		Self::Wheel,
 		Self::Fan,
-		Self::Arc,
-		Self::Diamond,
+		Self::OuterCrown,
+		Self::Bulb,
 		Self::Seed,
 	];
 
@@ -46,8 +46,8 @@ impl Family {
 			Self::DoubleTriangle => "double-triangle",
 			Self::Wheel => "wheel",
 			Self::Fan => "fan",
-			Self::Arc => "arc",
-			Self::Diamond => "diamond",
+			Self::OuterCrown => "outer-crown",
+			Self::Bulb => "bulb",
 			Self::Seed => "seed",
 		}
 	}
@@ -60,7 +60,7 @@ impl Family {
 	}
 
 	pub fn is_printed_circle(self) -> bool {
-		matches!(self, Self::LongCrescent | Self::Twins | Self::Arc)
+		matches!(self, Self::LongCrescent | Self::Twins)
 	}
 
 	pub fn short_instruction(self) -> &'static str {
@@ -71,9 +71,9 @@ impl Family {
 			Self::DoubleTriangle => "Three outer tips and both shoulders.",
 			Self::Wheel => "Four consecutive inner sites.",
 			Self::Fan => "Center and three consecutive inner sites.",
-			Self::Arc => "Four in a row on a circle, without crossing the center.",
-			Self::Diamond => "Fill four sites shaped like a home diamond.",
-			Self::Seed => "Center, two adjacent inner sites and the shoulder between them.",
+			Self::OuterCrown => "Three consecutive outer tips and both shoulders between them.",
+			Self::Bulb => "Two inner sites one apart, joined by both shoulders and the outer tip.",
+			Self::Seed => "Three consecutive inner sites and the two shoulders between them.",
 		}
 	}
 
@@ -85,8 +85,8 @@ impl Family {
 			Self::DoubleTriangle => "D",
 			Self::Wheel => "O",
 			Self::Fan => "F",
-			Self::Arc => "A",
-			Self::Diamond => "D",
+			Self::OuterCrown => "K",
+			Self::Bulb => "B",
 			Self::Seed => "S",
 		}
 	}
@@ -99,8 +99,8 @@ impl Family {
 			Self::DoubleTriangle => [0.38, 0.52, 0.94],
 			Self::Wheel => [0.96, 0.52, 0.16],
 			Self::Fan => [0.32, 0.78, 0.42],
-			Self::Arc => [0.22, 0.72, 0.78],
-			Self::Diamond => [0.32, 0.78, 0.42],
+			Self::OuterCrown => [0.92, 0.28, 0.38],
+			Self::Bulb => [0.32, 0.78, 0.42],
 			Self::Seed => [0.95, 0.72, 0.18],
 		}
 	}
@@ -307,7 +307,7 @@ mod tests {
 	#[test]
 	fn books_are_stable_and_home_symmetric() {
 		for (book, total, counts) in
-			[(Developed, 55, &[24, 12, 5, 5, 4, 5][..]), (BookA, 30, &[5, 14, 5, 6][..])]
+			[(Developed, 55, &[24, 12, 5, 5, 4, 5][..]), (Trio, 15, &[5, 5, 5][..])]
 		{
 			assert_eq!(PatternBook::parse(book.id()), Ok(book));
 			let set = compile(book);
@@ -322,9 +322,9 @@ mod tests {
 				}
 				for mask in masks {
 					assert_eq!(mask.bits & nodes_to_bits(&home), 0);
-					let five = matches!(mask.family, LongCrescent | DoubleTriangle);
+					let five = book == Trio || matches!(mask.family, LongCrescent | DoubleTriangle);
 					assert_eq!(mask.bits.count_ones(), if five { 5 } else { 4 });
-					assert_eq!(mask.contains(0), matches!(mask.family, LongCrescent | Fan | Seed));
+					assert_eq!(mask.contains(0), matches!(mask.family, LongCrescent | Fan));
 					// In particular no Developed five contains any winning four.
 					assert_eq!(set.matches(player, mask.bits), [*mask]);
 				}
@@ -353,7 +353,7 @@ mod tests {
 
 	#[test]
 	fn illustrated_masks_are_eligible_for_player_one() {
-		for book in [Developed, BookA] {
+		for book in [Developed, Trio] {
 			let set = compile(book);
 			for &family in book.families() {
 				let nodes = card_example(family);

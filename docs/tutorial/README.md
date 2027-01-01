@@ -16,7 +16,7 @@ Previously Basics began with a counting quiz and a capture before the first walk
 6. **Pressure** — Place the blue zigzag on gold. Compare pressure against defense on both sides before continuing. The same hit takes a single, leaves a double and removes both when both are singles. Finally match orange while hitting blue. Equal strongest candidates leave a neutral contact.
 7. **Beads and braids** — Try the first tile in each position. Missing a bead adds pressure. An incomplete braid gives no link and adds no pressure. Try the second tile to make a positive link.
 
-The mode chooser also offers **Puzzles** (place Squib and reach the green leaf), **Head-to-Head** (place, swap with an opponent, then defend a Fan through the reply) and **Tactics** (drafting, recovery and special contacts). Each has its own checkpoint. Going straight into First Steps keeps the separate Puzzle lesson available.
+The mode chooser also offers **Puzzles** (place Squib and reach the green leaf), **Head-to-Head** (place, swap with an opponent, then defend a Seed through the reply) and **Tactics** (drafting, recovery and special contacts). Each has its own checkpoint. Going straight into First Steps keeps the separate Puzzle lesson available.
 
 Tap or click the board, or move focus with Tab, Shift+Tab or the arrow keys and confirm with Enter or Space.
 
@@ -105,4 +105,4 @@ These captures show the earlier twelve-step course for comparison. Regenerate th
 | Compare the four sites after the swap | [Your Fan](frames/tutorial-desktop-25-ivory-fan.png) | [Your Fan](frames/tutorial-phone-25-ivory-fan.png) |
 | Verify that the same sites survived the reply | [Hold](frames/tutorial-desktop-27-hold.png) | [Hold](frames/tutorial-phone-27-hold.png) |
 
-The Web WASM workflow publishes the larger gallery, including the Fan reversal, narrow layout and phone rotation, in the web-smoke artifact.
+The Web WASM workflow publishes the larger gallery, including the Seed reversal, narrow layout and phone rotation, in the web-smoke artifact.

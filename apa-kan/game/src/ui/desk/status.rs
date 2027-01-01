@@ -5,7 +5,11 @@ use crate::pattern::PatternMask;
 
 fn formations(masks: &[PatternMask]) -> String {
 	if let [mask] = masks {
-		return format!("{}  ·  {}", title(mask.family.id()), sites(mask.nodes()));
+		return format!(
+			"{}  ·  {}",
+			crate::pattern_cards::family_title(mask.family),
+			sites(mask.nodes())
+		);
 	}
 	let union = masks.iter().flat_map(|m| m.nodes()).collect::<std::collections::BTreeSet<_>>();
 	format!("{} patterns  ·  {}", masks.len(), sites(union))

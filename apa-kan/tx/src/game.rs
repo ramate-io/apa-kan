@@ -679,6 +679,7 @@ mod tests {
 		assert_eq!(s.rules, RuleSet::pattern_maker());
 		assert_eq!((s.rules.bench_ring_cap, s.rules.bench_movement_cap), (22, 22));
 		assert!(s.rules.j7());
+		assert_eq!(s.rules.pattern_book, Some(apa_kan_core::pattern_catalog::PatternBook::Trio));
 	}
 	#[test]
 	fn owned_setup_is_signed_seat_specific_and_requires_an_opted_in_host() {

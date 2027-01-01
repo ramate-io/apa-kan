@@ -120,9 +120,10 @@ impl Paint<'_, '_, '_> {
 	) {
 		let h = self.l.h;
 		let count = book.families().len();
-		let cols = if count == 4 && w >= 800. {
-			4
-		} else if count == 6 && (w >= 650. || h < 550.) {
+		let stacked = count == 3 && w < 620. && h > w;
+		let cols = if stacked {
+			1
+		} else if count == 3 || w >= 650. || h < 550. {
 			3
 		} else {
 			2
@@ -131,7 +132,7 @@ impl Paint<'_, '_, '_> {
 		let width = (w - (cols - 1) as f32 * gap) / cols as f32;
 		let fs = (h * 0.019).clamp(11., 16.).min(w / 24.);
 		let heading = (h * 0.055).clamp(22., 44.).min((w - 70.) / 8.);
-		let title = if count == 4 { "Four ways to win" } else { "Winning patterns" };
+		let title = if count == 3 { "Three ways to win" } else { "Winning patterns" };
 		self.text(x, top, w - 64., heading, title, INK, true, Justify::Left);
 		let intro = top + (heading * 1.45).max(38.);
 		self.text(
@@ -148,14 +149,19 @@ impl Paint<'_, '_, '_> {
 		let row = (h * 0.94 - start + gap) / count.div_ceil(cols) as f32;
 		let height = row - gap;
 		let title_size = (fs * 1.7).min(width / 7.8);
-		let padding = (width * 0.059).clamp(7., 18.);
-		let caption = height > 265. && width >= 148.;
+		let padding = if stacked { 12. } else { (width * 0.059).clamp(7., 18.) };
+		let caption = if stacked { height >= fs * 11. } else { height > 265. && width >= 148. };
 		let body = fs.min(width / 13.);
 		let top_space = padding
 			+ title_size * 1.55
 			+ if caption { body * if width < 200. { 5.6 } else { 4.4 } } else { 0. };
 		let bottom_space = padding + fs * 1.8;
-		let size = (height - top_space - bottom_space).min(width - 4.).max(0.);
+		let size = if stacked {
+			(height - 8.).min(width * 0.45)
+		} else {
+			(height - top_space - bottom_space).min(width - 4.).max(0.)
+		};
+		let text_width = width - 2. * padding - if stacked { size } else { 0. };
 		let game = shown(play);
 		for (i, &family) in book.families().iter().enumerate() {
 			let left = x + (i % cols) as f32 * (width + gap);
@@ -193,8 +199,7 @@ impl Paint<'_, '_, '_> {
 				BorderColor::all(if active.is_some() { TEAL } else { RULE }),
 				BackgroundColor(Color::srgb_u8(255, 253, 246)),
 			));
-			let mut name =
-				area(left + padding, y + padding, width - 2. * padding, title_size * 1.28);
+			let mut name = area(left + padding, y + padding, text_width, title_size * 1.28);
 			name.align_items = AlignItems::Center;
 			self.c.spawn((Chrome, Button, name)).with_children(|p| {
 				p.spawn((
@@ -207,7 +212,7 @@ impl Paint<'_, '_, '_> {
 				self.text(
 					left + padding,
 					y + padding + title_size * 1.5,
-					width - padding * 2.,
+					text_width,
 					body,
 					family.short_instruction(),
 					MUTED,
@@ -218,7 +223,11 @@ impl Paint<'_, '_, '_> {
 			if size >= 36. {
 				self.diagram(
 					view,
-					Vec2::new(left + 0.5 * width, y + (top_space + height - bottom_space) * 0.5),
+					if stacked {
+						Vec2::new(left + width - size * 0.5 - padding * 0.5, y + height * 0.5)
+					} else {
+						Vec2::new(left + 0.5 * width, y + (top_space + height - bottom_space) * 0.5)
+					},
 					size,
 					false,
 				);
@@ -231,7 +240,7 @@ impl Paint<'_, '_, '_> {
 			self.text(
 				left + padding,
 				y + height - bottom_space,
-				width - 2. * padding,
+				text_width,
 				fs.min(width / 10.),
 				label,
 				TEAL,

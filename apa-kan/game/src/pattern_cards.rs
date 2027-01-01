@@ -15,12 +15,11 @@ pub fn family_title(family: Family) -> &'static str {
 	match family {
 		Family::LongCrescent => "Long Crescent",
 		Family::Twins => "Twins",
-		Family::Crown => "Crown",
+		Family::Crown | Family::OuterCrown => "Crown",
 		Family::DoubleTriangle => "Double Triangle",
 		Family::Wheel => "Wheel",
 		Family::Fan => "Fan",
-		Family::Arc => "Short Arc",
-		Family::Diamond => "Diamond",
+		Family::Bulb => "Bulb",
 		Family::Seed => "Seed",
 	}
 }
@@ -31,7 +30,7 @@ pub fn placements(family: Family, side: Player) -> &'static [PatternMask] {
 	type Catalog = BTreeMap<Family, Vec<PatternMask>>;
 	static CATALOG: OnceLock<[Catalog; 2]> = OnceLock::new();
 	let catalog = CATALOG.get_or_init(|| {
-		let books = [PatternBook::Developed, PatternBook::BookA];
+		let books = [PatternBook::Developed, PatternBook::Trio];
 		#[allow(clippy::expect_used)]
 		let sets = books.map(|book| {
 			PatternSet::compile(&Board::rosette_8(), book)
@@ -390,7 +389,7 @@ mod tests {
 	#[test]
 	fn catalog_matches_both_sides_including_printed_examples() {
 		let board = Board::rosette_8();
-		for book in [PatternBook::Developed, PatternBook::BookA] {
+		for book in [PatternBook::Developed, PatternBook::Trio] {
 			let set = PatternSet::compile(&board, book).unwrap();
 			for side in [Player::One, Player::Two] {
 				let mut seen = std::collections::BTreeSet::new();

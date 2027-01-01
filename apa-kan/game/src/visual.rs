@@ -242,7 +242,12 @@ pub const HELP_TEXT: &str =
 
 pub fn format_book_line(rules: &RuleSet) -> Option<String> {
 	let book = rules.pattern_book?;
-	let names = book.families().iter().map(|f| f.id()).collect::<Vec<_>>().join(", ");
+	let names = book
+		.families()
+		.iter()
+		.map(|&f| crate::pattern_cards::family_title(f))
+		.collect::<Vec<_>>()
+		.join(", ");
 	Some(format!("{} | {names}", book.id()))
 }
 /// Traced printed-circle polyline (skip-0 6-cycle).
@@ -5382,8 +5387,10 @@ mod tests {
 			let book = rules.pattern_book.unwrap();
 			let game = Game::empty(rules);
 			for &family in book.families() {
-				assert!(format_book_line(&rules).unwrap().contains(family.id()));
-				assert!(help_text_game(&game).contains(family.id()));
+				assert!(format_book_line(&rules)
+					.unwrap()
+					.contains(crate::pattern_cards::family_title(family)));
+				assert!(help_text_game(&game).contains(crate::pattern_cards::family_title(family)));
 			}
 		}
 	}

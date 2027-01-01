@@ -355,7 +355,7 @@ fn play_crown_route(width: f32, height: f32) -> Result<(), String> {
 		"--bot2",
 		"human",
 		"--seed",
-		"1",
+		"8",
 		"--no-games-log",
 	])?);
 	let mut play = play_state_from_config(&cfg.0);
@@ -413,7 +413,7 @@ fn play_crown_route(width: f32, height: f32) -> Result<(), String> {
 			let hold = play.game.pattern_hold().ok_or("expected Crown")?;
 			assert_eq!(hold.player, Player::Two);
 			assert!(!super::tips::help_available(&play, false));
-			assert_eq!(hold.masks[0].nodes(), [10, 12, 13, 15]);
+			assert_eq!(hold.masks[0].nodes(), [10, 11, 13, 14, 15]);
 			assert_eq!(play.game.current_player(), Player::One);
 		}
 	}

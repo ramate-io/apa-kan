@@ -2,7 +2,7 @@
 
 A turn-based game of colors and adjacency on an 8-petal rosette, built with Rust and Bevy 0.19.1.
 
-The Bevy client uses `apa-kan-core` for rules, bots, replay and clocks. New head-to-head games use J7 with Book A and separate budgets of 22 construction points and 22 movement. The local lobby defaults to five minutes per side.
+The Bevy client uses `apa-kan-core` for rules, bots, replay and clocks. New head-to-head games use J7 with Crown, Seed and Bulb and separate budgets of 22 construction points and 22 movement. The local lobby defaults to five minutes per side.
 
 See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed bench selection, WebSocket delivery, optional direct previews and measurements.
 
@@ -97,14 +97,15 @@ To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock
 
 ## How to play
 
-**Make a formation and keep its exact sites through one opposing reply.** Each player has 30 winning sets on Rosette 8.
+**Make a formation and keep its exact sites through one opposing reply.** Each player has 15 winning sets on Rosette 8.
 
-| Book A pattern | Sites | Placements per player |
+| Pattern | Five required sites | Placements per player |
 |---|---|---:|
-| Short Arc | Four consecutive sites on one printed circle, excluding the center | 14 |
-| Diamond | Four sites shaped like a home diamond | 5 |
-| Seed | Center, two adjacent inner sites and the shoulder between them | 6 |
-| Crown | Three consecutive outer tips and the inner site beneath the middle | 5 |
+| Crown | Three consecutive outer tips and the two shoulders between them | 5 |
+| Seed | Three consecutive inner sites and the two shoulders between them | 5 |
+| Bulb | From a Seed, replace the middle inner site with the outer tip between the same shoulders | 5 |
+
+For example, Crown uses 10, 11, 13, 14 and 15. Seed uses 9, 11, 12, 14 and 16. Bulb uses 9, 11, 13, 14 and 16. The center is never required.
 
 Your own home sites never count. P1 starts on 17–20 and P2 on 5–8. The other player's home sites can count. If you make several formations, keeping any one of the original sets wins.
 
