@@ -6,6 +6,14 @@ use crate::visual::{self, ArcBody, ArcPaint, BraidLane, RuleSet, Tile, TileColor
 pub(crate) trait Ink: Copy {
 	fn ring(rgb: [u8; 3]) -> Self;
 	fn marker(solo: bool) -> Self;
+	/// Outline and numeral, followed by the much lighter interior.
+	fn score(negative: bool) -> (Self, Self) {
+		if negative {
+			(Self::ring([145, 93, 89]), Self::ring([243, 230, 223]))
+		} else {
+			(Self::ring([80, 111, 96]), Self::ring([230, 238, 230]))
+		}
+	}
 }
 
 pub(crate) trait Surface<C: Ink> {
@@ -170,10 +178,18 @@ pub(crate) fn draw<C: Ink>(
 			vec![[x - r, y], [x, y - r], [x + r, y], [x, y + r], [x - r, y]]
 		}
 	};
-	let ink = C::marker(rules.solo);
-	if numbered {
+	let ink = if numbered {
+		let (ink, fill) = C::score(matches!(mark, Mark::Mismatch(_)));
+		let tris = symbol
+			.windows(2)
+			.map(|pair| [mid, pair[0], pair[1]].map(|p| p.map(|v| v as f32)))
+			.collect::<Vec<_>>();
+		surface.triangles(&tris, fill, visual::Z_ARC_OVER + 0.20);
 		score_label(surface, mid, r, mark, ink);
-	}
+		ink
+	} else {
+		C::marker(rules.solo)
+	};
 	surface.stroke(&symbol, stroke as f32, ink, visual::Z_ARC_OVER + 0.25);
 }
 

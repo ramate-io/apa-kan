@@ -117,26 +117,32 @@ pub fn write_png_view_preview(
 // Preserve stroke depth for both PNGs and transparent lesson layers.
 pub(crate) struct ContactLayer<C> {
 	strokes: Vec<(f32, Vec<[f64; 2]>, f32, C)>,
-	beads: Vec<(Vec<[[f32; 2]; 3]>, C)>,
+	fills: Vec<(f32, Vec<[[f32; 2]; 3]>, C)>,
 }
 impl<C: contact::Ink> contact::Surface<C> for ContactLayer<C> {
 	fn stroke(&mut self, pts: &[[f64; 2]], width: f32, color: C, z: f32) {
 		self.strokes.push((z, pts.to_vec(), width, color));
 	}
-	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: C, _: f32) {
-		self.beads.push((tris.to_vec(), color));
+	fn triangles(&mut self, tris: &[[[f32; 2]; 3]], color: C, z: f32) {
+		self.fills.push((z, tris.to_vec(), color));
 	}
 }
 impl<C> ContactLayer<C> {
 	pub(crate) fn new() -> Self {
-		Self { strokes: Vec::new(), beads: Vec::new() }
+		Self { strokes: Vec::new(), fills: Vec::new() }
 	}
 	pub(crate) fn paint(mut self, img: &mut RgbaImage, rgba: impl Fn(C) -> Rgba<u8>) {
 		self.strokes.sort_by(|a, b| a.0.total_cmp(&b.0));
-		for (_, pts, width, color) in self.strokes {
+		// Keep the score backgrounds above beads but behind their digits.
+		self.fills.sort_by(|a, b| a.0.total_cmp(&b.0));
+		let mut fills = self.fills.into_iter().peekable();
+		for (z, pts, width, color) in self.strokes {
+			while let Some((_, tris, color)) = fills.next_if(|f| f.0 <= z) {
+				fill_tris(img, &tris, rgba(color));
+			}
 			stroke_polyline(img, &pts, rgba(color), f64::from(width));
 		}
-		for (tris, color) in self.beads {
+		for (_, tris, color) in fills {
 			fill_tris(img, &tris, rgba(color));
 		}
 	}
@@ -147,6 +153,14 @@ impl contact::Ink for Rgba<u8> {
 	}
 	fn marker(_solo: bool) -> Self {
 		rgba(255, 247, 220, 255)
+	}
+	// The PNG exporter uses a dark board. Use lighter values of the two inks.
+	fn score(negative: bool) -> (Self, Self) {
+		if negative {
+			(Self::ring([228, 186, 181]), Self::ring([54, 43, 44]))
+		} else {
+			(Self::ring([181, 212, 195]), Self::ring([38, 53, 47]))
+		}
 	}
 }
 
@@ -1287,10 +1301,20 @@ mod tests {
 		let neutral = tile(&[(Orange, Zag)]);
 		for (b, n) in [(plain, 5), (other, 5), (neutral, 33)] {
 			let layer = render(accent, Some(b));
-			let (_, shape, width, _) = layer.strokes.last().unwrap();
+			let (_, shape, width, ink) = layer.strokes.last().unwrap();
 			assert_eq!(shape.len(), n);
+			if n == 5 {
+				assert!(ink[0] > ink[1], "negative diamonds use red");
+			} else {
+				assert!(ink[1] > ink[0], "zero circles use green");
+			}
 			assert!(visual::polyline_length(&[shape[0], shape[n - 1]]) < 1e-8);
-			assert!(layer.beads.is_empty());
+			assert_eq!(layer.fills.len(), 1, "only the badge fill");
+			let (z, tris, tint) = &layer.fills[0];
+			assert_eq!(tris.len(), n - 1);
+			assert!(*z < layer.strokes.last().unwrap().0);
+			assert_eq!(tint[0] > tint[1], n == 5);
+			assert!(tint[0].abs_diff(tint[1]) < ink[0].abs_diff(ink[1]));
 			assert!(shape.iter().all(|[x, y]| (x - 60.).hypot(*y) > f64::from(*width)));
 		}
 		let hint = render(triple, None);
@@ -1300,10 +1324,13 @@ mod tests {
 		assert!(hint.strokes[1..]
 			.iter()
 			.all(|(_, p, _, _)| (p.last().unwrap()[0] - split).abs() < 1e-5));
-		assert_eq!(render(triple, Some(triple)).strokes.last().unwrap().1.len(), 33);
+		let positive = render(triple, Some(triple));
+		let (_, shape, _, ink) = positive.strokes.last().unwrap();
+		assert_eq!(shape.len(), 33);
+		assert!(ink[1] > ink[0], "positive circles use green");
 		let beads = render(tile(&[(Green, Bead)]), None);
 		assert_eq!(beads.strokes.len(), 1, "no line through the discs");
-		assert_eq!(beads.beads.len(), 1);
+		assert_eq!(beads.fills.len(), 1);
 	}
 
 	#[test]

@@ -1004,16 +1004,16 @@ mod tests {
 	}
 
 	#[test]
-	fn picker_and_bench_clear_the_book_and_the_confirm_button() {
+	fn picker_and_bench_clear_the_header_and_the_confirm_button() {
 		for (w, h) in [(960., 540.), (1280., 800.)] {
 			let l = Layout::new(w, h);
-			let book_bottom = l.header + l.strip;
-			assert!(l.board.y - 2.23 * l.scale >= book_bottom);
+			assert_eq!(l.board.y, (h + l.header) * 0.5);
+			assert!(l.board.y - 2.23 * l.scale >= l.header);
 			for n in [27, 20] {
 				for i in 0..n {
 					let (pos, r) = l.grid(i, n);
 					let y = h / 2. - pos.y;
-					assert!(y - r > book_bottom && y + r < h);
+					assert!(y - r > l.header && y + r < h);
 					assert_eq!(hit_setup_grid(n, &l.view(n, false), pos), Some(i));
 				}
 			}

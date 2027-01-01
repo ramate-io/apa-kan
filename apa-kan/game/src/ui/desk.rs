@@ -25,7 +25,6 @@ pub(super) struct Layout {
 	pub h: f32,
 	pub phone: bool,
 	header: f32,
-	strip: f32,
 	split: f32,
 	x: f32,
 	right: f32,
@@ -44,14 +43,13 @@ impl Layout {
 		} else {
 			(h * 0.105).clamp(66., 92.)
 		};
-		let strip = if phone { 0. } else { (h * 0.15).clamp(74., 124.) };
 		let split = if phone { w } else { (w * 0.62).min(w - 306.).max(w * 0.46) };
 		let inset =
 			if phone { w * 0.049 } else { (w * 0.045).min((w - split - 264.).max(18.) / 2.) };
 		let x = if phone { inset } else { split + inset };
 		let right = w - inset;
 		let unit = if phone {
-			((h - header - strip) / 780.).clamp(0.69, 1.)
+			((h - header) / 780.).clamp(0.69, 1.)
 		} else {
 			((h - header - 40.) / 660.).clamp(0.48, 1.16)
 		};
@@ -64,17 +62,13 @@ impl Layout {
 			let v = Self::phone_viewport(w, h, top);
 			(v.center(), v.size().min_element())
 		} else {
-			(
-				Vec2::new(split / 2., (h + header + strip) * 0.5),
-				((h - header - strip) * 0.94).min(split * 0.91),
-			)
+			(Vec2::new(split / 2., (h + header) * 0.5), ((h - header) * 0.94).min(split * 0.91))
 		};
 		Self {
 			w,
 			h,
 			phone,
 			header,
-			strip,
 			split,
 			x,
 			right,
@@ -162,7 +156,7 @@ impl Layout {
 	pub fn grid(&self, i: usize, n: usize) -> (Vec2, f32) {
 		let cols = 7.min(n.max(1));
 		let rows = n.div_ceil(cols).max(1);
-		let (top, end) = (self.header + self.strip + 12., self.h - 20.);
+		let (top, end) = (self.header + 12., self.h - 20.);
 		let step = ((self.split - 32.) / cols as f32)
 			.min((end - top) / rows as f32)
 			.clamp(18., 104.);
@@ -291,6 +285,15 @@ impl Desk {
 		game: &Game,
 	) {
 		if !self.covered() {
+			return;
+		}
+		// The overview fills the screen. Its cards and header share the same paper.
+		if self.panel == Panel::Patterns && self.enlarged.is_none() {
+			commands.spawn((
+				DynamicView,
+				Sprite::from_color(PAPER, Vec2::new(l.w, l.h)),
+				Transform::from_xyz(0., 0., -10.),
+			));
 			return;
 		}
 		let z = if self.enlarged.is_some() { 10. } else { -10. };
@@ -534,7 +537,7 @@ impl Paint<'_, '_, '_> {
 		if show_word {
 			self.text(m + size + 9., mid - fs * 0.63, 158., fs, "Ododo", INK, true, Justify::Left);
 		}
-		if let Some(book) = rules.pattern_book {
+		if rules.is_pattern() {
 			let x = m + if show_word {
 				if l.phone {
 					112.
@@ -545,9 +548,6 @@ impl Paint<'_, '_, '_> {
 				size + 6.
 			};
 			self.button(x, mid, 78., "Patterns", Command::Open(Panel::Patterns), false);
-			if !l.phone {
-				self.pattern_strip(book, play);
-			}
 		} else if !l.phone && l.w > 850. {
 			self.line(m + 192., mid - 13., 1., 26., RULE);
 			self.text(
@@ -1074,7 +1074,8 @@ impl Paint<'_, '_, '_> {
 	fn panel(&mut self, play: &PlayState, cfg: &GameConfig) {
 		let l = self.l;
 		let g = shown(play);
-		let w = (l.w - 40.).min(460.);
+		let guide = self.desk.panel == Panel::Patterns && self.desk.enlarged.is_none();
+		let w = (l.w - 40.).min(if guide { 1250. } else { 460. });
 		let x = (l.w - w) / 2.;
 		let h = l.h;
 		let size = (h * 0.06).clamp(23., 42.);

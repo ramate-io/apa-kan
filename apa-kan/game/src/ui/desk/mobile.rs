@@ -50,7 +50,7 @@ impl Layout {
 		if self.phone {
 			Self::phone_viewport(self.w, self.h, self.top)
 		} else {
-			Rect::new(0., self.header + self.strip, self.split, self.h)
+			Rect::new(0., self.header, self.split, self.h)
 		}
 	}
 
