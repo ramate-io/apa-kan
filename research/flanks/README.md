@@ -3,6 +3,40 @@
 Research only. Do not merge. This extends the original [five-tile Flanks study](#flanks-versus-short-arc).
 No code or configuration outside the research directory changes.
 
+## What to playtest
+
+**Try Rim first for a dedicated flank route.** Four consecutive sites along
+the outside won 10/40 games, nine as the sole winning family. Short Arc
+and Scythe won six each. Crown or Rim won 15 distinct games, compared
+with eight for Crown or Scythe and eight for Crown or Short Arc. Seed
+still led all three books. The Rim win share difference from Short Arc
+was +10 percentage points (paired 95% interval −7.5 to +25). These are
+exploratory results. Human readability and specialist decks remain untested.
+
+**Scythe works as a four-tile pattern.** It offered a legal finish in 14
+games, up from two for the earlier five-tile Flanks. On 26 of its 32
+finish decisions no other family was available. Owning three eligible
+tips offered a choice of Crown or Scythe through those tips only once in
+23 decisions. The shared base rarely created a fork. Games averaged 58.6
+actions versus 51.0 with Short Arc (paired difference +7.6, interval −3.5
+to +18.2). The one 200-action draw is included.
+
+Two examples from the [recordings](abc-candidates.zip) show how flips
+worked with the new patterns.
+
+* In `87021104-1-scythe`, P2 completed Scythe through 20 on action 86
+  and through 23 on 88. P1 broke each one. On 90, P2 swapped 22 into 19
+  and flipped 22 back. The two shoulders now shared tips 19, 22 and 24.
+  P1's only legal reply left both claims intact.
+* In `87021132-0-rim`, P1 moved 2 to 7 on action 61 and flipped 10,
+  joining sites 5, 7, 8, 10, 11 and 13 into a continuous perimeter run.
+  Four of 18 replies could break the first group of four. None could
+  break either of the next two groups. All three survived the actual reply.
+
+The bots took an unbreakable placement in 102 of 103 decisions where one
+was available. On action 94 in `87021116-1-scythe`, P2 chose Recover
+for an immediate lockout win instead of a winning Crown.
+
 ## Protocol
 
 Use the exact J7 head-to-head core from #283 at `9730f467` with 22/22 limits.

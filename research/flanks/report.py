@@ -221,7 +221,7 @@ for a in arms:
     print()
     print('##', titles[a])
     print()
-    print(f"{r['actions']} decisions, {r['captures']} opponent tiles captured and {r['gains']} gained by flip. {r['holds']} Hold wins, {r['lockouts']} lockouts and {r['draws']} draws. The Hold counts exclude terminal moves without a reply ({r['terminal_masks']} with a pending mask).")
+    print(f"{r['actions']} decisions, {r['captures']} opponent tiles captured and {r['gains']} gained by flip. {r['holds']} Hold wins, {r['lockouts']} lockouts and {r['draws']} draw{"" if r["draws"] == 1 else "s"}. The Hold counts exclude terminal moves without a reply ({r['terminal_masks']} with a pending mask).")
     print()
     if abc:
         lengths = [row['actions'] for row in games if row['key'].endswith('-'+a)]
