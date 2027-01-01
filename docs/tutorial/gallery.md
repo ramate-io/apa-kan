@@ -1,6 +1,20 @@
 # Ododo in play
 
-These frames show the optimized WebGL game running in Chromium. Phone views use touch emulation at 390 × 844 or 320 × 640 with a landscape rotation. Open any frame at full resolution. The [walkthrough](README.md) explains the exercises and the [puzzle proofs](../puzzle-bounds.md) give the exact moves.
+These frames show the WebGL game running in Chromium. The J7 comparisons use a debug build. The earlier frames use an optimized build. Phone views use touch emulation at 390 × 844 or 320 × 640 with a landscape rotation. Open any frame at full resolution. The [walkthrough](README.md) explains the exercises and the [puzzle proofs](../puzzle-bounds.md) give the exact moves.
+
+## J7 puzzle comparisons
+
+In Strange Company, both blue doubles survive beside the guardian. Try moving the orange double on the left. The beaded double cannot help it leave. Undo the placement and try the plain double.
+
+| At the same starting sites | Desktop | Portrait phone |
+|---|---|---|
+| Unmatched bead, support 0/1 | [Blocked](frames/j7/playlist-desktop-company-conflict.png) | [Blocked](frames/j7/playlist-phone-company-conflict.png) |
+| Plain miss, support 1/1 | [Ready to move](frames/j7/playlist-desktop-company-helper.png) | [Ready to move](frames/j7/playlist-phone-company-helper.png) |
+
+- In [Loose Threads](frames/j7/playlist-phone-threads-returned.png), the partial braid takes four pressure against three defense. Keep the complete braid for the middle lantern.
+- In [Woven Bridge](frames/j7/weave-gap.png), the braid can move before either link is complete. Both lanterns need a positive link to win.
+- In [The Night Garden](frames/j7/playlist-phone-night-garden-triple.png), the triple takes six hits against five defense. Try the double on the left.
+- [Crown Ascent deal three](frames/j7/tutorial-play-third-deal.png) ends with all eight leaves filled in 39 actions. The [replay](../puzzle-bounds.md#crown-ascent-witnesses) gives every step.
 
 ## Puzzle tips
 
