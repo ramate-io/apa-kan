@@ -92,6 +92,22 @@ Run `cargo test --locked -p apa-kan --no-default-features --lib tutorial` for th
 
 The browser driver uses pointer, keyboard and touch input on the canvas. It checks that no gameplay requests or sockets start during practice. The web account screen runs separately before the game. These automated runs do not measure how quickly new players learn.
 
+## J7 walkthrough captures
+
+These screenshots come from the compiled WebGL debug build in Chromium. The phone views use touch emulation. Read each pair of numbers as pressure over defense. Compare the same single across the first three steps.
+
+| Decision | Desktop | Portrait phone |
+|---|---|---|
+| One pressure ties the single’s defense. Both tiles stay. | [Plain miss](frames/j7/tutorial-desktop-16-miss-pressure.png) | [Plain miss](frames/j7/tutorial-phone-16-miss-pressure.png) |
+| Two hits remove the single. The double survives the tie. | [Capture](frames/j7/tutorial-desktop-17-capture-pressure.png) | [Capture](frames/j7/tutorial-phone-17-capture-pressure.png) |
+| Crescent Moon gives the single a second defense beside one neighbor. | [Crescent](frames/j7/tutorial-desktop-18-resist-pressure.png) | [Crescent](frames/j7/tutorial-phone-18-resist-pressure.png) |
+| Carving raises pressure to three. Both tiles fall together. | [Double loss](frames/j7/tutorial-desktop-19-trade-pressure.png) | [Double loss](frames/j7/tutorial-phone-19-trade-pressure.png) |
+| Find the five sites of the rival’s Seed. | [Rival Seed](frames/j7/tutorial-desktop-23-rival-seed.png) | [Rival Seed](frames/j7/tutorial-phone-23-rival-seed.png) |
+| Swap to break the rival’s Seed and form your own. | [Your Seed](frames/j7/tutorial-desktop-25-ivory-seed.png) | [Your Seed](frames/j7/tutorial-phone-25-ivory-seed.png) |
+| Keep those five sites through the reply. | [Hold](frames/j7/tutorial-desktop-27-hold.png) | [Hold](frames/j7/tutorial-phone-27-hold.png) |
+
+See [Strange Company and other puzzle comparisons](gallery.md#j7-puzzle-comparisons) for the difference between surviving a contact and helping a neighbor move.
+
 ## Earlier walkthrough captures
 
 These captures show the earlier twelve-step course for comparison. Regenerate the current gallery with the smoke command above.
