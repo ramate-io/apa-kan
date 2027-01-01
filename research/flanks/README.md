@@ -42,7 +42,8 @@ From this directory with the repository toolchain and Python 3.11 or newer on Li
 python3 build.py
 WORKERS=4 python3 run.py
 python3 run.py --replay
-python3 report.py
+python3 report.py > results.md
+python3 compare.py
 ```
 
 The runner resumes validated recordings in `out`. For replay without scoring,
