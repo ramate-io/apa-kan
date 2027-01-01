@@ -3,6 +3,44 @@
 Research only. Do not merge. Based on the J7 client candidate at `9730f467` in #283.
 No selectable book, save format, hosted game or deployment changes.
 
+## Recommendation
+
+Keep Short Arc in Book A. The five-site outline looks simple, but this study found
+few ways to make it. On the same 40 seat assignments, Short Arc could be completed
+in 17 games and won six. Flanks could be completed in two and won one. The largest
+difference came before the decision to finish. The bots were one site short on
+210 of 2,039 decisions with Short Arc and only 13 of 1,969 with Flanks. A legal
+finish was available 1.52 versus 0.10 times per 100 actions, a paired change of
+−1.42 [−2.25, −0.73]. Two Flanks offers give very little information about preference.
+
+Seed was part of 21 wins in Book A and 26 in the alternative, including one shared
+with Diamond. The study is too small to establish a shift toward Seed, a capture
+increase, a lockout difference or a reliable change in game length. See
+[all paired intervals and family counts](results.md). The minimax bots took an
+unbreakable claim on all 67 decisions where one was available. Their ability to
+set up long routes, the behavior of specialist decks and human recognition remain
+open questions.
+
+A follow-up could keep the same boundary line and require four consecutive perimeter
+sites instead. On either side three adjacent home sites are excluded, leaving a run
+of 13 sites and ten possible four-site windows. This version has not been scored.
+For the existing book, a printed-circle highlight on inspection could help people
+follow a Short Arc without changing its rules.
+
+### Three recorded positions
+
+- **An unexpected flank.** In `87021106-0-flanks`, before action 41, Player 1 held
+  2, 22 and 23 on the right. Moving 1 → 4 surrounded and flipped 24, completing five
+  sites from three. None of seven replies could break it. Player 2 added at 6.
+  This example also shows why recognizing a completed shape and anticipating a
+  winning move can differ.
+- **A breakable flank.** In `87021102-0-flanks` at action 62, Player 2 could
+  move 13 → 4 to claim that same side. One of 12 replies would break it. The bot
+  instead moved 2 → 12 and later won with Seed. This was the only other offer.
+- **A Short Arc on the other side.** In `87021102-1-arc` at action 27, a swap
+  from 15 to 13 armed 10, 13, 14, 16. Player 2 added at 6. The arc survived.
+  This is placement 3 of 14 on the Short Arc comparison card.
+
 ## Question and design
 
 Can five consecutive sites on the perimeter replace Short Arc as a distinct winning route?
@@ -47,6 +85,10 @@ python3 compare.py
 ```
 
 The runner resumes validated recordings in `out`. For replay without scoring,
-extract the supplied recordings into `out` and skip the second command.
+replace the second command with `python3 -m zipfile -e games.zip out`.
+The summary is in [results.md](results.md) and [games.csv](games.csv).
+Open the generated `out/Flanks.html` locally to compare the geometry and inspect
+a recorded winning move. The first card shows the left-edge example. The second
+card turns with it. Legal reply counts are in `out/opportunities.json`.
 The binary and derived replay frames are disposable. Use a fresh output directory
 after changing the deck generator, rules, search policy or budget.

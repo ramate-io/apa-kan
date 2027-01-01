@@ -48,6 +48,9 @@ for seed in range(87021100, 87021140, 2):
                 counts['terminal_masks'] += bool(t['armed']) and i==len(turns)
                 counts['arms'] += bool(claims)
                 counts['multi'] += len(claims) > 1
+                forced_lines = [line for line in frame['lines'] if not line['breaks']]
+                counts['any_forced'] += bool(forced_lines)
+                counts['played_forced'] += any(l['action']==t['action'] for l in forced_lines)
                 player = t['p']-1
                 own = frame['occ'][player]
                 enemy = frame['occ'][1-player]
@@ -81,7 +84,7 @@ for seed in range(87021100, 87021140, 2):
 assert len(matches)==20 and len(games)==80
 with open('games.csv','w') as stream:
     keys=list(dict.fromkeys(k for row in games for k in row))
-    table=csv.DictWriter(stream,keys,restval=0)
+    table=csv.DictWriter(stream,keys,restval=0,lineterminator="\n")
     table.writeheader()
     table.writerows(games)
 (out/'opportunities.json').write_text(json.dumps(evidence,indent=1))
@@ -114,6 +117,8 @@ for label,num,den,scale in [
     ('Tiles gained by flip per 100 actions','gains','actions',100),
     ('Holds armed per 100 actions','arms','actions',100),
     ('Multiple masks armed per 100 actions','multi','actions',100),
+    ('Short Arc or Flanks finish offers per 100 actions','target_offer','actions',100),
+    ('Short Arc or Flanks Holds per 100 actions','target_chosen','actions',100),
     ('Short Arc or Flanks win (%)','target_win','games',100),
     ('Short Arc or Flanks sole family win (%)','target_sole','games',100),
     ('Crown win (%)','crown_win','games',100),
@@ -134,6 +139,8 @@ for a in arms:
         def v(m):
             return r[f+'_'+m]
         print(f"| {'Short Arc' if f=='arc' else f.title()} | {v('near')} | {v('offer')} | {v('chosen')} | {v('forced')} → {v('selected_forced')} | {v('offer_games')} | {v('chosen_games')} | {v('win')} | {v('sole')} |")
+    print()
+    print(f"Across all families the bot chose an unbreakable placement on {r['played_forced']} of {r['any_forced']} decisions with one available. Several winning choices can coexist.")
     print()
     print(f"On {r['blocked']} of {r[a+'_near']} decisions one site short of the tested family, opponents occupied every candidate gap. Of {r[a+'_chosen']} Holds armed in that family, {r[a+'_flip']} included a flip gain and {r[a+'_surprise']} started without any one-away placement in the family.")
 print()
