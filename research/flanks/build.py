@@ -19,9 +19,21 @@ with tempfile.TemporaryDirectory() as tmp:
     code = src.read_text()
     key = 'Self::BookA => &[Crown, Arc, Diamond, Seed],'
     assert code.count(key) == 1
-    src.write_text(code.replace(key, """Self::BookA if std::env::var_os("STUDY_FLANKS").is_some() =>
+    code = code.replace(key, """Self::BookA if std::env::var_os("STUDY_FLANKS").is_some() =>
                 &[Crown, DoubleTriangle, Diamond, Seed],
-            """ + key))
+            """ + key)
+    # The two candidates occupy the Arc slot. Only the generated masks change.
+    branch = 'Arc => {'
+    assert code.count(branch) == 1
+    src.write_text(code.replace(branch, """Arc if std::env::var("STUDY_BOOK").as_deref() == Ok("scythe") => {
+                    add(&[a, b, c, RING_S[prev]]);
+                    add(&[a, b, c, RING_S[i]]);
+                }
+                Arc if std::env::var("STUDY_BOOK").as_deref() == Ok("rim") => {
+                    add(&[a, RING_S[prev], b, RING_S[i]]);
+                    add(&[RING_S[prev], b, RING_S[i], c]);
+                }
+                """ + branch))
     (core / 'examples').mkdir()
     shutil.copy(here / 'study.rs', core / 'examples/flanks.rs')
     # Never share build artifacts with a production checkout.

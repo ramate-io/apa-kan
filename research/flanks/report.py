@@ -3,11 +3,54 @@ import csv
 import gzip
 import json
 import random
+import sys
+from statistics import median
 from collections import Counter, defaultdict
 from pathlib import Path
 
 out = Path('out')
-arms = ('arc', 'flanks')
+abc = '--abc' in sys.argv
+arms = ('arc', 'scythe', 'rim') if abc else ('arc', 'flanks')
+prefix = 'abc-' if abc else ''
+titles = dict(arc='Book A', scythe='Book B · Scythe', rim='Book C · Rim', flanks='Flanks book')
+# Independent check against the perimeter in board order, including the seam.
+rim = [24,2,4,5,7,8,10,11,13,14,15,17,19,20,22,23]*2
+homes = [{17,18,19,20}, {5,6,7,8}]
+tips = set(rim[::2])
+shared = {}
+
+
+def check_geometry(side, seat, arm):
+    counts = dict(arc=14, scythe=10, rim=10, flanks=5)
+    assert Counter(f for f,_ in side) == {arm:counts[arm], 'crown':5, 'diamond':5, 'seed':6}
+    fixed = [(f,n) for f,n in side if f != arm]
+    assert shared.setdefault(seat, fixed) == fixed
+    assert not any(homes[seat].intersection(n) for _,n in side)
+    if arm in ('rim','scythe'):
+        windows = [rim[i:i+4] for i in range(16)] if arm=='rim' else [
+            rim[i:i+5:2]+[rim[i+offset]] for i in range(0,16,2) for offset in (1,3)]
+        expected = {tuple(sorted(w)) for w in windows if not homes[seat].intersection(w)}
+        assert {tuple(sites) for f,sites in side if f==arm} == expected
+
+
+def tip_counts(counts, own, frame, arm, sites, player):
+    # Count at most once per decision. A fork requires two legal continuations
+    # from the same three already occupied tips, before this action.
+    ready = [group for group in sites if all(own & (1<<n) for n in group)]
+    lines = [(line['mask'][0], set(line['mask'][1])) for line in frame['lines']]
+    paired = any({arm,'crown'} <= {f for f,ns in lines if g <= ns} for g in ready)
+    finish = any(g <= ns for g in ready for _,ns in lines)
+    fork = any(len({tuple(sorted(ns)) for _,ns in lines if g <= ns}) >= 2 for g in ready)
+    active = any(f == arm for f,_ in lines)
+    only = active and all(f==arm for f,_ in lines)
+    side_offer = any(f==arm and not ns & homes[1-player] for f,ns in lines)
+    for k, event in dict(ready=bool(ready), ready_finish=finish, fork=fork,
+                         paired=paired, independent=only, lateral=side_offer,
+                         overlap=active and any(f=='crown' for f,_ in lines)).items():
+        if event:
+            counts[k]+=1
+            counts[k+'_games']=1
+
 families = ['crown', 'diamond', 'seed']
 rows = {}
 games = []
@@ -21,13 +64,15 @@ for seed in range(87021100, 87021140, 2):
                 return json.loads(gzip.decompress((out / f'{key}.{kind}.gz').read_bytes()))
             game, detail = read('json'), read('frames')
             assert (game['seed'],game['swapped'],game['flanks']) == (seed,bool(swap),arm=='flanks')
+            assert game.get('book', 'flanks' if game['flanks'] else 'arc') == arm
             hands = [[{k:v for k,v in tile.items() if k!='owner'} for tile in h] for h in game['hands']]
             if swap:
                 hands.reverse()
             assert matches.setdefault(seed,hands) == hands
             masks = detail['masks']
-            for side in masks:
-                assert Counter(f for f,_ in side) == {arm:14 if arm=='arc' else 5,'crown':5,'diamond':5,'seed':6}
+            for seat,side in enumerate(masks):
+                check_geometry(side,seat,arm)
+            groups = [[tips.intersection(n) for f,n in side if f=='crown'] for side in masks]
             turns = game['turns']
             assert len(turns)==len(detail['frames'])
             counts = Counter(actions=len(turns), games=1, p1=int(game['winner']==1),
@@ -35,6 +80,14 @@ for seed in range(87021100, 87021140, 2):
                              draws=int(not game['winner']))
             assert counts['holds'] == bool(game['hits'])
             wins = {f for f,_ in game['hits']}
+            if abc:
+                if wins:
+                    enemy_home = homes[2 - game['winner']]
+                    counts['edge_win'] = int(any(f==arm and enemy_home.isdisjoint(ns)
+                                                 for f,ns in game['hits']))
+                counts['long'] = len(turns) >= 80
+                counts['edge_family'] = bool(wins & {arm, 'crown'})
+                counts['outside_seed'] = int(bool(wins) and 'seed' not in wins)
             for f in wins:
                 counts[f+'_win'] = 1
                 counts[f+'_sole'] = int(len(wins)==1)
@@ -55,6 +108,8 @@ for seed in range(87021100, 87021140, 2):
                 own = frame['occ'][player]
                 enemy = frame['occ'][1-player]
                 counts['occupied'] += (own|enemy).bit_count()
+                if abc:
+                    tip_counts(counts, own, frame, arm, groups[player], player)
                 for f in [arm]+families:
                     lines = [l for l in frame['lines'] if l['mask'][0]==f]
                     assert bool(lines) == (f in t['offers'])
@@ -81,13 +136,13 @@ for seed in range(87021100, 87021140, 2):
             rows[seed,swap,arm]=counts
             games.append(dict(key=key,reason=game['reason'],winner=game['winner'],
                               surviving=' + '.join(sorted(wins)),**dict(counts)))
-assert len(matches)==20 and len(games)==80
-with open('games.csv','w') as stream:
+assert len(matches)==20 and len(games)==40*len(arms)
+with open(prefix+'games.csv','w') as stream:
     keys=list(dict.fromkeys(k for row in games for k in row))
     table=csv.DictWriter(stream,keys,restval=0,lineterminator="\n")
     table.writeheader()
     table.writerows(games)
-(out/'opportunities.json').write_text(json.dumps(evidence,indent=1))
+(out/(prefix+'opportunities.json')).write_text(json.dumps(evidence,indent=1))
 blocks = {a:[rows[s,0,a]+rows[s,1,a] for s in matches] for a in arms}
 totals = {a:sum(blocks[a],Counter()) for a in arms}
 rng = random.Random(283284)
@@ -101,16 +156,27 @@ def metric(num,den,scale):
         y = [r[den] for r in blocks[a]]
         value.append([scale*sum(x)/sum(y)] + [
             scale*sum(map(x.__getitem__,p))/sum(map(y.__getitem__,p)) for p in samples])
-    delta=[z-b for b,z in zip(*value)]
-    ordered=sorted(delta[1:])
-    return f'{value[0][0]:.2f} | {value[1][0]:.2f} | {delta[0]:+.2f} [{ordered[249]:+.2f}, {ordered[9749]:+.2f}]'
+    cells = [f'{v[0]:.2f}' for v in value]
+    for left,right in ([(1,0),(2,0),(1,2)] if abc else [(1,0)]):
+        delta = [z-b for z,b in zip(value[left],value[right])]
+        ordered = sorted(delta[1:])
+        cells.append(f'{delta[0]:+.2f} [{ordered[249]:+.2f}, {ordered[9749]:+.2f}]')
+    return ' | '.join(cells)
 
 print('# Matched results')
 print()
-print('80 scored and replayed games, 40 per book. Intervals resample the 20 independent deck pairs 10,000 times, keeping both seats and books together. Differences are Flanks book minus Book A. Percent differences are in percentage points.')
-print()
-print('| Metric | Book A | Flanks book | Difference and 95% interval |')
-print('|---|---:|---:|---:|')
+if abc:
+    print('A uses Short Arc, B uses Scythe and C uses four consecutive perimeter sites (Rim). All include Crown, Diamond and Seed.')
+    print()
+    print('120 verified games, 40 per book. Paired 95% intervals use 10,000 bootstrap samples of the 20 independent deck pairs, preserving seats and treatments. Percent differences are percentage points.')
+    print()
+    print('| Metric | A | B | C | B − A | C − A | B − C |')
+    print('|---|---:|---:|---:|---:|---:|---:|')
+else:
+    print('80 scored and replayed games, 40 per book. Intervals resample the 20 independent deck pairs 10,000 times, keeping both seats and books together. Differences are Flanks book minus Book A. Percent differences are in percentage points.')
+    print()
+    print('| Metric | Book A | Flanks book | Difference and 95% interval |')
+    print('|---|---:|---:|---:|')
 for label,num,den,scale in [
     ('Actions per game','actions','games',1),('Mean occupied sites before play','occupied','actions',1),
     ('Opponent tiles captured per 100 actions','captures','actions',100),
@@ -125,14 +191,42 @@ for label,num,den,scale in [
     ('Diamond win (%)','diamond_win','games',100),
     ('Seed win (%)','seed_win','games',100),
     ('Lockout (%)','lockouts','games',100),('First seat win (%)','p1','games',100)]:
+    if abc:
+        label = label.replace('Short Arc or Flanks','Tested family')
     print('|',label,'|',metric(num,den,scale),'|')
+if abc:
+    for label,num in [('Games offering tested family','target_offer_games'),
+                      ('Games offering only tested family at least once','independent_games'),
+                      ('Games with a tested-family win clear of both homes','edge_win'),
+                      ('Games with a Hold win excluding Seed','outside_seed'),
+                      ('Games won with Crown or tested family','edge_family'),
+                      ('Games reaching 80 actions','long')]:
+        print('|',label+' (%)','|',metric(num,'games',100),'|')
+    print()
+    print('## Outer tips and independent finishes')
+    print()
+    print('Each cell counts decisions / distinct games. A lateral offer uses no home sites on either side. Independent means no other family could be completed by any legal action at that decision.')
+    print()
+    print('| Event | A | B | C |')
+    print('|---|---:|---:|---:|')
+    for label,k in [('Independent finish available','independent'),('Lateral finish available','lateral'),
+                    ('Crown and tested family both available','overlap'),
+                    ('Three eligible tips already held','ready'),
+                    ('Can finish through those tips','ready_finish'),
+                    ('Two or more distinct finishes through the same held tips','fork'),
+                    ('Can choose Crown or tested family through the same held tips','paired')]:
+        print('|',label,'|',' | '.join(f"{totals[a][k]} / {totals[a][k+'_games']}" for a in arms),'|')
 for a in arms:
     r=totals[a]
     print()
-    print('##', 'Book A' if a=='arc' else 'Flanks book')
+    print('##', titles[a])
     print()
     print(f"{r['actions']} decisions, {r['captures']} opponent tiles captured and {r['gains']} gained by flip. {r['holds']} Hold wins, {r['lockouts']} lockouts and {r['draws']} draws. The Hold counts exclude terminal moves without a reply ({r['terminal_masks']} with a pending mask).")
     print()
+    if abc:
+        lengths = [row['actions'] for row in games if row['key'].endswith('-'+a)]
+        print(f"Median length was {median(lengths):g} actions, ranging from {min(lengths)} to {max(lengths)}. {r['long']} games lasted at least 80 actions. P1 won {r['p1']} times.")
+        print()
     print('| Family | One away | Finish offered | Holds armed | Unbreakable offered → taken | Games with offer | Games armed | Games won | Sole family |')
     print('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
     for f in [a]+families:

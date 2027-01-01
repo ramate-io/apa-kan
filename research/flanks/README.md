@@ -1,3 +1,64 @@
+# Comparing Short Arc, Scythe and Rim
+
+Research only. Do not merge. This extends the original [five-tile Flanks study](#flanks-versus-short-arc).
+No code or configuration outside the research directory changes.
+
+## Protocol
+
+Use the exact J7 head-to-head core from #283 at `9730f467` with 22/22 limits.
+In the disposable build only, the four-tile alternatives occupy the Arc slot.
+They supply their own masks during game creation, so minimax plans for the
+active pattern on both sides. Crown, Diamond, Seed and the one-reply Hold
+rule stay fixed. The report independently reconstructs both new sets from
+the perimeter, checks both seats against the engine and checks that the
+other three families stay identical across books.
+
+| Book | Fourth family | Example on the left side | Eligible per seat | Total per seat |
+|---|---|---|---:|---:|
+| A | Short Arc | 10, 13, 14, 16 on one printed circle | 14 | 30 |
+| B | Scythe | Tips 10, 13 and 15 plus 11 or 14 | 10 | 26 |
+| C | Rim | 10, 11, 13, 14 or any four consecutive boundary sites | 10 | 26 |
+
+Reuse all 40 Book A control games from `games.zip`. Play 40 new games for
+each candidate with the same 20 starter pairs, both seat assignments,
+the same legal hands and the same search parameters. These are the hands
+from the earlier exploratory review, so the comparison is not a holdout.
+Repeat each candidate pilot on seed 760000 and reproduce one archived control
+byte for byte before scoring. None of those checks adds to the sample.
+
+A **finish** is a legal move that starts a Hold with a reply available.
+Count the decision once per family even when several actions would qualify.
+A family is independent on a decision when no other family can be finished.
+To assess three-tip threats, count turns that start with all three eligible
+tips held, and check which fourth sites can actually be completed through
+those very tips. For simultaneous claims, assess all legal replies against
+each exact set of sites. A win may credit multiple families. The sole-family
+column credits just one family, even when both mirror images survive.
+
+## Reproduce the three books
+
+From this directory, use the repository toolchain and Python 3.11+ on Linux.
+The first archive includes the 40 A controls and the earlier five-tile games.
+The latter are ignored in the A/B/C comparison.
+
+```sh
+python3 build.py
+python3 -m zipfile -e games.zip out
+python3 run.py --pilot
+WORKERS=4 python3 run.py --abc
+python3 run.py --abc --replay
+python3 report.py --abc > abc-results.md
+```
+
+To use the supplied recordings, replace the scoring command with
+`python3 -m zipfile -e abc-candidates.zip out`. Replay regenerates the
+positions, verifies the events and enumerates the legal replies. See the
+[paired report](abc-results.md) and [game table](abc-games.csv).
+Use a fresh output directory after modifying the study. The four-worker
+setting is a global ceiling for this comparison.
+
+---
+
 # Flanks versus Short Arc
 
 Research only. Do not merge. Based on the J7 client candidate at `9730f467` in #283.

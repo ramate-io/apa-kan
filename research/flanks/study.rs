@@ -10,9 +10,15 @@ use rand::{rngs::StdRng, SeedableRng};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+fn book() -> &'static str {
+	static BOOK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+	BOOK.get_or_init(|| std::env::var("STUDY_BOOK").unwrap_or_else(|_| "arc".into()))
+}
+
 fn name(f: Family) -> &'static str {
 	match f {
 		Family::DoubleTriangle => "flanks",
+		Family::Arc => book(),
 		_ => f.id(),
 	}
 }
@@ -49,14 +55,17 @@ fn main() {
 	}
 	let mut g = Game::from_setup_record(rules, seed, record);
 	let flanks = std::env::var_os("STUDY_FLANKS").is_some();
+	let expected = match (flanks, book()) {
+		(true, "arc") => 5,
+		(false, "arc") => 14,
+		(false, "scythe" | "rim") => 10,
+		_ => panic!("invalid study book"),
+	};
 	let hands = [Player::One, Player::Two].map(|p| {
 		let masks = g.pattern_set().unwrap().masks(p);
-		assert_eq!(masks.len(), if flanks { 21 } else { 30 });
+		assert_eq!(masks.len(), 16 + expected);
 		let target = if flanks { Family::DoubleTriangle } else { Family::Arc };
-		assert_eq!(
-			masks.iter().filter(|m| m.family == target).count(),
-			if flanks { 5 } else { 14 }
-		);
+		assert_eq!(masks.iter().filter(|m| m.family == target).count(), expected);
 		assert_eq!(g.bench(p).len(), 11);
 		validate_draft(&rules, g.bench(p), &[]).unwrap();
 		g.bench(p).iter().copied().map(TileLog::from_tile).collect::<Vec<_>>()
@@ -130,8 +139,11 @@ fn main() {
 		.into_iter()
 		.flat_map(|r| r.hits.iter().map(|h| shape(h.mask)))
 		.collect();
-	let result = json!({"seed":seed,"swapped":swapped,"flanks":flanks,"hands":hands,
+	let mut result = json!({"seed":seed,"swapped":swapped,"flanks":flanks,"hands":hands,
         "turns":turns,"winner":winner,"reason":format!("{reason:?}"),"hits":hits});
+	if book() != "arc" {
+		result["book"] = json!(book());
+	}
 	if let Some(log) = saved {
 		assert_eq!(result, log);
 		if inspect {
