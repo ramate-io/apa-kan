@@ -4,6 +4,57 @@
 of J7 at `9730f467` from #283. No changes to the client, hosted play or
 the default book. The runner and archives are local to this directory.
 
+## Decision
+
+**Keep Crown, Bow, Seed and Bulb for five-tile playtesting. Leave Trident
+out.** The four-tile Cudgel book still has the strongest evidence for a
+game centered on pattern victories. These are matched simulations with
+one bot policy. Human readability remains an open question.
+
+| Result in 80 games per book | Four tiles | Five tiles | With Trident |
+|---|---:|---:|---:|
+| Median actions | 39.5 | 67 | 65.5 |
+| Hold wins / lockouts / draws | 75 / 5 / 0 | 60 / 19 / 1 | 50 / 28 / 2 |
+| Lockouts without a single Hold started | 3 | 15 | 23 |
+| Captures per game | 3.21 | 5.35 | 5.70 |
+| Captures per 100 decisions | 7.15 | 7.39 | 7.57 |
+| Decisions offering a capture | 21.10% | 27.34% | 26.68% |
+| Capture taken when offered | 32.32% | 25.65% | 26.68% |
+
+The five-tile book averaged 27.46 additional actions per game
+(paired 95% interval +20.64 to +34.45). Bots had more opportunities
+to capture and took a smaller share of them. Captures rose by 2.14
+per game but just 0.24 per 100 decisions (−0.68 to +1.27). Of the
+17 decisions where a capture could clear a blocked one-away pattern
+and preserve the rest, the bot chose it six times. Three led to a
+Hold on that exact shape by the next own turn.
+
+Crown, Bow, Seed and Bulb shared the wins more evenly, contributing
+to 16, 16, 14 and 20 games respectively. Multiple claims can survive.
+Twenty of 33 Crown Holds involved a flip gain, compared with just one
+of 31 Bulb Holds. The four-tile book and five-tile book differ in
+geometry and placement counts as well as size.
+
+Adding Trident raised lockouts by 11.25 percentage points (paired
+95% interval +1.25 to +21.25). The difference was concentrated in
+collector games, where lockouts rose from 8 to 16 out of 40. Starter
+lockouts rose from 11 to 12 out of 40. Trident was finishable in 13
+games and started four Holds across 23 decisions offering it. Each
+of its four unbreakable opportunities coincided with another
+unbreakable family. Its only victory was shared with Seed.
+
+* In `87021102-1-quartet`, P1 moved 1 to 0 on action 47, removing
+  the blocker at 3. On 49 P1 moved 0 to 3 and started Bulb. P2
+  found the only defense in seven replies, moving 8 to 0 and
+  capturing at 3. P1 rebuilt the same Bulb with 18 to 3 on 53.
+  Neither remaining reply could break it.
+* In `87100232-1-trident`, P1 moved 10 to 9 on action 105. Seed and
+  Trident both survived either reply. The two shapes shared sites
+  9, 11, 12 and 14 and differed only at 16 versus 8.
+
+[Full paired tables](five-results.md) · [Game data](five-games.csv) ·
+[160 new recordings](five-recordings.zip)
+
 ## Books and geometry
 
 The matched control is the four-tile **Cudgel** book from the earlier

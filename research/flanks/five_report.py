@@ -86,6 +86,11 @@ def tally(key, arm, g, d, traces):
         result['forced'] += bool(forced)
         result['selected'] += selected
         result['lock_instead'] += bool(forced and not selected and last and result['lock'] and g['winner']==p+1)
+        sure = {family(l['mask'][0]) for l in forced}
+        for f in sure:
+            result[f+'_sure'] += 1
+            result[f+'_unique'] += len(sure)==1
+            result[f+'_took'] += any(l['action']==t['action'] and family(l['mask'][0])==f for l in forced)
         for f in offered:
             result[f+'_offer'] += 1
             result[f+'_games'] = 1
@@ -189,11 +194,11 @@ def summarize(rows,cohort,seeds):
             ci=sorted(z[1:])
             values.append(f'{z[0]:+.2f} [{ci[249]:+.2f}, {ci[9749]:+.2f}]')
         cell(label,*values)
-    head('Book','Pattern','Games offering','Offer decisions','Only family available','Holds','With flip','With capture','Wins','Sole family')
+    head('Book','Pattern','Games offering','Offer decisions','Only family available','Holds','With flip','With capture','Unbreakable offered','Only unbreakable family','Unbreakable taken','Wins','Sole family')
     for a,name in zip(ARMS,NAMES):
         for f in FAMILIES[a]:
             cell(name,f.title(),*(total[a][f+'_'+k] for k in
-                ['games','offer','only','armed','flip','capture','wins','sole']))
+                ['games','offer','only','armed','flip','capture','sure','unique','took','wins','sole']))
 
 
 if __name__=='__main__':
@@ -203,6 +208,8 @@ if __name__=='__main__':
     print('240 verified games. Four tiles is the previous Cudgel book. Five tiles includes Crown, Bow, Seed and Bulb. With Trident adds the fifth family. Crown and Seed change shape between the four- and five-tile books.')
     print()
     print('Paired differences include 95% intervals from 10,000 bootstrap samples of deck pairs within starter and collector groups, preserving both seats and all books. Percentage differences are points. Intervals are exploratory and unadjusted for multiple comparisons.')
+    print()
+    print('An unbreakable claim survives every legal response. Only unbreakable family counts decisions where all such claims belong to that family, potentially with multiple actions or rotations.')
     print()
     print('Captures count opposing tiles removed. Decisions count once even with multiple choices. Clearance removes an opponent from the last missing site while retaining every previously owned site of that formation. Follow-up checks for a Hold on that exact set by the next own turn. Wins can credit multiple patterns. Sole family counts wins where only that family survived.')
     summarize(rows,'All decks',SEEDS)
