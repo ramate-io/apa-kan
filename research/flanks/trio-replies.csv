@@ -1,0 +1,104 @@
+book,key,turn,player,first,defense,counterclaim,available,chosen,restored,clean_switch,next_action,next_shapes,next_wins,eventual_winner,result
+quartet,87100200-0-quartet,92,2,"[('seed', (12, 14, 16, 17, 18))]","Swap { from: 0, to: 18 }",False,new family,none,False,False,"Move { from: 12, to: 9 }",[],False,2,PatternHold
+quartet,87100200-0-quartet,96,2,"[('bulb', (9, 11, 13, 14, 16)), ('seed', (9, 11, 12, 14, 16))]","Move { from: 22, to: 15 }",False,none,none,False,False,"Move { from: 0, to: 19 }",[],False,2,PatternHold
+quartet,87100200-0-quartet,100,2,"[('bulb', (9, 11, 13, 14, 16)), ('seed', (9, 11, 12, 14, 16))]","Swap { from: 0, to: 16 }",False,none,none,False,False,"Move { from: 11, to: 17 }",[],False,2,PatternHold
+seedtrio,87100200-0-seedtrio,79,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 17, to: 15 }",False,repeat,repeat,True,False,"Swap { from: 13, to: 15 }","[('crown', (10, 11, 13, 14, 15))]",True,1,PatternHold
+quartet,87100200-1-quartet,34,2,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 4, to: 2 }",False,none,none,False,False,"Swap { from: 6, to: 0 }",[],False,2,PatternHold
+quartet,87100200-1-quartet,40,2,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 4, to: 24 }",False,none,none,False,False,"Move { from: 3, to: 0 }",[],False,2,PatternHold
+trio,87100200-1-trio,40,2,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 22, to: 24 }",False,new family,new family,False,True,"Move { from: 21, to: 4 }","[('bow', (1, 2, 4, 22, 23)), ('crown', (2, 4, 22, 23, 24))]",True,2,PatternHold
+quartet,87021102-0-quartet,68,2,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 19, to: 15 }",False,none,none,False,False,"Move { from: 8, to: 0 }",[],False,2,PatternHold
+trio,87021102-0-trio,76,2,"[('bulb', (9, 11, 13, 14, 16))]","Move { from: 2, to: 0 }",False,new family,repeat,True,False,"Move { from: 17, to: 9 }","[('bulb', (9, 11, 13, 14, 16))]",True,2,PatternHold
+quartet,87021102-1-quartet,49,1,"[('bulb', (2, 3, 21, 23, 24))]","Move { from: 8, to: 0 }",False,none,none,False,False,"Add { bench_index: 0, node: 18 }",[],False,1,PatternHold
+trio,87100202-0-trio,43,1,"[('bulb', (9, 11, 13, 14, 16))]","Move { from: 24, to: 0 }",False,none,none,False,False,"Add { bench_index: 3, node: 18 }",[],False,1,PatternHold
+quartet,87021104-0-quartet,53,1,"[('bow', (1, 2, 4, 22, 23)), ('crown', (2, 4, 22, 23, 24))]","Move { from: 15, to: 19 }",False,repeat,repeat,True,False,"Move { from: 24, to: 22 }","[('bow', (1, 2, 4, 22, 23))]",True,1,PatternHold
+trio,87021104-0-trio,57,1,"[('bow', (1, 2, 4, 22, 23))]","Swap { from: 19, to: 22 }",False,none,none,False,False,Recover,[],False,1,PatternHold
+seedtrio,87021104-0-seedtrio,83,1,"[('seed', (1, 2, 3, 21, 23))]","Move { from: 10, to: 0 }",False,none,none,False,False,"Move { from: 1, to: 24 }",[],False,1,PatternHold
+trio,87021104-1-trio,89,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 7, to: 10 }",False,repeat,repeat,True,False,"Swap { from: 13, to: 10 }","[('crown', (10, 11, 13, 14, 15))]",True,1,PatternHold
+quartet,87100204-0-quartet,105,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 19, to: 15 }",False,none,none,False,False,"Move { from: 13, to: 16 }",[],False,1,PatternHold
+quartet,87100204-0-quartet,109,1,"[('seed', (9, 11, 12, 14, 16))]","Swap { from: 8, to: 9 }",False,none,none,False,False,"Move { from: 12, to: 0 }",[],False,1,PatternHold
+quartet,87100204-0-quartet,113,1,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 17, to: 16 }",False,repeat,repeat,True,False,"Move { from: 0, to: 16 }","[('bulb', (9, 11, 13, 14, 16))]",True,1,PatternHold
+trio,87100204-0-trio,133,1,"[('bulb', (1, 2, 4, 5, 6))]","Swap { from: 24, to: 2 }",False,none,none,False,False,"Move { from: 5, to: 3 }",[],False,1,PatternHold
+quartet,87100204-1-quartet,75,1,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 10, to: 11 }",False,none,none,False,False,"Move { from: 14, to: 12 }",[],False,1,PatternHold
+seedtrio,87100204-1-seedtrio,80,2,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 21, to: 23 }",False,repeat,repeat,True,False,"Swap { from: 24, to: 23 }","[('crown', (2, 4, 22, 23, 24))]",False,2,PatternHold
+seedtrio,87100204-1-seedtrio,82,2,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 19, to: 22 }",False,new family,repeat,True,False,"Swap { from: 24, to: 22 }","[('crown', (2, 4, 22, 23, 24))]",True,2,PatternHold
+quartet,87021106-0-quartet,59,1,"[('seed', (1, 2, 3, 21, 23))]","Swap { from: 4, to: 2 }",False,none,none,False,False,"Swap { from: 23, to: 24 }",[],False,1,PatternHold
+trio,87021106-0-trio,81,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 9, to: 11 }",False,none,none,False,False,"Move { from: 9, to: 8 }",[],False,1,PatternHold
+trio,87021106-0-trio,87,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 8, to: 10 }",False,repeat,repeat,True,False,"Swap { from: 13, to: 10 }","[('crown', (10, 11, 13, 14, 15))]",True,1,PatternHold
+seedtrio,87021106-0-seedtrio,77,1,"[('seed', (1, 2, 3, 21, 23))]","Swap { from: 4, to: 2 }",False,none,none,False,False,"Swap { from: 1, to: 2 }",[],False,1,PatternHold
+quartet,87021106-1-quartet,67,1,"[('bow', (1, 2, 4, 22, 23))]","Swap { from: 19, to: 22 }",False,none,none,False,False,"Move { from: 19, to: 24 }",[],False,1,PatternHold
+quartet,87021106-1-quartet,73,1,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 3, to: 2 }",False,repeat,repeat,True,False,"Swap { from: 24, to: 2 }","[('crown', (2, 4, 22, 23, 24))]",False,1,PatternHold
+quartet,87021106-1-quartet,75,1,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 20, to: 22 }",False,repeat,repeat,True,False,"Swap { from: 24, to: 22 }","[('crown', (2, 4, 22, 23, 24))]",True,1,PatternHold
+trio,87021106-1-trio,51,1,"[('bow', (1, 2, 4, 22, 23))]","Swap { from: 21, to: 23 }",False,none,none,False,False,"Swap { from: 1, to: 23 }",[],False,2,PatternHold
+trio,87021106-1-trio,74,2,"[('bow', (13, 14, 16, 17, 19))]","Swap { from: 18, to: 17 }",False,none,none,False,False,"Swap { from: 14, to: 16 }",[],False,2,PatternHold
+trio,87021106-1-trio,90,2,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 17, to: 16 }",False,none,none,False,False,"Move { from: 13, to: 0 }",[],False,2,PatternHold
+seedtrio,87021106-1-seedtrio,56,2,"[('seed', (12, 14, 16, 17, 18))]","Move { from: 20, to: 0 }",False,none,none,False,False,"Swap { from: 16, to: 0 }",[],False,2,PatternHold
+quartet,87021108-1-quartet,92,2,"[('seed', (9, 11, 12, 14, 16))]","Swap { from: 8, to: 9 }",False,none,none,False,False,Recover,[],False,2,LockedOut
+trio,87021108-1-trio,128,2,"[('bulb', (16, 17, 19, 20, 21))]","Move { from: 7, to: 23 }",False,none,none,False,False,"Move { from: 19, to: 22 }",[],False,2,Elimination
+trio,87021108-1-trio,158,2,"[('crown', (19, 20, 22, 23, 24))]","Swap { from: 1, to: 23 }",False,none,none,False,False,"Swap { from: 22, to: 23 }",[],False,2,Elimination
+seedtrio,87021110-1-seedtrio,60,2,"[('bulb', (1, 18, 20, 22, 23))]","Swap { from: 19, to: 22 }",False,new family,new family,True,False,"Move { from: 4, to: 24 }","[('bulb', (1, 18, 20, 22, 23)), ('crown', (19, 20, 22, 23, 24))]",True,2,PatternHold
+trio,87021112-1-trio,125,1,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 3, to: 2 }",False,none,none,False,False,"Swap { from: 24, to: 2 }",[],False,1,Elimination
+quartet,87100212-1-quartet,34,2,"[('crown', (2, 4, 22, 23, 24))]","Add { bench_index: 0, node: 20 }",False,none,none,False,False,"Add { bench_index: 3, node: 5 }",[],False,1,PatternHold
+trio,87100212-1-trio,36,2,"[('crown', (2, 4, 22, 23, 24))]","Add { bench_index: 0, node: 19 }",False,none,none,False,False,"Add { bench_index: 1, node: 5 }",[],False,1,PatternHold
+seedtrio,87100212-1-seedtrio,34,2,"[('crown', (2, 4, 22, 23, 24))]","Move { from: 1, to: 20 }",False,none,none,False,False,"Add { bench_index: 1, node: 5 }",[],False,1,LockedOut
+trio,87021114-0-trio,46,2,"[('bow', (10, 11, 12, 14, 15)), ('crown', (10, 11, 13, 14, 15))]","Swap { from: 7, to: 10 }",False,repeat,repeat,True,False,"Move { from: 13, to: 10 }","[('bow', (10, 11, 12, 14, 15))]",True,2,PatternHold
+seedtrio,87021114-0-seedtrio,48,2,"[('crown', (10, 11, 13, 14, 15))]","Move { from: 17, to: 16 }",False,none,none,False,False,"Move { from: 10, to: 14 }",[],False,1,PatternHold
+seedtrio,87021114-0-seedtrio,52,2,"[('crown', (10, 11, 13, 14, 15))]","Move { from: 3, to: 9 }",False,none,none,False,False,Recover,[],False,1,PatternHold
+seedtrio,87021114-0-seedtrio,123,1,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 7, to: 4 }",False,none,none,False,False,"Add { bench_index: 1, node: 18 }",[],False,1,PatternHold
+quartet,87100214-0-quartet,68,2,"[('seed', (1, 2, 3, 21, 23))]","Swap { from: 20, to: 21 }",False,none,none,False,False,"Move { from: 1, to: 0 }",[],False,2,PatternHold
+quartet,87100214-1-quartet,39,1,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 19, to: 22 }",False,new family,new family,False,True,"Move { from: 19, to: 21 }","[('bulb', (2, 3, 21, 23, 24))]",False,1,PatternHold
+quartet,87100214-1-quartet,41,1,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 22, to: 23 }",False,new family,new family,False,True,"Swap { from: 21, to: 23 }","[('crown', (2, 4, 22, 23, 24))]",True,1,PatternHold
+seedtrio,87100214-1-seedtrio,49,1,"[('seed', (1, 2, 3, 5, 6))]","Swap { from: 0, to: 6 }",False,none,none,False,False,"Swap { from: 5, to: 6 }",[],False,1,PatternHold
+seedtrio,87100214-1-seedtrio,53,1,"[('seed', (1, 2, 3, 5, 6))]","Swap { from: 4, to: 2 }",False,new family,none,False,False,"Move { from: 5, to: 24 }",[],False,1,PatternHold
+seedtrio,87100214-1-seedtrio,57,1,"[('bulb', (1, 2, 4, 5, 6))]","Swap { from: 7, to: 4 }",False,new family,new family,False,True,"Move { from: 6, to: 4 }","[('crown', (2, 4, 5, 7, 24))]",True,1,PatternHold
+seedtrio,87021116-0-seedtrio,124,2,"[('bulb', (2, 3, 21, 23, 24))]","Move { from: 16, to: 0 }",False,none,none,False,False,"Move { from: 2, to: 3 }",[],False,1,PatternHold
+seedtrio,87100216-0-seedtrio,68,2,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 17, to: 18 }",False,new family,new family,False,True,"Move { from: 7, to: 10 }","[('crown', (10, 11, 13, 14, 15))]",True,2,PatternHold
+quartet,87100216-1-quartet,49,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 7, to: 10 }",False,new family,new family,False,True,"Move { from: 14, to: 19 }","[('bow', (7, 8, 9, 11, 13))]",True,1,PatternHold
+seedtrio,87100216-1-seedtrio,53,1,"[('seed', (9, 11, 12, 14, 16))]","Move { from: 23, to: 0 }",False,none,none,False,False,"Swap { from: 16, to: 17 }",[],False,2,PatternHold
+seedtrio,87100216-1-seedtrio,73,1,"[('seed', (9, 11, 12, 14, 16))]","Swap { from: 6, to: 0 }",False,none,none,False,False,"Swap { from: 9, to: 11 }",[],False,2,PatternHold
+quartet,87021118-1-quartet,75,1,"[('bow', (1, 2, 4, 22, 23))]","Swap { from: 7, to: 4 }",False,none,none,False,False,Recover,[],False,1,LockedOut
+seedtrio,87021118-1-seedtrio,115,1,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 0, to: 21 }",False,none,none,False,False,"Swap { from: 23, to: 21 }",[],False,1,PatternHold
+trio,87100218-0-trio,35,1,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 8, to: 9 }",False,new family,new family,False,True,"Swap { from: 8, to: 10 }","[('bow', (10, 11, 12, 14, 15)), ('crown', (10, 11, 13, 14, 15))]",True,1,PatternHold
+seedtrio,87100218-0-seedtrio,37,1,"[('seed', (9, 11, 12, 14, 16))]","Swap { from: 10, to: 11 }",False,repeat,repeat,True,False,"Move { from: 0, to: 11 }","[('seed', (9, 11, 12, 14, 16))]",True,1,PatternHold
+seedtrio,87100218-1-seedtrio,55,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 16, to: 14 }",False,none,none,False,False,"Move { from: 23, to: 12 }",[],False,1,PatternHold
+seedtrio,87100218-1-seedtrio,97,1,"[('crown', (10, 11, 13, 14, 15))]","Move { from: 6, to: 17 }",False,new family,new placement,False,False,"Move { from: 0, to: 8 }","[('crown', (7, 8, 10, 11, 13))]",True,1,PatternHold
+quartet,87021120-0-quartet,58,2,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 19, to: 15 }",False,none,none,False,False,"Add { bench_index: 4, node: 8 }",[],False,2,PatternHold
+trio,87021122-1-trio,81,1,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 1, to: 2 }",False,none,none,False,False,"Move { from: 24, to: 2 }",[],False,1,PatternHold
+trio,87021122-1-trio,91,1,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 4, to: 2 }",False,repeat,repeat,True,False,"Move { from: 0, to: 1 }","[('bulb', (2, 3, 21, 23, 24))]",True,1,PatternHold
+trio,87100222-1-trio,106,2,"[('bulb', (1, 18, 20, 22, 23))]","Swap { from: 17, to: 18 }",False,new family,new family,False,True,"Swap { from: 13, to: 15 }","[('crown', (15, 17, 19, 20, 22))]",False,2,PatternHold
+trio,87100222-1-trio,108,2,"[('crown', (15, 17, 19, 20, 22))]","Add { bench_index: 2, node: 18 }",False,new family,new placement,False,False,"Move { from: 15, to: 24 }","[('crown', (19, 20, 22, 23, 24))]",True,2,PatternHold
+trio,87021124-0-trio,71,1,"[('crown', (10, 11, 13, 14, 15))]","Add { bench_index: 3, node: 8 }",False,none,none,False,False,Recover,[],False,1,PatternHold
+quartet,87100224-0-quartet,64,2,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 0, to: 21 }",False,none,none,False,False,"Move { from: 0, to: 18 }",[],False,2,PatternHold
+seedtrio,87100224-0-seedtrio,64,2,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 0, to: 21 }",False,none,none,False,False,"Move { from: 0, to: 18 }",[],False,2,LockedOut
+seedtrio,87100224-0-seedtrio,92,2,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 20, to: 22 }",False,none,none,False,False,"Swap { from: 23, to: 24 }",[],False,2,LockedOut
+seedtrio,87100224-0-seedtrio,96,2,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 1, to: 23 }",False,none,none,False,False,Recover,[],False,2,LockedOut
+seedtrio,87100224-0-seedtrio,126,2,"[('bulb', (2, 3, 21, 23, 24))]","Move { from: 17, to: 0 }",False,none,none,False,False,"Swap { from: 8, to: 9 }",[],False,2,LockedOut
+quartet,87100224-1-quartet,101,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 7, to: 10 }",False,none,none,False,False,"Swap { from: 13, to: 10 }",[],False,1,LockedOut
+quartet,87021126-0-quartet,39,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 7, to: 10 }",False,none,none,False,False,Recover,[],False,1,PatternHold
+seedtrio,87021126-0-seedtrio,93,1,"[('bulb', (2, 3, 21, 23, 24))]","Move { from: 5, to: 0 }",False,repeat,none,False,False,"Move { from: 3, to: 5 }",[],False,1,PatternHold
+seedtrio,87100226-0-seedtrio,72,2,"[('crown', (19, 20, 22, 23, 24))]","Swap { from: 18, to: 20 }",False,none,none,False,False,"Move { from: 24, to: 20 }",[],False,2,PatternHold
+quartet,87021130-0-quartet,38,2,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 21, to: 23 }",False,none,none,False,False,"Move { from: 18, to: 0 }",[],False,2,PatternHold
+quartet,87021130-0-quartet,48,2,"[('bow', (1, 2, 4, 22, 23)), ('crown', (2, 4, 22, 23, 24))]","Swap { from: 20, to: 22 }",False,new family,new family,False,True,"Move { from: 2, to: 18 }","[('seed', (1, 18, 20, 21, 23))]",True,2,PatternHold
+trio,87021130-0-trio,38,2,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 21, to: 23 }",False,none,none,False,False,"Move { from: 18, to: 0 }",[],False,2,PatternHold
+trio,87021130-0-trio,48,2,"[('bow', (1, 2, 4, 22, 23)), ('crown', (2, 4, 22, 23, 24))]","Swap { from: 20, to: 22 }",False,new family,new placement,True,False,"Move { from: 21, to: 19 }","[('bow', (1, 2, 4, 22, 23)), ('crown', (2, 4, 22, 23, 24)), ('crown', (19, 20, 22, 23, 24))]",True,2,PatternHold
+quartet,87100230-1-quartet,65,1,"[('crown', (7, 8, 10, 11, 13))]","Swap { from: 4, to: 7 }",False,new family,new family,False,True,"Move { from: 13, to: 12 }","[('bulb', (6, 8, 10, 11, 12))]",True,1,PatternHold
+trio,87100230-1-trio,138,2,"[('bulb', (12, 14, 15, 17, 18))]","Swap { from: 20, to: 18 }",False,none,none,False,False,"Swap { from: 15, to: 19 }",[],False,2,PatternHold
+seedtrio,87100230-1-seedtrio,69,1,"[('crown', (2, 4, 22, 23, 24))]","Move { from: 11, to: 7 }",False,new family,none,False,False,"Swap { from: 23, to: 21 }",[],False,1,PatternHold
+seedtrio,87100230-1-seedtrio,79,1,"[('crown', (2, 4, 22, 23, 24))]","Swap { from: 5, to: 4 }",False,none,none,False,False,"Move { from: 0, to: 1 }",[],False,1,PatternHold
+seedtrio,87021132-0-seedtrio,64,2,"[('bulb', (9, 11, 13, 14, 16))]","Move { from: 21, to: 0 }",False,repeat,none,False,False,"Move { from: 13, to: 9 }",[],False,2,PatternHold
+quartet,87100232-0-quartet,41,1,"[('bow', (1, 2, 4, 22, 23))]","Move { from: 0, to: 19 }",False,none,none,False,False,"Move { from: 1, to: 22 }",[],False,1,PatternHold
+quartet,87100232-0-quartet,85,1,"[('seed', (9, 11, 12, 14, 16))]","Swap { from: 13, to: 11 }",False,none,none,False,False,"Swap { from: 9, to: 11 }",[],False,1,PatternHold
+quartet,87100232-1-quartet,71,1,"[('bow', (10, 11, 12, 14, 15))]","Swap { from: 16, to: 14 }",False,new family,new family,True,False,"Move { from: 19, to: 13 }","[('bow', (10, 11, 12, 14, 15)), ('crown', (10, 11, 13, 14, 15))]",True,1,PatternHold
+quartet,87100234-0-quartet,44,2,"[('seed', (9, 11, 12, 14, 16))]","Move { from: 18, to: 0 }",False,none,none,False,False,"Move { from: 14, to: 16 }",[],False,2,LockedOut
+seedtrio,87100234-0-seedtrio,88,2,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 0, to: 16 }",False,none,none,False,False,"Move { from: 9, to: 17 }",[],False,2,PatternHold
+quartet,87100234-1-quartet,33,1,"[('seed', (9, 11, 12, 14, 16))]","Swap { from: 15, to: 14 }",False,none,none,False,False,"Move { from: 16, to: 13 }",[],False,1,PatternHold
+quartet,87100234-1-quartet,39,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 8, to: 10 }",False,new placement,repeat,True,False,"Swap { from: 13, to: 10 }","[('crown', (10, 11, 13, 14, 15))]",True,1,PatternHold
+seedtrio,87021136-0-seedtrio,64,2,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 8, to: 9 }",False,none,none,False,False,"Swap { from: 16, to: 0 }",[],False,2,PatternHold
+quartet,87021136-1-quartet,62,2,"[('bulb', (9, 11, 13, 14, 16))]","Swap { from: 17, to: 16 }",False,repeat,none,False,False,"Move { from: 0, to: 3 }",[],False,2,PatternHold
+quartet,87021136-1-quartet,80,2,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 7, to: 10 }",False,none,none,False,False,"Swap { from: 4, to: 7 }",[],False,2,PatternHold
+trio,87021138-0-trio,112,2,"[('bulb', (2, 3, 21, 23, 24))]","Move { from: 18, to: 0 }",False,repeat,none,False,False,"Move { from: 7, to: 6 }",[],False,2,PatternHold
+quartet,87100238-0-quartet,65,1,"[('bulb', (9, 11, 13, 14, 16))]","Move { from: 22, to: 15 }",False,none,none,False,False,"Move { from: 14, to: 13 }",[],False,1,PatternHold
+trio,87100238-0-trio,65,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 8, to: 10 }",False,none,none,False,False,"Move { from: 8, to: 7 }",[],False,1,PatternHold
+trio,87100238-0-trio,69,1,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 8, to: 10 }",False,new family,new family,False,True,"Move { from: 17, to: 16 }","[('bulb', (9, 11, 13, 14, 16))]",True,1,PatternHold
+quartet,87100238-1-quartet,68,2,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 19, to: 15 }",False,none,none,False,False,"Move { from: 19, to: 16 }",[],False,2,PatternHold
+trio,87100238-1-trio,64,2,"[('crown', (10, 11, 13, 14, 15))]","Swap { from: 19, to: 15 }",False,none,none,False,False,Recover,[],False,2,PatternHold
+seedtrio,87100238-1-seedtrio,38,2,"[('bulb', (2, 3, 21, 23, 24))]","Swap { from: 20, to: 21 }",False,new family,repeat,True,False,"Move { from: 22, to: 0 }","[('bulb', (2, 3, 21, 23, 24))]",True,2,PatternHold
