@@ -2,6 +2,50 @@
 use super::{index_of, Choice, Playlist, Scores, PLAYLISTS, PUZZLES};
 use rand::seq::SliceRandom;
 
+// Preserve the v1 completion key used by playlists. For revised deals the
+// first J7 win archives the old best separately (zero means no previous win).
+fn revised(key: &str) -> bool {
+	[
+		"company",
+		"narrows",
+		"thorn",
+		"morning",
+		"dew",
+		"moon-pass",
+		"threads",
+		"weave",
+		"bond",
+		"night-garden",
+		"crown",
+	]
+	.contains(&key)
+}
+
+pub(crate) fn score_label(scores: &Scores, key: &str, moves: usize) -> String {
+	if revised(key) {
+		match scores.get(&format!("developed:{key}")) {
+			None => return format!("Earlier rules  ·  {moves} moves"),
+			Some(&old) if old > 0 => return format!("Best  ·  {moves} moves  ·  Earlier {old}"),
+			_ => {}
+		}
+	}
+	format!("Best solution  ·  {moves} moves")
+}
+
+pub(crate) fn update(scores: &mut Scores, key: &str, moves: usize) -> bool {
+	if moves == 0 {
+		return false;
+	}
+	let previous = scores.get(key).copied();
+	if revised(key) && !scores.contains_key(&format!("developed:{key}")) {
+		scores.insert(format!("developed:{key}"), previous.unwrap_or_default());
+	} else if previous.is_some_and(|best| best <= moves) {
+		return false;
+	}
+	scores.insert(key.to_owned(), moves);
+	true
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Advance {
 	Next(Choice),
@@ -139,6 +183,22 @@ fn pick<T: Copy + PartialEq>(
 mod tests {
 	use super::*;
 	use crate::puzzle_catalog::FIRST_STEPS;
+
+	#[test]
+	fn revised_boards_keep_old_completion_and_start_a_separate_best(
+	) -> Result<(), serde_json::Error> {
+		let mut scores: Scores = serde_json::from_str(r#"{"threads":4,"bloom":4}"#)?;
+		assert!(score_label(&scores, "threads", 4).contains("Earlier rules"));
+		assert!(!update(&mut scores, "bloom", 7));
+		assert!(update(&mut scores, "threads", 6));
+		let mut scores: Scores = serde_json::from_str(&serde_json::to_string(&scores)?)?;
+		assert_eq!(scores["developed:threads"], 4);
+		assert_eq!(scores["threads"], 6);
+		assert!(!update(&mut scores, "threads", 7));
+		assert!(update(&mut scores, "threads", 5));
+		assert!(score_label(&scores, "threads", 5).contains("Earlier 4"));
+		Ok(())
+	}
 
 	#[test]
 	fn standalone_wraps_and_tracks_fill_gaps_then_unlock() {

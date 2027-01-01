@@ -38,7 +38,9 @@ During a match, pinch the board to zoom and drag to pan. **Fit** restores the wh
 
 Choose **Puzzles**, select a tile from your hand and place it on a **+**. Select the tile again to see where it can move. Tap an empty flower to see what belongs there. An open center accepts any color. Move exactly one step per dot or triangle. On boards with colored goals, match any ring to the center of each goal. To pass through an occupied spot, your tile must share a color with that tile and have the same number of rings or fewer. The occupied spot costs one step, and you must land on an empty spot. Each placement, move or swap counts toward par. You can keep playing past it.
 
-Each extra ring needs a different friendly neighbor at the starting site. The contact must match or tie from the moving tile’s side. A single plain ring can start a swap with an adjacent friendly tile. After a move or swap, each displaced tile must wait two more actions before returning to its previous site.
+Puzzles and Head-to-Head use J7 contacts. On each edge the strongest match and strongest pressure cancel if equal. Otherwise the larger value counts in full. Add positive scores to the ring count for defense. Pressure must exceed defense to remove a tile. Crescent Moon adds one defense with exactly one occupied neighbor.
+
+Each extra ring needs a different friendly helper at the starting site. For support, ignore plain misses and incomplete braids and count a satisfied bead as a match. A friendly contact that matches or ties under this test helps the mover leave, even when the edge shows pressure. A single plain ring can start a swap with an adjacent friendly tile. After a move or swap, each displaced tile must wait two more actions before returning to its previous site.
 
 The color names below use the default Mosaic palette.
 
@@ -47,14 +49,14 @@ The color names below use the default Mosaic palette.
 | The First Petal | Choose a start exactly two steps from the flower. | 2 |
 | Two Roads | Cross each guardian with the tile that shares its color. | 4 |
 | A Helping Hand | Place a neighbor beside the double before it departs. | 4 |
-| Strange Company | Find a friendly double that helps beside the guardian. | 6 |
+| Strange Company | Both blue doubles survive. Which one helps orange move? | 6 |
 | Thorn Narrows | Choose a safe bank for each color beside the zags. | 6 |
 | Morning Dew | Find the bank where the bead matches its neighbor. | 5 |
 | Moon Pass | Cross with the Crescent Moon while the flank is empty. | 5 |
 | Trading Places | Start the swap with the plain single to move the double onto a flower. | 7 |
 | Loose Threads | Fill all three lanterns. Defend the middle tile against three zag hits. | 4 |
 | Three Sisters | Support the triple with two distinct friendly neighbors. | 6 |
-| The Stronger Bond | Bring enough matching strength to withstand two zag hits. | 7 |
+| The Stronger Bond | Complete the braid to survive four pressure. | 7 |
 | The Night Garden | Fill four lanterns and survive the zags on the left. | 6 |
 | Sprout | Move one step to the flower. | 2 |
 | Stepping Stones | Count the middle site on a two-step walk. | 2 |
@@ -65,7 +67,7 @@ The color names below use the default Mosaic palette.
 | Side by Side | Help the double ring leave the start. | 4 |
 | Change Places | Swap adjacent tiles to reach the flowers. | 5 |
 | Thorn Path | Keep clear of the lapis zigzag. | 3 |
-| Dewdrop | Keep the bead beside a compatible color. | 4 |
+| Dewdrop | Keep two unmatched beads apart. | 4 |
 | Woven Bridge | Complete a braid to connect both lanterns. | 5 |
 | Twin Buds | Leave the emerald helper beside the double ring until the double ring moves. | 5 |
 | Lantern Brook | Connect the lanterns with a chain of three tiles. | 6 |
@@ -81,8 +83,8 @@ The color names below use the default Mosaic palette.
 On **Woven Bridge**, **Lantern Brook**, **Moon Bridge**, **Star Halo** and **Firefly Ring**, build the pattern using your whole hand. On **Loose Threads** and **The Night Garden**, keep every lantern occupied at once. On the other boards, fill every flower or leaf at once. Uncolored flowers accept any tile. Neighboring tiles link when both score more matches than conflicts. A check marks each scoring link while you play. A hollow circle on an edge means the contact is neutral. On a bridge, the chain must start and end on the lanterns. On a loop, every tile needs two links and the loop must surround the center. Hold or double-click a tile to inspect its rings.
 
 - A plain ring can match the same color on a neighboring tile.
-- A bead rewards a color match and adds a conflict when unmatched.
-- A braid needs a neighbor that covers all its colors.
+- A bead adds pressure when unmatched. Satisfying it clears that penalty. The bead itself adds no defense.
+- A braid needs the exact count of each of its colors on one neighbor. A failed braid or plain miss contributes one pressure candidate.
 - A zigzag ring creates a conflict with its own color. It cannot supply a match.
 
 Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A **red-backed** rival moves one step after each of your actions if it can. It prefers captures, then approaches your tiles. A captured tile returns to your hand. Opponents affect connected edges and cannot be swapped or claimed. Tap one to inspect it. Finishing the puzzle wins before the rival can reply.
@@ -91,9 +93,9 @@ Your tiles have **ivory backs**. Tiles with **charcoal backs** stay in place. A 
 
 Open `/#/puzzles?play=bridge` on the web or use `--puzzle bridge` on desktop. The [twelve First Steps keys](docs/puzzle-bounds.md#first-steps) start with `petal`. The Warm-ups keys are `sprout`, `stones`, `fork`, `colors` and `bloom`. One New Rule uses `crossing`, `beside`, `exchange`, `thorn`, `dew` and `weave`. The remaining keys are `twin`, `brook`, `ford`, `fan`, `halo`, `delta`, `loop`, `plume` and `crown`. The original `grove` alias still works. The desktop client also accepts a puzzle TOML path.
 
-[Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. These goals use the same Developed C contacts as Head-to-Head. Omit crown slots when using either pattern.
+[Moon Bridge](apa-kan/core/puzzles/bridge.toml) uses `goal = { kind = "bridge", ends = [0, 1] }`. [Firefly Ring](apa-kan/core/puzzles/loop.toml) uses `goal = { kind = "loop" }` and puts the firefly at the board origin. Each link requires a positive contact in both directions. A solo crown asks you to fill the marked sites. The competitive Crown is a five-site formation you must hold through a reply. Omit crown slots when using either pattern.
 
-To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock Court](apa-kan/core/puzzles/plume.toml). Each optional `[[opponents]]` entry specifies a starting `node`, a `colors` list of one to three rings and a `kind` of `"fixed"` or `"bot"`. Single-ring files can still use `color`. Set `capture` to `"dot"` or `"triangle"` for the mark shape. A fixed tile can have one to three marks (`dots`), and a bot has one. A bot's optional `patrol` lists allowed nodes including its start. Without a patrol it can use any adjacent empty non-goal node. Bots resolve in file order. Set the optional top-level `par` to a verified action count.
+To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock Court](apa-kan/core/puzzles/plume.toml). Each optional `[[opponents]]` entry specifies a starting `node`, a `colors` list of one to three rings and a `kind` of `"fixed"` or `"bot"`. Single-ring files can still use `color`. The optional `zags` and `beads` lists mark all rings of each listed color. Each color can have only one marking. Set `capture` to `"dot"` or `"triangle"` for the mark shape. A fixed tile can have one to three marks (`dots`), and a bot has one. A bot's optional `patrol` lists allowed nodes including its start. Without a patrol it can use any adjacent empty non-goal node. Bots resolve in file order. Set the optional top-level `par` to a verified action count.
 
 ## How to play
 

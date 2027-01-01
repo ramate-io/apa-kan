@@ -10,11 +10,18 @@ const narrow = { width: 320, height: 640 };
 const key = "ododo.tutorial.v1";
 const match = (s, id) => s.buttons.find(b => b.action === id) ?? s.buttons.find(b => b.label.trim() === id);
 
-async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, viewport, url, test, legacy) {
+async function run(browser, { watch, load, reload, waitSnap, shot, log, puzzleRoute }, name, viewport, url, test, legacy) {
 	const touch = viewport !== desktop;
 	const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
 	const page = await ctx.newPage();
 	watch(page, name);
+	// Start with an existing offline seed. Opening a deck may otherwise create it.
+	if (test === "both") {
+		await page.addInitScript(() => {
+			const id = "ododo.offline-deck.v1";
+			if (localStorage.getItem(id) === null) localStorage.setItem(id, "285");
+		});
+	}
 	const writes = [];
 	page.on("request", r => {
 		if (!["GET", "HEAD", "OPTIONS"].includes(r.method())) writes.push(r.method());
@@ -258,7 +265,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 			await wrong("Site(3)");
 			await capture(step + "-" + label + "-wrong");
 			await select("Hand(" + pick + ")");
-			if (["capture", "resist", "trade"].includes(label)) {
+			if (["miss", "capture", "resist", "trade"].includes(label)) {
 				await phase("Site(3)");
 				await capture(step + "-" + label + "-pressure");
 				await solve("Next");
@@ -298,15 +305,15 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		await capture("22-opening");
 		await tap("Next");
 		await practice("Duel", 2);
-		await capture("23-rival-fan");
+		await capture("23-rival-seed");
 		await select("Site(0)");
 		await capture("23-selected");
 		await wrong("Site(9)");
 		await select("Site(0)");
 		await phase("Site(1)");
-		await capture("24-broken-fan");
+		await capture("24-broken-seed");
 		await solve("Next");
-		await capture("25-ivory-fan");
+		await capture("25-ivory-seed");
 		await tap("Next");
 		await practice("Duel", 3);
 		await capture("26-pending-hold");
@@ -343,7 +350,7 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 		// Keep account and other saved values in the browser, never in the log.
 		const unchanged = await page.evaluateHandle(k => {
 			const data = () => JSON.stringify(Object.keys(localStorage).sort()
-				.filter(id => id !== k && id !== "ododo.offline-deck.v1").map(id => [id, localStorage.getItem(id)]));
+				.filter(id => id !== k).map(id => [id, localStorage.getItem(id)]));
 			const before = data();
 			return () => data() === before;
 		}, key);
@@ -506,6 +513,23 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log }, name, 
 	async function play() {
 		const start = await wait(s => s.match?.solo && !s.match.intro, "direct puzzle play");
 		assert(!start.tutorial && start.match.board === "Crown Ascent" && start.match.moves === 0);
+		assert.equal(start.match.deal, 1);
+		for (const deal of [2, 3]) {
+			await tap("•••");
+			await tap("Next deal");
+			await wait(s => s.match?.deal === deal && !s.match.intro && !s.match.moves, "deal " + deal);
+		}
+		// Deal three needs both helpers at the fork before the triple climbs.
+		for (const [index, ...stops] of [
+			[3,10], [3,11,47,33], [0,12], [1,0], ["board",10,47], [2,10],
+			["board",47,49], ["board",33,36,37,38], ["board",12,48], [1,11],
+			["board",10,47,37,61], ["board",38,39], ["board",49,38,59],
+			["board",39,57,67,58], ["board",48,63], ["board",11,34,32,43,54,55],
+			[0,6,46,28,56], ["board",0,44,51], [0,6,45,52,53],
+		]) await puzzleRoute(page, index, stops);
+		const finish = await wait(s => s.match?.over && s.match.crown_filled === 8, "third deal solved");
+		assert.equal(finish.match.moves, 39);
+		await capture("third-deal");
 	}
 	try {
 		await load(page, url, name);
@@ -529,7 +553,7 @@ async function evidence(browser) {
 	const files = fs.readdirSync(out).filter(f =>
 		/^(tutorial|controls|keyboard|playlist|learn|developed)-[a-zA-Z0-9-]+\.png$/.test(f)).sort();
 	if (!files.length) return;
-	const ids = ["01-first-move", "03-first-steps", "17-capture-pressure", "20-leaves", "23-rival-fan", "27-hold"];
+	const ids = ["01-first-move", "03-first-steps", "17-capture-pressure", "20-leaves", "23-rival-seed", "27-hold"];
 	const cards = summaryOnly => files.map(file => {
 		const [, size, id, ...words] = file.slice(0, -4).split("-");
 		const title = file.slice(0, -4).replaceAll("-", " ");

@@ -17,17 +17,13 @@ impl Game {
 		let Some(mover) = self.tile_at(node) else {
 			return 0;
 		};
-		// MOVE uses the original candidate table even when scoring uses J7.
-		let mut rules = *self.rules();
-		if rules.j7() {
-			rules.pattern_book = Some(crate::pattern_catalog::PatternBook::Developed);
-		}
 		self.board()
 			.neighbors(node)
 			.iter()
 			.filter_map(|&neighbor| self.tile_at(neighbor))
 			.filter(|&other| {
-				other.owner == mover.owner && EdgeChannels::between(mover, other, &rules).supports()
+				other.owner == mover.owner
+					&& EdgeChannels::for_support(mover, other, self.rules()).supports()
 			})
 			.count()
 	}
@@ -318,10 +314,40 @@ mod tests {
 }
 
 #[test]
-fn solo_contacts_match_developed_in_both_directions() {
+fn solo_and_j7_agree_on_contact_decisions() {
+	use crate::game::{Emblem, Player::*, RingType::*, RuleSet, Tile, TileColor::*};
+	for rules in [RuleSet::puzzle(), RuleSet::pattern_maker()] {
+		let mut g = Game::empty(rules);
+		let blue = Tile::with_typed_rings(1, One, &[(Blue, Normal)], 1, 1);
+		let bead = Tile::with_typed_rings(2, One, &[(Green, Bead)], 1, 1);
+		let braid = Tile::with_typed_rings(3, One, &[(Blue, Braid), (Green, Braid)], 2, 1);
+		let pair = Tile::with_typed_rings(4, One, &[(Blue, Normal), (Green, Normal)], 2, 1);
+		let other = Tile::with_typed_rings(5, One, &[(Orange, Normal)], 1, 1);
+		let hits = Tile::with_typed_rings(6, Two, &[(Blue, Zag), (Blue, Zag)], 2, 1);
+		assert_eq!(g.edge_score(blue, other), (0, 1));
+		assert_eq!(g.edge_score(bead, bead), (0, 0));
+		assert_eq!(g.edge_score(bead, blue), (0, 1));
+		assert_eq!(g.edge_score(braid, other), (0, 1));
+		assert_eq!(g.edge_score(braid, pair), (2, 0));
+		g.place_tile(17, blue);
+		g.place_tile(18, other);
+		assert_eq!(g.tile_score(17), Some((1, 1)));
+		assert!(!g.is_overwhelmed(17));
+		assert_eq!(g.support_count(17), 1);
+		g.place_tile(18, hits);
+		assert!(g.is_overwhelmed(17));
+		g.place_tile(17, blue.with_emblem(Emblem::CrescentMoon));
+		assert_eq!(g.tile_score(17), Some((2, 2)));
+		assert!(!g.is_overwhelmed(17));
+	}
+}
+
+#[cfg(test)]
+#[test]
+fn solo_contacts_match_j7_in_both_directions() {
 	use crate::game::{Emblem, Player::*, RingType::*, RuleSet, Tile, TileColor::*};
 	let mut solo = Game::empty(RuleSet::puzzle());
-	let mut duel = Game::empty(RuleSet::developed_c());
+	let mut duel = Game::empty(RuleSet::pattern_maker());
 	for kind in [Normal, Bead, Braid, Zag] {
 		for emblem in
 			[Emblem::None, Emblem::TwoZagZs, Emblem::CrescentMoon, Emblem::Blocker, Emblem::Rosette]

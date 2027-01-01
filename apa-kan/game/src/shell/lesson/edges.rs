@@ -31,13 +31,13 @@ fn at(p: &Practice, preview: Option<(u8, Tile)>, id: u8) -> Option<Tile> {
 pub(super) fn join_label(p: &Practice, preview: Option<(u8, Tile)>, id: u8) -> &'static str {
 	let neighbor = at(p, preview, id);
 	let center = at(p, preview, 1);
-	let paint = visual::arc_paint_for_rules(neighbor, center, &RuleSet::developed_c());
+	let paint = visual::arc_paint_for_rules(neighbor, center, &RuleSet::pattern_maker());
 	match (id, center.is_some(), paint.body) {
 		(0, false, _) => "Green",
 		(_, false, _) => "Orange",
 		(0, true, visual::ArcBody::Solid { .. }) => "Green match",
 		(_, true, visual::ArcBody::Solid { .. }) => "Orange match",
-		_ => "Neutral",
+		_ => "Pressure +1",
 	}
 }
 
@@ -58,8 +58,7 @@ pub(super) fn layer(
 	let puzzle = p.course == Course::Puzzle;
 	let rules = match p.course {
 		Course::Puzzle => RuleSet::puzzle(),
-		Course::Duel | Course::Tactics => RuleSet::pattern_maker(),
-		_ => RuleSet::developed_c(),
+		Course::Duel | Course::Tactics | Course::Basics => RuleSet::pattern_maker(),
 	};
 	let mut edge = |a, b, points: &[[f64; 2]], arc: Option<&crate::board::ArcEdge>| {
 		let mut style = contact::Style {
@@ -120,7 +119,7 @@ mod tests {
 		assert!(matches!(contact(&p, 0, 1).body, ArcBody::Solid { thick: false, .. }));
 		p.input(Action::Hand(0));
 		assert!(matches!(contact(&p, 1, 2).body, ArcBody::Hitch { .. }));
-		assert_eq!(join_label(&p, preview(&p), 2), "Neutral");
+		assert_eq!(join_label(&p, preview(&p), 2), "Pressure +1");
 		p.input(Action::Site(1));
 		assert!(!p.solved);
 		assert_eq!(p.lesson.pieces, before);

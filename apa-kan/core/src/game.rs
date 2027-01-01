@@ -2503,34 +2503,50 @@ impl EdgeChannels {
 	}
 	/// Per-type candidates as received by `tile`, before winner selection.
 	pub fn between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
-		let mut ch = Self::between_without_zs(tile, other, rules);
-		// Every endpoint evaluates its own score. In legacy records only the
-		// bearer gets the bonus. Developed checks both emblems once per arc.
-		if ch.zag_mismatch > 0
-			&& (tile.emblem.is_two_zag_zs()
-				|| (rules.developed_contacts() && other.emblem.is_two_zag_zs()))
-		{
-			ch.zag_mismatch += 1;
-		}
-		ch
+		Self::between_without_zs(tile, other, rules).with_zs(tile, other, rules)
 	}
 
-	/// The same candidates without Two Zag Zs, for measuring its effect.
-	pub fn between_without_zs(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+	pub(crate) fn for_support(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		Self::movement_candidates(tile, other, rules).with_zs(tile, other, rules)
+	}
+
+	// A matched bead still helps a mover. Failed normal and braid channels
+	// affect pressure but never revoke support on their own.
+	fn movement_candidates(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
 		let mut ch = Self::raw_between(tile, other, rules);
-		if rules.j7() {
-			ch.bead_match = 0;
-		} else if rules.developed_contacts() {
+		if rules.developed_movement() {
 			ch.normal_mismatch = 0;
 			ch.braid_mismatch = 0;
 		}
 		ch
 	}
 
+	fn with_zs(mut self, tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		// Every endpoint evaluates its own score. In legacy records only the
+		// bearer gets the bonus. Developed checks both emblems once per arc.
+		if self.zag_mismatch > 0
+			&& (tile.emblem.is_two_zag_zs()
+				|| (rules.developed_contacts() && other.emblem.is_two_zag_zs()))
+		{
+			self.zag_mismatch += 1;
+		}
+		self
+	}
+
+	/// The same candidates without Two Zag Zs, for measuring its effect.
+	pub fn between_without_zs(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
+		if !rules.j7_contacts() {
+			return Self::movement_candidates(tile, other, rules);
+		}
+		let mut ch = Self::raw_between(tile, other, rules);
+		ch.bead_match = 0;
+		ch
+	}
+
 	/// Ring predicates before emblems and reduction. For Developed a 1 in
 	/// normal or braid mismatch indicates an active failed channel. An
 	/// inactive channel has neither a match nor a failure. Use [`Self::between`]
-	/// for scoring and MOVE support.
+	/// for scoring and [`Self::for_support`] for MOVE.
 	pub fn raw_between(tile: Tile, other: Tile, rules: &RuleSet) -> Self {
 		let developed = rules.developed_contacts();
 		let mut ch = Self::default();
@@ -3146,6 +3162,10 @@ impl RuleSet {
 	/// travel together. Legacy control replays keep their pair cooldown.
 	pub fn developed_movement(self) -> bool {
 		self.solo || self.is_pattern()
+	}
+	/// Solo shares contact arithmetic with J7 without entering a pattern match.
+	pub fn j7_contacts(self) -> bool {
+		self.solo || self.j7()
 	}
 	pub fn j7(self) -> bool {
 		self.pattern_book == Some(PatternBook::Trio)
@@ -4868,7 +4888,7 @@ impl Game {
 	}
 
 	fn defense(&self, matches: i32, rings: u8) -> i32 {
-		if self.rules.developed_contacts() && !self.rules.j7() {
+		if self.rules.developed_contacts() && !self.rules.j7_contacts() {
 			matches.max(i32::from(rings))
 		} else {
 			matches + i32::from(rings)
@@ -4997,11 +5017,9 @@ impl Game {
 		(raw, changed)
 	}
 
-	/// Overwhelm using the live capture threshold (`eff` vs `n_rings` /
-	/// `weight`). Crescent Moon with exactly one occupied neighbor needs
-	/// `eff > n_rings`; every other case stays `eff >= weight`.
+	/// J7 survives equality. A lone neighbor gives Crescent one extra defense.
 	pub fn overwhelms(&self, tile: Tile, occupied_adj: u8, effective: i32) -> bool {
-		if self.rules.j7() {
+		if self.rules.j7_contacts() {
 			let moon = tile.emblem.is_crescent() && occupied_adj == 1;
 			return effective > i32::from(tile.n_rings) + i32::from(moon);
 		}
@@ -5015,7 +5033,7 @@ impl Game {
 	/// Base threshold without Crescent Moon. Used to count
 	/// crescent saves.
 	pub fn overwhelms_without_crescent(&self, tile: Tile, effective: i32) -> bool {
-		if self.rules.j7() {
+		if self.rules.j7_contacts() {
 			return effective > i32::from(tile.n_rings);
 		}
 		effective >= i32::from(tile.n_rings)
@@ -5026,7 +5044,7 @@ impl Game {
 	pub fn tile_score(&self, node: NodeId) -> Option<(i32, i32)> {
 		let tile = self.tile_at(node)?;
 		let (m, x) = self.contact_totals(node, tile, None);
-		let moon = self.rules.j7()
+		let moon = self.rules.j7_contacts()
 			&& tile.emblem.is_crescent()
 			&& self.occupied_adjacency_count(node) == 1;
 		Some((self.defense(m, tile.n_rings) + i32::from(moon), x))
@@ -5181,7 +5199,7 @@ impl Game {
 				.collect(),
 		};
 		// Resolve all targets first. Only the mover receives the temporary defense.
-		if self.rules.j7() && removals.iter().any(|r| r.tile.owner != self.current) {
+		if self.rules.j7_contacts() && removals.iter().any(|r| r.tile.owner != self.current) {
 			if let Action::Move { to, .. } = action {
 				removals.retain_mut(|r| {
 					if r.node != to {
@@ -6073,7 +6091,9 @@ impl Game {
 			}
 			// A capturing mover can still fall despite the landing bonus. Keep
 			// that defense when measuring whether beads decided its removal.
-			let bonus = if self.rules.j7() && matches!(action,Action::Move{to,..} if to==rem.node) {
+			let bonus = if self.rules.j7_contacts()
+				&& matches!(action,Action::Move{to,..} if to==rem.node)
+			{
 				rem.matches - self.tile_score(rem.node).map_or(rem.matches, |score| score.0)
 			} else {
 				0

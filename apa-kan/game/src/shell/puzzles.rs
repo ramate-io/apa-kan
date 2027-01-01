@@ -4,7 +4,7 @@ use super::{page::*, DivisionMatch, GameConfig, Learn, ShellBtn, ShellState, Sta
 use crate::ui::{ui_text_font, ui_title_font};
 use bevy::prelude::*;
 
-use crate::puzzle_catalog::progression::{levels, Advance, Levels, Shuffle};
+use crate::puzzle_catalog::progression::{levels, score_label, update, Advance, Levels, Shuffle};
 use crate::puzzle_catalog::{
 	atlas_origin, index_of, Choice, Playlist, Scores, CELL, FIRST_STEPS, PLAYLISTS, PUZZLES,
 };
@@ -643,7 +643,7 @@ fn library(
 		for p in PUZZLES {
 			let Some(moves) = scores.get(p.key) else { continue };
 			empty = false;
-			let line = format!("Best solution  ·  {moves} moves");
+			let line = score_label(&scores, p.key, *moves);
 			let choice = Choice { key: p.key, playlist: None };
 			let item = entry(commands, font, atlas, choice, &line, width, true);
 			commands.entity(list).add_child(item);
@@ -670,7 +670,7 @@ fn library(
 			let p = &PUZZLES[i];
 			let line = scores.get(key).map_or_else(
 				|| crate::visual::ring_text(palette, p.goal),
-				|best| format!("Best solution  ·  {best} moves"),
+				|best| score_label(&scores, key, *best),
 			);
 			let item = entry(
 				commands,
@@ -872,14 +872,6 @@ fn load() -> Scores {
 	read(&storage_key())
 		.and_then(|s| serde_json::from_str(&s).ok())
 		.unwrap_or_default()
-}
-
-fn update(scores: &mut Scores, key: &str, moves: usize) -> bool {
-	if moves == 0 || scores.get(key).is_some_and(|&best| best <= moves) {
-		return false;
-	}
-	scores.insert(key.to_owned(), moves);
-	true
 }
 
 fn completed_key(game: &crate::game::Game) -> Option<&'static str> {

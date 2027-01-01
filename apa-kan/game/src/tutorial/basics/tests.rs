@@ -27,7 +27,7 @@ fn harteld_counts_dots_and_preserves_the_tile_after_a_wrong_choice() {
 #[test]
 fn only_harteld_connects_both_neighbors() -> Result<(), String> {
 	let mut p = practice(Join.index());
-	let g = setup(&p.lesson, RuleSet::developed_c());
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	for (index, left, right, missing) in [(0, 1, 0, "orange"), (2, 0, 1, "green"), (1, 1, 1, "")] {
 		let tile = p.lesson.hand[index];
 		let (placed, _) = g.practice_interaction(Play::Add { bench_index: index, node: 1 })?;
@@ -51,7 +51,7 @@ fn only_harteld_connects_both_neighbors() -> Result<(), String> {
 #[test]
 fn only_the_blue_zag_takes_the_rival_and_shows_both_hits_before_discard() -> Result<(), String> {
 	let mut p = practice(Capture.index());
-	let g = setup(&p.lesson, RuleSet::developed_c());
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	let tissen = p.lesson.hand[2];
 	assert_eq!(tissen.character.as_str(), "tissen");
 	for index in 0..3 {
@@ -68,8 +68,8 @@ fn only_the_blue_zag_takes_the_rival_and_shows_both_hits_before_discard() -> Res
 			assert!(p.feedback.contains(if index == 0 { "matches" } else { "Green" }));
 			continue;
 		}
-		assert_eq!(placed.tile_effective_weight(3), Some(1));
-		assert_eq!(placed.tile_effective_weight(4), Some(1));
+		assert_eq!(placed.tile_effective_weight(3), Some(2));
+		assert_eq!(placed.tile_effective_weight(4), Some(2));
 		assert_eq!(placed.overwhelmed_nodes(), [4]);
 		assert_eq!(casualties.len(), 1);
 		assert_eq!(casualties[0].node, 4);
@@ -110,7 +110,7 @@ fn two_step_fork_accepts_and_traces_both_routes() -> Result<(), String> {
 #[test]
 fn both_can_reach_gold_but_only_a_has_starting_support() {
 	let mut p = practice(Helper.index());
-	let g = setup(&p.lesson, RuleSet::developed_c());
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	for (site, supported) in [(1, true), (3, false)] {
 		assert!(g.destinations(site).contains(&2));
 		assert_eq!(g.legal_destinations(site).contains(&2), supported);
@@ -122,7 +122,7 @@ fn both_can_reach_gold_but_only_a_has_starting_support() {
 	p.input(Site(2));
 	assert!(p.solved);
 	assert_eq!(p.lesson.path, [1, 2]);
-	assert_eq!(setup(&p.lesson, RuleSet::developed_c()).tile_at(2), g.tile_at(1));
+	assert_eq!(setup(&p.lesson, RuleSet::pattern_maker()).tile_at(2), g.tile_at(1));
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn swap_keeps_owners_and_blocks_both_returns_for_two_actions() -> Result<(), Str
 	let mut p = practice(Swap.index());
 	p.lesson.sites.push((0.5, 0.08));
 	p.lesson.edges.push((4, 5));
-	let g = setup(&p.lesson, RuleSet::developed_c());
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	let ivory = p.lesson.pieces[0].1;
 	let partner = p.lesson.pieces[1].1;
 	assert_eq!((ivory.owner, partner.owner), (One, One));
@@ -195,7 +195,7 @@ fn movement_challenges_count_friendly_neighbors_and_trace_the_entire_move() -> R
 		(Route.index(), 1, 3, 1, "rival", vec![1, 6, 2]),
 	] {
 		let mut p = practice(step);
-		let g = setup(&p.lesson, RuleSet::developed_c());
+		let g = setup(&p.lesson, RuleSet::pattern_maker());
 		assert_eq!(g.support_count(from), helpers);
 		assert_eq!(g.support_count(other), helpers - 1);
 		assert!(g.destinations(other).contains(&2));
@@ -222,7 +222,7 @@ fn movement_challenges_count_friendly_neighbors_and_trace_the_entire_move() -> R
 #[test]
 fn chain_needs_fresh_support_after_the_first_hop() -> Result<(), String> {
 	let mut p = practice(Chain.index());
-	let g = setup(&p.lesson, RuleSet::developed_c());
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	p.input(Site(5));
 	assert!(p.selected.is_none());
 	p.input(Site(0));
@@ -260,7 +260,7 @@ fn start_with_one_move_then_cross_empty_compatible_and_blocked_paths() {
 		(Blocked, 2, "blocks", 4, vec![0, 3, 4]),
 	] {
 		let mut p = practice(exercise.index());
-		let g = setup(&p.lesson, RuleSet::developed_c());
+		let g = setup(&p.lesson, RuleSet::pattern_maker());
 		assert!(!g.legal_destinations(0).contains(&wrong));
 		assert!(g.legal_destinations(0).contains(&goal));
 		p.input(Site(0));
@@ -276,13 +276,13 @@ fn start_with_one_move_then_cross_empty_compatible_and_blocked_paths() {
 #[test]
 fn compare_each_contact_and_show_both_endpoint_scores_before_removal() {
 	for (exercise, wrong, why, right, effect, scores, removed) in [
-		(Miss, 1, "link", 0, (0, 0), [(2, 0), (1, 0)], vec![]),
-		(Capture, 0, "matches", 2, (0, 1), [(2, 1), (1, 1)], vec![4]),
-		(Resist, 0, "matches", 2, (0, 1), [(2, 1), (2, 1)], vec![]),
-		(Trade, 0, "matches", 2, (0, 1), [(1, 1), (1, 1)], vec![3, 4]),
+		(Miss, 1, "link", 0, (0, 1), [(2, 1), (1, 1)], vec![]),
+		(Capture, 0, "matches", 2, (0, 2), [(2, 2), (1, 2)], vec![4]),
+		(Resist, 0, "matches", 2, (0, 2), [(2, 2), (2, 2)], vec![]),
+		(Trade, 0, "matches", 2, (0, 3), [(2, 3), (1, 3)], vec![3, 4]),
 		(Cancel, 0, "nothing hits", 2, (0, 0), [(2, 0), (2, 0)], vec![]),
-		(Bead, 0, "hit", 1, (1, 0), [(2, 0), (2, 0)], vec![]),
-		(Braid, 0, "incomplete", 1, (2, 0), [(2, 0), (2, 0)], vec![]),
+		(Bead, 0, "hit", 1, (1, 0), [(3, 0), (3, 0)], vec![]),
+		(Braid, 0, "incomplete", 1, (2, 0), [(4, 0), (4, 0)], vec![]),
 	] {
 		let mut p = practice(exercise.index());
 		let before = p.lesson.pieces.clone();
@@ -291,11 +291,13 @@ fn compare_each_contact_and_show_both_endpoint_scores_before_removal() {
 		assert!(!p.solved && p.feedback.contains(why), "{exercise:?}: {}", p.feedback);
 		assert_eq!(p.lesson.pieces, before);
 		assert_eq!(p.selected, Some(Hand(wrong)));
+		assert_eq!(p.phase, 0);
 		let preview = p.contact.as_ref().unwrap();
+		assert!(preview.removed.is_empty());
 		if exercise == Bead {
-			assert_eq!(preview.effect, (0, 1));
-		} else if exercise == Braid {
 			assert_eq!(preview.effect, (0, 0));
+		} else if exercise == Braid {
+			assert_eq!(preview.effect, (0, 1));
 		}
 		p.input(Hand(right));
 		assert!(p.contact.is_none());

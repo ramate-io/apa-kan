@@ -27,6 +27,8 @@ pub struct Opponent {
 	pub capture: Option<String>,
 	#[serde(default)]
 	pub zags: Vec<String>,
+	#[serde(default)]
+	pub beads: Vec<String>,
 	pub emblem: Option<String>,
 	#[serde(default = "one")]
 	pub dots: u8,
@@ -101,14 +103,19 @@ pub(super) fn install(game: &mut Game, pieces: &[Opponent]) -> Result<(), String
 			.map(|c| TileColor::parse(c).map(|color| (color, RingType::Normal)))
 			.collect::<Result<Vec<_>, _>>()
 			.map_err(|msg| err(&msg))?;
-		for name in &piece.zags {
-			let color = TileColor::parse(name).map_err(|msg| err(&msg))?;
-			if !parts.iter().any(|&(c, _)| c == color) {
-				return Err(err("zag color missing from tile"));
-			}
-			for (c, kind) in &mut parts {
-				if *c == color {
-					*kind = RingType::Zag;
+		for (names, ring) in [(&piece.zags, RingType::Zag), (&piece.beads, RingType::Bead)] {
+			for name in names {
+				let color = TileColor::parse(name).map_err(|msg| err(&msg))?;
+				if !parts.iter().any(|&(c, _)| c == color) {
+					return Err(err("marked color missing from tile"));
+				}
+				for (c, kind) in &mut parts {
+					if *c == color {
+						if *kind != RingType::Normal && *kind != ring {
+							return Err(err("conflicting ring types"));
+						}
+						*kind = ring;
+					}
 				}
 			}
 		}
@@ -258,12 +265,24 @@ dots = 1
 	}
 
 	#[test]
+	fn one_hit_ties_a_single_against_fixed_and_patrolling_guards() {
+		for piece in ["kind = 'fixed'\nnode = 1", "kind = 'bot'\nnode = 3\npatrol = [3,4,5]"] {
+			let mut g =
+				build(&format!("[[opponents]]\n{piece}\ncolor = 'green'\nzags = ['green']"))
+					.unwrap();
+			assert!(g.apply(ADD).unwrap().removals.is_empty());
+			assert_eq!(g.tile_score(0), Some((1, 1)));
+			assert_eq!(g.bench(Player::One).len(), 1);
+		}
+	}
+
+	#[test]
 	fn fixed_pieces_apply_pressure_and_allow_matching_pass_through() {
 		let mut game = build(
 			r#"
 [[opponents]]
 kind = "fixed"
-colors = ["green", "orange"]
+colors = ["green", "orange", "orange"]
 zags = ["orange"]
 node = 1
 "#,
@@ -306,7 +325,7 @@ node = 1
 			r#"
 [[opponents]]
 kind = "bot"
-color = "green"
+colors = ["green", "green"]
 zags = ["green"]
 node = 3
 patrol = [3, 4, 5]
@@ -404,6 +423,8 @@ patrol = [3, 5]
 	fn invalid_ring_lists_and_marks_are_rejected() {
 		for spec in [
 			"colors = []",
+			"color = 'green'\nbeads = ['blue']",
+			"color = 'green'\nbeads = ['green']\nzags = ['green']",
 			"color = 'green'\nzags = ['orange']",
 			"color = 'green'\nemblem = 'unknown'",
 			"colors = ['blue', 'green', 'blue', 'teal']",

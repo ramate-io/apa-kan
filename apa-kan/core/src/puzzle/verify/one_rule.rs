@@ -68,12 +68,12 @@ fn thorn_path_exposed_single_returns_to_hand() {
 	let mut g = game("thorn");
 	let tile = g.bench(Player::One)[0];
 	let guard = g.tile_at(4).unwrap();
-	assert_eq!(g.edge_channels(tile, guard).zag_mismatch, 1);
+	assert_eq!(g.edge_channels(tile, guard).zag_mismatch, 2);
 	g.apply(route[0]).unwrap();
 	let loss = g.apply(mv(0, 1)).unwrap();
 	assert_eq!(loss.removals.len(), 1);
 	let r = &loss.removals[0];
-	assert_eq!((r.tile, r.node, r.matches, r.mismatches), (tile, 1, 1, 1));
+	assert_eq!((r.tile, r.node, r.matches, r.mismatches), (tile, 1, 1, 2));
 	assert_eq!(g.tile_at(4), Some(guard));
 	assert_eq!(g.tile_at(1), None);
 	assert_eq!(g.bench(Player::One), [tile]);
@@ -100,22 +100,33 @@ fn dewdrop_only_the_unmatched_bead_falls() {
 	let bead = g.bench(Player::One)[0];
 	let plain = g.bench(Player::One)[1];
 	let guard = g.tile_at(3).unwrap();
-	assert_eq!(g.edge_channels(bead, plain).bead_match, 1);
-	assert_eq!(g.edge_score(plain, guard), (0, 0));
-	assert_eq!(g.edge_score(bead, guard), (0, 1));
+	let satisfied = g.edge_channels(bead, plain);
+	assert_eq!((satisfied.bead_match, satisfied.bead_mismatch, satisfied.normal_match), (0, 0, 1));
+	assert_eq!(g.edge_score(plain, guard), (0, 1));
+	assert_eq!(g.edge_score(bead, guard), (0, 2));
 	g.apply(add(0, 0)).unwrap();
 	let loss = g.apply(mv(0, 1)).unwrap();
 	assert_eq!(loss.removals.len(), 1);
 	let r = &loss.removals[0];
 	assert!(r.bead_needed && r.tile == bead);
+	assert_eq!((r.matches, r.mismatches), (1, 2));
 	assert_eq!(g.tile_at(3), Some(guard));
 	assert_eq!(g.bench(Player::One), [plain, bead]);
+	// Remove only the guardian's bead. A plain miss alone ties the single.
+	let mut control = PuzzleSpec::load("dew").unwrap();
+	control.opponents[0].beads.clear();
+	let mut g = control.build_game().unwrap();
+	g.apply(add(0, 0)).unwrap();
+	assert!(g.apply(mv(0, 1)).unwrap().removals.is_empty());
+	assert_eq!(g.tile_score(1), Some((1, 1)));
 }
 
 #[test]
 fn woven_bridge_requires_both_braid_colors() {
 	let route = [add(0, 0), mv(0, 1), add(0, 0), mv(0, 2), add(0, 0)];
-	for path in verify("weave", &route) {
+	let wins = verify("weave", &route);
+	assert_eq!(wins.len(), 2);
+	for path in wins {
 		let mut g = game("weave");
 		for a in path {
 			g.apply(a).unwrap();
@@ -126,14 +137,21 @@ fn woven_bridge_requires_both_braid_colors() {
 			.find(|&n| g.tile_at(n).unwrap().braid_ring_count() > 0)
 			.unwrap();
 		let ch = g.edge_channels(center, g.tile_at(end).unwrap());
-		assert_eq!((ch.braid_match, ch.normal_match), (2, 0));
-		assert!(g.linked(0, end));
+		assert_eq!((ch.braid_match, ch.normal_match), (2, 1));
+		for n in [1, 2] {
+			assert!(g.linked(0, n) && g.linked(n, 0));
+			assert_eq!(
+				g.edge_score(center, g.tile_at(n).unwrap()),
+				(if n == end { 2 } else { 1 }, 0)
+			);
+		}
 	}
 	// Keep the pink strand and change only one of the two braid
-	// colors. Sharing just blue does not link or produce pressure.
+	// colors. The failed braid cancels the plain blue match.
 	let mut partial = PuzzleSpec::load("weave").unwrap();
 	partial.hand[2].rings[2] = TileColor::Orange;
 	let mut g = partial.build_game().unwrap();
+	assert!(!can_finish(&g, partial.par.unwrap()));
 	for a in route {
 		assert!(g.apply(a).unwrap().removals.is_empty());
 	}

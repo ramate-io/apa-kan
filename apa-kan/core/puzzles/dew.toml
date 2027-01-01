@@ -1,5 +1,5 @@
 name = "Dewdrop"
-description = "Match the bead with blue. A bead beside green creates pressure."
+description = "Two unmatched beads give two pressure. Keep them apart."
 par = 4
 
 [theme]
@@ -50,3 +50,4 @@ dots = 1
 node = 3
 kind = "fixed"
 colors = ["green"]
+beads = ["green"]

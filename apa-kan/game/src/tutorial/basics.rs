@@ -344,7 +344,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 		chain(p, to);
 		return;
 	}
-	let g = setup(&p.lesson, RuleSet::developed_c());
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	match exercise {
 		Match | Join | Miss | Capture | Resist | Trade | Cancel | Bead | Braid => place(p, &g, to),
 		_ => move_or_swap(p, g, to, exercise),
@@ -355,7 +355,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 // a real color goal even when the lesson offers several correct landings.
 fn walk(p: &mut Practice, to: u8, exercise: Basic) {
 	use Action::Site;
-	let g = setup(&p.lesson, RuleSet::developed_c());
+	let g = setup(&p.lesson, RuleSet::pattern_maker());
 	p.lesson.outline.clear();
 	if let Some(t) = g.tile_at(to) {
 		if t.owner == One {
@@ -415,7 +415,7 @@ fn chain(p: &mut Practice, to: u8) {
 	use Action::Site;
 	let g = p
 		.chain
-		.get_or_insert_with(|| Box::new(setup(&p.lesson, RuleSet::developed_c())));
+		.get_or_insert_with(|| Box::new(setup(&p.lesson, RuleSet::pattern_maker())));
 	let (start, goal) = match p.chain_moves {
 		0 => (0, 2),
 		1 => (5, 6),

@@ -688,7 +688,13 @@ fn instructions(
 					format!(
 						"{} {}",
 						lib.palette.name(tile.rings[slot]),
-						if tile.ring_is_zag(slot) { "zigzag" } else { "plain" }
+						if tile.zag_ring_count() == 2 {
+							"×2 zags"
+						} else if tile.ring_is_zag(slot) {
+							"zigzag"
+						} else {
+							"plain"
+						}
 					)
 				} else {
 					format!(
@@ -1266,7 +1272,7 @@ fn board(
 		note(c, f, stage, size * Vec2::new(0.50, 0.33), &effect, INK, label_size);
 		for (i, (defense, pressure)) in contact.scores.into_iter().enumerate() {
 			let pos = Vec2::new(centers[3 + i].x, size.y * 0.79);
-			let color = if pressure >= defense { RUST } else { TEAL };
+			let color = if contact.removed.contains(&(3 + i as u8)) { RUST } else { TEAL };
 			note(c, f, stage, pos, &format!("{pressure} / {defense}"), color, label_size);
 		}
 		note(c, f, stage, size * Vec2::new(0.5, 0.94), "Pressure / defense", MUTED, label_size);

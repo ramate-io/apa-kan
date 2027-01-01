@@ -12,11 +12,11 @@ Previously Basics began with a counting quiz and a capture before the first walk
 2. **Paths** — Count Harteld’s marks. Try **1**, show a hint, then pick **2**. Walk the upper path twice, first through an empty site and then through a green tile. When the middle ring turns blue, try the same path before taking the lower branch.
 3. **Helpers** — Try **B** without support, then move **A**. In the next position **B** has a teal match that ties a blue hit. Next choose the triple with two different helpers. A single neighbor matching twice still counts once. Try the route with the rival helper, then cross with friendly support. Finish by hopping Harteld, bringing the helper alongside and hopping again.
 4. **Trading places** — Select the plain single, then the adjacent double. Both stay ivory. Neither can return to its old site for two more actions.
-5. **Plain links** — Choose **B** for green, then **B** between green and orange. Try a miss on purpose. It adds no pressure.
-6. **Pressure** — Place the blue zigzag on gold. Compare pressure against defense on both sides before continuing. The same hit takes a single, leaves a double and removes both when both are singles. Finally match orange while hitting blue. Equal strongest candidates leave a neutral contact.
-7. **Beads and braids** — Try the first tile in each position. Missing a bead adds pressure. An incomplete braid gives no link and adds no pressure. Try the second tile to make a positive link.
+5. **Plain links** — Choose **B** for green, then **B** between green and orange. Try a miss on purpose. A single with one pressure and one defense stays in play.
+6. **Pressure** — Hit the same blue single with two blue zags. The single falls and the double stays. Try again with Crescent Moon on the single. Its one occupied neighbor adds one defense, so it survives. In the next position Carving raises two hits to three and both tiles fall together. Only a MOVE that takes an enemy gains one temporary defense on landing. Finally, match orange while hitting blue. The two candidates cancel on that edge.
+7. **Beads and braids** — An unmatched green bead cancels the plain blue match. Satisfy the bead to restore the plain link. A failed braid can add pressure while still supporting a friendly move. Complete both colors to score two.
 
-The mode chooser also offers **Puzzles** (place Squib and reach the green leaf), **Head-to-Head** (place, swap with an opponent, then defend a Seed through the reply) and **Tactics** (drafting, recovery and special contacts). Each has its own checkpoint. Going straight into First Steps keeps the separate Puzzle lesson available.
+The mode chooser also offers **Puzzles** (place Squib and reach the green leaf), **Head-to-Head** (place, swap with an opponent, then defend a Seed through the reply) and **Tactics** (drafting, recovery and special contacts). The swap breaks the rival’s Seed and completes yours. Hold the same five sites through the reply. Completing another pattern elsewhere cannot replace them. The guide covers Crown, Seed and Bulb. Each course has its own checkpoint. Going straight into First Steps keeps the separate Puzzle lesson available.
 
 Tap or click the board, or move focus with Tab, Shift+Tab or the arrow keys and confirm with Enter or Space.
 
@@ -32,9 +32,11 @@ The existing `ododo.tutorial.v1` save keeps the welcome choice and each course�
 
 In **Puzzles → Featured**, swipe or use the arrows to browse playlists. Start or continue a playlist, or choose **View boards** to see its puzzles. **Playlists** lists every track with your progress. You can also choose **Play First Steps** at the end of First moves.
 
-**First Steps** runs from The First Petal to The Night Garden. It introduces movement, friendly support, guardians, the Crescent Moon emblem, swaps, all four ring types and how to defend a tile against multiple hits. Use **Hint** for an optional clue. The original five puzzles and their scores are in **Warm-ups**.
+**First Steps** runs from The First Petal to The Night Garden. It introduces movement, friendly support, guardians, the Crescent Moon emblem, swaps, all four ring types and how to defend a tile against multiple hits. Use **Hint** for an optional clue. In Strange Company try both doubles beside the guardian. Each survives two pressure. Check support on the left tile and try moving it to the flower. The original five puzzles and their scores are in **Warm-ups**.
 
 A second after you solve a puzzle, a dialog offers the next board. Tap its name to play, or choose **View board** to study your solution. Tap **Continue** when you’re ready. If you skipped a board in a playlist, the playlist comes back to it. First Bloom appears in both Warm-ups and Beginner, so one win advances both. Once every board has a score, you can shuffle that playlist or replay it in order.
+
+On revised boards, **Earlier rules** marks a saved result from before the change. It counts toward completion. Your first new win starts a separate best, even over par.
 
 To find a specific board, type part of its name into **Search puzzles**. Choosing a result starts a standalone puzzle. Search results, **Completed** and direct links continue in catalog order, wrapping after the last board. Clear the search to return to your previous tab.
 

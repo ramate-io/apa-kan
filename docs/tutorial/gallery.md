@@ -42,9 +42,9 @@ The player moves an ivory tile before answering any questions. A failed landing 
 |---|---|
 | [![Two-step practice in landscape orientation.](gallery/tutorial-phone-02-landscape.png)](gallery/tutorial-phone-02-landscape.png) | [![Desktop opening with the task and board side by side.](gallery/tutorial-desktop-01-first-move.png)](gallery/tutorial-desktop-01-first-move.png) |
 
-## Contacts
+## Earlier contact examples
 
-The same blue hit meets one ring, two rings and then another single. The readouts compare pressure and defense before removal.
+These archived frames use Developed C. In the current J7 lesson one hit ties a single, two hits remove it and a lone neighbor activates Crescent Moon. See the [current walkthrough](README.md#try-it).
 
 | Clean hit | Survival | Trade |
 |---|---|---|
@@ -72,7 +72,9 @@ The same blue hit meets one ring, two rings and then another single. The readout
 |---|---|---|
 | [![A one-step attempt leaves the two-mark tile selected.](gallery/playlist-phone-stones-miss.png)](gallery/playlist-phone-stones-miss.png) | [![The longer branch also wins in four moves.](gallery/playlist-phone-fork-over-par.png)](gallery/playlist-phone-fork-over-par.png) | [![All five results including First Bloom.](gallery/playlist-phone-first-steps.png)](gallery/playlist-phone-first-steps.png) |
 
-## One New Rule
+## One New Rule before J7
+
+These frames predate the updated Thorn Path, Dewdrop and Woven Bridge contacts. See the [current boards and routes](../puzzle-bounds.md#warm-ups-and-one-new-rule).
 
 | Board | Opening | Finish |
 |---|---|---|

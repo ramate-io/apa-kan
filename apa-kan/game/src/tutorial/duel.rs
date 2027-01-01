@@ -103,9 +103,10 @@ pub(super) fn lesson(step: usize) -> Lesson {
 		}
 		_ => {
 			view.title = "Hold for one reply";
-			view.task = "You need to keep these same five sites through the rival’s next action.";
+			view.task = "Keep these five sites through the reply. A different pattern won’t count.";
 			view.hint = "Play their reply. Watch the five outlined sites as your rival adds a tile at home.";
-			view.success = "You still own all five marked sites, so you win. Any of the three patterns can win this way.";
+			view.success =
+				"All five sites held. You win! See Crown, Seed and Bulb in the pattern guide.";
 			view.outline = marked(&g);
 		}
 	}
@@ -142,7 +143,7 @@ fn defend(p: &mut Practice, node: u8) {
 		p.lesson.pieces = g.tiles().collect();
 		p.lesson.gold.retain(|&n| n != 1);
 		p.lesson.outline = vec![1];
-		p.feedback = "Their four marked tiles no longer form a Seed. Look at your new formation.";
+		p.feedback = "Their marked tiles no longer form a Seed. Look at your new formation.";
 	}
 }
 

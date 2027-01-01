@@ -1,4 +1,4 @@
-// Real touch input on the compiled canvas. Each route starts with a
+// Real pointer and touch input on the compiled canvas. Each route starts with a
 // compacted hand index or "board", followed by zero-based sites.
 import assert from "node:assert/strict";
 
@@ -7,13 +7,13 @@ const first = [
 	["roads", "Two Roads", 4, [[0,0,3], [0,0,4]]],
 	["helping", "A Helping Hand", 4, [[0,0,1], [0,0,2]]],
 	["company", "Strange Company", 6, [[0,0], [1,1], ["board",0,3], [0,2], ["board",1,4], ["board",2,5]]],
-	["narrows", "Thorn Narrows", 6, [[0,0,2], [0,0,1,3], ["board",2,4]]],
+	["narrows", "Thorn Narrows", 6, [[0,0,2,4], [0,0,1,3]]],
 	["morning", "Morning Dew", 5, [[0,0], ["board",0,2], [0,0,1], ["board",1,3]]],
 	["moon-pass", "Moon Pass", 5, [[0,0], ["board",0,1], ["board",1,2], [0,0,3]]],
 	["trading", "Trading Places", 7, [[0,0], [1,1,2], ["board",2,0,3], [0,1,4]]],
 	["threads", "Loose Threads", 4, [[0,1], [0,0], ["board",1,2], [0,1]]],
 	["sisters", "Three Sisters", 6, [[0,0], [0,1], [0,2], ["board",1,4], ["board",0,3], ["board",2,5]]],
-	["bond", "The Stronger Bond", 7, [[1,0,3], [0,0,1], [0,0,6], ["board",1,2]]],
+	["bond", "The Stronger Bond", 7, [[1,0,3], [0,0,1,2], [0,0,6]]],
 	["night-garden", "The Night Garden", 6, [[0,2], [2,4], ["board",2,3], [0,2], [0,1], ["board",4,0]]],
 ];
 const warmups = [
@@ -39,17 +39,21 @@ export async function playlists(browser, helpers) {
 	await run(browser, helpers, false);
 	await run(browser, helpers, false, true);
 	await run(browser, helpers, true);
+	await run(browser, helpers, false, false, true);
+	await run(browser, helpers, false, true, true);
 }
 
-async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, puzzleRoute}, blocked, original = false) {
-	const viewport = blocked ? {width:320, height:640} : {width:390, height:844};
-	const page = await browser.newPage({viewport, hasTouch:true, isMobile:true});
-	const profile = blocked ? "narrow" : original ? "warmups" : "phone";
+async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tapPhoneButton, clickButton, puzzleRoute}, blocked, original = false, desktop = false) {
+	const viewport = desktop ? {width:1280, height:900} : blocked ? {width:320, height:640} : {width:390, height:844};
+	const page = await browser.newPage({viewport, hasTouch:!desktop, isMobile:!desktop});
+	const profile = desktop ? (original ? "desktop-warmups" : "desktop") : blocked ? "narrow" : original ? "warmups" : "phone";
 	const course = original ? warmups : first;
 	const courseName = original ? "Warm-ups" : "First Steps";
 	watch(page, "playlist-" + profile);
 	const wait = (test, msg) => waitSnap(page, test, "playlist " + msg);
-	const tap = label => tapPhoneButton(page, label);
+	const tap = label => (desktop ? clickButton : tapPhoneButton)(page, label);
+	const press = (x, y) => desktop ? page.mouse.click(x, y) : page.touchscreen.tap(x, y);
+	const inspect = desktop ? "Double-click to inspect ×" : "Hold to inspect ×";
 	// The third card can sit behind the fixed footer, especially after
 	// completing a track inserts a shuffle action in the preceding card.
 	async function tapCourse(action) {
@@ -65,7 +69,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		await tap(label);
 	}
 	const capture = label => shot(page, "playlist-" + profile + "-" + label);
-	const route = (index, ...stops) => puzzleRoute(page, index, stops, true);
+	const route = (index, ...stops) => puzzleRoute(page, index, stops, !desktop);
 
 	// Account IDs depend on the host. Seed a historical score when Bevy
 	// first reads its own profile. Leave account storage untouched.
@@ -90,27 +94,27 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		const start = await wait(s => s.match?.board === name && !s.match.intro && !s.match.moves, name);
 		if (key === "helping") {
 			await wait(s => s.control_tip === "Inspect", "first double");
-			await tap("Hold to inspect ×");
+			await tap(inspect);
 			await wait(s => !s.control_tip, "dismiss double tip");
 		}
 		if (key === "crossing") {
-			await wait(s => s.control_tip === "Inspect" && has(s, "Hold to inspect ×"), "first guardian");
+			await wait(s => s.control_tip === "Inspect" && has(s, inspect), "first guardian");
 			await capture("inspect-tip");
 			const before = await snap(page);
-			const bubble = before.buttons.find(b => b.label === "Hold to inspect ×");
+			const bubble = before.buttons.find(b => b.label === inspect);
 			const [x, y] = before.match.nodes[1];
 			assert(Math.abs(bubble.y - y) < 4 && bubble.x + bubble.w / 2 < x);
 			// Play through the tip. It must stay on the guardian and leave the
 			// instruction above the selected hand tile unobstructed.
-			await page.touchscreen.tap(...before.match.hand[0]);
+			await press(...before.match.hand[0]);
 			const picked = await wait(s => s.match.selection === "Bench(0)", "select with tip visible");
 			await wait(s => s.frame > picked.frame + 4, "settled guardian pointer");
 			const active = await snap(page);
 			assert.deepEqual(active.buttons.find(b => b.label === bubble.label), bubble);
 			await capture("inspect-selected");
-			await page.touchscreen.tap(...active.match.nodes[0]);
+			await press(...active.match.nodes[0]);
 			await wait(s => s.match.moves === 1 && s.control_tip === "Inspect", "place with tip visible");
-			await tap("Hold to inspect ×");
+			await tap(inspect);
 			await wait(s => !s.control_tip && s.match.moves === 1, "close without changing play");
 			await tap("Undo");
 			const closed = await wait(s => !s.control_tip && !s.match.moves, "undo placement");
@@ -140,35 +144,52 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		};
 		if (key === "roads") {
 			await route(0,0);
-			await page.touchscreen.tap(...(await snap(page)).match.nodes[0]);
+			await press(...(await snap(page)).match.nodes[0]);
 			const pick = await wait(s => s.match.selection === "Piece(0)", "select blue");
-			await page.touchscreen.tap(...pick.match.nodes[4]);
+			await press(...pick.match.nodes[4]);
 			const miss = await wait(s => s.match.warning.includes("shares no color"), "wrong guardian");
 			assert.equal(miss.match.moves, 1);
 			await capture("roads-blocked");
-			await page.touchscreen.tap(...miss.match.nodes[3]);
+			await press(...miss.match.nodes[3]);
 			await checkNote("crossed", "Shared color");
 			await route(...routes[1]);
 		} else if (key === "company") {
-			// A neutral guardian alone cannot support a move.
+			// A guardian alone cannot support a move.
 			await route(2,1);
-			await page.touchscreen.tap(...(await snap(page)).match.nodes[1]);
+			await press(...(await snap(page)).match.nodes[1]);
 			const pick = await wait(s => s.match.selection === "Piece(1)", "select plain double");
-			await page.touchscreen.tap(...pick.match.nodes[4]);
+			await press(...pick.match.nodes[4]);
 			const blocked = await wait(s => s.match.warning.includes("friendly neighbor"), "guardian isn't a helper");
 			assert.equal(blocked.match.moves, 1);
 			await capture("company-guardian");
 			await undoTo(0);
 			await route(...routes[0]);
 			await route(0,1);
-			const lost = await checkNote("conflict", "Two neighbors miss the bead");
-			assert.equal(lost.hand.length, 2);
-			assert.deepEqual(lost.puzzle_progress, [0,3]);
+			const stuck = await checkNote("conflict", "Support 0/1");
+			assert.equal(stuck.hand.length, 1);
+			assert.deepEqual(stuck.puzzle_progress, [0,3]);
+			await press(...stuck.nodes[0]);
+			await wait(s => s.match.selection === "Piece(0)", "select unsupported double");
+			await press(...stuck.nodes[3]);
+			const denied = await wait(s => s.match.warning.includes("no support"), "unsupported move");
+			assert.equal(denied.match.moves, 2);
+			await capture("company-no-support");
 			await undoTo(1);
 			await route(...routes[1]);
-			const safe = await checkNote("helper", "A neutral neighbor");
+			const safe = await checkNote("helper", "Support 1/1");
 			assert.equal(safe.hand.length, 1);
 			for (const r of routes.slice(2)) await route(...r);
+		} else if (key === "narrows") {
+			await route(0,0,1);
+			await checkNote("wrong-bank", "Zigzag hit");
+			await undoTo(1);
+			await route("board",0,2);
+			await checkNote("safe", "The zags miss");
+			await route(0,0);
+			await checkNote("crowded", "Extra neighbor");
+			await undoTo(2);
+			await route("board",2,4);
+			await route(...routes[1]);
 		} else if (key === "morning") {
 			await route(...routes[0]);
 			await route("board",0,1);
@@ -176,9 +197,9 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			assert.equal(lost.hand.length, 2);
 			await undoTo(1);
 			await route(...routes[1]);
-			await checkNote("match", "The bead matches");
+			await checkNote("match", "Blue satisfies");
 			await route(...routes[2]);
-			await checkNote("plain", "Plain ring");
+			await checkNote("plain", "One unmatched bead");
 			await route(...routes[3]);
 		} else if (key === "trading") {
 			await route(...routes[0]);
@@ -192,22 +213,22 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 		} else if (key === "threads") {
 			// The left lantern is also a start, the right one needs a move.
 			const board = (await snap(page)).match;
-			await page.touchscreen.tap(...board.hand[0]);
+			await press(...board.hand[0]);
 			await wait(s => s.match.selection === "Bench(0)", "select double");
-			await page.touchscreen.tap(...board.nodes[2]);
+			await press(...board.nodes[2]);
 			const goal = await wait(s => s.match.warning.includes("into this lantern"), "lantern role");
 			assert.equal(goal.match.moves, 0);
 			assert.equal(goal.match.selection, "Bench(0)");
 			await capture("threads-lantern");
-			await page.touchscreen.tap(...goal.match.nodes[1]);
+			await press(...goal.match.nodes[1]);
 			await wait(s => s.match.moves === 1, "place at the middle lantern");
 			await route(1,0);
 			const full = await checkNote("full", "Both colors match");
 			assert.deepEqual(full.puzzle_progress, [2,3]);
-			// Swap which triple is left in hand. The partial braid ties
+			// Swap which triple is left in hand. The partial braid adds to
 			// the guardian's pressure and returns to hand on placement.
 			for (const r of routes.slice(2)) await route(...r);
-			const lost = await checkNote("returned", "Partial braid.");
+			const lost = await checkNote("returned", "Partial braid");
 			assert.equal(lost.moves, 4);
 			assert.equal(lost.hand.length, 1);
 			assert.deepEqual(lost.puzzle_progress, [2,3]);
@@ -219,28 +240,38 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			const partial = await checkNote("partial", "One shared color");
 			assert.deepEqual(partial.puzzle_progress, [2,3]);
 			for (const r of routes.slice(2)) await route(...r);
-		} else if (key === "night-garden") {
-			// First test an unmatched bead, then a braid without enough defense.
-			await route(0,2);
-			await route(1,1);
-			await checkNote("bead", "An unmatched bead added pressure");
-			await undoTo(1);
-			await undoTo(0);
-			await route(3,4);
-			await route(1,1);
-			await route("board",4,0);
-			await checkNote("zags", "Zags hit for 2 against 2 defense");
+		} else if (key === "weave") {
+			await route(...routes[0]);
+			// A triple with only one helper cannot clear the start.
+			await route(1,0);
+			await wait(s => s.match.over && s.match.moves === 3, "triple stranded");
+			await capture("weave-stranded");
 			await undoTo(2);
-			await undoTo(1);
-			await undoTo(0);
+			await route(0,0);
+			const gap = await checkNote("weave-gap", "No link yet");
+			assert.deepEqual(gap.puzzle_progress, [0,2]);
+			await route("board",0,2);
+			await route(...routes[2]);
+			assert.deepEqual((await snap(page)).match.puzzle_progress, [2,2]);
+		} else if (key === "bond") {
+			await route(2,0,3);
+			await route(0,0,1);
+			await checkNote("wrong-helper", "Exposed braid");
+			for (const n of [3,2,1,0]) await undoTo(n);
+			await route(...routes[0]);
+			await route(0,0,1);
+			await checkNote("survives", "Two rings plus");
+			await route("board",1,2);
+			await route(...routes[2]);
+		} else if (key === "night-garden") {
 			// Compare both braids at the same guarded lantern. Only the triple
-			// shares the third zag color. Undo and win with the double.
+			// also attracts the orange sentry. Undo and win with the double.
 			for (const r of routes.slice(0, -1)) await route(...r);
 			const ready = (await snap(page)).match;
 			assert.deepEqual(ready.puzzle_progress, [3,4]);
 			await capture("night-garden-choice");
 			await route("board",1,0);
-			const lost = await checkNote("triple", "All three zags hit");
+			const lost = await checkNote("triple", "Six zag hits");
 			assert.equal(lost.hand.length, 1);
 			assert.deepEqual(lost.puzzle_progress, [2,4]);
 			await undoTo(5);
@@ -253,36 +284,39 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			await route(...routes[0]);
 			const placed = (await snap(page)).match;
 			await route("board",0,5);
-			const lost = await wait(s => s.match.notice?.startsWith("Two zags"), "double zag capture");
+			const lost = await wait(s => s.match.notice?.startsWith("Three zags"), "triple zag capture");
 			assert.equal(lost.match.hand.length, placed.hand.length + 1);
-			await capture("moon-pass-double");
+			await capture("moon-pass-three");
 			await tap("Undo");
-			const restored = await wait(s => s.match.moves === 1, "undo double zag");
+			const restored = await wait(s => s.match.moves === 1, "undo triple zag");
 			assert.deepEqual(restored.match.hand, placed.hand);
 			await route(...routes[1]);
-			const saved = await wait(s => s.match.notice?.startsWith("One zag"), "crescent save");
+			const saved = await wait(s => s.match.notice?.startsWith("Two zags"), "crescent save");
 			assert.deepEqual(saved.match.hand, placed.hand);
-			await capture("moon-pass-single");
+			await capture("moon-pass-two");
+			await route(0,0);
+			await checkNote("crowded", "Crescent needs");
+			await undoTo(2);
 			for (const rest of routes.slice(2)) await route(...rest);
 		} else if (key === "stones" || key === "crossing") {
 			// A rejected tap must keep the selected tile ready to move.
 			await route(0,0);
-			await page.touchscreen.tap(...(await snap(page)).match.nodes[0]);
+			await press(...(await snap(page)).match.nodes[0]);
 			const selected = await wait(s => s.match.selection === "Piece(0)", name + " select");
-			await page.touchscreen.tap(...selected.match.nodes[1]);
+			await press(...selected.match.nodes[1]);
 			const reason = key === "stones" ? "exactly two steps" : "guardian counts as one step";
 			const wrong = await wait(s => s.match.warning.includes(reason), name + " missed landing");
 			assert.equal(wrong.match.moves, 1);
 			assert.equal(wrong.match.selection, "Piece(0)");
 			await capture(key + "-miss");
-			await page.touchscreen.tap(...wrong.match.nodes[2]);
+			await press(...wrong.match.nodes[2]);
 		} else if (key === "thorn" || key === "dew") {
 			await route(0,0);
 			const placed = (await snap(page)).match;
 			await route("board",0,1);
 			const cause = key === "thorn" ? "Zigzag hit" : "Unmatched bead";
 			const lost = await wait(s => s.match.notice?.startsWith(cause), name + " capture");
-			assert.match(lost.match.notice, /1 pressure vs 1 defense.*Back in hand/);
+			assert.match(lost.match.notice, /2 pressure vs 1 defense.*Back in hand/);
 			assert.equal(lost.match.hand.length, placed.hand.length + 1);
 			await capture(key + "-capture");
 			await tap("Undo");
@@ -304,7 +338,7 @@ async function run(browser, {watch, load, reload, waitSnap, shot, log, snap, tap
 			}
 			if (key === "beside") {
 				await tap("•••");
-				await wait(s => has(s, "Retry") && has(s, "Help"), "secondary toolbar");
+				await wait(s => desktop ? has(s, "Give up") : has(s, "Retry") && has(s, "Help"), "secondary toolbar");
 				await capture("more");
 				await tap("Close");
 				await tap("Hint");
