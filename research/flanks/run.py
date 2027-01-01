@@ -13,9 +13,11 @@ from time import monotonic
 out = Path("out")
 workers = int(os.environ.get("WORKERS", "4"))
 replay_only = "--replay" in sys.argv
-five_site = "--five" in sys.argv
+horn = "--horn" in sys.argv
+five_site = horn or "--five" in sys.argv
 if five_site:
     import five
+    books = five.HORN_BOOKS if horn else five.BOOKS
     assert "--abc" not in sys.argv and "--collectors" not in sys.argv
 collectors = "--collectors" in sys.argv
 if collectors:
@@ -55,10 +57,10 @@ def play(seed, swap, arm, prior=None, check=False):
     frames = subprocess.check_output(cmd + ["inspect"], input=data, env=env)
     result = json.loads(data)
     assert result.get("book", "flanks" if result["flanks"] else "arc") == arm
-    if five_site and arm in five.BOOKS:
+    if five_site and (horn or arm in books):
         five.verify_shapes(arm, json.loads(frames))
         if seed in five.SEEDS:
-            assert result["hands"] == json.loads(five.archive(seed,swap))["hands"]
+            assert result["hands"] == json.loads(five.archive(seed,swap,horn))["hands"]
     return data, frames
 
 
@@ -66,12 +68,12 @@ def run(job):
     seed, swap, arm = job
     key = f"{seed}-{int(swap)}-{arm}"
     dest = out / f"{key}.json.gz"
-    control = five_site and arm not in five.BOOKS
+    control = five_site and arm not in books
     prior = None
     if dest.exists() or (replay_only and not control):
         prior = gzip.decompress(dest.read_bytes())
     if control:
-        original = five.archive(seed, swap)
+        original = five.archive(seed, swap, horn)
         assert prior is None or prior == original
         prior = original
     data, frames = play(*job, prior)
@@ -90,14 +92,15 @@ if __name__ == "__main__":
             for seed, row in five.COLLECTORS.items():
                 (out / f"{seed}.hands").write_text(json.dumps(row["hands"]))
             if "--pilot" in sys.argv:
-                pilots = [(760012,False,b) for b in five.BOOKS]*2
+                pilots = [(760012,False,b) for b in books]*2
                 data = list(pool.map(lambda job: play(*job), pilots))
                 assert data[:2] == data[2:]
                 assert json.loads(data[0][0])["hands"] == json.loads(data[1][0])["hands"]
-                assert play(87100210,True,"cudgel")[0] == five.archive(87100210,True)
+                control_book = "trident" if horn else "cudgel"
+                assert play(87100210,True,control_book)[0] == five.archive(87100210,True,horn)
                 print("Both pilots reproduced, confirmed geometry and control parity",round(monotonic()-start,1))
             else:
-                list(pool.map(run, five.jobs()))
+                list(pool.map(run, five.jobs(horn)))
         elif collectors:
             for seed, row in pairs.items():
                 (out / f"{seed}.hands").write_text(json.dumps(row["hands"]))

@@ -5,6 +5,8 @@ import zipfile
 from pathlib import Path
 
 BOOKS = ('quartet', 'trident')
+HORN_BOOKS = ('six', 'reduced')
+HORNS = ([11,12,14,15,13], [11,12,14,10,13])
 PROTOTYPES = {
     'crown': [10,11,13,14,15],
     'bow': [10,11,12,14,15],
@@ -24,28 +26,37 @@ def control(seed):
     return 'rim' if seed in STARTERS else 'cudgel'
 
 
-def jobs():
+def jobs(horn=False):
     for seed in SEEDS:
         for swap in (False, True):
-            for arm in (control(seed), *BOOKS):
+            books = ('trident', *HORN_BOOKS) if horn else (control(seed), *BOOKS)
+            for arm in books:
                 yield seed, swap, arm
 
 
-def archive(seed, swap):
+def archive(seed, swap, horn=False):
     file = 'abc-candidates.zip' if seed in STARTERS else 'collector-games.zip'
-    name = f'{seed}-{int(swap)}-{control(seed)}.json.gz'
+    if horn:
+        file = 'five-recordings.zip'
+    book = 'trident' if horn else control(seed)
+    name = f'{seed}-{int(swap)}-{book}.json.gz'
     with zipfile.ZipFile(file) as z:
         return gzip.decompress(z.read(name))
 
 
 def verify_shapes(arm, detail):
-    # Rotate the five user-confirmed paths by 45 degrees using the actual
+    # Rotate the user-confirmed paths by 45 degrees using the actual
     # Cartesian board, independently of the Rust ring-index construction.
     points = [complex(*p) for p in detail['positions']]
     step = complex(1,1)/2**.5
     for side,home in zip(detail['masks'], HOMES, strict=True):
         expected = set()
-        for name,path in PROTOTYPES.items():
+        paths = list(PROTOTYPES.items())
+        if arm in HORN_BOOKS:
+            paths.extend(('horn',path) for path in HORNS)
+        for name,path in paths:
+            if arm=='reduced' and name in ('bow','seed'):
+                continue
             if name=='trident' and arm=='quartet':
                 continue
             for r in range(8):
@@ -56,5 +67,5 @@ def verify_shapes(arm, detail):
                     nodes.append(hit)
                 if home.isdisjoint(nodes):
                     expected.add((name,tuple(sorted(nodes))))
-        assert len(side)==len(expected)==(20 if arm=='quartet' else 24)
+        assert len(side)==len(expected)=={'quartet':20,'trident':24,'six':34,'reduced':24}[arm]
         assert expected == {(name,tuple(nodes)) for name,nodes in side}

@@ -17,9 +17,10 @@ fn book() -> &'static str {
 
 fn name(f: Family) -> &'static str {
 	match f {
-		Family::Arc if matches!(book(), "quartet" | "trident") => "bow",
-		Family::Diamond if matches!(book(), "quartet" | "trident") => "bulb",
-		Family::DoubleTriangle if book() == "trident" => "trident",
+		Family::Arc if matches!(book(), "quartet" | "trident" | "six" | "reduced") => "bow",
+		Family::Diamond if matches!(book(), "quartet" | "trident" | "six" | "reduced") => "bulb",
+		Family::DoubleTriangle if matches!(book(), "trident" | "six" | "reduced") => "trident",
+		Family::Wheel if matches!(book(), "six" | "reduced") => "horn",
 		Family::DoubleTriangle => "flanks",
 		Family::Arc => book(),
 		_ => f.id(),
@@ -101,7 +102,7 @@ fn main() {
 	let expected = match (flanks, book()) {
 		(true, "arc") => 5,
 		(false, "arc") => 14,
-		(false, "quartet" | "trident") => 5,
+		(false, "quartet" | "trident" | "six" | "reduced") => 5,
 		(false, "scythe" | "rim" | "cudgel") => 10,
 		_ => panic!("invalid study book"),
 	};
@@ -110,10 +111,19 @@ fn main() {
 		let total = match book() {
 			"quartet" => 20,
 			"trident" => 24,
+			"six" => 34,
+			"reduced" => 24,
 			_ => 16 + expected,
 		};
 		assert_eq!(masks.len(), total);
-		let target = if flanks { Family::DoubleTriangle } else { Family::Arc };
+		let target = if matches!(book(), "six" | "reduced") {
+			assert_eq!(masks.iter().filter(|m| m.family == Family::Wheel).count(), 10);
+			Family::Crown
+		} else if flanks {
+			Family::DoubleTriangle
+		} else {
+			Family::Arc
+		};
 		assert_eq!(masks.iter().filter(|m| m.family == target).count(), expected);
 		assert_eq!(g.bench(p).len(), 11);
 		validate_draft(&rules, g.bench(p), &[]).unwrap();
@@ -165,6 +175,9 @@ fn main() {
 				.collect();
 			let occ = [Player::One, Player::Two].map(|side| g.pattern_occupancy(side));
 			frames.push(json!({"occ":occ,"lines":lines}));
+			if std::env::var_os("STUDY_PRESSURE").is_some() {
+				frames.last_mut().unwrap()["pressure"] = pressure(&g, &legal);
+			}
 		}
 		let near: BTreeSet<_> = g.pattern_threats(p).iter().map(|t| name(t.mask.family)).collect();
 		let a = legal[idx];
@@ -234,5 +247,83 @@ fn main() {
 		}
 	} else {
 		println!("{result}");
+	}
+}
+
+// Which families are indispensable to every immediate winning attack after
+// an alternative move? Hold claims can overlap. Keep a family only if some
+// defense leaves that family alone, for every winning attack.
+fn pressure(g: &Game, legal: &[apa_kan_core::game::Action]) -> Value {
+	if g.pattern_hold().is_some() {
+		return Value::Null;
+	}
+	let mut exposures = vec![];
+	let mut safe = vec![];
+	for (idx, &action) in legal.iter().enumerate() {
+		let mut child = g.clone();
+		child.apply(action).unwrap();
+		if child.status().is_over() {
+			if !matches!(child.status(), GameStatus::Won{winner,..} if winner!=g.current_player()) {
+				safe.push(idx);
+			}
+			continue;
+		}
+		let attacker = child.current_player();
+		let mut necessary: Option<BTreeSet<Family>> = None;
+		let mut example = None;
+		for attack in child.legal_actions() {
+			let mut end = child.clone();
+			end.apply(attack).unwrap();
+			if end.status().is_over() {
+				if matches!(end.status(), GameStatus::Won{winner,..} if winner==attacker) {
+					necessary = Some(BTreeSet::new());
+					break;
+				}
+				continue;
+			}
+			let Some(hold) = end.pattern_hold() else { continue };
+			let mut needed = BTreeSet::new();
+			let mut forced = true;
+			for reply in end.legal_actions() {
+				let mut after = end.clone();
+				after.apply(reply).unwrap();
+				let survivors = hold.surviving(after.pattern_occupancy(attacker));
+				if survivors.is_empty() {
+					forced = false;
+					break;
+				}
+				let family = survivors[0].family;
+				if survivors.iter().all(|m| m.family == family) {
+					needed.insert(family);
+				}
+			}
+			if forced {
+				example.get_or_insert(attack);
+				if let Some(prev) = &necessary {
+					needed.retain(|f| prev.contains(f));
+				}
+				necessary = Some(needed);
+				if necessary.as_ref().unwrap().is_empty() {
+					break;
+				}
+			}
+		}
+		match necessary {
+			None => safe.push(idx),
+			Some(set) if !set.is_empty() && child.pattern_hold().is_none() => {
+				exposures.push(json!([
+					idx,
+					format!("{action:?}"),
+					format!("{:?}", example.unwrap()),
+					set.into_iter().map(name).collect::<Vec<_>>()
+				]));
+			}
+			_ => {}
+		}
+	}
+	if exposures.is_empty() {
+		Value::Null
+	} else {
+		json!({"exposures":exposures,"safe":safe})
 	}
 }

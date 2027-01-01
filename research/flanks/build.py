@@ -19,7 +19,11 @@ with tempfile.TemporaryDirectory() as tmp:
     code = src.read_text()
     key = 'Self::BookA => &[Crown, Arc, Diamond, Seed],'
     assert code.count(key) == 1
-    code = code.replace(key, """Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("trident") =>
+    code = code.replace(key, """Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("six") =>
+                &[Crown, Arc, Seed, Diamond, DoubleTriangle, Wheel],
+            Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("reduced") =>
+                &[Crown, Diamond, DoubleTriangle, Wheel],
+            Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("trident") =>
                 &[Crown, Arc, Seed, Diamond, DoubleTriangle],
             Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("quartet") =>
                 &[Crown, Arc, Seed, Diamond],
@@ -31,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert code.count(key) == 1
     code = code.replace(key, key + """
             if book == PatternBook::BookA &&
-                matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("quartet" | "trident")) {
+                matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("quartet" | "trident" | "six" | "reduced")) {
                 let [l, r] = [RING_S[prev], RING_S[i]];
                 match family {
                     Crown => add(&[a, l, b, r, c]),
@@ -39,6 +43,10 @@ with tempfile.TemporaryDirectory() as tmp:
                     Seed => add(&[inner(7), l, inner(0), r, inner(1)]),
                     Diamond => add(&[inner(7), l, b, r, inner(1)]),
                     DoubleTriangle => add(&[RING_S[(i+6)%8], inner(7), l, inner(0), r]),
+                    Wheel => {
+                        add(&[l, inner(0), r, c, b]);
+                        add(&[l, inner(0), r, a, b]);
+                    }
                     _ => unreachable!(),
                 }
                 continue;

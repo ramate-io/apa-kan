@@ -5,13 +5,21 @@ import gzip
 import json
 from pathlib import Path
 import random
+import sys
 from statistics import median
-from five import BOOKS, PROTOTYPES, SEEDS, STARTERS, COLLECTORS, OUT, jobs, verify_shapes
+from five import BOOKS, HORN_BOOKS, PROTOTYPES, SEEDS, STARTERS, COLLECTORS, OUT, jobs, verify_shapes
 
-ARMS = ('control', *BOOKS)
+HORN = '--horn' in sys.argv
+ARMS = ('control', *(HORN_BOOKS if HORN else BOOKS))
 NAMES = ('Four tiles', 'Five tiles', 'With Trident')
 FAMILIES = dict(control=('seed','diamond','crown','cudgel'),
                 quartet=tuple(PROTOTYPES)[:4], trident=tuple(PROTOTYPES))
+
+
+if HORN:
+    NAMES = ('Previous five','Full six','Reduced four')
+    FAMILIES = dict(control=tuple(PROTOTYPES), six=(*PROTOTYPES, 'horn'),
+                    reduced=('crown','horn','bulb','trident'))
 
 
 def bits(nodes):
@@ -27,12 +35,12 @@ def read(key, kind):
 
 
 def tally(key, arm, g, d, traces):
-    if arm in BOOKS:
-        verify_shapes(arm, d)
+    if HORN or arm in BOOKS:
+        verify_shapes(g['book'], d)
     sets = [[(family(f),bits(ns)) for f,ns in side] for side in d['masks']]
     for side in sets:
         assert {f for f,_ in side} == set(FAMILIES[arm])
-        assert all(m.bit_count()==(4 if arm=='control' else 5) for _,m in side)
+        assert all(m.bit_count()==(4 if arm=='control' and not HORN else 5) for _,m in side)
     turns = g['turns']
     hit = {family(f) for f,_ in g['hits']}
     result = Counter(games=1, moves=len(turns), first=int(g['winner']==1),
@@ -111,11 +119,11 @@ def tally(key, arm, g, d, traces):
 
 def load():
     rows, records, traces, hands = {}, [], [], {}
-    for seed,swap,book in jobs():
+    for seed,swap,book in jobs(HORN):
         key = f'{seed}-{int(swap)}-{book}'
         g,d = read(key,'json'),read(key,'frames')
         assert (g['seed'],g['swapped'],g['book']) == (seed,swap,book)
-        arm = book if book in BOOKS else 'control'
+        arm = book if book in ARMS else 'control'
         cohort = 'Starter' if seed in STARTERS else 'Collector'
         names = ['starter']*2 if seed in STARTERS else COLLECTORS[seed]['styles']
         first,second = names[::-1] if swap else names
@@ -129,13 +137,14 @@ def load():
                 reason=g['reason'],winning_shapes=' + '.join(sorted({family(f) for f,_ in g['hits']})),
                 **dict(c)))
     assert len(rows)==240 and len(hands)==40
-    with open('five-games.csv','w') as stream:
+    prefix = 'horn' if HORN else 'five'
+    with open(prefix+'-games.csv','w') as stream:
         common = list(records[0])[:8]
         cols = common+sorted(set().union(*(r.keys() for r in records))-set(common))
         w = csv.DictWriter(stream,cols,restval=0,lineterminator='\n')
         w.writeheader()
         w.writerows(records)
-    (OUT/'five-traces.json').write_text(json.dumps(traces,indent=1))
+    (OUT/(prefix+'-traces.json')).write_text(json.dumps(traces,indent=1))
     return rows,records
 
 
@@ -170,7 +179,9 @@ def summarize(rows,cohort,seeds):
     rng = random.Random(28405)
     strata = [[i for i,s in enumerate(seeds) if (s in STARTERS)==starter] for starter in [True,False]]
     samples = [sum([rng.choices(group,k=len(group)) for group in strata if group],[]) for _ in range(10000)]
-    head('Rate or average', *NAMES, 'Five minus four', 'Trident minus four','Trident minus five')
+    contrasts = (('Full minus previous','Reduced minus previous','Reduced minus full') if HORN else
+                 ('Five minus four', 'Trident minus four','Trident minus five'))
+    head('Rate or average', *NAMES, *contrasts)
     for label,num,den,scale in [
             ('Actions per game','moves','games',1),
             ('Mean sites occupied','occupied','moves',1),
@@ -205,7 +216,10 @@ if __name__=='__main__':
     rows,records=load()
     print('# Five-tile books at J7 and 22/22')
     print()
-    print('240 verified games. Four tiles is the previous Cudgel book. Five tiles includes Crown, Bow, Seed and Bulb. With Trident adds the fifth family. Crown and Seed change shape between the four- and five-tile books.')
+    if HORN:
+        print('240 verified games. Previous five includes Crown, Bow, Seed, Bulb and Trident. Full six adds Horn. Reduced four removes Bow and Seed from Full six.')
+    else:
+        print('240 verified games. Four tiles is the previous Cudgel book. Five tiles includes Crown, Bow, Seed and Bulb. With Trident adds the fifth family. Crown and Seed change shape between the four- and five-tile books.')
     print()
     print('Paired differences include 95% intervals from 10,000 bootstrap samples of deck pairs within starter and collector groups, preserving both seats and all books. Percentage differences are points. Intervals are exploratory and unadjusted for multiple comparisons.')
     print()

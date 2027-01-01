@@ -1,3 +1,86 @@
+# Horn on J7 with 22/22 decks
+
+**Research only. Keep this draft unmerged.** The [matched results](horn-results.md) cover 160 new games and 80 replayed five-family controls. No change to the game client, production catalog, bot policy or deck rules.
+
+| Five-site patterns | Previous five | Full six | Reduced four |
+|---|---:|---:|---:|
+| Eligible placements per seat | 24 | 34 | 24 |
+| Hold wins / lockouts / draws | 50 / 28 / 2 | 52 / 27 / 1 | 50 / 26 / 4 |
+| Median actions | 65.5 | 60.5 | 56 |
+| Captured tiles per 100 decisions | 7.57 | 7.38 | 7.43 |
+| Holds involving multiple families | 9 of 82 | 11 of 90 | 2 of 74 |
+| Horn wins / Horn as sole surviving family | — | 26 / 19 | 25 / 25 |
+| Trident wins / Trident as sole surviving family | 1 / 0 | 3 / 1 | 4 / 4 |
+
+The previous five are Crown, Bow, Seed, Bulb and Trident. Full six adds Horn.
+Reduced four keeps Crown, Horn, Bulb and Trident. Comparing the two new
+suites tests removing Bow and Seed together. Each game uses the same hand
+assignment and seed across all three suites, with 20 starter pairs and 20
+collector pairs played in both seat orders. The release build uses exactplay
+minimax for both sides at 33,000 nodes and 650 iterations with four workers.
+The two repeated pilots and a byte-identical control rerun are excluded.
+
+Horn occupies 11, 12, 14, 15, 13 or its reflection with 10 replacing 15.
+Rotate both eight ways and exclude placements touching the player's own home.
+The study uses the Wheel slot for Horn inside the disposable build. Replay
+independently checks the masks from rotated coordinates for both seats.
+The two side diamonds account for four of the ten eligible Horn placements
+and [21/26 and 22/25 of its wins](horn-sites.md). Horn was the only family
+offering an individually unbreakable claim on 18 and 20 decisions.
+
+The reduced suite preserves a separate winning role for all four families
+while reducing shared claims. Its starters won by Hold in 21/40 games and
+its collectors in 29/40, compared with 26/40 in each group for full six.
+There were four turn-limit draws in reduced and one in full. The paired
+95% intervals for reduced minus full span −17.50 to +12.50 percentage
+points for Hold wins and −0.88 to +0.91 for captured tiles per 100 actions.
+These data support trying the smaller book for readability, with no clear
+evidence that it increases captures. The bots do not measure human legibility.
+
+## Defensive choices
+
+The [reply audit](horn-pressure.md) found at least one legal move that
+would concede a forced win dependent on Horn at 127 decisions in 49 full
+games and 146 decisions in 45 reduced games. There was exactly one safe
+action at 15 and 17 of those decisions respectively. Trident created
+analogous pressure at 11 decisions in eight full games and 20 decisions
+in eleven reduced games. Two reduced positions had a single safe choice
+under Trident pressure. This measures local tactics, without attributing
+intent or evaluating longer lines.
+
+## Replay examples
+
+- Full six, `87021100-0`, actions 105–108. P1 passes up 0 to 11 with two
+  breaking replies among 15. A friendly swap and P2 moving from 5 to 24
+  leave the same finish with zero breaking replies among 13.
+- Reduced four, `87100202-1`, actions 65–67. P1 moves to 10. P2 moves
+  from 6 to 8 and flips 10 for mirrored Horn. None of 20 replies can
+  break Horn. A Bulb alternative could be broken by three of 25 replies.
+- Full six, `87021104-1`, action 66. A swap from 7 to 10 captures one
+  tile and flips another, completing Horn against all 18 replies.
+
+## Reproduce
+
+From `research/flanks`, use the repository Rust toolchain and Python 3.12.
+Use a fresh output folder for new simulations. For replay alone, replace
+the pilot and scoring commands with `unzip horn-recordings.zip -d out`.
+The runner reads the five-family controls from `five-recordings.zip`.
+
+```sh
+python3 build.py
+python3 run.py --horn --pilot
+WORKERS=4 python3 run.py --horn
+STUDY_PRESSURE=1 WORKERS=4 python3 run.py --horn --replay
+python3 five_report.py --horn > horn-results.md
+python3 horn_sites.py > horn-sites.md
+python3 horn_pressure.py > horn-pressure.md
+```
+
+[Per-game results](horn-games.csv) · [Tactical audit](horn-pressure.md) ·
+[Alternative moves](horn-pressure.csv) · [Recordings](horn-recordings.zip)
+
+---
+
 # Five-tile patterns with and without Trident
 
 **Research only. Do not merge.** This study runs in a disposable copy
