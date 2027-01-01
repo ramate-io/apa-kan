@@ -25,6 +25,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 &[Crown, Diamond, DoubleTriangle, Wheel],
             Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("trident") =>
                 &[Crown, Arc, Seed, Diamond, DoubleTriangle],
+            Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("seedtrio") =>
+                &[Crown, Seed, Diamond],
+            Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("trio") =>
+                &[Crown, Arc, Diamond],
             Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("quartet") =>
                 &[Crown, Arc, Seed, Diamond],
             Self::BookA if std::env::var_os("STUDY_FLANKS").is_some() =>
@@ -35,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert code.count(key) == 1
     code = code.replace(key, key + """
             if book == PatternBook::BookA &&
-                matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("quartet" | "trident" | "six" | "reduced")) {
+                matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced")) {
                 let [l, r] = [RING_S[prev], RING_S[i]];
                 match family {
                     Crown => add(&[a, l, b, r, c]),

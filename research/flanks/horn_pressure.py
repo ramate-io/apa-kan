@@ -1,12 +1,14 @@
 """Summarize the optional STUDY_PRESSURE replay audit, once per family and decision."""
 from collections import Counter, defaultdict
 import csv
-from five import jobs, HORN_BOOKS
+import sys
+from five import jobs, HORN_BOOKS, TRIO_BOOKS
 from five_report import read, cell, head
 
+trio = '--trio' in sys.argv
 stats, games = defaultdict(Counter), defaultdict(set)
 events = []
-for seed, swap, book in jobs(horn=True):
+for seed, swap, book in jobs(horn=not trio, trio=trio):
     key = f'{seed}-{int(swap)}-{book}'
     game, data = read(key,'json'), read(key,'frames')
     counts = stats[book]
@@ -39,7 +41,7 @@ for seed, swap, book in jobs(horn=True):
                 events.append([key,i+1,turn['p'],family,turn['legal'],len(safe),played_safe,
                                turn['action'],idx==turn['idx'],action,attack])
 
-with open('horn-pressure.csv','w') as stream:
+with open('trio-pressure.csv' if trio else 'horn-pressure.csv','w') as stream:
     w=csv.writer(stream,lineterminator='\n')
     w.writerow(['game','turn','player','required','legal','safe','played_safe','played',
                 'played_exposure','exposure','example_attack'])
@@ -51,7 +53,7 @@ print('For each decision without a pending Hold, try every legal action. Credit 
 print()
 print('Safe means avoiding immediate defeat and a forced win by the next Hold, within this search only. A safe choice can start its own Hold. Counts describe tactical options, without inferring bot intent. The CSV lists each exposure and an example winning response.')
 head('Suite','Lockouts before any Hold','Decisions without a Hold','Required family','Games','Decisions exposed','Exposing actions','Safe choice exists','Exactly one safe choice','Chose safe','Played exposure')
-for book in ('trident',*HORN_BOOKS):
+for book in (TRIO_BOOKS if trio else ('trident',*HORN_BOOKS)):
     c=stats[book]
     for family in sorted({k[0] for k in c if isinstance(k,tuple)}):
         cell(book,c['no_hold_lockout'],c['decisions'],family,len(games[book,family]),

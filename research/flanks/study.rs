@@ -17,8 +17,17 @@ fn book() -> &'static str {
 
 fn name(f: Family) -> &'static str {
 	match f {
-		Family::Arc if matches!(book(), "quartet" | "trident" | "six" | "reduced") => "bow",
-		Family::Diamond if matches!(book(), "quartet" | "trident" | "six" | "reduced") => "bulb",
+		Family::Arc if matches!(book(), "trio" | "quartet" | "trident" | "six" | "reduced") => {
+			"bow"
+		}
+		Family::Diamond
+			if matches!(
+				book(),
+				"seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced"
+			) =>
+		{
+			"bulb"
+		}
 		Family::DoubleTriangle if matches!(book(), "trident" | "six" | "reduced") => "trident",
 		Family::Wheel if matches!(book(), "six" | "reduced") => "horn",
 		Family::DoubleTriangle => "flanks",
@@ -102,13 +111,14 @@ fn main() {
 	let expected = match (flanks, book()) {
 		(true, "arc") => 5,
 		(false, "arc") => 14,
-		(false, "quartet" | "trident" | "six" | "reduced") => 5,
+		(false, "seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced") => 5,
 		(false, "scythe" | "rim" | "cudgel") => 10,
 		_ => panic!("invalid study book"),
 	};
 	let hands = [Player::One, Player::Two].map(|p| {
 		let masks = g.pattern_set().unwrap().masks(p);
 		let total = match book() {
+			"trio" | "seedtrio" => 15,
 			"quartet" => 20,
 			"trident" => 24,
 			"six" => 34,
@@ -119,6 +129,8 @@ fn main() {
 		let target = if matches!(book(), "six" | "reduced") {
 			assert_eq!(masks.iter().filter(|m| m.family == Family::Wheel).count(), 10);
 			Family::Crown
+		} else if book() == "seedtrio" {
+			Family::Seed
 		} else if flanks {
 			Family::DoubleTriangle
 		} else {

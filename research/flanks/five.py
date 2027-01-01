@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 
 BOOKS = ('quartet', 'trident')
+TRIO_BOOKS = ('quartet', 'trio', 'seedtrio')
 HORN_BOOKS = ('six', 'reduced')
 HORNS = ([11,12,14,15,13], [11,12,14,10,13])
 PROTOTYPES = {
@@ -26,19 +27,19 @@ def control(seed):
     return 'rim' if seed in STARTERS else 'cudgel'
 
 
-def jobs(horn=False):
+def jobs(horn=False, trio=False):
     for seed in SEEDS:
         for swap in (False, True):
             books = ('trident', *HORN_BOOKS) if horn else (control(seed), *BOOKS)
-            for arm in books:
+            for arm in (TRIO_BOOKS if trio else books):
                 yield seed, swap, arm
 
 
-def archive(seed, swap, horn=False):
+def archive(seed, swap, horn=False, trio=False):
     file = 'abc-candidates.zip' if seed in STARTERS else 'collector-games.zip'
-    if horn:
+    if horn or trio:
         file = 'five-recordings.zip'
-    book = 'trident' if horn else control(seed)
+    book = 'quartet' if trio else 'trident' if horn else control(seed)
     name = f'{seed}-{int(swap)}-{book}.json.gz'
     with zipfile.ZipFile(file) as z:
         return gzip.decompress(z.read(name))
@@ -57,6 +58,10 @@ def verify_shapes(arm, detail):
         for name,path in paths:
             if arm=='reduced' and name in ('bow','seed'):
                 continue
+            if arm=='seedtrio' and name in ('bow','trident'):
+                continue
+            if arm=='trio' and name in ('seed','trident'):
+                continue
             if name=='trident' and arm=='quartet':
                 continue
             for r in range(8):
@@ -67,5 +72,5 @@ def verify_shapes(arm, detail):
                     nodes.append(hit)
                 if home.isdisjoint(nodes):
                     expected.add((name,tuple(sorted(nodes))))
-        assert len(side)==len(expected)=={'quartet':20,'trident':24,'six':34,'reduced':24}[arm]
+        assert len(side)==len(expected)=={'seedtrio':15,'trio':15,'quartet':20,'trident':24,'six':34,'reduced':24}[arm]
         assert expected == {(name,tuple(nodes)) for name,nodes in side}

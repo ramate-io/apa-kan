@@ -1,3 +1,82 @@
+# Crown and Bulb with Bow or Seed
+
+**Research only. Keep unmerged.** Each trio uses the existing one-reply Hold,
+J7 contacts, four native emblems and eleven-tile 22/22 decks. The four-pattern
+control has Crown, Bow, Seed and Bulb. The Bow trio drops Seed and the Seed
+trio drops Bow. Each trio has 15 legal placements per seat after home
+exclusions. The control has 20.
+
+## Findings
+
+I would playtest Crown, Bulb and Seed first. It produced fewer shared finishes
+while keeping the median length and Hold win count of the Bow trio. Human
+readability is untested. Concentrated tactics depend on what we measure.
+Each retained shape is important, but neither trio reliably increased the
+rate of immediate threats or the concentration of wins on the two flanks.
+
+| Per 80 games | Four | Bow trio | Seed trio |
+|---|---:|---:|---:|
+| Hold wins / lockouts / elimination wins / draws | 60 / 19 / 0 / 1 | 57 / 19 / 2 / 2 | 57 / 21 / 1 / 1 |
+| Median actions | 67 | 70.5 | 70.5 |
+| Captured tiles per 100 actions | 7.39 | 7.98 | 7.79 |
+| Holds involving multiple families | 11 / 100 | 10 / 86 | 4 / 91 |
+| Wins involving multiple families | 6 / 60 | 8 / 57 | 4 / 57 |
+| Side-sector wins | 54 / 60 | 49 / 57 | 45 / 57 |
+| Decisions with only one safe choice in the pressure audit | 17 | 19 | 18 |
+
+Crown and Bow share four sites. So do Seed and Bulb. In the Bow trio, 10
+of 22 Bow Holds also included Crown in that sector. Eight of 17 Bow wins
+also credited Crown. In the Seed trio, only two of 24 Seed Holds included
+Bulb and two of 16 Seed wins also credited Bulb.
+
+In both trios together there were 63 broken Holds leaving the attacker another
+turn. The attacker could start another Hold 25 times, did so 20 times and won
+on the very next reply 18 times. Ten of the 20 used only original placements.
+These are observations under the existing survival rule. No alternative
+adjudication or bot behavior was tested.
+
+## Examples
+
+- Bow trio, `87100200-1`, actions 40–43. P2 makes Bulb. The only defense
+  swaps 22 with 24. Moving 21 to 4 flips 24 and gives P2 Crown and Bow.
+  Both survive all seven replies.
+- Seed trio, `87021110-1`, actions 60–63. P1 breaks Bulb by swapping 19
+  with 22. P2 can now make any family. Moving 4 to 24 flips 22 to restore
+  Bulb and claim Crown. Both survive both replies.
+- Bow trio, `87021102-0`, actions 76–79. P1 captures the tile on 9.
+  P2 moves 17 to 9, restoring the exact Bulb. No defense remains.
+
+## Evidence and reproduction
+
+[Results and intervals](trio-results.md) · [Games](trio-games.csv) ·
+[Concentration and overlap](trio-sites.md) · [Defensive pressure](trio-pressure.md) ·
+[After a broken Hold](trio-replies.md) · [New recordings](trio-recordings.zip)
+
+Both trios used the 20 starter and 20 collector pairs from the five-tile
+study in both seat orders. All 160 new games and 80 archived quartet controls
+were replayed. Repeated pilots and a regenerated control were excluded.
+Both bots used exactplay minimax with 33,000 nodes and 650 iterations.
+The intervals use paired resampling and are exploratory.
+
+From `research/flanks` with the repository Rust toolchain and Python 3.12,
+run the following in a fresh output directory. For replay only replace
+the pilot and scoring commands with `unzip trio-recordings.zip -d out`.
+The control comes from `five-recordings.zip`. Recording keys use
+`quartet`, `trio` for the Bow trio and `seedtrio` for the Seed trio.
+
+```sh
+python3 build.py
+python3 run.py --trio --pilot
+WORKERS=4 python3 run.py --trio
+STUDY_PRESSURE=1 WORKERS=4 python3 run.py --trio --replay
+python3 five_report.py --trio > trio-results.md
+python3 horn_pressure.py --trio > trio-pressure.md
+python3 trio_sites.py > trio-sites.md
+python3 trio_replies.py > trio-replies.md
+```
+
+---
+
 # Horn on J7 with 22/22 decks
 
 **Research only. Keep this draft unmerged.** The [matched results](horn-results.md) cover 160 new games and 80 replayed five-family controls. No change to the game client, production catalog, bot policy or deck rules.
