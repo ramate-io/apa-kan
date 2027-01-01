@@ -28,7 +28,7 @@ impl Default for Guide {
 
 impl Guide {
 	fn family(&self) -> crate::pattern::Family {
-		PatternBook::Developed.families()[self.family]
+		PatternBook::BookA.families()[self.family]
 	}
 	fn count(&self) -> usize {
 		placements(self.family(), self.side).len()
@@ -36,7 +36,8 @@ impl Guide {
 	pub(super) fn apply(&mut self, a: Action) {
 		match a {
 			Action::Family(d) => {
-				self.family = (self.family as i32 + d).rem_euclid(6) as usize;
+				self.family = (self.family as i32 + d)
+					.rem_euclid(PatternBook::BookA.families().len() as i32) as usize;
 				self.site = 0;
 			}
 			Action::Expand(on) => self.open = on,
@@ -200,7 +201,11 @@ fn guide(
 			..column(3.)
 		})
 		.id();
-	let counter = caption(c, font, &format!("Pattern {} of 6", g.family + 1));
+	let counter = caption(
+		c,
+		font,
+		&format!("Pattern {} of {}", g.family + 1, PatternBook::BookA.families().len()),
+	);
 	let title = heading(c, font, family_title(g.family()), if width < 400. { 25. } else { 32. });
 	c.entity(text).add_children(&[counter, title]);
 	let family = pager(c, font, text, false);
@@ -449,7 +454,7 @@ mod tests {
 		for side in [Player::One, Player::Two] {
 			g.apply(Action::Side(side));
 			let mut total = 0;
-			for _ in 0..6 {
+			for _ in PatternBook::BookA.families() {
 				let count = g.count();
 				total += count;
 				g.apply(Action::Site(-1));
@@ -462,7 +467,7 @@ mod tests {
 				g.apply(Action::Family(1));
 				assert_eq!(g.site, 0);
 			}
-			assert_eq!(total, 55);
+			assert_eq!(total, 30);
 		}
 	}
 }

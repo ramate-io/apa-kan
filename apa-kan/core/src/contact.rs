@@ -17,12 +17,17 @@ impl Game {
 		let Some(mover) = self.tile_at(node) else {
 			return 0;
 		};
+		// MOVE uses the original candidate table even when scoring uses J7.
+		let mut rules = *self.rules();
+		if rules.j7() {
+			rules.pattern_book = Some(crate::pattern_catalog::PatternBook::Developed);
+		}
 		self.board()
 			.neighbors(node)
 			.iter()
 			.filter_map(|&neighbor| self.tile_at(neighbor))
 			.filter(|&other| {
-				other.owner == mover.owner && self.edge_channels(mover, other).supports()
+				other.owner == mover.owner && EdgeChannels::between(mover, other, &rules).supports()
 			})
 			.count()
 	}
@@ -37,9 +42,47 @@ mod tests {
 	use crate::game::{Action, Emblem, RuleSet, Tile};
 
 	fn game() -> Game {
-		Game::empty(RuleSet::pattern_maker())
+		Game::empty(RuleSet::developed_c())
 	}
 
+	#[test]
+	fn j7_keeps_movement_support_independent_of_pressure() {
+		let mut g = Game::empty(RuleSet::pattern_maker());
+		let a = g.alloc_tile(One, Green, 1, 1);
+		let b = g.alloc_tile(One, Blue, 1, 1);
+		let bead = g.alloc_typed_rings(One, &[(Green, Bead)], 1, 1);
+		let braid = g.alloc_typed_rings(One, &[(Blue, Braid)], 1, 1);
+		assert_eq!(g.edge_score(a, b), (0, 1));
+		assert_eq!(g.edge_score(bead, bead), (0, 0));
+		assert_eq!(g.edge_score(bead, braid), (0, 1));
+		assert_eq!(g.edge_score(braid, braid), (1, 0));
+		g.place_tile(0, a);
+		g.place_tile(1, b);
+		assert_eq!(g.support_count(0), 1);
+		assert_eq!(g.tile_score(0), Some((1, 2)));
+		assert!(g
+			.collect_captures_for(Action::Move { from: 3, to: 0 })
+			.iter()
+			.any(|r| r.node == 0));
+	}
+	#[test]
+	fn j7_adds_matches_to_rings_and_only_shields_a_capturing_move() {
+		let mut g = Game::empty(RuleSet::pattern_maker());
+		let a = g.alloc_tile(One, Green, 1, 1);
+		let b = g.alloc_tile(Two, Green, 1, 1);
+		g.place_tile(0, a);
+		g.place_tile(1, b);
+		assert_eq!(g.tile_score(0), Some((3, 0)));
+		let mut g = Game::empty(RuleSet::pattern_maker());
+		let b = g.alloc_tile(Two, Blue, 1, 1);
+		g.place_tile(0, a);
+		g.place_tile(1, b);
+		assert!(!g.overwhelms(a, 1, 1));
+		assert_eq!(g.collect_captures_for(Action::Add { bench_index: 0, node: 0 }).len(), 2);
+		let removals = g.collect_captures_for(Action::Move { from: 3, to: 0 });
+		assert_eq!(removals.len(), 1);
+		assert_eq!(removals[0].node, 1);
+	}
 	#[test]
 	fn largest_candidate_wins_in_full_and_ties_support_move() {
 		for (channels, score, supported) in [
@@ -278,7 +321,7 @@ mod tests {
 fn solo_contacts_match_developed_in_both_directions() {
 	use crate::game::{Emblem, Player::*, RingType::*, RuleSet, Tile, TileColor::*};
 	let mut solo = Game::empty(RuleSet::puzzle());
-	let mut duel = Game::empty(RuleSet::default());
+	let mut duel = Game::empty(RuleSet::developed_c());
 	for kind in [Normal, Bead, Braid, Zag] {
 		for emblem in
 			[Emblem::None, Emblem::TwoZagZs, Emblem::CrescentMoon, Emblem::Blocker, Emblem::Rosette]

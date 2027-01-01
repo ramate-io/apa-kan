@@ -242,7 +242,7 @@ pub const HELP_TEXT: &str =
 
 pub fn format_book_line(rules: &RuleSet) -> Option<String> {
 	let book = rules.pattern_book?;
-	let names = book.families().map(|f| f.id()).join(", ");
+	let names = book.families().iter().map(|f| f.id()).collect::<Vec<_>>().join(", ");
 	Some(format!("{} | {names}", book.id()))
 }
 /// Traced printed-circle polyline (skip-0 6-cycle).
@@ -351,7 +351,7 @@ pub const PUZZLE_HELP_TEXT: &str =
 	"Match each goal color. WASD/arrows pan | wheel/pinch zoom | F fit | U undo | R retry";
 
 pub const SETUP_HELP_TEXT: &str =
-	"Pick 7, reveal, then add 4. Spend up to 17 points. At most 5 rings per color and 6 each of zag, braid and bead.";
+	"Pick 7, reveal, then add 4. Spend up to 22 points and 22 movement. At most 5 rings per color and 6 each of zag, braid and bead.";
 
 pub const NEUTRAL_ARC_RGB: [f32; 3] = [0.38, 0.40, 0.45];
 pub const BG_RGB: [f32; 3] = [0.07, 0.08, 0.10];
@@ -1499,14 +1499,16 @@ fn contact_paint(
 		(Some(a), Some(b), true) => {
 			let ch = EdgeChannels::between(a, b, rules);
 			let mut paint = paint.keep_extremum_lanes(ch);
-			let mark = match ch.extremum_score() {
+			let (support, pressure) = ch.extremum_score();
+			let mark = match (support, pressure) {
 				(0, 0) => Some(Mark::Neutral),
 				(0, _) => {
 					if ch.max_mismatch_kind() == Some(ChannelKind::Bead) {
 						paint.bead_match = None;
 					}
-					Some(Mark::Mismatch)
+					Some(Mark::Mismatch(pressure))
 				}
+				_ if rules.is_pattern() => Some(Mark::Match(support)),
 				_ => None,
 			};
 			(paint, mark)
@@ -4276,7 +4278,7 @@ mod tests {
 	fn ordinary_mismatch_keeps_the_diamond_without_adding_pressure() {
 		let green = Tile::with_rings(1, Player::One, &[TileColor::Green], 1, 1);
 		let blue = Tile::with_rings(2, Player::Two, &[TileColor::Blue], 1, 1);
-		for rules in [RuleSet::pattern_maker(), RuleSet::puzzle()] {
+		for rules in [RuleSet::developed_c(), RuleSet::puzzle()] {
 			assert_eq!(EdgeChannels::between(green, blue, &rules).extremum_score(), (0, 0));
 			let paint = arc_paint_for_rules(Some(green), Some(blue), &rules);
 			assert!(matches!(paint.body, ArcBody::Hitch { .. }));
@@ -5328,7 +5330,7 @@ mod tests {
 		assert!(HELP_TEXT.contains("5 of 9"));
 		assert!(HELP_TEXT.contains("1-ring normal"), "{HELP_TEXT}");
 		assert!(HELP_TEXT.len() <= 150, "footer must fit one line: {}", HELP_TEXT.len());
-		assert!(SETUP_HELP_TEXT.contains("17 points"), "{SETUP_HELP_TEXT}");
+		assert!(SETUP_HELP_TEXT.contains("22 points and 22 movement"), "{SETUP_HELP_TEXT}");
 		assert!(SETUP_HELP_TEXT.contains("5 rings per color and 6 each"), "{SETUP_HELP_TEXT}");
 		let braid = Tile::with_typed_rings(
 			1,
@@ -5374,11 +5376,11 @@ mod tests {
 	}
 
 	#[test]
-	fn six_public_shapes_visible_during_setup_and_play() {
-		for book in [crate::pattern_catalog::PatternBook::Developed] {
-			let rules = RuleSet::pattern_maker();
+	fn public_shapes_visible_during_setup_and_play() {
+		for rules in [RuleSet::pattern_maker(), RuleSet::developed_c()] {
+			let book = rules.pattern_book.unwrap();
 			let game = Game::empty(rules);
-			for family in book.families() {
+			for &family in book.families() {
 				assert!(format_book_line(&rules).unwrap().contains(family.id()));
 				assert!(help_text_game(&game).contains(family.id()));
 			}

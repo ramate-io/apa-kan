@@ -961,18 +961,28 @@ async function hostedJoin(browser) {
 	// A reader-only checkpoint can still serve a schema-4 web image.
 	const previousClient = allowLegacyWeb() && !await pa.evaluate(() => typeof window.apakanDeck === "function");
 	const version = legacy ? (release.compatibility?.rules === 3 ? 3 : 1)
-		: previousClient || release?.compatibility?.projection === 4 ? 4 : 5;
+		: previousClient || release?.compatibility?.projection === 4 ? 4
+		: allowLegacyWeb() ? 5 : release?.compatibility?.projection ?? 7;
 	if (!allowLegacyWeb()) {
 		const setup = saved.game.record.setup;
 		for (const seat of ["p1", "p2"]) {
-			const ids = [...setup[seat + "_pick7"], ...setup[seat + "_extend"]].map(t => t.id);
+			const tiles = [...setup[seat + "_pick7"], ...setup[seat + "_extend"]];
+			const ids = tiles.map(t => t.id);
+			if (version === 7) {
+				const cost = tiles.reduce((n, t) => n + t.n_rings + (t.emblem === "rosette" ? -1 : t.emblem && t.emblem !== "none" ? 1 : 0), 0);
+				const movement = tiles.reduce((n, t) => n + t.dots, 0);
+				if (saved.game.record.rules.game !== "j7" || !(cost <= 22 && movement <= 22)) {
+					throw Error("Invalid signed J7 deck for " + seat);
+				}
+				log(seat + " signed J7 deck " + cost + " points, " + movement + " movement");
+			}
 			if (ids.length !== 11 || new Set(ids).size !== 11) throw Error("Expected eleven signed tiles per seat");
 		}
 		log("verified both signed elevens");
 	}
 	if (OWNED) {
 		const {record} = saved.game;
-		if (version !== 5 || new Set(owned).size !== 2 || JSON.stringify(saved.owned) !== JSON.stringify(record.owned)) {
+		if (![5, 7].includes(version) || new Set(owned).size !== 2 || JSON.stringify(saved.owned) !== JSON.stringify(record.owned)) {
 			throw Error("Signed replacements missing or mixed between accounts");
 		}
 		for (const [i,instance] of owned.entries()) {

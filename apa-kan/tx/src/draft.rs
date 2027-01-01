@@ -4,7 +4,7 @@ use apa_kan_account::AccountId;
 use apa_kan_core::deck::{self, SetupRecord, BENCH_EXTEND, BENCH_OPENING};
 use apa_kan_core::game::Tile;
 use apa_kan_core::{Game, RuleSet};
-use apa_kan_view::{BenchDraft, DraftRound, Seat, SeatClaim, STARTER_GAME_SCHEMA};
+use apa_kan_view::{BenchDraft, DraftRound, Seat, SeatClaim};
 use sha3::{Digest, Sha3_256};
 
 use crate::{game::parse_hash, TxError, TxPayload};
@@ -55,7 +55,7 @@ pub fn starter_seeds(
 	version: u32,
 	seats: &[Option<SeatClaim>; 2],
 ) -> Result<Option<[u64; 2]>, String> {
-	if !matches!(version, STARTER_GAME_SCHEMA | apa_kan_view::OWNED_GAME_SCHEMA) {
+	if !apa_kan_view::uses_starter_seeds(version) {
 		return Ok(None);
 	}
 	let seed = |i: usize| {
@@ -244,7 +244,7 @@ mod tests {
 	#[test]
 	fn signed_pick_validation_counts_cost_and_preserves_v1_limits() {
 		use apa_kan_core::game::Emblem;
-		let rules = RuleSet::default();
+		let rules = RuleSet::developed_c();
 		let tiles = |i: usize, n: u8| {
 			let parts = vec![(TileColor::ALL[i % 6], RingType::Normal); n as usize];
 			Tile::with_typed_rings(i as u32 + 1, Player::One, &parts, n, 1)
@@ -265,6 +265,14 @@ mod tests {
 		deck[10].emblem = Emblem::Blocker;
 		assert_eq!((deck::ring_sum(&deck), deck::bench_cost(&deck)), (17, 18));
 		assert_eq!(validate(&rules, &deck), Err(invalid("cost 18/17")));
+		let j7 = RuleSet::pattern_maker();
+		for t in &mut deck {
+			t.dots = 2;
+		}
+		assert!(validate(&j7, &deck).is_ok());
+		deck[10].dots = 3;
+		assert_eq!(validate(&j7, &deck), Err(invalid("movement 23/22")));
+		assert!(validate_bench_pick(&j7, &deck, &[], DraftRound::Opening, &opening).is_err());
 		assert!(validate(&RuleSet::legacy_control(), &deck).is_ok());
 	}
 

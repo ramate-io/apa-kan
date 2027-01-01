@@ -20,9 +20,9 @@
 use apa_kan_core::game::Action;
 use apa_kan_core::{Game, RuleSet};
 use apa_kan_view::{
-	player_of, seat_of, BenchDraft, GamePhase, GameRecord, GameResultView, GameView,
-	HostedGameView, LedgerHead, OwnedSlot, Seat, SeatClaim, GAME_SCHEMA, LEGACY_GAME_SCHEMA,
-	OWNED_GAME_SCHEMA, STARTER_GAME_SCHEMA,
+	player_of, seat_of, uses_owned_decks, BenchDraft, GamePhase, GameRecord, GameResultView,
+	GameView, HostedGameView, LedgerHead, OwnedSlot, Seat, SeatClaim, GAME_SCHEMA,
+	J7_OWNED_GAME_SCHEMA, LEGACY_GAME_SCHEMA, OWNED_GAME_SCHEMA, STARTER_GAME_SCHEMA,
 };
 use sha3::{Digest, Sha3_256};
 
@@ -191,6 +191,9 @@ impl GameState {
 					return Err(TxError::PrevMismatch { expected: GENESIS_PREV.into() });
 				}
 				let (seat, label, seed_commit, preview_pk, manual, version) = match &b.payload {
+					TxPayload::GameCreateOwnedV2 {
+						seat, label, seed_commit, preview_pk, ..
+					} => (seat, label, seed_commit, preview_pk, true, J7_OWNED_GAME_SCHEMA),
 					TxPayload::GameCreateOwnedV1 {
 						seat, label, seed_commit, preview_pk, ..
 					} => (seat, label, seed_commit, preview_pk, true, OWNED_GAME_SCHEMA),
@@ -228,11 +231,15 @@ impl GameState {
 					label: clean_label(label, *seat),
 					preview_pk: preview_pk.clone(),
 				});
+				let rules = apa_kan_view::hosted_rules(version)
+					.map_err(|reason| TxError::Rejected { reason })?;
 				let mut owned: [Vec<OwnedSlot>; 2] = Default::default();
-				if let TxPayload::GameCreateOwnedV1 { owned: slots, .. } = &b.payload {
+				if let TxPayload::GameCreateOwnedV1 { owned: slots, .. }
+				| TxPayload::GameCreateOwnedV2 { owned: slots, .. } = &b.payload
+				{
 					owned[seat_index(*seat)?] = slots.clone();
 					let seed = crate::starter_seed(b.signer);
-					crate::owned_decks(&RuleSet::pattern_maker(), [seed, seed], &owned)
+					crate::owned_decks(&rules, [seed, seed], &owned)
 						.map_err(|reason| TxError::Illegal { reason })?;
 				}
 				GameState {
@@ -245,8 +252,7 @@ impl GameState {
 					record: None,
 					game: None,
 					version,
-					rules: apa_kan_view::hosted_rules(version)
-						.map_err(|reason| TxError::Rejected { reason })?,
+					rules,
 					draft: manual.then(BenchDraft::default),
 					resigned: None,
 					cancel_reason: None,
@@ -270,6 +276,7 @@ impl GameState {
 				match &b.payload {
 					TxPayload::GameCreateV3 { .. }
 					| TxPayload::GameCreateOwnedV1 { .. }
+					| TxPayload::GameCreateOwnedV2 { .. }
 					| TxPayload::GameCreateStarterV1 { .. }
 					| TxPayload::GameCreate { .. }
 					| TxPayload::GameCreateDraft { .. } => {
@@ -297,14 +304,14 @@ impl GameState {
 							preview_pk: preview_pk.clone(),
 						});
 						if let TxPayload::GameJoinOwnedV1 { owned, .. } = &b.payload {
-							if s.version != OWNED_GAME_SCHEMA {
+							if !uses_owned_decks(s.version) {
 								return Err(TxError::Rejected {
 									reason: "this match does not support owned replacements".into(),
 								});
 							}
 							n.owned[i] = owned.clone();
 						}
-						if s.version == OWNED_GAME_SCHEMA {
+						if uses_owned_decks(s.version) {
 							let seeds = crate::starter_seeds(s.version, &n.seats)
 								.map_err(|reason| TxError::Illegal { reason })?
 								.ok_or_else(|| TxError::Illegal {
@@ -352,7 +359,7 @@ impl GameState {
 							&s.rules,
 							draft,
 							seeds,
-							(s.version == OWNED_GAME_SCHEMA).then_some(&s.owned),
+							(uses_owned_decks(s.version)).then_some(&s.owned),
 							&b.stream,
 							seat,
 							&b.payload,
@@ -436,8 +443,8 @@ impl GameState {
 	fn begin(&mut self, game: Game) -> Result<(), TxError> {
 		let mut record =
 			GameRecord::begin(self.id.clone(), &game).map_err(|reason| TxError::Host { reason })?;
-		if self.version == OWNED_GAME_SCHEMA {
-			record.v = OWNED_GAME_SCHEMA;
+		if uses_owned_decks(self.version) {
+			record.v = self.version;
 			record.owned = self.owned.clone();
 		}
 		self.record = Some(record);
@@ -651,6 +658,29 @@ mod tests {
 	}
 
 	#[test]
+	fn signed_j7_creation_pins_both_limits_and_book_through_replay() {
+		let mut t = Table::new();
+		t.send(
+			1,
+			TxPayload::GameCreateOwnedV2 {
+				seat: 1,
+				label: "host".into(),
+				seed_commit: seed_commitment("game/t1", &SALT),
+				preview_pk: None,
+				owned: vec![],
+			},
+		)
+		.unwrap();
+		t.send(2, TxPayload::GameJoin { label: "peer".into(), preview_pk: None })
+			.unwrap();
+		t.reveal().unwrap();
+		let s = replay(CHAIN, &t.log).unwrap().unwrap();
+		assert_eq!(s.version, J7_OWNED_GAME_SCHEMA);
+		assert_eq!(s.rules, RuleSet::pattern_maker());
+		assert_eq!((s.rules.bench_ring_cap, s.rules.bench_movement_cap), (22, 22));
+		assert!(s.rules.j7());
+	}
+	#[test]
 	fn owned_setup_is_signed_seat_specific_and_requires_an_opted_in_host() {
 		use crate::preview::PreviewKey;
 		let key = PreviewKey::fresh();
@@ -681,6 +711,7 @@ mod tests {
 			.unwrap();
 		t.reveal().unwrap();
 		let mut view = t.s().view();
+		assert_eq!(t.s().rules, RuleSet::developed_c());
 		assert_eq!(view.owned, [vec![], vec![slot]]);
 		assert_eq!(replay(CHAIN, &t.log).unwrap().unwrap().view(), view);
 		let setup = t

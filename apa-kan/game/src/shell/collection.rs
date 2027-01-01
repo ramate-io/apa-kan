@@ -906,7 +906,13 @@ fn decks(c: &mut Commands, font: &UiFont, s: &ShellState, width: f32, lib: &Libr
 	items.push(copy(
 		c,
 		font,
-		&format!("11 tiles   ·   {} / 17 points", crate::deck::bench_cost(&data(&lib.slots))),
+		&format!(
+			"11 tiles  ·  {}/{} pts  ·  {}/{} move",
+			crate::deck::bench_cost(&data(&lib.slots)),
+			lib.rules.bench_ring_cap,
+			crate::deck::movement_sum(&data(&lib.slots)),
+			lib.rules.bench_movement_cap
+		),
 		MUTED,
 	));
 	if !lib.owned.is_empty() {

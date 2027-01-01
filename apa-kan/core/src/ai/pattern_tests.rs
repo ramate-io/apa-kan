@@ -8,7 +8,7 @@ use crate::Family;
 use rand::{rngs::StdRng, SeedableRng};
 
 pub(super) fn fixture(p1: &[u8], p2: &[u8]) -> Game {
-	let mut game = Game::empty(RuleSet::pattern_maker());
+	let mut game = Game::empty(RuleSet::developed_c());
 	game.force_post_opening();
 	for (player, nodes) in [(One, p1), (Two, p2)] {
 		for &node in nodes {
@@ -200,7 +200,7 @@ fn exactplay_matches_the_developed_work_budget_baseline() {
 			-130,
 		),
 		(
-			Game::new(RuleSet::pattern_maker(), 11),
+			Game::new(RuleSet::developed_c(), 11),
 			0,
 			Add { bench_index: 6, node: 17 },
 			Add { bench_index: 0, node: 17 },

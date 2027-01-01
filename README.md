@@ -2,7 +2,7 @@
 
 A turn-based game of colors and adjacency on an 8-petal rosette, built with Rust and Bevy 0.19.1.
 
-The Bevy client uses `apa-kan-core` for rules, bots, replay and clocks. New head-to-head games use Developed Pattern Maker with corrected Reduced Extremum (C). The local lobby defaults to five minutes per side.
+The Bevy client uses `apa-kan-core` for rules, bots, replay and clocks. New head-to-head games use J7 with Book A and separate budgets of 22 construction points and 22 movement. The local lobby defaults to five minutes per side.
 
 See [hosted multiplayer](apa-kan/net/README.md) for two-player setup, signed bench selection, WebSocket delivery, optional direct previews and measurements.
 
@@ -97,22 +97,31 @@ To author a board, see [Lily Delta](apa-kan/core/puzzles/delta.toml) or [Peacock
 
 ## How to play
 
-**Make a formation and keep its exact sites through one opposing reply.** Each player has 55 winning sets on Rosette 8. Long Crescent has 24, Twins 12, Crown 5, Double Triangle 5, Wheel 4 and Fan 5. Your own home sites never count. P1 starts on 17–20 and P2 on 5–8. The other player's home sites can count. If you make several formations, keeping any one of the original sets wins.
+**Make a formation and keep its exact sites through one opposing reply.** Each player has 30 winning sets on Rosette 8.
 
-**Build an eleven-tile deck.** Choose eleven physical tiles from your collection before the match. Each copy can be used once. Each tile costs its physical ring count, plus one for Crescent Moon, Carving or Blocker, minus one for Rosette, with a floor of zero. Spend at most 17 points. Count every physical ring toward its color limit of five and every zag, braid or bead toward its own type limit of six. A discounted ring still counts. Reserve tiles stay out of play.
+| Book A pattern | Sites | Placements per player |
+|---|---|---:|
+| Short Arc | Four consecutive sites on one printed circle, excluding the center | 14 |
+| Diamond | Four sites shaped like a home diamond | 5 |
+| Seed | Center, two adjacent inner sites and the shoulder between them | 6 |
+| Crown | Three consecutive outer tips and the inner site beneath the middle | 5 |
+
+Your own home sites never count. P1 starts on 17–20 and P2 on 5–8. The other player's home sites can count. If you make several formations, keeping any one of the original sets wins.
+
+**Build an eleven-tile deck.** Choose eleven physical tiles from your collection before the match. Each copy can be used once. Each tile costs its physical ring count, plus one for Crescent Moon, Carving or Blocker, minus one for Rosette, with a floor of zero. Spend at most 22 points. Separately, total all movement marks (dots and triangles) across the eleven tiles. The limit is 22. Count every physical ring toward its color limit of five and every zag, braid or bead toward its own type limit of six. A discounted ring still counts. Reserve tiles stay out of play.
 
 **Take one action.** Alternate from the start. Each player owes three opening ADDs while legal.
 
 * **ADD** a tile from your bench to an empty home site. A placement that immediately overwhelms that tile must also remove an enemy.
-* **MOVE** exactly the number of marks on the tile, ending on an empty site. Do not reuse an edge. Crossing an occupied site costs a step and requires a shared normal color and at least as many rings on the crossed tile as on the mover. Blocker prevents traversal. A mover needs one fewer distinct supporting friends than it has rings. A friend supports when the mover's strongest match is at least its strongest mismatch on that contact, including zero against zero.
+* **MOVE** exactly the number of marks on the tile, ending on an empty site. Do not reuse an edge. Crossing an occupied site costs a step and requires a shared normal color and at least as many rings on the crossed tile as on the mover. Blocker prevents traversal. A mover needs one fewer distinct supporting friends than it has rings. A friend supports when the mover's strongest match is at least its strongest mismatch on that contact, including zero against zero. Movement support still counts matched beads and ignores failed normals and braids. Check support separately from the printed pressure score.
 * **SWAP** a tile with one normal ring and no other rings with an adjacent tile of either owner.
 * **RECOVER** the oldest casualty in the shared graveyard onto your bench as your tile. The deck limits no longer apply. Recovery leaves all contacts alone.
 
 A tile may not land on a site it left in either of the last two completed actions, even after changing owners. This applies to both tiles in a swap. Every action ages the restriction.
 
-**Resolve contacts.** On each printed arc, compare the strongest match and strongest mismatch. Only the stronger magnitude scores, in full. A tie scores zero. A normal color matching a non-zag gives one. The largest fulfilled exact braid gives its size, including one-slot braids. Failed normals and braids contribute zero. A matched bead gives one and unmatched beads contribute their combined count to mismatch. Sum hitting zags on both ends. When this sum is positive, Carving at either end increases it by one for both tiles, once per arc. Count both printed arcs between the center and an inner site.
+**Resolve contacts.** On each printed arc, compare the strongest match and strongest mismatch. Only the stronger magnitude scores, in full. A tie scores zero. A normal color matching a non-zag gives one. The largest fulfilled exact braid gives its size, including one-slot braids. A failed normal or braid channel contributes one mismatch each. A matched bead itself adds zero and unmatched beads contribute their combined count to mismatch. Sum hitting zags on both ends. When this sum is positive, Carving at either end increases it by one for both tiles, once per arc. Count both printed arcs between the center and an inner site.
 
-Add up matches and mismatches separately for each tile. Mismatch reaching both total match and physical ring count overwhelms it. For Crescent Moon with exactly one occupied neighbor, mismatch must strictly exceed both. Check the landing site and neighbors, or both such areas for a swap. Remove casualties simultaneously. A triangle action discards enemy losses and sends friendly losses to the graveyard. A circle reverses this. Then simultaneously flip each surviving tile surrounded entirely by enemies. Flips do not cascade.
+Add the positive circles to the tile’s physical ring count for defense. Neutral circles show zero. Add up the magnitudes of the negative diamonds for pressure. A tile falls only when pressure exceeds defense. Crescent Moon adds one defense with exactly one occupied neighbor. A MOVE that captures an enemy adds one defense to the mover for that landing only. Check the landing site and neighbors, or both such areas for a swap. Remove casualties simultaneously. A triangle action discards enemy losses and sends friendly losses to the graveyard. A circle reverses this. Then simultaneously flip each surviving tile surrounded entirely by enemies. Flips do not cascade.
 
 **Finish the turn.** Check surviving Holds before elimination. A player without a tile on the board or bench can still recover from a nonempty graveyard. Record the mover's formations and hand over. A player with no legal action loses. The third occurrence of a position or the 200th action draws the game if no earlier result applies.
 

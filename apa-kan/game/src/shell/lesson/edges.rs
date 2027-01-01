@@ -31,7 +31,7 @@ fn at(p: &Practice, preview: Option<(u8, Tile)>, id: u8) -> Option<Tile> {
 pub(super) fn join_label(p: &Practice, preview: Option<(u8, Tile)>, id: u8) -> &'static str {
 	let neighbor = at(p, preview, id);
 	let center = at(p, preview, 1);
-	let paint = visual::arc_paint_for_rules(neighbor, center, &RuleSet::pattern_maker());
+	let paint = visual::arc_paint_for_rules(neighbor, center, &RuleSet::developed_c());
 	match (id, center.is_some(), paint.body) {
 		(0, false, _) => "Green",
 		(_, false, _) => "Orange",
@@ -56,7 +56,11 @@ pub(super) fn layer(
 ) -> Image {
 	let mut layer = render::ContactLayer::new();
 	let puzzle = p.course == Course::Puzzle;
-	let rules = if puzzle { RuleSet::puzzle() } else { RuleSet::pattern_maker() };
+	let rules = match p.course {
+		Course::Puzzle => RuleSet::puzzle(),
+		Course::Duel | Course::Tactics => RuleSet::pattern_maker(),
+		_ => RuleSet::developed_c(),
+	};
 	let mut edge = |a, b, points: &[[f64; 2]]| {
 		let style = contact::Style {
 			palette,

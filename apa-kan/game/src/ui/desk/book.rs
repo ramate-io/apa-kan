@@ -75,8 +75,8 @@ impl Paint<'_, '_, '_> {
 	pub(super) fn pattern_strip(&mut self, book: PatternBook, play: &PlayState) {
 		let game = shown(play);
 		let l = self.l;
-		let step = (l.split / 6.).min(162.);
-		let left = (l.split - step * 6.) * 0.5;
+		let step = (l.split / book.families().len() as f32).min(162.);
+		let left = (l.split - step * book.families().len() as f32) * 0.5;
 		let y = l.header;
 		let fs = (step / 5.2).clamp(10., 14.);
 		let wrap = step < 110.;
@@ -164,8 +164,8 @@ impl Paint<'_, '_, '_> {
 			Justify::Left,
 		);
 		let start = y + fs * 5.8;
-		let cols = if h < 550. { 3 } else { 2 };
-		let row = (h * 0.94 - start) / (6 / cols) as f32;
+		let cols = if h < 550. && book.families().len() == 6 { 3 } else { 2 };
+		let row = (h * 0.94 - start) / book.families().len().div_ceil(cols) as f32;
 		let col = w / cols as f32;
 		let size = (row - 3.5 * fs).min(col).max(25.);
 		for (i, mut card) in book_cards(book).into_iter().enumerate() {

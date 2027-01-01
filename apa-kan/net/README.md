@@ -28,15 +28,15 @@ APAKAN_API_URL=http://127.0.0.1:3123 cargo run --locked -p apa-kan -- --join-gam
 ```
 
 Choose **Head-to-Head → Challenge** and press **Create challenge**.
-Use **View deck** to review the saved starter first. Each player drafts
-seven tiles and then four from their own account’s deck.
+Use **View deck** to review the saved starter first. The client commits the saved
+eleven in two signed rounds of seven and four.
 Copy only the ID after `apakan://game/` from terminal 2 into terminal 3.
 These processes get different guest accounts.
 For persistence, set a different private `APAKAN_KEY_FILE` per seat before
 launching and use `umask 077`. Never reuse a development key in production.
 
-New games use Developed C. Each player drafts 11 of 27 tiles for at most
-17 points, with at most five rings per color and six each of zag, braid
+New matches use J7 and Book A. Choose 11 of 27 tiles for at most
+22 points and 22 movement, with at most five rings per color and six each of zag, braid
 and bead. Each tile costs its ring count plus its emblem adjustment,
 with a minimum of zero. A single-ring Rosette can complete a full budget.
 
@@ -64,15 +64,16 @@ same-origin workers. A missing worker fails the move. Mobile builds can set
 
 ## Deployment and rollback
 
-The release manifest declares rules 3, game projection 5 and bench draft reader 3.
-New challenges sign `game.create_owned_v1` and `game.join_owned_v1` even when
+The release manifest declares rules 6, game projection 7 and bench draft reader 3.
+New challenges sign `game.create_owned_v2` and `game.join_owned_v1` even when
 both players keep their starters. Each seat binds its replacements to the match.
-Old `game.join` transactions can take an open v5 seat using the starter.
+Old `game.join` transactions can take an open v5 or v7 seat using the starter.
 Reconnecting clients reject changed replacements for a seated account. Replay
 derives both pools from the signed setup, independently of current receipts.
 
-Upgrade every reader before accepting the first v5 challenge. Retain a v5 reader
-on rollback. Existing `game.create_starter_v1` streams keep their v4 starter
+Upgrade every reader before accepting the first v7 challenge. Retain a v7 reader
+on rollback. The signed create pins the rules before either player reveals.
+Older v5 owned games retain Developed C, its six shapes and its 17-point limit. Existing `game.create_starter_v1` streams keep their v4 starter
 decks and `game.create_v3` streams keep their match-seeded collections.
 For the transition from older account rules, follow the
 [account cutover](../../packaging/web/ACCOUNTS.md).

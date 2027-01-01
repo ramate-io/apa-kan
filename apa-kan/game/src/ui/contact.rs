@@ -24,6 +24,7 @@ pub(super) struct World<'a, 'w, 's>(
 	pub f32,
 );
 impl Surface<Color> for World<'_, '_, '_> {
+	const DOWN: f64 = -1.;
 	fn stroke(&mut self, pts: &[[f64; 2]], width: f32, color: Color, z: f32) {
 		super::spawn_stroke(self.0, self.1, self.2, pts, width, color.with_alpha(self.3), z);
 	}

@@ -163,8 +163,10 @@ impl GameHost {
 	}
 
 	pub(crate) async fn verify_owned(&self, tx: &SignedTx, key: KeyStatus) -> Result<(), TxError> {
-		use apa_kan_tx::TxPayload::{GameCreateOwnedV1, GameJoinOwnedV1};
-		let (GameCreateOwnedV1 { owned, .. } | GameJoinOwnedV1 { owned, .. }) = &tx.body.payload
+		use apa_kan_tx::TxPayload::{GameCreateOwnedV1, GameCreateOwnedV2, GameJoinOwnedV1};
+		let (GameCreateOwnedV1 { owned, .. }
+		| GameCreateOwnedV2 { owned, .. }
+		| GameJoinOwnedV1 { owned, .. }) = &tx.body.payload
 		else {
 			return Ok(());
 		};

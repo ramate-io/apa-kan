@@ -334,6 +334,11 @@ check the record against those accounts. This grants no economic assets.
 Any future change to the starter generator needs a new signed mode so
 existing users and records retain their original decks.
 
+Projection 7 uses `game.create_owned_v2` for J7, Book A and separate
+22-point construction and movement limits. The join still signs the parent
+hash using `game.join_owned_v1`. Projection 6 identifies J7 seeded recordings.
+Historical signed creates retain their original rules throughout replay.
+
 Projection 5 adds `game.create_owned_v1` and `game.join_owned_v1`.
 Each seat signs its own array of zero-based starter slot, permanent instance
 ID and [frozen v1 design ID](../core/src/owned.rs). The creator may leave slots

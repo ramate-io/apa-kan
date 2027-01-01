@@ -296,7 +296,7 @@ fn gallery(
 	for (course, name, topic, tile) in [
 		(Course::Basics, "Basics", "Read tiles and chain moves", tiles[1]),
 		(Course::Puzzle, "Puzzles", "Reach the last leaf", tiles[0]),
-		(Course::Duel, "Head-to-Head", "Break a Fan and defend yours", tiles[3]),
+		(Course::Duel, "Head-to-Head", "Break a Seed and defend yours", tiles[3]),
 		(Course::Tactics, "Tactics", "Build a deck, recover and match rings", tiles[2]),
 	] {
 		let flow = &shell.learn;
@@ -392,7 +392,7 @@ fn landing(c: &mut Commands, f: &UiFont, shell: &ShellState, panel: Entity, widt
 	for (course, name, subtitle) in [
 		(Course::Basics, "Learn the basics", "Tiles, captures and movement"),
 		(Course::Puzzle, "Puzzles", "Fill the last leaf"),
-		(Course::Duel, "Head-to-Head", "Break a Fan and hold your own"),
+		(Course::Duel, "Head-to-Head", "Break a Seed and hold your own"),
 		(Course::Tactics, "Tactics", "Decks, recovery, rings and emblems"),
 	] {
 		if (course == Course::Basics) != welcome {
@@ -483,7 +483,7 @@ fn instructions(
 		&crate::visual::ring_text(
 			lib.palette,
 			if p.course == Course::Duel && p.step == 2 && p.solved {
-				"Your Fan holds."
+				"Your Seed holds."
 			} else {
 				p.lesson.title
 			},
@@ -985,13 +985,18 @@ fn board(
 	let label_size = (size.x * 0.039).clamp(13., 18.);
 	let preview = edges::preview(p);
 	if duel {
-		// Join only the four sites in the live Fan. Home sites and the
-		// three remaining pieces of a broken Fan stay visually separate.
+		// Join only the four sites in the live Seed. Home sites and the
+		// three remaining pieces of a broken Seed stay visually separate.
 		let mask = if lesson.gold.contains(&0) { &lesson.gold } else { &lesson.outline };
 		if mask.len() == 4 && mask.contains(&0) {
 			let color = if lesson.gold.contains(&0) { RUST } else { TEAL };
-			for &site in mask.iter().filter(|&&id| id != 0) {
+			let shoulder =
+				mask.iter().find(|n| crate::pattern_catalog::RING_S.contains(n)).copied();
+			for &site in mask.iter().filter(|&&id| id != 0 && Some(id) != shoulder) {
 				line(c, stage, point(0), point(site), diameter * 0.32, color);
+				if let Some(end) = shoulder {
+					line(c, stage, point(end), point(site), diameter * 0.32, color);
+				}
 			}
 		}
 	} else {
@@ -1300,13 +1305,13 @@ fn board(
 	}
 	if duel && p.step > 0 {
 		let status = if p.solved && p.step == 2 {
-			"Fan held"
+			"Seed held"
 		} else if p.phase != 0 {
-			"Fan broken"
+			"Seed broken"
 		} else if p.step == 1 && !p.solved {
-			"Rival’s Fan"
+			"Rival’s Seed"
 		} else {
-			"Your Fan"
+			"Your Seed"
 		};
 		note(c, f, stage, Vec2::new(size.x * 0.15, label_size), status, TEAL, label_size);
 	}

@@ -27,7 +27,7 @@ pub(super) fn lesson(exercise: Basic) -> Lesson {
 			l.title = "A harmless miss";
 			l.task = "Place a tile on gold that shares no color with the blue tile.";
 			l.hint = "Look for two plain rings without blue.";
-			l.success = "A plain miss makes no link and adds no pressure. Both tiles stay.";
+			l.success = "In puzzles a plain miss adds no pressure. In head-to-head it adds one.";
 			l.hand = vec![miss, plain];
 		}
 		Capture | Resist | Trade | Cancel => {
@@ -56,7 +56,7 @@ pub(super) fn lesson(exercise: Basic) -> Lesson {
 				Resist => {
 					l.title = "One more ring";
 					l.task = "The rival gained a second ring.\n\nTry the same hit on gold.";
-					l.success = "Both doubles survive one hit. Defense is the higher of ring count and total match.";
+					l.success = "Both doubles survive one hit. In puzzles defense is the higher of ring count and total match.";
 					neighbor = Tile { owner: Two, ..tile("captain", 5, &[Blue, Teal], 1) };
 				}
 				Trade => {
@@ -135,7 +135,9 @@ pub(super) fn resolve(p: &mut Practice, placed: &Game, removals: Vec<Removal>) -
 		p.feedback = match p.basic() {
 			Some(Miss) => "Plain blue makes a link. Try a tile with no blue.",
 			Some(Bead) => "No green for the bead. Both tiles take one hit.",
-			Some(Braid) => "Blue alone leaves the braid incomplete. No link and no pressure.",
+			Some(Braid) => {
+				"Blue alone leaves the braid incomplete. In puzzles this adds no pressure."
+			}
 			Some(Cancel) => "Orange matches but nothing hits blue. Try a blue zigzag.",
 			_ if tile.zag_ring_count() > 0 => "Green zigzags hit green. The rival has blue.",
 			_ => "Plain blue matches. Look for a zigzag that hits blue.",
@@ -148,7 +150,7 @@ pub(super) fn resolve(p: &mut Practice, placed: &Game, removals: Vec<Removal>) -
 		p.feedback = match p.basic() {
 			Some(Resist) => "One hit each. Neither reaches two defense. Both stay.",
 			Some(Trade) => "Both take one hit. Each reaches its defense at the same time.",
-			_ => "One hit each. A tile falls when pressure reaches its defense.",
+			_ => "One hit each. In puzzles a tile falls when pressure reaches its defense.",
 		};
 	} else {
 		p.solve();

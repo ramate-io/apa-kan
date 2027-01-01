@@ -31,7 +31,15 @@ impl Paint<'_, '_, '_> {
 				y - 3.,
 				width,
 				fs + 6.,
-				format!("Cost {}/{}", deck::bench_cost(&tiles), s.rules.bench_ring_cap),
+				if s.rules.j7() {
+					format!(
+						"{} pts · {} move",
+						deck::bench_cost(&tiles),
+						deck::movement_sum(&tiles)
+					)
+				} else {
+					format!("Cost {}/{}", deck::bench_cost(&tiles), s.rules.bench_ring_cap)
+				},
 				INK,
 				true,
 				Justify::Right,
@@ -623,7 +631,15 @@ impl Paint<'_, '_, '_> {
 					y + 29.,
 					width,
 					if l.w < 350. { 18. } else { 21. },
-					format!("{} / {} pts", deck::bench_cost(&tiles), s.rules.bench_ring_cap),
+					if s.rules.j7() {
+						format!(
+							"{} pts · {} move",
+							deck::bench_cost(&tiles),
+							deck::movement_sum(&tiles)
+						)
+					} else {
+						format!("{} / {} pts", deck::bench_cost(&tiles), s.rules.bench_ring_cap)
+					},
 					TEAL,
 					false,
 					Justify::Right,
@@ -862,7 +878,7 @@ mod tests {
 		let opening = (0..7).collect();
 		SetupSession::hosted_prompt(
 			&mut picker,
-			RuleSet::default(),
+			RuleSet::developed_c(),
 			p,
 			12,
 			apa_kan_view::DraftRound::Extend,
@@ -870,7 +886,7 @@ mod tests {
 			(Some([11, 22]), &[vec![], vec![]]),
 		);
 		let Some(mut s) = picker else { panic!("missing picker") };
-		assert_eq!(s.decks, deck::starter_decks(&RuleSet::default(), [11, 22]));
+		assert_eq!(s.decks, deck::starter_decks(&RuleSet::developed_c(), [11, 22]));
 		let tile = |i: usize, n: usize| {
 			Tile::with_typed_rings(
 				i as u32 + 1,
@@ -880,6 +896,7 @@ mod tests {
 				1,
 			)
 		};
+
 		s.decks[0] = (0..27)
 			.map(|i| match i {
 				0..6 => tile(i, 2),

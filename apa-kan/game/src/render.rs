@@ -1187,7 +1187,8 @@ mod tests {
 			);
 			layer
 		};
-		for (b, n) in [(plain, 5), (other, 25)] {
+		let neutral = tile(&[(Orange, Zag)]);
+		for (b, n) in [(plain, 5), (other, 5), (neutral, 33)] {
 			let layer = render(accent, Some(b));
 			let (_, shape, width, _) = layer.strokes.last().unwrap();
 			assert_eq!(shape.len(), n);
@@ -1202,7 +1203,7 @@ mod tests {
 		assert!(hint.strokes[1..]
 			.iter()
 			.all(|(_, p, _, _)| (p.last().unwrap()[0] - split).abs() < 1e-5));
-		assert_eq!(render(triple, Some(triple)).strokes.len(), 3);
+		assert_eq!(render(triple, Some(triple)).strokes.last().unwrap().1.len(), 33);
 		let beads = render(tile(&[(Green, Bead)]), None);
 		assert_eq!(beads.strokes.len(), 1, "no line through the discs");
 		assert_eq!(beads.beads.len(), 1);

@@ -1320,7 +1320,9 @@ impl Paint<'_, '_, '_> {
 						.as_ref()
 						.is_some_and(|r| r.phase == apa_kan_view::GamePhase::Drafting)
 				{
-					if rules.is_pattern() {
+					if rules.j7() {
+						crate::visual::SETUP_HELP_TEXT
+					} else if rules.is_pattern() {
 						"Pick 7, reveal, then 4. Cost limit 17. Count up to 5 rings per color and 6 each of zag, braid and bead."
 					} else {
 						"Pick seven tiles in secret, then four reserves. Each special type is capped at six rings."
@@ -1332,8 +1334,10 @@ impl Paint<'_, '_, '_> {
 				};
 				let keys = if rules.is_pattern() && play.setup.is_some() {
 					"Rosette costs one less. Other emblems cost one extra. Hold a tile to see its rings and cost."
+				} else if rules.j7() {
+					"Add circles to rings. Diamond pressure must exceed that defense. A capturing MOVE adds 1 defense on landing."
 				} else if rules.is_pattern() {
-					"Orange marks a Hold. Blue can break it. An open diamond means mismatch. A circle means zero."
+					"Orange marks a Hold. Blue can break it. Diamonds show pressure. Circles show matches or zero."
 				} else if play.remote.is_some() {
 					"Hold a tile for details. Use Tab and Enter to inspect with the keyboard."
 				} else {

@@ -16,26 +16,30 @@ pub const RING_S: [NodeId; 8] = [2, 5, 8, 11, 14, 17, 20, 23];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PatternBook {
 	Developed,
+	BookA,
 }
 
 impl PatternBook {
 	pub fn parse(s: &str) -> Result<Self, String> {
 		match s.trim().to_ascii_lowercase().as_str() {
 			"developed" => Ok(Self::Developed),
-			_ => Err(format!("unknown pattern book '{s}' (expected developed)")),
+			"book-a" => Ok(Self::BookA),
+			_ => Err(format!("unknown pattern book '{s}' (expected developed or book-a)")),
 		}
 	}
 
 	pub fn id(self) -> &'static str {
 		match self {
 			Self::Developed => "developed",
+			Self::BookA => "book-a",
 		}
 	}
 
-	pub fn families(self) -> [Family; 6] {
+	pub fn families(self) -> &'static [Family] {
 		use Family::*;
 		match self {
-			Self::Developed => [LongCrescent, Twins, Crown, DoubleTriangle, Wheel, Fan],
+			Self::Developed => &[LongCrescent, Twins, Crown, DoubleTriangle, Wheel, Fan],
+			Self::BookA => &[Crown, Arc, Diamond, Seed],
 		}
 	}
 }
@@ -50,6 +54,9 @@ pub fn card_example(family: Family) -> Vec<NodeId> {
 		DoubleTriangle => vec![2, 4, 5, 7, 24],
 		Wheel => vec![1, 3, 6, 9],
 		Fan => vec![0, 1, 3, 6],
+		Arc => vec![4, 7, 8, 9],
+		Diamond => vec![1, 2, 23, 24],
+		Seed => vec![0, 3, 5, 6],
 	}
 }
 
@@ -74,7 +81,7 @@ pub(crate) fn generate(
 	let mut seen = BTreeSet::new();
 	// Family order is also card order. The first generator of a site set
 	// supplies its provenance (Twins repeats at an offset of three).
-	for family in book.families() {
+	for &family in book.families() {
 		for i in 0..8 {
 			let mut add = |nodes: &[NodeId]| {
 				let mask = PatternMask::from_nodes(family, nodes, i as u8);
@@ -111,6 +118,18 @@ pub(crate) fn generate(
 						}
 					}
 				}
+				Arc => {
+					let circle = board.circle_cycle(i as u8);
+					for start in 0..circle.len() {
+						let run: [NodeId; 4] =
+							std::array::from_fn(|k| circle[(start + k) % circle.len()]);
+						if !run.contains(&0) {
+							add(&run)
+						}
+					}
+				}
+				Diamond => add(&[inner(0), RING_S[prev], b, RING_S[i]]),
+				Seed => add(&[0, inner(0), RING_S[i], inner(1)]),
 				Crown => add(&[a, b, c, inner(0)]),
 				DoubleTriangle => add(&[a, b, c, RING_S[prev], RING_S[i]]),
 				Wheel => add(&[inner(0), inner(1), inner(2), inner(3)]),

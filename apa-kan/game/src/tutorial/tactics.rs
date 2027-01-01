@@ -23,8 +23,9 @@ fn draft() -> Vec<Tile> {
 	(0..10)
 		.map(|i| {
 			let colors = [Green, Blue, Orange, Teal, Maroon, LavenderPink];
-			let rings = [(colors[i % 6], Normal), (colors[(i + 1) % 6], Normal)];
-			tile(i as u32 + 10, One, &rings[..if i < 6 { 2 } else { 1 }])
+			let rings =
+				[(colors[i % 6], Normal), (colors[(i + 1) % 6], Normal), (LavenderPink, Normal)];
+			tile(i as u32 + 10, One, &rings[..if i == 0 { 3 } else { 2 }])
 		})
 		.collect()
 }
@@ -35,10 +36,10 @@ pub(super) fn lesson(step: usize) -> Lesson {
 	match step {
 		0 => {
 			l.title = "One point left";
-			l.task="Build an eleven-tile deck. Your first ten cost 16 of 17 points. A Rosette saves one point.\n\nTap the tile that fits the last slot.";
+			l.task="Build an eleven-tile deck. Your first ten cost 21 of 22 points with 10 of 22 movement. A Rosette saves one point.\n\nTap the tile that fits the last slot.";
 			l.hint = "Count the rings, then subtract one for the Rosette.";
 			l.success =
-				"Two rings minus one for the Rosette. You spent exactly 17 points on eleven tiles.";
+				"Two rings minus one for the Rosette. You spent exactly 22 points on eleven tiles.";
 			l.pieces =
 				vec![(0, tile(1, One, &pair)), (1, tile(2, One, &pair).with_emblem(Rosette))];
 		}
@@ -69,7 +70,8 @@ pub(super) fn lesson(step: usize) -> Lesson {
 					l.title = "Match the bead";
 					l.task="An unmatched bead adds pressure. Equal match and pressure cancel.\n\nMake a positive link on gold.";
 					l.hint = "Both have green. Only one also matches the blue bead.";
-					l.success="The bead matches. The strongest match counts once, even when two colors agree.";
+					l.success =
+						"The blue bead is satisfied. The plain green match gives +1 defense.";
 					l.hand = vec![
 						tile(1, One, &pair),
 						tile(0, One, &[(Green, Normal), (Orange, Normal)]),
@@ -79,14 +81,14 @@ pub(super) fn lesson(step: usize) -> Lesson {
 				_ => {
 					l.title = "A double edge";
 					l.task="Carving adds one hit to both tiles when a zigzag hits.\n\nPlace a tile on gold that takes the rival and survives.";
-					l.hint = "Both take two hits. Choose the tile with three rings.";
+					l.hint = "Both take three hits. Choose the tile with three rings.";
 					l.success =
-						"The blue zigzag hit both tiles twice. Your third ring kept you in play.";
+						"Two blue zigzags and Carving deal three hits. Your three rings survive the tie.";
 					l.hand = vec![
 						tile(1, One, &pair),
 						tile(0, One, &[(Blue, Normal), (Teal, Normal), (Maroon, Normal)]),
 					];
-					tile(3, Two, &[(Blue, Zag), (Orange, Normal)]).with_emblem(TwoZagZs)
+					tile(3, Two, &[(Blue, Zag), (Blue, Zag)]).with_emblem(TwoZagZs)
 				}
 			};
 			l.pieces = vec![(1, neighbor)];
@@ -107,7 +109,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 			let mut picked = draft();
 			picked.push(p.lesson.pieces[site as usize].1);
 			if deck::validate_draft(&RuleSet::default(), &picked, &[]).is_err() {
-				p.feedback = "That would cost 18 points. Look for a discount.";
+				p.feedback = "That would cost 23 points. Look for a discount.";
 				return;
 			}
 			p.lesson.outline = vec![site];
@@ -150,7 +152,7 @@ pub(super) fn play(p: &mut Practice, a: Action) {
 			let neighbor = p.lesson.pieces[0].1;
 			if p.step == 4 {
 				if removed.len() != 1 || removed[0].node != 1 {
-					p.feedback = "Two hits remove both tiles. Try three rings.";
+					p.feedback = "Three hits remove both tiles. Try three rings.";
 					return;
 				}
 				p.lesson.pieces.clear();
@@ -174,7 +176,7 @@ mod tests {
 	use super::*;
 	#[test]
 	fn all_tactics_accept_a_retry_and_use_the_live_rules() {
-		assert_eq!(deck::bench_cost(&draft()), 16);
+		assert_eq!(deck::bench_cost(&draft()), 21);
 		for (step, right) in [1, 0, 1, 0, 1].into_iter().enumerate() {
 			let mut p = Practice::new(Course::Tactics, step);
 			for i in [1 - right, right] {

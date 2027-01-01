@@ -293,20 +293,25 @@ impl RulesLog {
 				serde_json::from_str(include_str!("legacy_control.json")).expect("v1 rules"),
 			);
 		}
-		let mut expected = RuleSet::default();
+		let mut expected =
+			if rules.j7() { RuleSet::pattern_maker() } else { RuleSet::developed_c() };
 		expected.mirror_palette = rules.mirror_palette;
 		if rules != expected {
 			return Self(serde_json::Value::Null);
 		}
 		Self(serde_json::json!({
 			"rules_version": SCHEMA_VERSION,
-			"game": "developed-c",
+			"game": if rules.j7() { "j7" } else { "developed-c" },
 			"mirror_palette": rules.mirror_palette,
 		}))
 	}
 
 	pub fn to_rules(&self) -> Result<RuleSet, String> {
-		let mut rules = RuleSet::default();
+		let mut rules = if self.0["game"] == "developed-c" {
+			RuleSet::developed_c()
+		} else {
+			RuleSet::pattern_maker()
+		};
 		rules.mirror_palette = self.0["mirror_palette"].as_bool().unwrap_or(false);
 		if *self == Self::from_rules(rules) {
 			Ok(rules)
@@ -1944,7 +1949,7 @@ mod tests {
 
 	#[test]
 	fn only_recognized_rules_roundtrip() {
-		for r in [RuleSet::legacy_control(), RuleSet::default()] {
+		for r in [RuleSet::legacy_control(), RuleSet::developed_c(), RuleSet::default()] {
 			let mut doc = serde_json::to_value(RulesLog::from_rules(r)).unwrap();
 			assert_eq!(RulesLog(doc.clone()).to_rules().unwrap(), r);
 			doc["turn_limit"] = 100.into();
@@ -1954,7 +1959,7 @@ mod tests {
 
 	#[test]
 	fn mixed_setup_metadata_is_canonical_for_both_rulesets() {
-		for rules in [RuleSet::legacy_control(), RuleSet::default()] {
+		for rules in [RuleSet::legacy_control(), RuleSet::developed_c(), RuleSet::default()] {
 			let setup = SetupLog::from_game(&Game::new(rules, 42)).unwrap();
 			let json = serde_json::to_value(setup).unwrap();
 			assert_eq!(json["deck_noise"], 0);

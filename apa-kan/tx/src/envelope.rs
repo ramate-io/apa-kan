@@ -85,6 +85,16 @@ pub enum TxPayload {
 		preview_pk: Option<String>,
 		owned: Vec<apa_kan_view::OwnedSlot>,
 	},
+	/// J7 personal starter with signed, server-authorized replacements.
+	#[serde(rename = "game.create_owned_v2")]
+	GameCreateOwnedV2 {
+		seat: Seat,
+		label: String,
+		seed_commit: String,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		preview_pk: Option<String>,
+		owned: Vec<apa_kan_view::OwnedSlot>,
+	},
 	/// The other seat supplies its own independent replacements.
 	#[serde(rename = "game.join_owned_v1")]
 	GameJoinOwnedV1 {
@@ -242,6 +252,7 @@ impl TxPayload {
 	pub fn kind(&self) -> &'static str {
 		match self {
 			TxPayload::GameCreateV3 { .. } => "game.create_v3",
+			TxPayload::GameCreateOwnedV2 { .. } => "game.create_owned_v2",
 			TxPayload::GameCreateOwnedV1 { .. } => "game.create_owned_v1",
 			TxPayload::GameJoinOwnedV1 { .. } => "game.join_owned_v1",
 			TxPayload::GameCreateStarterV1 { .. } => "game.create_starter_v1",

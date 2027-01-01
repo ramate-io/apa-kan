@@ -51,11 +51,14 @@ fn hand(lib: &Library, slots: &[u8]) -> Vec<Tile> {
 	slots.iter().map(|&k| lib.tiles[usize::from(k)].tile).collect()
 }
 fn totals(lib: &Library, e: &Editor) -> String {
+	let tiles = hand(lib, &e.slots);
 	format!(
-		"{} / {BENCH_SIZE} tiles    ·    {} / {} points",
+		"{}/{BENCH_SIZE} tiles  ·  {}/{} pts  ·  {}/{} move",
 		e.slots.len(),
-		deck::bench_cost(&hand(lib, &e.slots)),
-		lib.rules.bench_ring_cap
+		deck::bench_cost(&tiles),
+		lib.rules.bench_ring_cap,
+		deck::movement_sum(&tiles),
+		lib.rules.bench_movement_cap
 	)
 }
 fn steps(t: Tile) -> String {
@@ -628,7 +631,6 @@ fn swap(
 	let pair = |other| if taking_out { (fixed, other) } else { (other, fixed) };
 	let select = |choice| show(Panel::Swap { fixed, taking_out, choice });
 	let (out, incoming) = pair(candidates[choice]);
-	let old = lib.tiles[out].tile;
 	let new = lib.tiles[incoming].tile;
 	let action = Manage::Replace(out, incoming);
 	let proposal = e.propose(action, &lib.rules, &pool);
@@ -663,7 +665,17 @@ fn swap(
 			lib.rules.bench_ring_cap
 		),
 	);
-	let movement = stat(c, f, "Movement", &format!("{}   ›   {}", steps(old), steps(new)));
+	let movement = stat(
+		c,
+		f,
+		"Movement",
+		&format!(
+			"{}   ›   {} / {}",
+			deck::movement_sum(&before),
+			deck::movement_sum(&after),
+			lib.rules.bench_movement_cap
+		),
+	);
 	c.entity(preview).add_children(&[title, portraits, cost, movement]);
 	for ((col, a), b) in TileColor::ALL
 		.into_iter()
