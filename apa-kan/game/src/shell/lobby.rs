@@ -93,17 +93,9 @@ fn diagram(
 	d: f32,
 ) -> Entity {
 	let board = c.spawn(Node { width: px(d), height: px(d), flex_shrink: 0., ..default() }).id();
-	for (x, y, r) in mini_circles(d, d) {
-		circle(
-			c,
-			board,
-			x,
-			y,
-			r,
-			(d * 0.0045).max(1.3),
-			Color::srgb_u8(164, 189, 178),
-			Color::NONE,
-		);
+	for (i, (x, y, r)) in mini_circles(d, d).into_iter().enumerate() {
+		let [r0, g0, b0] = crate::rosette_art::circle_ink(i as u8);
+		circle(c, board, x, y, r, (d * 0.0045).max(1.3), Color::srgb(r0, g0, b0), Color::NONE);
 	}
 	let mask = placements(g.family(), g.side)[g.site].nodes();
 	let home = match g.side {

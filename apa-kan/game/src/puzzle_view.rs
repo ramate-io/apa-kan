@@ -25,6 +25,9 @@ pub(crate) fn illustration(
 	game: &Game,
 	palette: crate::visual::RingPalette,
 ) -> Vec<ArtPoly> {
+	if game.rules().is_pattern() {
+		return crate::rosette_art::guides(layout, game.board());
+	}
 	if !game.rules().solo {
 		return Vec::new();
 	}

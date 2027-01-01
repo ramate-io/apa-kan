@@ -2722,6 +2722,8 @@ fn spawn_arc(
 		.collect();
 	let neutral = if rules.solo {
 		rgb(visual::board_arc_rgb(palette))
+	} else if rules.is_pattern() {
+		rgb(crate::rosette_art::circle_ink(arc.circle))
 	} else {
 		Color::srgb_u8(165, 192, 178)
 	};
@@ -2732,7 +2734,10 @@ fn spawn_arc(
 		from,
 		to,
 		rules,
-		contact::Style { palette: inks, ..contact::Style::new(layout.tile_radius, neutral) },
+		contact::Style {
+			palette: inks,
+			..contact::Style::new(layout.tile_radius, neutral).on_arc(arc)
+		},
 	);
 }
 

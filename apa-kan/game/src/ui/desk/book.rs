@@ -47,7 +47,11 @@ impl Paint<'_, '_, '_> {
 						2. * r,
 					)
 				},
-				BorderColor::all(if focus { INK } else { RULE }),
+				BorderColor::all(if focus {
+					INK
+				} else {
+					rgb(crate::rosette_art::circle_ink(i as u8)).with_alpha(0.76)
+				}),
 			));
 		}
 	}

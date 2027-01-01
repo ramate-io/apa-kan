@@ -61,20 +61,25 @@ pub(super) fn layer(
 		Course::Duel | Course::Tactics => RuleSet::pattern_maker(),
 		_ => RuleSet::developed_c(),
 	};
-	let mut edge = |a, b, points: &[[f64; 2]]| {
-		let style = contact::Style {
+	let mut edge = |a, b, points: &[[f64; 2]], arc: Option<&crate::board::ArcEdge>| {
+		let mut style = contact::Style {
 			palette,
 			..contact::Style::new(diameter * 0.5, if puzzle { PAPER } else { SAGE })
 		};
+		if let Some(arc) = arc {
+			let [r, g, b] = crate::rosette_art::circle_ink(arc.circle);
+			style.neutral = Color::srgb(r, g, b);
+			style = style.on_arc(arc);
+		}
 		contact::draw(&mut layer, points, at(p, preview, a), at(p, preview, b), &rules, style);
 	};
 	if p.course == Course::Duel {
-		for (a, b, points) in crate::pattern_cards::mini_arcs() {
+		for (arc, points) in crate::pattern_cards::mini_arcs() {
 			let path = points
 				.into_iter()
 				.map(|(x, y)| project(x, y).as_dvec2().to_array())
 				.collect::<Vec<_>>();
-			edge(a, b, &path);
+			edge(arc.from, arc.to, &path, Some(&arc));
 		}
 	} else {
 		for &(a, b) in &p.lesson.edges {
@@ -86,7 +91,7 @@ pub(super) fn layer(
 					start.lerp(end, i as f32 / visual::ARC_SAMPLES as f32).as_dvec2().to_array()
 				})
 				.collect::<Vec<_>>();
-			edge(a, b, &path);
+			edge(a, b, &path, None);
 		}
 	}
 	let mut img = RgbaImage::new(size.x.ceil() as u32, size.y.ceil() as u32);
@@ -152,7 +157,8 @@ mod tests {
 		p.input(Action::Hand(0));
 		assert_eq!(preview(&p).map(|(id, _)| id), Some(18));
 		let mut curves = 0;
-		for (a, b, pts) in crate::pattern_cards::mini_arcs() {
+		for (arc, pts) in crate::pattern_cards::mini_arcs() {
+			let (a, b) = (arc.from, arc.to);
 			for (i, site) in [(0, a), (pts.len() - 1, b)] {
 				let (x, y) = p.lesson.sites[site as usize];
 				assert!((pts[i].0 - x).hypot(pts[i].1 - y) < 1e-5);

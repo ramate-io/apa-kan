@@ -1,4 +1,4 @@
-//! Keep the static puzzle meshes under BoardRoot while moves, selection and
+//! Keep the static board meshes under BoardRoot while moves, selection and
 //! contact effects update separately. No offscreen texture or second camera.
 use super::{
 	art::TileArt,
@@ -34,7 +34,9 @@ pub(super) fn sync(
 	mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
 	let game = &play.game;
-	let visible = game.rules().solo && desk.show_board() && play.setup.is_none();
+	let visible = (game.rules().solo || game.rules().is_pattern())
+		&& desk.show_board()
+		&& play.setup.is_none();
 	if !visible && current.is_empty() {
 		return;
 	}

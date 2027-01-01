@@ -156,8 +156,12 @@ fn draw_arcs(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	for arc in board.arcs() {
 		let samples = visual::arc_path(arc);
 		let pts: Vec<[f64; 2]> = samples.iter().map(|p| image_pt(layout, *p)).collect();
-		let style =
-			contact::Style::new(layout.tile_radius, rgb_of(visual::board_arc_rgb(game.palette())));
+		let ink = if game.rules().is_pattern() {
+			crate::rosette_art::circle_ink(arc.circle)
+		} else {
+			visual::board_arc_rgb(game.palette())
+		};
+		let style = contact::Style::new(layout.tile_radius, rgb_of(ink)).on_arc(arc);
 		let (from, to) = visual::contact_tiles(game, arc);
 		contact::draw(&mut layer, &pts, from, to, game.rules(), style);
 	}
@@ -1165,6 +1169,102 @@ mod tests {
 	}
 
 	#[test]
+	fn diamond_fills_stay_on_the_correct_side_of_the_curves() {
+		let game = Game::new(RuleSet::pattern_maker(), 17);
+		let layout = png_layout(&game, 1280, 960);
+		let mut img = RgbaImage::new(1280, 960);
+		let art = crate::puzzle_view::art(&layout, &game, Default::default());
+		assert_eq!(art.len(), 1);
+		assert_eq!(art[0].color, crate::rosette_art::circle_ink(0));
+		assert!(art[0].z < visual::Z_ARC);
+		assert_eq!(art[0].tris.len(), 8 * (4 + 2) * 24);
+		draw_grove_art(&mut img, &art, &layout);
+		let sample = |p| {
+			let [x, y] = layout.board_to_image(p);
+			*img.get_pixel(x.round() as u32, y.round() as u32)
+		};
+		// On the inner side of a diamond the straight chord is outside
+		// the green region. On the outer side it is inside. Reversing
+		// the arc sweeps would paint the opposite on both sides.
+		use crate::pattern_catalog::{RING_I, RING_O, RING_S};
+		for i in 0..8 {
+			let board = game.board();
+			assert_ne!(
+				crate::rosette_art::circle_ink(i as u8),
+				crate::rosette_art::circle_ink(((i + 1) % 8) as u8)
+			);
+			let [x, y] = board.position(RING_I[i]);
+			assert!(sample([x * 0.5, y * 0.5])[3] > 0, "petal {i}");
+			for shoulder in [RING_S[i], RING_S[(i + 7) % 8]] {
+				let [u, v] = board.position(shoulder);
+				let chord = |id| {
+					let [x, y] = board.position(id);
+					sample([(u + x) / 2., (v + y) / 2.])
+				};
+				assert_eq!(chord(RING_I[i]), Rgba([0; 4]));
+				assert!(chord(RING_O[i])[3] > 0);
+			}
+		}
+	}
+
+	#[test]
+	fn curved_scores_clear_the_lane_in_both_directions() {
+		let tile =
+			Tile::with_typed_rings(1, Player::One, &[(TileColor::Blue, RingType::Normal)], 1, 1);
+		let mut path = [[0., 0.], [60., -15.], [120., 0.]];
+		for _ in 0..2 {
+			let mut layer = ContactLayer::new();
+			let style = contact::Style::new(20., rgba(0, 0, 0, 255));
+			contact::draw(
+				&mut layer,
+				&path,
+				Some(tile),
+				Some(tile),
+				&RuleSet::pattern_maker(),
+				style,
+			);
+			let (_, line, _, _) = &layer.strokes[0];
+			assert!((line.first().unwrap()[0] - 60.) * (line.last().unwrap()[0] - 60.) < 0.);
+			let (_, outline, width, _) = layer.strokes.last().unwrap();
+			assert!(outline.iter().all(|p| p[1] + f64::from(*width + style.width) * 0.5 < -15.));
+			path.reverse();
+		}
+	}
+
+	#[test]
+	fn even_a_full_rosette_keeps_adjacent_score_outlines_apart() {
+		// Stress every arc at once. Mismatch diamonds extend farther than circles.
+		let game = Game::new(RuleSet::pattern_maker(), 17);
+		let a = Tile::with_typed_rings(1, Player::One, &[(TileColor::Blue, RingType::Zag)], 1, 1);
+		let b =
+			Tile::with_typed_rings(2, Player::Two, &[(TileColor::Blue, RingType::Normal)], 1, 1);
+		for (w, h) in [(390., 844.), (1280., 800.)] {
+			let layout = ViewLayout::from_window_with_deck(w, h, 11);
+			let mut badges: Vec<(f64, f64, f64)> = Vec::new();
+			for arc in game.board().arcs() {
+				let mut layer = ContactLayer::new();
+				let path: Vec<_> =
+					visual::arc_path(arc).iter().map(|p| image_pt(&layout, *p)).collect();
+				let style = contact::Style::new(layout.tile_radius, rgba(0, 0, 0, 255)).on_arc(arc);
+				contact::draw(&mut layer, &path, Some(a), Some(b), game.rules(), style);
+				let (_, outline, width, _) = layer.strokes.last().unwrap();
+				assert_eq!(outline.len(), 5);
+				let [x, y] = [outline[1][0], outline[0][1]];
+				let r = x - outline[0][0] + f64::from(*width) * 0.5;
+				for &(u, v, other) in &badges {
+					assert!(
+						(x - u).hypot(y - v) >= r + other,
+						"overlap at {}–{} on {w}px",
+						arc.from,
+						arc.to
+					);
+				}
+				badges.push((x, y, r));
+			}
+		}
+	}
+
+	#[test]
 	fn contact_symbols_are_outlines_and_preview_strokes_stop_halfway() {
 		use RingType::*;
 		use TileColor::*;
@@ -1248,7 +1348,7 @@ mod tests {
 		{
 			for (col, (a, b)) in cols.into_iter().enumerate() {
 				let x = 78 + 480 * col as i64;
-				let y = 72 + 144 * row as i64;
+				let y = 80 + 144 * row as i64;
 				let b = b.map(|mut t| {
 					t.owner = Player::Two;
 					t
@@ -1256,7 +1356,7 @@ mod tests {
 				let points = (0..=96)
 					.map(|i| {
 						let t = f64::from(i) / 96.;
-						[x as f64 + 324. * t, y as f64 - 35. * (std::f64::consts::PI * t).sin()]
+						[x as f64 + 324. * t, y as f64 - 26. * (std::f64::consts::PI * t).sin()]
 					})
 					.collect::<Vec<_>>();
 				let mut layer = ContactLayer::new();

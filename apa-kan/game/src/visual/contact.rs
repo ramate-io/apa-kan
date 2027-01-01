@@ -1,5 +1,5 @@
 //! One contact renderer for the board, lesson overlays and headless PNGs.
-//! Keep both ends of a zero-score contact visible. The center symbol
+//! Keep both ends of a zero-score contact visible. The score symbol
 //! reports the outcome independently of which channels contributed.
 use crate::visual::{self, ArcBody, ArcPaint, BraidLane, RuleSet, Tile, TileColor};
 
@@ -17,6 +17,7 @@ pub(crate) trait Surface<C: Ink> {
 #[derive(Clone, Copy)]
 pub(crate) struct Style<C> {
 	pub tile_radius: f32,
+	pub(crate) paired: bool,
 	pub width: f32,
 	pub neutral_width: f32,
 	pub neutral: C,
@@ -27,11 +28,17 @@ impl<C: Ink> Style<C> {
 	pub fn new(tile_radius: f32, neutral: C) -> Self {
 		Self {
 			tile_radius,
+			paired: false,
 			palette: visual::RingPalette::default(),
 			width: (tile_radius * 0.22).max(2.35),
 			neutral_width: (tile_radius * 0.075).max(1.35),
 			neutral,
 		}
+	}
+	/// The two arcs of a center petal share a narrow gap with their neighbors.
+	pub fn on_arc(mut self, arc: &crate::board::ArcEdge) -> Self {
+		self.paired = visual::arc_touches_center(arc, 0);
+		self
 	}
 }
 
@@ -105,7 +112,7 @@ pub(crate) fn draw<C: Ink>(
 	}
 	let color = |c| C::ring(style.palette.rgb(c));
 	let Some(mark) = mark else {
-		lanes(surface, &visible, paint, style, color);
+		lanes(surface, &visible, paint, style, color, false);
 		return;
 	};
 
@@ -114,27 +121,48 @@ pub(crate) fn draw<C: Ink>(
 		return;
 	}
 	let numbered = rules.is_pattern();
-	let (r, stroke) = if numbered {
-		let r = (f64::from(style.tile_radius) * 0.51).clamp(9., 19.).min(length * 0.43);
-		(r, (r * 0.12).max(1.))
+	let (mut mid, _) = visual::polyline_sample(&visible, 0.5);
+	// Offset toward the outside of the printed circle. Use the chord so
+	// reversing the arc or flipping the screen Y axis keeps the same side.
+	let chord = std::array::from_fn::<_, 2, _>(|i| (pts[0][i] + pts[pts.len() - 1][i]) * 0.5);
+	let bend = [mid[0] - chord[0], mid[1] - chord[1]];
+	let norm = bend[0].hypot(bend[1]);
+	let beside = numbered && !style.paired && norm > 0.01;
+	let tile = f64::from(style.tile_radius);
+	let (r, stroke) = if beside {
+		// Allow for a bead or a second strand on the badge side. The two
+		// inner shoulders also need room for one another's badges.
+		style.width *= 0.75;
+		let r = (tile * 0.36).min(17.);
+		for i in 0..2 {
+			mid[i] += bend[i] / norm * (r + tile * 0.25);
+		}
+		(r, (r * 0.11).max(1.))
+	} else if numbered {
+		let r = (tile * 0.25).min(16.).min(length * 0.29);
+		(r, (r * 0.11).max(1.))
 	} else {
 		let r = (f64::from(style.width) * 1.05).min(length * 0.20);
 		(r, (r * 0.36).max(1.15).min(r * 0.65))
 	};
-	let trim = length * 0.5 + r + stroke * 0.65;
-	let left = visual::shorten_polyline_end(&visible, trim);
-	let right = visual::shorten_polyline_start(&visible, trim);
-	let mut sides = [paint; 2];
-	if mark == Mark::Neutral {
-		style.width *= 0.73;
-		sides = [
-			visual::arc_paint_for_rules(from, None, rules),
-			visual::arc_paint_for_rules(None, to, rules),
-		];
+	if beside && mark != Mark::Neutral {
+		lanes(surface, &visible, paint, style, color, true);
+	} else {
+		// On a tie, let each endpoint show its own artwork up to the midpoint.
+		let trim = length * 0.5 + if beside { 0. } else { r + stroke * 0.65 };
+		let left = visual::shorten_polyline_end(&visible, trim);
+		let right = visual::shorten_polyline_start(&visible, trim);
+		let mut sides = [paint; 2];
+		if mark == Mark::Neutral {
+			style.width *= 0.73;
+			sides = [
+				visual::arc_paint_for_rules(from, None, rules),
+				visual::arc_paint_for_rules(None, to, rules),
+			];
+		}
+		lanes(surface, &left, sides[0], style, color, beside);
+		lanes(surface, &right, sides[1], style, color, beside);
 	}
-	lanes(surface, &left, sides[0], style, color);
-	lanes(surface, &right, sides[1], style, color);
-	let (mid, _) = visual::polyline_sample(&visible, 0.5);
 	let symbol = match mark {
 		Mark::Neutral | Mark::Match(_) => visual::circle_polyline(mid, r * 0.84, 32),
 		Mark::Mismatch(_) => {
@@ -247,6 +275,7 @@ fn lanes<C: Ink>(
 	paint: ArcPaint,
 	style: Style<C>,
 	color: impl Fn(TileColor) -> C,
+	beside_score: bool,
 ) {
 	if pts.len() < 2 {
 		return;
@@ -263,7 +292,10 @@ fn lanes<C: Ink>(
 	let width = (style.width / (density as f32).sqrt()).min((len * 0.52) as f32).max(1.);
 	let unit = f64::from(width);
 	let stripe = unit * 0.63;
-	let lanes = paint.lane_offsets(unit * 2.2);
+	// With two channels, the lanes sit a full pitch on either side.
+	// Bring them closer together to keep the outer beads clear of a score.
+	let pitch = if beside_score && channels == 2 { 1.15 } else { 2.2 };
+	let lanes = paint.lane_offsets(unit * pitch);
 	let zag_amp = (unit * 0.76).min(len * 0.25);
 	let teeth = (len / (unit * 4.)).round().clamp(1., 2.);
 	let stripe_w = width * visual::STRIPE_STRAND_WIDTH_SCALE;
