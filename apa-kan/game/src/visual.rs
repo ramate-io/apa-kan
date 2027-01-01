@@ -358,11 +358,12 @@ pub const BG_RGB: [f32; 3] = [0.07, 0.08, 0.10];
 pub const P1_FILL_RGB: [f32; 3] = [0.91, 0.89, 0.82];
 pub const P2_FILL_RGB: [f32; 3] = [0.12, 0.12, 0.14];
 pub const SPAWN_RGB: [f32; 3] = [0.93, 0.84, 0.43];
-/// Team spawn zone tint for P1 (light team) under team spawn.
-pub const P1_SPAWN_RGB: [f32; 3] = [0.91, 0.89, 0.82];
-/// Team spawn zone tint for P2 (dark team): a slate that reads on the
-/// dark background where the P2 fill would vanish.
-pub const P2_SPAWN_RGB: [f32; 3] = [0.47, 0.54, 0.70];
+/// Home sites use the same white and pine as the two tile backs.
+pub const P1_SPAWN_RGB: [f32; 3] = [1.; 3];
+pub const P2_SPAWN_RGB: [f32; 3] = {
+	let [r, g, b] = apa_kan_tile_art::DARK_BACK;
+	[r as f32 / 255., g as f32 / 255., b as f32 / 255.]
+};
 /// Graveyard panel: body fill, header strip, border, label, count badge.
 pub const GRAVEYARD_FILL_RGB: [f32; 3] = [0.13, 0.14, 0.18];
 pub const GRAVEYARD_HEADER_RGB: [f32; 3] = [0.20, 0.22, 0.28];

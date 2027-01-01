@@ -2384,19 +2384,6 @@ fn refresh_view(
 	for id in 0..board.node_count() as NodeId {
 		let p = world_v(layout, board.position(id));
 		let mark = visual::node_mark(game, id);
-		if let visual::NodeMark::TeamSpawn(team) = mark {
-			// Team zone outline, drawn occupied or empty so the zone reads.
-			spawn_ring(
-				&mut commands,
-				&mut meshes,
-				&mut materials,
-				p,
-				layout.tile_radius + 1.5,
-				layout.tile_radius + 3.5,
-				rgb(visual::team_spawn_rgb(team)),
-				visual::Z_NODE,
-			);
-		}
 		if game.tile_at(id).is_none() && !game.rules().solo {
 			let target = add_targets.contains(&id) || dests.contains(&id);
 			let spawn =
@@ -2408,34 +2395,27 @@ fn refresh_view(
 			} else {
 				layout.node_radius
 			};
-			let border = if target {
-				Color::srgb(0.62, 0.32, 0.10)
-			} else if spawn {
-				Color::srgb(0.32, 0.51, 0.45)
+			// Home sites use the tile back and an inverted pip. A placed
+			// piece covers the site completely, even on the opponent's side.
+			let sage = Color::srgb(0.32, 0.51, 0.45);
+			let (border, fill, pip, dot) = if target {
+				let ink = Color::srgb(0.62, 0.32, 0.10);
+				let (pip, dot) = match mark {
+					visual::NodeMark::TeamSpawn(team) => (art::owner(team), 0.30),
+					_ => (ink, 0.20),
+				};
+				(ink, desk::GOLD, pip, dot)
+			} else if let visual::NodeMark::TeamSpawn(team) = mark {
+				(art::owner(Player::Two), art::owner(team), art::owner(team.other()), 0.39)
 			} else {
-				Color::srgb(0.51, 0.63, 0.58)
+				let ink = if spawn { sage } else { Color::srgb(0.51, 0.63, 0.58) };
+				let dot = if spawn || mark == visual::NodeMark::Center { 0.41 } else { 0. };
+				(ink, desk::PAPER, ink, dot)
 			};
-			for (k, (radius, col)) in [
-				(r, border),
-				(
-					(r - (layout.scale * 0.016).max(1.3)).max(1.),
-					if target { desk::GOLD } else { desk::PAPER },
-				),
-				(
-					if spawn || target || mark == visual::NodeMark::Center {
-						if target {
-							r * 0.20
-						} else {
-							r * 0.41
-						}
-					} else {
-						0.
-					},
-					border,
-				),
-			]
-			.into_iter()
-			.enumerate()
+			for (k, (radius, col)) in
+				[(r, border), ((r - (layout.scale * 0.016).max(1.3)).max(1.), fill), (r * dot, pip)]
+					.into_iter()
+					.enumerate()
 			{
 				if radius <= 0. {
 					continue;

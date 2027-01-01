@@ -173,17 +173,6 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 	for id in 0..board.node_count() as u8 {
 		let p = image_pt(layout, board.position(id));
 		let mark = visual::node_mark(game, id);
-		if let visual::NodeMark::TeamSpawn(team) = mark {
-			// Team zone outline, occupied or empty (tiles paint over the
-			// inside; the ring sits just outside the tile radius).
-			stroke_circle(
-				img,
-				tup(p),
-				f64::from(layout.tile_radius + 2.5),
-				rgb_of(visual::team_spawn_rgb(team)),
-				2.0,
-			);
-		}
 		if game.tile_at(id).is_some() {
 			continue;
 		}
@@ -192,7 +181,15 @@ fn draw_nodes(img: &mut RgbaImage, game: &Game, layout: &ViewLayout) {
 		}
 		let fill = visual::node_fill_rgb(mark, game.palette());
 		match mark {
-			visual::NodeMark::OpenSpawn | visual::NodeMark::TeamSpawn(_) => {
+			visual::NodeMark::TeamSpawn(team) => {
+				let radius =
+					f64::from(layout.node_radius * 1.2).max(f64::from(layout.spawn_radius));
+				let pip = rgb_of(visual::team_spawn_rgb(team.other()));
+				fill_circle(img, tup(p), radius, rgb_of(fill));
+				stroke_circle(img, tup(p), radius, pip, 1.25);
+				fill_circle(img, tup(p), radius * 0.39, pip);
+			}
+			visual::NodeMark::OpenSpawn => {
 				fill_circle(img, tup(p), f64::from(layout.spawn_radius), rgb_of(fill))
 			}
 			visual::NodeMark::Center => {
@@ -1657,12 +1654,32 @@ mod tests {
 		let layout =
 			ViewLayout::from_window_with_deck(1280.0, 900.0, game.rules().bag_size as usize);
 		let at = |id: NodeId| layout.board_to_image(game.board().position(id));
-		for id in [17, 18, 19, 20] {
-			assert!(px_near(&img, at(id), visual::P1_SPAWN_RGB, 3) > 10, "P1 zone node {id}");
-			assert!(layout.board_to_world(game.board().position(id))[1] < layout.origin_y);
-		}
-		for id in [5, 6, 7, 8] {
-			assert!(px_near(&img, at(id), visual::P2_SPAWN_RGB, 3) > 10, "P2 zone node {id}");
+		// Sample the inverted center and the face separately. No team
+		// outline should extend to the old tile-sized radius.
+		let mut sites = RgbaImage::new(1280, 900);
+		draw_nodes(&mut sites, &game, &layout);
+		for (team, ids) in [(Player::One, [17, 18, 19, 20]), (Player::Two, [5, 6, 7, 8])] {
+			for id in ids {
+				let [x, y] = at(id);
+				let sample = |d: f32| *sites.get_pixel((x + d) as u32, y as u32);
+				assert_eq!(sample(0.), rgb_of(visual::team_spawn_rgb(team.other())));
+				// The annulus is only a few pixels across. Count full face
+				// pixels to avoid sampling a blended edge at fractional centers.
+				assert!(
+					px_near(
+						&sites,
+						at(id),
+						visual::team_spawn_rgb(team),
+						layout.spawn_radius.ceil() as i32
+					) > 10,
+					"site {id}"
+				);
+				assert_eq!(sample(layout.tile_radius + 2.5)[3], 0);
+				assert_eq!(
+					layout.board_to_world(game.board().position(id))[1] < layout.origin_y,
+					team == Player::One
+				);
+			}
 		}
 		for id in [2, 11, 14, 23] {
 			assert_eq!(
