@@ -517,7 +517,9 @@ async function run(browser, { watch, load, reload, waitSnap, shot, log, puzzleRo
 		for (const deal of [2, 3]) {
 			await tap("•••");
 			await tap("Next deal");
-			await wait(s => s.match?.deal === deal && !s.match.intro && !s.match.moves, "deal " + deal);
+			const opened = await wait(s => s.match?.deal === deal && !s.match.intro && !s.match.moves, "deal " + deal);
+			// Let the new hand render before measuring selection-only redraws.
+			await wait(s => s.frame > opened.frame + 3 && s.match?.hand.length === 8, "deal ready");
 		}
 		// Deal three needs both helpers at the fork before the triple climbs.
 		for (const [index, ...stops] of [
