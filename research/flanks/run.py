@@ -15,11 +15,14 @@ workers = int(os.environ.get("WORKERS", "4"))
 replay_only = "--replay" in sys.argv
 horn = "--horn" in sys.argv
 trio = "--trio" in sys.argv
-assert not (trio and horn)
-five_site = trio or horn or "--five" in sys.argv
+scythe = "--scythe5" in sys.argv
+assert sum([scythe,trio,horn,"--five" in sys.argv]) <= 1
+five_site = scythe or trio or horn or "--five" in sys.argv
 if five_site:
     import five
     books = five.TRIO_BOOKS[1:] if trio else five.HORN_BOOKS if horn else five.BOOKS
+    if scythe:
+        books = ("scythe5",)
     assert "--abc" not in sys.argv and "--collectors" not in sys.argv
 collectors = "--collectors" in sys.argv
 if collectors:
@@ -59,10 +62,11 @@ def play(seed, swap, arm, prior=None, check=False):
     frames = subprocess.check_output(cmd + ["inspect"], input=data, env=env)
     result = json.loads(data)
     assert result.get("book", "flanks" if result["flanks"] else "arc") == arm
-    if five_site and (horn or trio or arm in books):
+    if five_site and (scythe or horn or trio or arm in books):
         five.verify_shapes(arm, json.loads(frames))
         if seed in five.SEEDS:
-            assert result["hands"] == json.loads(five.archive(seed, swap, horn, trio))["hands"]
+            ref = five.archive(seed, swap, horn, trio, "seedtrio" if scythe else None)
+            assert result["hands"] == json.loads(ref)["hands"]
     return data, frames
 
 
@@ -75,7 +79,7 @@ def run(job):
     if dest.exists() or (replay_only and not control):
         prior = gzip.decompress(dest.read_bytes())
     if control:
-        original = five.archive(seed, swap, horn, trio)
+        original = five.archive(seed, swap, horn, trio, arm if scythe else None)
         assert prior is None or prior == original
         prior = original
     data, frames = play(*job, prior)
@@ -94,15 +98,17 @@ if __name__ == "__main__":
             for seed, row in five.COLLECTORS.items():
                 (out / f"{seed}.hands").write_text(json.dumps(row["hands"]))
             if "--pilot" in sys.argv:
-                pilots = [(760012,False,b) for b in books]*2
+                pilot_books = ("seedtrio","scythe5") if scythe else books
+                pilots = [(760012,False,b) for b in pilot_books]*2
                 data = list(pool.map(lambda job: play(*job), pilots))
                 assert data[:2] == data[2:]
                 assert json.loads(data[0][0])["hands"] == json.loads(data[1][0])["hands"]
-                control_book = "quartet" if trio else "trident" if horn else "cudgel"
-                assert play(87100210,True,control_book)[0] == five.archive(87100210,True,horn,trio)
+                control_book = "seedtrio" if scythe else "quartet" if trio else "trident" if horn else "cudgel"
+                ref = five.archive(87100210,True,horn,trio,control_book if scythe else None)
+                assert play(87100210,True,control_book)[0] == ref
                 print("Both pilots reproduced, confirmed geometry and control parity",round(monotonic()-start,1))
             else:
-                list(pool.map(run, five.jobs(horn,trio)))
+                list(pool.map(run, five.jobs(horn,trio,scythe)))
         elif collectors:
             for seed, row in pairs.items():
                 (out / f"{seed}.hands").write_text(json.dumps(row["hands"]))

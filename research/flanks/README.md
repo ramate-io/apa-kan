@@ -1,3 +1,61 @@
+# Five-site Scythe on J7 with 22/22 decks
+
+**Research only. Keep this draft unmerged.** I would keep Crown, Seed and Bulb on #283. Scythe provides a distinct center route, but it won more often than Crown and Bulb combined. This comparison keeps the same-site, one-reply Hold. It does not test pivoting on consecutive turns.
+
+Scythe uses **15, 14, 16, 0, 3** and its reflection **15, 17, 16, 0, 3**, rotated around the eight petals. A player's own home sites never count. Both hands of the shape give each player ten legal Scythes alongside five Crowns and five Bulbs. Each of the Seed and Bow trios has 15 placements in total. The earlier four-site Scythe is a separate experiment.
+
+| Per 80 games | Crown, Seed, Bulb | Crown, Scythe, Bulb |
+|---|---:|---:|
+| Hold wins / lockouts / elimination wins / turn limit | 57 / 21 / 1 / 1 | 58 / 18 / 0 / 4 |
+| Wins involving Crown / candidate / Bulb | 24 / 16 / 21 | 10 / 36 / 12 |
+| Wins involving more than one family | 4 | 0 |
+| Median / mean actions | 70.5 / 78.50 | 57.5 / 69.75 |
+| Captured tiles per game | 6.11 | 5.06 |
+| Captured tiles per 100 actions | 7.79 | 7.26 |
+| Center occupied before an action | 46.35% | 54.09% |
+
+Scythe featured in 16 of 29 starter Hold wins and 20 of 29 collector Hold wins. Seed featured in 10 of 28 and 6 of 29 respectively. Counting each game once, replacing Seed raised the share of Hold wins involving the candidate by **34.0 percentage points** (paired 95% interval +17.5 to +50.7). Multiple families could win together.
+
+Games averaged 8.75 fewer actions (95% interval −16.72 to −0.38) and 1.05 fewer captures (−1.97 to −0.15). Evidence for a change in captures per 100 actions was weaker (−0.53, −1.36 to +0.28). The lockout difference was −3.75 percentage points (−15.00 to +7.50).
+
+## What changed tactically
+
+- A Scythe shares at most two sites with either retained family. Seed can share four with Bulb. None of the 91 Holds in the Scythe trio combined families. Four of 91 did in the Seed trio.
+- The bots could complete a Scythe on 92 decisions in 50 games. On 90 of those decisions no other family could be completed. Seed was available on 49 decisions in 29 games. The bots took 55 of 92 Scythe opportunities and 24 of 49 Seed opportunities. Of the resulting Holds, 36/55 and 16/24 respectively won with that family. The clearest difference was how often the line was available.
+- Center occupancy increased by 7.73 percentage points (+1.06 to +14.25). The winner already owned the center before completing 32 of 36 winning Scythes. Of 19 broken Scythe Holds, only five lost the center on the reply. Defending the outer part can suffice.
+- Two Scythes can share four sites. The mover owned such a four on 54 decisions. Only four of 92 decisions offering Scythe had legal completions of two Scythes sharing four sites. One of those decisions led to a winning Scythe.
+- In the [reply audit](scythe5-pressure.md), 176 decisions had a move exposing a forced win dependent on Scythe. On 15 there was exactly one safe choice. For Seed the counts were 63 and six. These counts measure legal alternatives in the positions actually reached. They do not identify intent.
+- The experiment changes the number of placements as well as their geometry. Testing a single orientation and its rotations would return Scythe to five placements per side. Testing each orientation separately would also check for directional bias. Human readability remains untested.
+
+## Examples in the recordings
+
+Action numbers start at one. Keys are seed, seat swap and book. The exact proposed sites appeared in ten Holds and survived seven.
+
+- **87100200-0-scythe5, actions 23–26.** P1 moves 14 to 15. The mirror needs 17, a P1 home site. After P2 moves 7 to 13, P1 moves 17 to 14 to complete the proposed Scythe. None of 17 replies breaks it.
+- **87021104-1-scythe5, actions 102–105.** P2 owns 3, 14, 15 and 16, then moves 8 to 9. After P1 moves 21 to 24, swapping 9 with 0 completes Scythe without a capture or flip. All 11 replies lose.
+- **87021100-0-scythe5, actions 88–91.** P1 moves 2 to 0. P2 finds the sole defense in five replies by swapping 16 with 14 and capturing at 13. P1 keeps the center and eventually wins by lockout at action 113.
+- **87021100-1-scythe5, actions 56–61.** P2 completes Scythe by moving 16 to 1. P1 breaks it with the only defense in 26 replies. P2 rebuilds the same shape via 24. All seven replies now fail.
+
+## Reproduction
+
+[Full tables](scythe5-results.md) · [Overlap and center](scythe5-sites.md) · [Games](scythe5-games.csv) · [Exposing moves](scythe5-pressure.csv) · [New recordings](scythe5-recordings.zip) · [Archived controls](trio-recordings.zip)
+
+Use this research branch's pinned checkout, which builds a disposable copy of the earlier client core. The live PR has since changed its pattern catalog. Both sides used exactplay minimax in release mode at 33,000 nodes and 650 iterations, with the four native emblems. The same 20 starter and 20 collector pairs played both seats. Eighty new games and 160 archived Bow and Seed controls yield 240 replays and 18,011 actions. Repeated pilots and a regenerated control were excluded. All capped games are retained. Intervals use 10,000 paired resamples within starter and collector groups, keeping both seats. Treat these as exploratory given the reused decks and repeated searches over patterns.
+
+Run from research/flanks. For replay alone, replace the pilot and scoring commands with `python3 -m zipfile -e scythe5-recordings.zip out`. The runner reads both controls from trio-recordings.zip.
+
+```sh
+python3 build.py
+WORKERS=2 python3 run.py --scythe5 --pilot
+WORKERS=4 python3 run.py --scythe5
+STUDY_PRESSURE=1 WORKERS=4 python3 run.py --scythe5 --replay
+python3 five_report.py --scythe5 > scythe5-results.md
+python3 horn_pressure.py --scythe5 > scythe5-pressure.md
+python3 scythe_sites.py > scythe5-sites.md
+```
+
+---
+
 # Crown and Bulb with Bow or Seed
 
 **Research only. Keep unmerged.** Each trio uses the existing one-reply Hold,

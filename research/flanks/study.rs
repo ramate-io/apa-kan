@@ -17,13 +17,14 @@ fn book() -> &'static str {
 
 fn name(f: Family) -> &'static str {
 	match f {
+		Family::Arc if book() == "scythe5" => "scythe",
 		Family::Arc if matches!(book(), "trio" | "quartet" | "trident" | "six" | "reduced") => {
 			"bow"
 		}
 		Family::Diamond
 			if matches!(
 				book(),
-				"seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced"
+				"scythe5" | "seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced"
 			) =>
 		{
 			"bulb"
@@ -112,14 +113,14 @@ fn main() {
 		(true, "arc") => 5,
 		(false, "arc") => 14,
 		(false, "seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced") => 5,
-		(false, "scythe" | "rim" | "cudgel") => 10,
+		(false, "scythe5" | "scythe" | "rim" | "cudgel") => 10,
 		_ => panic!("invalid study book"),
 	};
 	let hands = [Player::One, Player::Two].map(|p| {
 		let masks = g.pattern_set().unwrap().masks(p);
 		let total = match book() {
 			"trio" | "seedtrio" => 15,
-			"quartet" => 20,
+			"quartet" | "scythe5" => 20,
 			"trident" => 24,
 			"six" => 34,
 			"reduced" => 24,

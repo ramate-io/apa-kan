@@ -7,10 +7,11 @@ from pathlib import Path
 import random
 import sys
 from statistics import median
-from five import TRIO_BOOKS, BOOKS, HORN_BOOKS, PROTOTYPES, SEEDS, STARTERS, COLLECTORS, OUT, jobs, verify_shapes
+from five import SCYTHE_BOOKS, TRIO_BOOKS, BOOKS, HORN_BOOKS, PROTOTYPES, SEEDS, STARTERS, COLLECTORS, OUT, jobs, verify_shapes
 
 HORN = '--horn' in sys.argv
-TRIO = '--trio' in sys.argv
+SCYTHE = '--scythe5' in sys.argv
+TRIO = SCYTHE or '--trio' in sys.argv
 ARMS = ('control', *(HORN_BOOKS if HORN else BOOKS))
 NAMES = ('Four tiles', 'Five tiles', 'With Trident')
 FAMILIES = dict(control=('seed','diamond','crown','cudgel'),
@@ -28,6 +29,11 @@ if TRIO:
     NAMES = ('Four','Bow trio','Seed trio')
     FAMILIES = dict(quartet=tuple(PROTOTYPES)[:4], seedtrio=('crown','seed','bulb'),
                     trio=('crown','bow','bulb'))
+
+    if SCYTHE:
+        ARMS = SCYTHE_BOOKS
+        NAMES = ('Bow trio','Seed trio','Scythe trio')
+        FAMILIES['scythe5'] = ('crown','scythe','bulb')
 
 
 def bits(nodes):
@@ -129,7 +135,7 @@ def tally(key, arm, g, d, traces):
 
 def load():
     rows, records, traces, hands = {}, [], [], {}
-    for seed,swap,book in jobs(HORN,TRIO):
+    for seed,swap,book in jobs(HORN,TRIO,SCYTHE):
         key = f'{seed}-{int(swap)}-{book}'
         g,d = read(key,'json'),read(key,'frames')
         assert (g['seed'],g['swapped'],g['book']) == (seed,swap,book)
@@ -147,7 +153,7 @@ def load():
                 reason=g['reason'],winning_shapes=' + '.join(sorted({family(f) for f,_ in g['hits']})),
                 **dict(c)))
     assert len(rows)==240 and len(hands)==40
-    prefix = 'trio' if TRIO else 'horn' if HORN else 'five'
+    prefix = 'scythe5' if SCYTHE else 'trio' if TRIO else 'horn' if HORN else 'five'
     with open(prefix+'-games.csv','w') as stream:
         common = list(records[0])[:8]
         cols = common+sorted(set().union(*(r.keys() for r in records))-set(common))
@@ -194,6 +200,8 @@ def summarize(rows,cohort,seeds):
                  ('Five minus four', 'Trident minus four','Trident minus five'))
     if TRIO:
         contrasts = ('Bow trio minus four','Seed trio minus four','Seed trio minus Bow trio')
+    if SCYTHE:
+        contrasts = ('Seed minus Bow','Scythe minus Bow','Scythe minus Seed')
     head('Rate or average', *NAMES, *contrasts)
     for label,num,den,scale in [
             ('Actions per game','moves','games',1),
@@ -229,7 +237,9 @@ if __name__=='__main__':
     rows,records=load()
     print('# Five-tile books at J7 and 22/22')
     print()
-    if TRIO:
+    if SCYTHE:
+        print('240 verified games. Each trio uses Crown and Bulb with one other family. Bow and Seed are archived controls. Scythe uses both handednesses, with 10 placements per seat, compared with five for each other family.')
+    elif TRIO:
         print('240 verified games. All books have Crown and Bulb. The four-pattern control adds both Bow and Seed. Each trio keeps just the named addition.')
     elif HORN:
         print('240 verified games. Previous five includes Crown, Bow, Seed, Bulb and Trident. Full six adds Horn. Reduced four removes Bow and Seed from Full six.')

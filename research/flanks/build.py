@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 &[Crown, Arc, Seed, Diamond, DoubleTriangle],
             Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("seedtrio") =>
                 &[Crown, Seed, Diamond],
-            Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("trio") =>
+            Self::BookA if matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("trio" | "scythe5")) =>
                 &[Crown, Arc, Diamond],
             Self::BookA if std::env::var("STUDY_BOOK").as_deref() == Ok("quartet") =>
                 &[Crown, Arc, Seed, Diamond],
@@ -39,10 +39,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert code.count(key) == 1
     code = code.replace(key, key + """
             if book == PatternBook::BookA &&
-                matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced")) {
+                matches!(std::env::var("STUDY_BOOK").as_deref(), Ok("scythe5" | "seedtrio" | "trio" | "quartet" | "trident" | "six" | "reduced")) {
                 let [l, r] = [RING_S[prev], RING_S[i]];
                 match family {
                     Crown => add(&[a, l, b, r, c]),
+                    Arc if std::env::var("STUDY_BOOK").as_deref() == Ok("scythe5") => {
+                        for shoulder in [l, r] {
+                            add(&[b, shoulder, inner(0), 0, inner(4)]);
+                        }
+                    }
                     Arc => add(&[a, l, inner(0), r, c]),
                     Seed => add(&[inner(7), l, inner(0), r, inner(1)]),
                     Diamond => add(&[inner(7), l, b, r, inner(1)]),
