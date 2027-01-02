@@ -1,5 +1,6 @@
 //! Game model, RuleSet, overwhelm, movement, and win detection.
 
+pub mod study;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -3302,6 +3303,7 @@ pub struct ActionOutcome {
 
 #[derive(Clone, Debug)]
 pub struct Game {
+	study: study::Cell,
 	board: Arc<Board>,
 	rules: RuleSet,
 	tiles: Vec<Option<Tile>>,
@@ -3498,6 +3500,7 @@ impl Game {
 			.and_then(|book| PatternSet::compile(&board, book).ok())
 			.map(Arc::new);
 		Self {
+			study: study::Cell::C,
 			board,
 			rules,
 			tiles: vec![None; n],
@@ -5183,6 +5186,9 @@ impl Game {
 	/// Collect from the post-placement board before removing anything.
 	/// The same site reached from both SWAP destinations is evaluated once.
 	pub fn collect_captures_for(&self, action: Action) -> Vec<Removal> {
+		if !self.study.removals() {
+			return Vec::new();
+		}
 		let cascade = !self.rules.is_pattern() && self.rules.capture_mode == CaptureMode::Cascade;
 		let mut removals: Vec<Removal> = match action {
 			Action::Pass | Action::Recover => Vec::new(),
@@ -5337,6 +5343,9 @@ impl Game {
 
 	/// An overwhelmed arrival must simultaneously remove an opposing tile.
 	pub fn add_is_banned_suicide(&self, bench_index: usize, node: NodeId) -> bool {
+		if !self.study.removals() {
+			return false;
+		}
 		if !self.rules.is_pattern() {
 			return false;
 		}
@@ -6136,7 +6145,7 @@ impl Game {
 			}
 		}
 		let mut flips = Vec::new();
-		if self.rules.is_pattern() && action != Action::Recover {
+		if self.study.flips() && self.rules.is_pattern() && action != Action::Recover {
 			for node in self.surrounded_nodes() {
 				if let Some(t) = self.tiles[node as usize].as_mut() {
 					let from_owner = t.owner;
@@ -6273,6 +6282,9 @@ impl Game {
 	/// age of a ban affect play, never the absolute turn or diagnostic counts.
 	pub fn repetition_hash(&self) -> u64 {
 		let mut h = DefaultHasher::new();
+		if self.study != study::Cell::C {
+			self.study.hash(&mut h);
+		}
 		self.rules.pattern_book.hash(&mut h);
 		self.current.hash(&mut h);
 		self.tiles.hash(&mut h);

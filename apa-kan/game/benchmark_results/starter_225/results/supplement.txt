@@ -1,0 +1,30 @@
+27.natural designated wins by seat {1: 14, 2: 23} pairs winning twice 11
+designated win % 46.25 33.505 58.995
+27.asymmetric designated wins by seat {1: 30, 2: 32} pairs winning twice 26
+designated win % 77.5 66.667 88.333
+54.natural designated wins by seat {1: 26, 2: 23} pairs winning twice 14
+designated win % 61.25 50.7 71.8
+54.asymmetric designated wins by seat {1: 25, 2: 26} pairs winning twice 17
+designated win % 63.75 52.306 75.194
+change at 27 minus change at 54 (pp) 28.75 8.301 49.199
+27.natural peak >=18, >=20, max 4 0 18
+54.natural peak >=18, >=20, max 3 1 20
+Remove peak >=18, >=20, max 0 0 17
+Flip peak >=18, >=20, max 18 4 21
+Neither peak >=18, >=20, max 38 23 22
+all composition games both_same {'starts': 448, 'clean_capture': 22, 'clean_flip': 251, 'other': 22, 'neither': 153, 'hit_capture': 33, 'hit_gain': 237}
+all composition games clean_cap_gain {'starts': 631, 'clean_capture': 99, 'clean_flip': 324, 'other': 14, 'neither': 194, 'hit_capture': 18, 'hit_gain': 66}
+all composition games clean_cap_gain_same {'starts': 132, 'clean_capture': 19, 'clean_flip': 71, 'other': 2, 'neither': 40, 'hit_capture': 18, 'hit_gain': 66}
+all composition games clean_same {'starts': 122, 'clean_capture': 16, 'clean_flip': 70, 'other': 1, 'neither': 35, 'hit_capture': 15, 'hit_gain': 65}
+pilot 27 24 {'substitutions': 9792, 'rollout_calls': 6810, 'rollout_samples': 4426500}
+pilot 54 24 {'substitutions': 20546, 'rollout_calls': 13902, 'rollout_samples': 9036300}
+diagnostics {'collection_repairs': 0, 'collection_resamples': 0, 'color_cap_skips': 424, 'extend_repairs': 0, 'pick_failures': 0, 'ring_cap_skips': 42, 'type_cap_skips': 0}
+pilot draft n, median and max seconds 48 3.1565000000000003 7.453
+pilot game n, median and max seconds 20 32.4155 99.771
+pilot 54-seat drafts, with tail picks, total, min, max 8 8 50 5 8
+score 27 480 {'substitutions': 195952, 'rollout_calls': 139214, 'rollout_samples': 90489100}
+score 54 480 {'substitutions': 411114, 'rollout_calls': 256850, 'rollout_samples': 166952500}
+diagnostics {'collection_repairs': 0, 'collection_resamples': 0, 'color_cap_skips': 8306, 'extend_repairs': 0, 'pick_failures': 0, 'ring_cap_skips': 1516, 'type_cap_skips': 456}
+score draft n, median and max seconds 960 2.322 9.2
+score game n, median and max seconds 1200 28.049999999999997 149.373
+score 54-seat drafts, with tail picks, total, min, max 960 960 4678 1 9
